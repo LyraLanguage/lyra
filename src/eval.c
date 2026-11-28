@@ -159,8 +159,10 @@ Value *eval_quasiquote(GC *gc, Closure *closure, Value *expr) {
 // callable, args) and the callable being applied for its whole activation.
 // That also covers every intrinsic: its `closure` and `args` are run's, so
 // they and everything reachable from them stay alive while it runs. `pending`
-// isn't rooted: it is written by the intrinsic's last action and read back by
-// `run` before anything else can allocate.
+// is rooted by every active `run` too. Today it is written by an intrinsic's
+// last action and read back before anything can allocate, so that is only a
+// safety net, but it keeps the slot visible to a moving collector (#62). `run`
+// clears it after reading, so it never keeps a finished call's state alive.
 
 static Value tail_call_marker;
 #define TAIL_CALL (&tail_call_marker)
@@ -272,6 +274,10 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
     GC_ROOT(gc, args);
     GC_ROOT(gc, target);
     GC_ROOT(gc, frame);
+    GC_ROOT(gc, pending.closure);
+    GC_ROOT(gc, pending.expr);
+    GC_ROOT(gc, pending.callable);
+    GC_ROOT(gc, pending.args);
 
     for (;;) {
         if (callable == NULL) {
@@ -385,6 +391,10 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
         expr = pending.expr;
         callable = pending.callable;
         args = pending.args;
+        pending.closure = NULL;
+        pending.expr = NULL;
+        pending.callable = NULL;
+        pending.args = NULL;
     }
 }
 
