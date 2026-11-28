@@ -214,19 +214,23 @@ Value *intrinsic_define_macro(GC *gc, Closure *closure, Value *args) {
 }
 
 Value *intrinsic_and(GC *gc, Closure *closure, Value *args) {
-    Value *result = TRUE;
+    if (is_nil(args)) {
+        return TRUE;
+    }
 
-    while (!is_nil(args)) {
-        Value *arg = list_head(args);
-        Value *value = eval_s_expr(gc, closure, arg);
+    // Every operand but the last: the first falsy one is the result, as is
+    // (`false` or `nil`, as in Python and JS -- decided on #48).
+    while (!is_nil(list_tail(args))) {
+        Value *value = eval_s_expr(gc, closure, list_head(args));
         if (value == FALSE || value == NIL) {
-            return FALSE;
+            return value;
         }
-        result = value;
         args = list_tail(args);
     }
 
-    return result;
+    // The last operand's value is the result whatever it is, so it's in
+    // tail position.
+    return eval_tail(closure, list_head(args));
 }
 
 Value *intrinsic_or(GC *gc, Closure *closure, Value *args) {
@@ -244,7 +248,7 @@ Value *intrinsic_or(GC *gc, Closure *closure, Value *args) {
     }
 
     // The last operand's value is the result whatever it is, so it's in
-    // tail position. (Not so for `and`, which turns a nil result into false.)
+    // tail position.
     return eval_tail(closure, list_head(args));
 }
 

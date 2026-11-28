@@ -1292,6 +1292,16 @@ START_TEST(test_and_short_circuit)
     ck_assert_ptr_nonnull(result);
     ck_assert_str_eq(utstring_body(result->data.as_symbol), "G__0");
 
+    // A falsy operand short-circuits to its own value: nil stays nil (#48)
+    ck_assert_ptr_eq(eval_string(&gc, closure, "(and 1 nil 2)"), NIL);
+    ck_assert_ptr_eq(eval_string(&gc, closure, "(and 1 false 2)"), FALSE);
+    ck_assert_ptr_eq(eval_string(&gc, closure, "(and nil false)"), NIL);
+    // The last operand's value is returned unchanged, falsy or not
+    ck_assert_ptr_eq(eval_string(&gc, closure, "(and 1 nil)"), NIL);
+    ck_assert_ptr_eq(eval_string(&gc, closure, "(and 1 '())"), NIL);
+    // 0 is truthy for and (unlike if)
+    ck_assert_int_eq(eval_string(&gc, closure, "(and 0 5)")->data.as_int, 5);
+
     result = eval_string(&gc, closure, "(and false (gensym))");  // gensym should not execute
     ck_assert_ptr_nonnull(result);
     ck_assert_int_eq(result->type, TYPE_BOOLEAN);
@@ -3115,6 +3125,10 @@ START_TEST(test_tail_positions_in_special_forms)
     assert_tail_loop(
         "(define f (lambda (n) (or (= n 0) (f (- n 1)))))",
         "(f %d)", TAIL_LOOP_SHORT, "true");
+    // Last operand of and
+    assert_tail_loop(
+        "(define f (lambda (n) (and (> n 0) (f (- n 1)))))",
+        "(f %d)", TAIL_LOOP_SHORT, "false");
     // The expansion of a user macro is evaluated in the macro call's position
     assert_tail_loop(
         "(begin "

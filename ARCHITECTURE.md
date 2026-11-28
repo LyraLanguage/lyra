@@ -172,7 +172,7 @@ Lyra **guarantees proper tail calls**, as Scheme does (decided in #48). This is 
 - both branches of `if`
 - the last form of `begin`
 - the last body form of the matching `match` clause
-- the last operand of `or`. **Not** `and`'s last operand: `and` turns a `nil` result into `false`, so it still has work to do after its last operand returns
+- the last operand of `and` and of `or`. Both return the last operand's value unchanged, so nothing is left to do after it
 - the call `apply` makes, to any callable
 - a macro call's expansion, which is evaluated in the macro call's own position (so a macro expanding to `(if c x (f y))` keeps `(f y)` in tail position). Prelude macros (`let`, `fn`, `import`, ...) get this for free
 
@@ -199,6 +199,10 @@ Available built-in functions and special forms defined in [src/prelude.c](src/pr
 - `begin` - Sequence expressions without creating scope: `(begin expr1 expr2 expr3)` → returns value of expr3
   - **Critical for macros**: Unlike `(lambda () ...)`, `begin` doesn't create a new closure
   - Allows `define` in macro expansions to affect caller's scope
+- `and`, `or` - Short-circuiting, and they return operand **values** rather than booleans, as in Python and JS (decided on #48). For `and` and `or`, only `false` and `nil` are falsy (unlike `if`, where `0` is also false)
+  - `and` evaluates operands left to right and returns the first falsy one's value as-is: `(and 1 nil 2)` → `nil`, `(and 1 false 2)` → `false`. If none is falsy it returns the last operand's value: `(and 1 2)` → `2`. `(and)` → `true`
+  - `or` returns the first truthy operand's value, else the last operand's value: `(or false 3)` → `3`, `(or false nil)` → `nil`. `(or)` → `false`
+  - The last operand of each is in tail position (see Tail Calls)
 - `module` - Declare module with exports: `(module name (export sym1 sym2 ...) body...)`
   - Evaluates body and registers specified symbols in global `*module-exports*` registry
   - Multiple files can declare the same module - exports are merged
@@ -549,7 +553,7 @@ The Lyra interpreter supports multiple modes:
   - `test_string.c`: 18 tests for the string intrinsics: `count`, `byte`, `slice` (including UTF-8 boundary rejection), `find`, `starts-with?`/`ends-with?`, `parse-int` bounds, `bytes`/`from-bytes` round trips and errors, `join`, bytewise ordering, and NUL handling in equality, hashing, `string`, `write`, `repr`/reader round trip, `symbol` and GC
   - `test_dict.c`: 23 tests for dicts, sets and hashing: SipHash-1-3 reference vectors and streaming, equal-values-hash-equal, trie persistence, random insert/remove workloads checked against an array and `champ_validate` (normal hash, all-colliding hash, few-bucket hash, deep-path hashes), canonical equality across insertion orders, `missing` vs `nil`, unhashable keys, printing round trips, set algebra, 3000-key dicts, and GC survival (including collision nodes)
   - GC tests include a collection over a 1M-element list and a 100k-deep nested list (`test_eval.c`), which overflowed the recursive marker
-  - Tail-call tests (`test_eval.c`, TCase `TailCalls`, 600 s timeout): self- and mutually tail-recursive loops of 1,000,000 iterations; 20,000-iteration loops through each tail position (`begin`, both `if` branches, multi-form lambda bodies, `let`, `match`, `apply`, `or`, a user macro's expansion, `fn`); `map`/`filter`/`foldl` over a 20,000-element list. Each overflowed the 1 MB Windows stack before the trampoline (checked against the old evaluator). The counts are kept down by memory, not stack (see Tail Calls)
+  - Tail-call tests (`test_eval.c`, TCase `TailCalls`, 600 s timeout): self- and mutually tail-recursive loops of 1,000,000 iterations; 20,000-iteration loops through each tail position (`begin`, both `if` branches, multi-form lambda bodies, `let`, `match`, `apply`, `and`, `or`, a user macro's expansion, `fn`); `map`/`filter`/`foldl` over a 20,000-element list. Each overflowed the 1 MB Windows stack before the trampoline (checked against the old evaluator). The counts are kept down by memory, not stack (see Tail Calls)
 - Run tests with `make test` (Linux/macOS) or `ctest --test-dir build -C Debug` (Windows)
 - Tests verify:
   - Basic evaluation (integers, floats, strings, symbols)

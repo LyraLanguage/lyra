@@ -140,7 +140,7 @@ Value *eval_quasiquote(GC *gc, Closure *closure, Value *expr) {
 // Applying a derived function evaluates all but the last body form and
 // continues with the last one in the new closure. A derived macro's expansion
 // is continued with in the caller's closure. Intrinsic special forms (`if`,
-// `begin`, `or`, `match`, `apply`) hand their tail position back by returning
+// `begin`, `and`, `or`, `match`, `apply`) hand their tail position back by returning
 // `eval_tail(...)` / `apply_tail(...)`, which park the next state in
 // `pending` and return the TAIL_CALL marker. Only `run` ever sees the marker:
 // every intrinsic is invoked from `run`, which consumes `pending` as soon as
