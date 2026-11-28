@@ -186,7 +186,54 @@ Value *eval_body_tail(GC *gc, Closure *closure, Value *body) {
     return eval_tail(closure, list_head(body));
 }
 
+// The call frame for applying `derived` to the arguments `arg_exprs`,
+// evaluated in `caller`, bound straight into the frame's slots without
+// building an argument list first. Only for plain parameter lists (symbols,
+// optionally a final variadic) whose arity the arguments match; returns NULL
+// for anything else, before evaluating anything, and the caller takes the
+// general path (eval_args, then bind_args), which also reports the arity
+// panic exactly as before. Arguments are evaluated left to right either way.
+static Closure *bind_arg_exprs(GC *gc, Closure *caller, Derived *derived, Value *arg_exprs) {
+    size_t fixed = 0;
+    bool variadic = false;
+    for (Value *p = derived->params; !is_nil(p); p = list_tail(p)) {
+        ValueType type = list_head(p)->type;
+        if (type == TYPE_VARIADIC_MARKER) {
+            variadic = true;  // always the last parameter (process_params)
+        } else if (type == TYPE_SYMBOL) {
+            fixed++;
+        } else {
+            return NULL;  // destructuring
+        }
+    }
+    size_t given = 0;
+    for (Value *a = arg_exprs; !is_nil(a); a = list_tail(a)) {
+        given++;
+    }
+    if (variadic ? given < fixed : given != fixed) {
+        return NULL;
+    }
+
+    // GC: `frame` is reachable only from this C local while the arguments
+    // are evaluated (like eval_args' partial list); fine while collection
+    // happens only at top-level safe points.
+    Closure *frame = make_frame(gc, derived->closure, fixed + (variadic ? 1 : 0));
+    Value *p = derived->params;
+    for (size_t i = 0; i < fixed; i++, p = list_tail(p), arg_exprs = list_tail(arg_exprs)) {
+        // set_var, not a plain append: a repeated parameter name rebinds its
+        // slot, so the last occurrence wins as it always has.
+        set_var(gc, frame, list_head(p)->data.as_symbol, eval_s_expr(gc, caller, list_head(arg_exprs)));
+    }
+    if (variadic) {
+        set_var(gc, frame, list_head(p)->data.as_symbol, eval_args(gc, caller, arg_exprs));
+    }
+    return frame;
+}
+
 static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Value *args) {
+    // A derived function's call frame when the evaluate step already bound
+    // its arguments (bind_arg_exprs); NULL means bind `args` when applying.
+    Closure *frame = NULL;
     for (;;) {
         if (callable == NULL) {
             // ---- Evaluate `expr` in `closure` ----
@@ -243,7 +290,10 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
             // function, unevaluated ones for a macro.
             if (value->type == TYPE_FUNCTION) {
                 callable = value->data.as_function;
-                args = eval_args(gc, closure, list_tail(expr));
+                if (callable->type == DERIVED_FUNCTION) {
+                    frame = bind_arg_exprs(gc, closure, &callable->data.as_derived, list_tail(expr));
+                }
+                args = frame != NULL ? NULL : eval_args(gc, closure, list_tail(expr));
             } else if (value->type == TYPE_MACRO) {
                 callable = value->data.as_macro;
                 args = list_tail(expr);
@@ -262,8 +312,10 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
                 // The body runs in a fresh child of the closure captured at
                 // definition; its last form is in tail position.
                 Derived derived = target->data.as_derived;
-                Closure *body_closure = make_closure(gc, derived.closure);
-                assign_args(gc, body_closure, derived.params, args);
+                Closure *body_closure = frame != NULL
+                        ? frame
+                        : bind_args(gc, derived.closure, derived.params, args);
+                frame = NULL;
                 result = eval_body_tail(gc, body_closure, derived.definition);
                 break;
             }

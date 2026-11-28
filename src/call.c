@@ -16,6 +16,21 @@
 // `call` itself lives in eval.c: applying a callable is part of the
 // evaluator's tail-call loop (see "Proper tail calls" there).
 
+size_t count_param_slots(Value *params) {
+    size_t count = 0;
+    for (Value *p = params; !is_nil(p); p = list_tail(p)) {
+        Value *param = list_head(p);
+        count += param->type == TYPE_CONS ? count_param_slots(param) : 1;
+    }
+    return count;
+}
+
+Closure *bind_args(GC *gc, Closure *parent, Value *params, Value *args) {
+    Closure *frame = make_frame(gc, parent, count_param_slots(params));
+    assign_args(gc, frame, params, args);
+    return frame;
+}
+
 void assign_args(GC *gc, Closure *closure, Value *params, Value *args) {
     // Bind parameters to arguments (unevaluated!)
     Value *args_iter = args;
@@ -78,8 +93,7 @@ void assign_args(GC *gc, Closure *closure, Value *params, Value *args) {
 Value *expand_derived_macro(GC *gc, Derived callable, Value *args) {
     // The macro body runs lexically: in a fresh child of the closure captured
     // where the macro was defined, not the caller's.
-    Closure *new_closure = make_closure(gc, callable.closure);
-    assign_args(gc, new_closure, callable.params, args);
+    Closure *new_closure = bind_args(gc, callable.closure, callable.params, args);
 
     // Evaluate body to get expansion
     Value *expansion = NIL;

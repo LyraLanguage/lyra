@@ -3197,6 +3197,137 @@ START_TEST(test_tail_map_filter_long_list)
 }
 END_TEST
 
+// --- Environment frames (inline parameter slots, hash table on overflow) ---
+//
+// A call frame holds its parameters in inline slots and spills anything else
+// into a lazily created hash table. These pin down that lookup semantics are
+// the same whichever of the two a binding lives in.
+
+// Evaluate `src` in a fresh interpreter and assert its result's repr.
+static void assert_frame_eval(const char *src, const char *expected) {
+    TailInterp in;
+    tail_interp_init(&in);
+    Value *result = eval_string(&in.gc, in.global, src);
+    ck_assert_msg(result != NULL, "no result from: %s", src);
+    ck_assert_str_eq(utstring_body(repr(&in.gc, result)), expected);
+    gc_free_all(&in.gc);
+}
+
+START_TEST(test_frame_parameters)
+{
+    assert_frame_eval("((lambda (a b c) (- a (- b c))) 10 5 1)", "6");
+    // A repeated parameter name: the last occurrence wins, as it always has
+    assert_frame_eval("((lambda (x x) x) 1 2)", "2");
+    // Destructuring and variadics fill slots too
+    assert_frame_eval("((lambda ((a b) c) (+ a (+ b c))) '(1 2) 3)", "6");
+    assert_frame_eval("((lambda (a *rest) rest) 1 2 3)", "(2 3)");
+    assert_frame_eval("((lambda (a *rest) rest) 1)", "()");
+    assert_frame_eval("((lambda (*rest) rest))", "()");
+    assert_frame_eval("(apply (lambda (a b) (+ a b)) '(1 2))", "3");
+    // Inner parameters shadow outer ones and globals
+    assert_frame_eval("(begin (define x 1) ((lambda (x) ((lambda (x) x) 3)) 2))", "3");
+}
+END_TEST
+
+START_TEST(test_frame_define_in_body)
+{
+    // Rebinding a parameter replaces its slot
+    assert_frame_eval("((lambda (x) (define x 5) x) 1)", "5");
+    // New names beyond the parameters spill into the frame's hash table
+    assert_frame_eval("((lambda (a) (define b 2) (define c 3) (+ a (+ b c))) 1)", "6");
+    // A zero-parameter frame has no slots at all
+    assert_frame_eval("((lambda () (define b 2) b))", "2");
+    // A closure sees a later define in the frame it captured
+    assert_frame_eval("((lambda () (define f (lambda () y)) (define y 9) (f)))", "9");
+    // `begin` and `eval-string` define into the calling frame
+    assert_frame_eval("((lambda (x) (begin (define y 2)) (+ x y)) 1)", "3");
+    assert_frame_eval("((lambda (x) (eval-string \"(define y 10)\") (+ x y)) 1)", "11");
+    assert_frame_eval("((lambda (x) (eval-string \"(define x 10)\") x) 1)", "10");
+    // `get-var` sees parameters and body defines alike
+    assert_frame_eval("((lambda (p) (define q 2) `(,(get-var 'p) ,(get-var 'q))) 1)", "(1 2)");
+    // `match` clause frames, including a define in the clause body
+    assert_frame_eval("(match '(1 2) ((a b) (define c 3) (+ a (+ b c))))", "6");
+
+    // None of these leak into the global scope
+    TailInterp in;
+    tail_interp_init(&in);
+    eval_string(&in.gc, in.global, "((lambda (a) (define b 2) (eval-string \"(define c 3)\")) 1)");
+    ck_assert_str_eq(eval_repr(&in.gc, in.global, "`(,(get-var 'a) ,(get-var 'b) ,(get-var 'c))"),
+                     "(() () ())");
+    gc_free_all(&in.gc);
+}
+END_TEST
+
+START_TEST(test_frame_closures_capture)
+{
+    TailInterp in;
+    tail_interp_init(&in);
+    eval_string(&in.gc, in.global, "(define make-adder (lambda (n) (lambda (x) (+ x n))))");
+    eval_string(&in.gc, in.global, "(define add3 (make-adder 3))");
+    eval_string(&in.gc, in.global, "(define add10 (make-adder 10))");
+    eval_string(&in.gc, in.global, "(define keep ((lambda (big) (lambda () big)) '(1 2 3)))");
+
+    // Captured frames, and their slots' keys and values, survive a collection
+    gc_collect(&in.gc, in.global);
+    ck_assert_str_eq(eval_repr(&in.gc, in.global, "`(,(add3 1) ,(add10 1) ,(keep))"), "(4 11 (1 2 3))");
+    gc_free_all(&in.gc);
+}
+END_TEST
+
+START_TEST(test_frame_arity_mismatch_evaluates_arguments_first)
+{
+    TailInterp in;
+    tail_interp_init(&in);
+    // Arguments are still all evaluated, left to right, before the arity panic
+    ck_assert_panics(&in.gc, in.global, "((lambda (x) x) (define z1 1) (define z2 2))",
+                     "wrong number of arguments: expected 1, but got 2");
+    ck_assert_str_eq(eval_repr(&in.gc, in.global, "`(,z1 ,z2)"), "(1 2)");
+    ck_assert_panics(&in.gc, in.global, "((lambda (a b *r) a) (define z3 3))",
+                     "wrong number of arguments: expected at least 2, but got 1");
+    ck_assert_str_eq(eval_repr(&in.gc, in.global, "z3"), "3");
+    gc_free_all(&in.gc);
+}
+END_TEST
+
+START_TEST(test_frame_c_api)
+{
+    GC gc;
+    gc_init(&gc);
+    Closure *global = make_closure(&gc, NULL);
+    Closure *frame = make_frame(&gc, global, 2);
+    UT_string *a = gc_test_name(&gc, "a");
+    UT_string *b = gc_test_name(&gc, "b");
+    UT_string *c = gc_test_name(&gc, "c");
+    Value *one = make_int(&gc, 1), *two = make_int(&gc, 2), *three = make_int(&gc, 3);
+
+    set_var(&gc, global, a, one);
+    set_var(&gc, frame, a, two);
+    set_var(&gc, frame, b, two);
+    set_var(&gc, frame, c, three);  // past capacity: spills into the hash table
+    ck_assert_uint_eq(frame->count, 2);
+    ck_assert_ptr_eq(get_var(frame, a), two);
+    ck_assert_ptr_eq(get_var(frame, c), three);
+
+    // An equal key that's a different string object finds the same binding
+    set_var(&gc, frame, gc_test_name(&gc, "a"), three);
+    ck_assert_ptr_eq(get_var(frame, a), three);
+    ck_assert_uint_eq(frame->count, 2);
+
+    // Deleting a slot binding uncovers the parent's and frees the slot
+    del_var(frame, a);
+    ck_assert_ptr_eq(get_var(frame, a), one);
+    ck_assert_ptr_eq(get_var(frame, b), two);
+    ck_assert_uint_eq(frame->count, 1);
+    del_var(frame, c);
+    ck_assert_ptr_null(get_var(frame, c));
+
+    gc_collect(&gc, frame);
+    ck_assert_ptr_eq(get_var(frame, b), two);
+    ck_assert_int_eq(get_var(frame, a)->data.as_int, 1);
+    gc_free_all(&gc);
+}
+END_TEST
+
 Suite *eval_suite(void)
 {
     Suite *s;
@@ -3325,6 +3456,14 @@ Suite *eval_suite(void)
     tcase_add_test(tc_tail, test_tail_calls_keep_non_tail_semantics);
     tcase_add_test(tc_tail, test_tail_map_filter_long_list);
     suite_add_tcase(s, tc_tail);
+
+    TCase *tc_frames = tcase_create("Frames");
+    tcase_add_test(tc_frames, test_frame_parameters);
+    tcase_add_test(tc_frames, test_frame_define_in_body);
+    tcase_add_test(tc_frames, test_frame_closures_capture);
+    tcase_add_test(tc_frames, test_frame_arity_mismatch_evaluates_arguments_first);
+    tcase_add_test(tc_frames, test_frame_c_api);
+    suite_add_tcase(s, tc_frames);
 
     return s;
 }

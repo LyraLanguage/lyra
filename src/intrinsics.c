@@ -1303,6 +1303,22 @@ Value *intrinsic_list_directory(GC *gc, Closure *closure, Value *args) {
 // - Symbol starting with '*' matches remaining list elements (variadic)
 // - Other symbols match anything (variable binding)
 // - Lists match lists of same structure recursively
+// An upper bound on the names `pattern` binds (every symbol in it, even `_`
+// and quoted ones): the inline slots its clause's frame gets. Undercounting
+// would only spill bindings into the frame's hash table.
+static size_t pattern_symbol_count(Value *pattern) {
+    if (pattern->type == TYPE_SYMBOL) {
+        return 1;
+    }
+    size_t count = 0;
+    if (pattern->type == TYPE_CONS) {
+        for (Value *p = pattern; !is_nil(p); p = list_tail(p)) {
+            count += pattern_symbol_count(list_head(p));
+        }
+    }
+    return count;
+}
+
 Value *intrinsic_match(GC *gc, Closure *closure, Value *args) {
     if (list_length(args) < 2) {
         lyra_panic("match requires at least an expression and one clause");
@@ -1336,7 +1352,7 @@ Value *intrinsic_match(GC *gc, Closure *closure, Value *args) {
         if (pattern_matches_impl(gc, closure, pattern, value)) {
             // Pattern matches! Bind variables and evaluate body
             // Create a new closure for the bindings
-            Closure *match_closure = make_closure(gc, closure);
+            Closure *match_closure = make_frame(gc, closure, pattern_symbol_count(pattern));
 
             // Bind pattern variables
             pattern_bind_vars(gc, match_closure, pattern, value);

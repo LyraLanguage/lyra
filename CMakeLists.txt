@@ -54,6 +54,14 @@ else()
     target_link_libraries(lyra_core PUBLIC m)
 endif()
 
+# Allocation/time benchmark (bench/bench.c); built but not run by the tests.
+file(GLOB BENCH_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/bench/*.c")
+add_executable(lyra_bench ${BENCH_SOURCES})
+target_link_libraries(lyra_bench PRIVATE lyra_core)
+if(WIN32)
+    target_link_libraries(lyra_bench PRIVATE psapi)
+endif()
+
 enable_testing()
 file(GLOB TEST_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/*.c")
 foreach(TEST_SRC ${TEST_SOURCES})
