@@ -977,7 +977,7 @@ START_TEST(test_macroexpand_does_not_evaluate)
 
     bool expanded = false;
     ck_assert_str_eq(expand_repr(&gc, closure, "(fn sq (n) (* n n))", false, &expanded),
-                     "(define sq (Z (lambda (sq) (lambda (n) (* n n)))))");
+                     "(define sq ((lambda () (define sq (lambda (n) (* n n))) sq)))");
     ck_assert(expanded);
 
     // The expansion is a `define`, but it was never evaluated
@@ -1040,7 +1040,7 @@ START_TEST(test_macroexpand_repeats_at_head)
 
     // Stops at a special form: fn -> (define ...)
     ck_assert_str_eq(expand_repr(&gc, closure, "(fn id (x) x)", true, &expanded),
-                     "(define id (Z (lambda (id) (lambda (x) x))))");
+                     "(define id ((lambda () (define id (lambda (x) x)) id)))");
 
     gc_free_all(&gc);
 }
@@ -1173,7 +1173,7 @@ START_TEST(test_expand_macro_intrinsic)
 
     // Stops at a special form, and the expansion is never evaluated
     ck_assert_str_eq(eval_repr(&gc, closure, "(expand-macro '(fn sq (n) (* n n)))"),
-                     "(define sq (Z (lambda (sq) (lambda (n) (* n n)))))");
+                     "(define sq ((lambda () (define sq (lambda (n) (* n n))) sq)))");
     ck_assert_panics(&gc, closure, "sq", "undefined variable: `sq`");
 
     gc_free_all(&gc);
@@ -3135,7 +3135,7 @@ START_TEST(test_tail_positions_in_special_forms)
         "  (define-macro unless (lambda (c body) `(if ,c nil ,body))) "
         "  (define f (lambda (n) (unless (= n 0) (f (- n 1))))))",
         "(f %d)", TAIL_LOOP_SHORT, "()");
-    // fn-defined (Z combinator: the call goes through (apply (x x) args))
+    // fn-defined (recursion through the name bound in fn's private frame)
     assert_tail_loop(
         "(fn f (n) (if (= n 0) 'done (f (- n 1))))",
         "(f %d)", TAIL_LOOP_SHORT, "done");
@@ -3286,6 +3286,32 @@ START_TEST(test_frame_arity_mismatch_evaluates_arguments_first)
                      "wrong number of arguments: expected at least 2, but got 1");
     ck_assert_str_eq(eval_repr(&in.gc, in.global, "z3"), "3");
     gc_free_all(&in.gc);
+}
+END_TEST
+
+// `fn` binds the function's own name in a private frame (#61, replacing the
+// Z combinator), keeping the self-reference fixed at definition.
+START_TEST(test_fn_self_reference)
+{
+    // Redefining the outer name doesn't redirect the old function's recursion
+    assert_frame_eval(
+        "(begin (fn f (n) (if (= n 0) 'orig (f (- n 1)))) "
+        "       (define g f) "
+        "       (define f (lambda (n) 'new)) "
+        "       (g 3))", "orig");
+    // Inside the body, the name is the very function bound outside
+    assert_frame_eval("(begin (fn f (n) f) (= (f 0) f))", "true");
+    // fn in a body defines into that frame only
+    assert_frame_eval(
+        "(begin ((lambda () (fn local (n) (if (= n 0) 0 (local (- n 1)))) (local 5))) "
+        "       (get-var 'local))", "()");
+    // fn doesn't depend on the global Z
+    assert_frame_eval("(begin (define Z 0) (fn f (n) (if (= n 0) 'ok (f (- n 1)))) (f 3))", "ok");
+    // Mutual recursion between fns still resolves through the global scope
+    assert_frame_eval(
+        "(begin (fn ev (n) (if (= n 0) true (od (- n 1)))) "
+        "       (fn od (n) (if (= n 0) false (ev (- n 1)))) "
+        "       (ev 10))", "true");
 }
 END_TEST
 
@@ -3463,6 +3489,7 @@ Suite *eval_suite(void)
     tcase_add_test(tc_frames, test_frame_closures_capture);
     tcase_add_test(tc_frames, test_frame_arity_mismatch_evaluates_arguments_first);
     tcase_add_test(tc_frames, test_frame_c_api);
+    tcase_add_test(tc_frames, test_fn_self_reference);
     suite_add_tcase(s, tc_frames);
 
     return s;
