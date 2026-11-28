@@ -1,8 +1,7 @@
 #pragma once
 
-// Lists the entries of a directory (excluding "." and ".."), isolated from
-// windows.h's INT/FLOAT/BOOLEAN typedefs which collide with types/value.h's
-// ValueType enum constants of the same names.
+// Lists the entries of a directory (excluding "." and ".."), hiding the
+// Win32 vs POSIX difference behind a plain C API.
 //
 // Returns a NULL-terminated, heap-allocated array of heap-allocated filename
 // strings, or NULL if the directory could not be opened. Free with

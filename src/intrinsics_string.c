@@ -33,17 +33,17 @@ static const char *describe(GC *gc, Value *v) {
 }
 
 static UT_string *expect_str(GC *gc, const char *name, Value *v) {
-    if (v->type != STRING) lyra_panic("%s expects a string, but got %s", name, describe(gc, v));
+    if (v->type != TYPE_STRING) lyra_panic("%s expects a string, but got %s", name, describe(gc, v));
     return v->data.as_string;
 }
 
 static int expect_int_arg(GC *gc, const char *name, Value *v) {
-    if (v->type != INT) lyra_panic("%s expects an int, but got %s", name, describe(gc, v));
+    if (v->type != TYPE_INT) lyra_panic("%s expects an int, but got %s", name, describe(gc, v));
     return v->data.as_int;
 }
 
 static Value *expect_list_arg(GC *gc, const char *name, Value *v) {
-    if (v->type != CONS && !is_nil(v)) lyra_panic("%s expects a list, but got %s", name, describe(gc, v));
+    if (v->type != TYPE_CONS && !is_nil(v)) lyra_panic("%s expects a list, but got %s", name, describe(gc, v));
     return v;
 }
 
@@ -187,7 +187,7 @@ Value *intrinsic_from_bytes(GC *gc, Closure *closure, Value *args) {
     UT_string *out = gc_alloc_string(gc);
     for (Value *r = list; !is_nil(r); r = list_tail(r)) {
         Value *b = list_head(r);
-        if (b->type != INT) lyra_panic("from-bytes expects a list of ints, but got element %s", describe(gc, b));
+        if (b->type != TYPE_INT) lyra_panic("from-bytes expects a list of ints, but got element %s", describe(gc, b));
         if (b->data.as_int < 0 || b->data.as_int > 255) {
             lyra_panic("from-bytes expects bytes in 0-255, but got %d", b->data.as_int);
         }

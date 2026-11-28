@@ -30,7 +30,7 @@ Value *eval_args(GC *gc, Closure *closure, Value *args) {
     for (Value *item = list_head(args); !is_nil(args); args = list_tail(args), item = list_head(args)) {
         // Alloc new result item
         Cons *cons = gc_alloc_cons(gc);
-        Value *next = gc_alloc_value(gc, CONS, (ValueData){.as_cons = cons});
+        Value *next = gc_alloc_value(gc, TYPE_CONS, (ValueData){.as_cons = cons});
 
         // Eval item
         cons->car = eval_s_expr(gc, closure, item);
@@ -55,7 +55,7 @@ Value *eval_args(GC *gc, Closure *closure, Value *args) {
 Value *eval_quasiquote(GC *gc, Closure *closure, Value *expr) {
     DEBUG_QQ_PRINT("DEBUG QQ: eval_quasiquote called\n");
     // Base case: atoms are returned as-is
-    if (expr->type != CONS) {
+    if (expr->type != TYPE_CONS) {
         DEBUG_QQ_PRINT("DEBUG QQ: Returning atom\n");
         return expr;
     }
@@ -96,7 +96,7 @@ Value *eval_quasiquote(GC *gc, Closure *closure, Value *expr) {
         DEBUG_QQ_PRINT("DEBUG QQ: Processing element\n");
 
         // Check if this element is (unquote-splicing xs)
-        if (elem->type == CONS && !is_nil(elem)) {
+        if (elem->type == TYPE_CONS && !is_nil(elem)) {
             Value *elem_head = list_head(elem);
             if (symbol_is(elem_head, "unquote-splicing")) {
                 // Evaluate the expression and splice it in
@@ -106,7 +106,7 @@ Value *eval_quasiquote(GC *gc, Closure *closure, Value *expr) {
                 }
                 Value *spliced_expr = list_index(elem, 1);
                 Value *spliced_list = eval_s_expr(gc, closure, spliced_expr);
-                if (spliced_list->type != CONS) {
+                if (spliced_list->type != TYPE_CONS) {
                     lyra_panic("unquote-splicing expects a list, but got %s",
                                utstring_body(repr(gc, spliced_list)));
                 }
@@ -130,9 +130,9 @@ Value *eval_quasiquote(GC *gc, Closure *closure, Value *expr) {
 // evaluated arguments for a function, unevaluated ones for a macro.
 // Panics if `value` isn't callable.
 static Value *apply_callable(GC *gc, Closure *closure, Value *value, Value *expr) {
-    if (value->type == FUNCTION) {
+    if (value->type == TYPE_FUNCTION) {
         return call(gc, closure, value->data.as_function, eval_args(gc, closure, list_tail(expr)));
-    } else if (value->type == MACRO) {
+    } else if (value->type == TYPE_MACRO) {
         return call(gc, closure, value->data.as_macro, list_tail(expr));
     }
     lyra_panic("not callable: %s", utstring_body(repr(gc, value)));
@@ -140,13 +140,13 @@ static Value *apply_callable(GC *gc, Closure *closure, Value *value, Value *expr
 
 Value *eval_s_expr(GC *gc, Closure *closure, Value *expr) {
     switch (expr->type) {
-        case CONS:
+        case TYPE_CONS:
             // () is nil, and nil evaluates to itself.
             if (is_nil(expr)) {
                 return expr;
             }
             Value *head = list_head(expr);
-            if (head->type == SYMBOL) {
+            if (head->type == TYPE_SYMBOL) {
                 // Special form: quote
                 if (symbol_is(head, "quote")) {
                     if (list_length(expr) != 2) {
@@ -173,7 +173,7 @@ Value *eval_s_expr(GC *gc, Closure *closure, Value *expr) {
                                utstring_body(head->data.as_symbol));
                 }
                 return apply_callable(gc, closure, value, expr);
-            } else if (head->type == CONS) {
+            } else if (head->type == TYPE_CONS) {
                 Value *value = eval_s_expr(gc, closure, head);
                 if (value == NULL) {
                     lyra_panic("call head evaluated to no value: %s", utstring_body(repr(gc, head)));
@@ -182,18 +182,18 @@ Value *eval_s_expr(GC *gc, Closure *closure, Value *expr) {
             } else {
                 lyra_panic("not callable: %s", utstring_body(repr(gc, head)));
             }
-        case SYMBOL: {
+        case TYPE_SYMBOL: {
             Value *value = get_var(closure, expr->data.as_symbol);
             if (value == NULL) {
                 lyra_panic("undefined variable: `%s`", utstring_body(expr->data.as_symbol));
             }
             return value;
         }
-        case INT:
-        case FLOAT: 
-        case STRING:
-        case FUNCTION:
-        case MACRO:
+        case TYPE_INT:
+        case TYPE_FLOAT: 
+        case TYPE_STRING:
+        case TYPE_FUNCTION:
+        case TYPE_MACRO:
         default:
             return expr;
     }

@@ -13,7 +13,7 @@ START_TEST(test_parse_integer)
     gc_init(&gc);
     Value *result = parse(&gc, "42");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, INT);
+    ck_assert_int_eq(result->type, TYPE_INT);
     ck_assert_int_eq(result->data.as_int, 42);
     gc_free_all(&gc);
 }
@@ -25,7 +25,7 @@ START_TEST(test_parse_negative_integer)
     gc_init(&gc);
     Value *result = parse(&gc, "-17");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, INT);
+    ck_assert_int_eq(result->type, TYPE_INT);
     ck_assert_int_eq(result->data.as_int, -17);
     gc_free_all(&gc);
 }
@@ -37,7 +37,7 @@ START_TEST(test_parse_float)
     gc_init(&gc);
     Value *result = parse(&gc, "3.14");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, FLOAT);
+    ck_assert_int_eq(result->type, TYPE_FLOAT);
     ck_assert_float_eq(result->data.as_float, 3.14);
     gc_free_all(&gc);
 }
@@ -49,7 +49,7 @@ START_TEST(test_parse_string)
     gc_init(&gc);
     Value *result = parse(&gc, "\"hello world\"");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, STRING);
+    ck_assert_int_eq(result->type, TYPE_STRING);
     ck_assert_str_eq(utstring_body(result->data.as_string), "hello world");
     gc_free_all(&gc);
 }
@@ -61,7 +61,7 @@ START_TEST(test_parse_string_with_escapes)
     gc_init(&gc);
     Value *result = parse(&gc, "\"hello\\nworld\\t!\"");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, STRING);
+    ck_assert_int_eq(result->type, TYPE_STRING);
     ck_assert_str_eq(utstring_body(result->data.as_string), "hello\nworld\t!");
     gc_free_all(&gc);
 }
@@ -73,7 +73,7 @@ START_TEST(test_parse_all_known_escapes)
     gc_init(&gc);
     Value *result = parse(&gc, "\"\\n\\t\\r\\\\\\\"\\0x\"");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, STRING);
+    ck_assert_int_eq(result->type, TYPE_STRING);
     ck_assert_uint_eq(utstring_len(result->data.as_string), 7);
     ck_assert(memcmp(utstring_body(result->data.as_string), "\n\t\r\\\"\0x", 7) == 0);
     gc_free_all(&gc);
@@ -98,7 +98,7 @@ START_TEST(test_parse_symbol)
     gc_init(&gc);
     Value *result = parse(&gc, "foo");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, SYMBOL);
+    ck_assert_int_eq(result->type, TYPE_SYMBOL);
     ck_assert_str_eq(utstring_body(result->data.as_symbol), "foo");
     gc_free_all(&gc);
 }
@@ -110,7 +110,7 @@ START_TEST(test_parse_operator_symbol)
     gc_init(&gc);
     Value *result = parse(&gc, "+");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, SYMBOL);
+    ck_assert_int_eq(result->type, TYPE_SYMBOL);
     ck_assert_str_eq(utstring_body(result->data.as_symbol), "+");
     gc_free_all(&gc);
 }
@@ -133,10 +133,10 @@ START_TEST(test_parse_simple_list)
     gc_init(&gc);
     Value *result = parse(&gc, "(1 2 3)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, CONS);
+    ck_assert_int_eq(result->type, TYPE_CONS);
     ck_assert_int_eq(list_length(result), 3);
 
-    ck_assert_int_eq(list_index(result, 0)->type, INT);
+    ck_assert_int_eq(list_index(result, 0)->type, TYPE_INT);
     ck_assert_int_eq(list_index(result, 0)->data.as_int, 1);
     ck_assert_int_eq(list_index(result, 1)->data.as_int, 2);
     ck_assert_int_eq(list_index(result, 2)->data.as_int, 3);
@@ -152,11 +152,11 @@ START_TEST(test_parse_nested_list)
     ck_assert_ptr_nonnull(result);
     ck_assert_int_eq(list_length(result), 3);
 
-    ck_assert_int_eq(list_index(result, 0)->type, INT);
+    ck_assert_int_eq(list_index(result, 0)->type, TYPE_INT);
     ck_assert_int_eq(list_index(result, 0)->data.as_int, 1);
 
     Value *nested = list_index(result, 1);
-    ck_assert_int_eq(nested->type, CONS);
+    ck_assert_int_eq(nested->type, TYPE_CONS);
     ck_assert_int_eq(list_length(nested), 2);
     ck_assert_int_eq(list_index(nested, 0)->data.as_int, 2);
     ck_assert_int_eq(list_index(nested, 1)->data.as_int, 3);
@@ -175,7 +175,7 @@ START_TEST(test_parse_function_call)
     ck_assert_int_eq(list_length(result), 3);
 
     Value *op = list_index(result, 0);
-    ck_assert_int_eq(op->type, SYMBOL);
+    ck_assert_int_eq(op->type, TYPE_SYMBOL);
     ck_assert_str_eq(utstring_body(op->data.as_symbol), "+");
 
     ck_assert_int_eq(list_index(result, 1)->data.as_int, 1);
@@ -190,7 +190,7 @@ START_TEST(test_parse_with_comments)
     gc_init(&gc);
     Value *result = parse(&gc, "; comment\n42");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, INT);
+    ck_assert_int_eq(result->type, TYPE_INT);
     ck_assert_int_eq(result->data.as_int, 42);
     gc_free_all(&gc);
 }
@@ -216,10 +216,10 @@ START_TEST(test_parse_mixed_types)
     ck_assert_ptr_nonnull(result);
     ck_assert_int_eq(list_length(result), 4);
 
-    ck_assert_int_eq(list_index(result, 0)->type, SYMBOL);
-    ck_assert_int_eq(list_index(result, 1)->type, INT);
-    ck_assert_int_eq(list_index(result, 2)->type, STRING);
-    ck_assert_int_eq(list_index(result, 3)->type, FLOAT);
+    ck_assert_int_eq(list_index(result, 0)->type, TYPE_SYMBOL);
+    ck_assert_int_eq(list_index(result, 1)->type, TYPE_INT);
+    ck_assert_int_eq(list_index(result, 2)->type, TYPE_STRING);
+    ck_assert_int_eq(list_index(result, 3)->type, TYPE_FLOAT);
     gc_free_all(&gc);
 }
 END_TEST

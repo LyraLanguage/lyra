@@ -435,9 +435,9 @@ const char *champ_validate(ChampNode *root) {
 // ---- Values ----------------------------------------------------------------
 
 Value *make_dict(GC *gc, ChampNode *root) {
-    return gc_alloc_value(gc, DICT, (ValueData){.as_champ = root});
+    return gc_alloc_value(gc, TYPE_DICT, (ValueData){.as_champ = root});
 }
 
 Value *make_set(GC *gc, ChampNode *root) {
-    return gc_alloc_value(gc, SET, (ValueData){.as_champ = root});
+    return gc_alloc_value(gc, TYPE_SET, (ValueData){.as_champ = root});
 }

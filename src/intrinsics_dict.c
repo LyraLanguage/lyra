@@ -1,4 +1,4 @@
-// Intrinsics for the persistent DICT and SET types (types/champ.h).
+// Intrinsics for the persistent TYPE_DICT and TYPE_SET types (types/champ.h).
 // Every operation returns a new dict or set and leaves its arguments as
 // they were.
 
@@ -21,7 +21,7 @@
 static char missing_key_bytes[] = "missing\0builtin";
 static UT_string MISSING_KEY = {.d = missing_key_bytes, .n = sizeof missing_key_bytes,
                                 .i = sizeof missing_key_bytes - 1};
-static Value MISSING_VALUE = {.type = SYMBOL, .data = {.as_symbol = &MISSING_KEY}};
+static Value MISSING_VALUE = {.type = TYPE_SYMBOL, .data = {.as_symbol = &MISSING_KEY}};
 Value *MISSING = &MISSING_VALUE;
 
 // ---- Argument helpers ------------------------------------------------------
@@ -38,17 +38,17 @@ static void expect_args(const char *name, Value *args, int n) {
 }
 
 static Value *expect_dict(GC *gc, const char *name, Value *v) {
-    if (v->type != DICT) lyra_panic("%s expects a dict, but got %s", name, repr_of(gc, v));
+    if (v->type != TYPE_DICT) lyra_panic("%s expects a dict, but got %s", name, repr_of(gc, v));
     return v;
 }
 
 static Value *expect_set(GC *gc, const char *name, Value *v) {
-    if (v->type != SET) lyra_panic("%s expects a set, but got %s", name, repr_of(gc, v));
+    if (v->type != TYPE_SET) lyra_panic("%s expects a set, but got %s", name, repr_of(gc, v));
     return v;
 }
 
 static Value *expect_dict_or_set(GC *gc, const char *name, Value *v) {
-    if (v->type != DICT && v->type != SET) {
+    if (v->type != TYPE_DICT && v->type != TYPE_SET) {
         lyra_panic("%s expects a dict or a set, but got %s", name, repr_of(gc, v));
     }
     return v;
@@ -56,9 +56,9 @@ static Value *expect_dict_or_set(GC *gc, const char *name, Value *v) {
 
 static const char *kind_name(Value *v) {
     switch (v->type) {
-        case FLOAT: return "a float";
-        case FUNCTION: return "a function";
-        case MACRO: return "a macro";
+        case TYPE_FLOAT: return "a float";
+        case TYPE_FUNCTION: return "a function";
+        case TYPE_MACRO: return "a macro";
         default: return "a value without total equality";
     }
 }
@@ -78,7 +78,7 @@ static uint64_t checked_hash(GC *gc, const char *name, const char *role, Value *
 }
 
 static uint64_t key_hash_for(GC *gc, const char *name, Value *coll, Value *key) {
-    return checked_hash(gc, name, coll->type == DICT ? "dict key" : "set member", key);
+    return checked_hash(gc, name, coll->type == TYPE_DICT ? "dict key" : "set member", key);
 }
 
 static Value *eval_checked(GC *gc, Closure *closure, const char *name, Value *expr) {
@@ -95,7 +95,7 @@ Value *intrinsic_dict(GC *gc, Closure *closure, Value *args) {
     ChampNode *root = champ_empty(CHAMP_DICT_STRIDE);
     for (; !is_nil(args); args = list_tail(args)) {
         Value *pair = list_head(args);
-        if (pair->type != CONS || list_length(pair) != 2) {
+        if (pair->type != TYPE_CONS || list_length(pair) != 2) {
             lyra_panic("dict expects (key value) pairs, but got %s", repr_of(gc, pair));
         }
         Value *key = eval_checked(gc, closure, "dict", list_index(pair, 0));
@@ -173,9 +173,9 @@ Value *intrinsic_count(GC *gc, Closure *closure, Value *args) {
     // (count coll): entries of a dict or set, items of a list, bytes of a string
     expect_args("count", args, 1);
     Value *coll = list_index(args, 0);
-    if (coll->type == STRING) return make_int(gc, (int)utstring_len(coll->data.as_string));
-    if (coll->type == CONS || is_nil(coll)) return make_int(gc, list_length(coll));
-    if (coll->type != DICT && coll->type != SET) {
+    if (coll->type == TYPE_STRING) return make_int(gc, (int)utstring_len(coll->data.as_string));
+    if (coll->type == TYPE_CONS || is_nil(coll)) return make_int(gc, list_length(coll));
+    if (coll->type != TYPE_DICT && coll->type != TYPE_SET) {
         lyra_panic("count expects a dict, set, list or string, but got %s", repr_of(gc, coll));
     }
     return make_int(gc, (int)coll->data.as_champ->size);
@@ -344,12 +344,12 @@ Value *intrinsic_is_dict(GC *gc, Closure *closure, Value *args) {
     (void)gc;
     (void)closure;
     expect_args("is-dict", args, 1);
-    return list_head(args)->type == DICT ? TRUE : FALSE;
+    return list_head(args)->type == TYPE_DICT ? TRUE : FALSE;
 }
 
 Value *intrinsic_is_set(GC *gc, Closure *closure, Value *args) {
     (void)gc;
     (void)closure;
     expect_args("is-set", args, 1);
-    return list_head(args)->type == SET ? TRUE : FALSE;
+    return list_head(args)->type == TYPE_SET ? TRUE : FALSE;
 }

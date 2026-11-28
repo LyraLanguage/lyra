@@ -53,13 +53,13 @@ static const char *run_repr(Interp *in, const char *src) {
 
 static bool run_true(Interp *in, const char *src) {
     Value *v = run(in, src);
-    ck_assert_msg(v->type == BOOLEAN, "expected a boolean from %s", src);
+    ck_assert_msg(v->type == TYPE_BOOLEAN, "expected a boolean from %s", src);
     return v->data.as_boolean;
 }
 
 static int run_int(Interp *in, const char *src) {
     Value *v = run(in, src);
-    ck_assert_msg(v->type == INT, "expected an int from %s", src);
+    ck_assert_msg(v->type == TYPE_INT, "expected an int from %s", src);
     return v->data.as_int;
 }
 

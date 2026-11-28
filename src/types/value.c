@@ -16,7 +16,7 @@
 // value_hash (value_hash.c) must agree: a == b implies hash(a) == hash(b).
 bool values_equal(Value *a, Value *b) {
     // Walk list spines iteratively so long lists don't grow the C stack
-    while (a->type == CONS && b->type == CONS) {
+    while (a->type == TYPE_CONS && b->type == TYPE_CONS) {
         if (is_nil(a) || is_nil(b)) {
             return is_nil(a) && is_nil(b);
         }
@@ -32,21 +32,21 @@ bool values_equal(Value *a, Value *b) {
     }
 
     switch (a->type) {
-        case INT:
+        case TYPE_INT:
             return a->data.as_int == b->data.as_int;
-        case FLOAT:
+        case TYPE_FLOAT:
             return a->data.as_float == b->data.as_float;
-        case BOOLEAN:
+        case TYPE_BOOLEAN:
             return a->data.as_boolean == b->data.as_boolean;
-        case STRING:
+        case TYPE_STRING:
             // Length-tracked: strings can hold NUL bytes
             return utstring_len(a->data.as_string) == utstring_len(b->data.as_string) &&
                    memcmp(utstring_body(a->data.as_string), utstring_body(b->data.as_string),
                           utstring_len(a->data.as_string)) == 0;
-        case SYMBOL:
+        case TYPE_SYMBOL:
             return symbol_eq(a, b);
-        case DICT:
-        case SET:
+        case TYPE_DICT:
+        case TYPE_SET:
             return champ_equal(a->data.as_champ, b->data.as_champ);
         default:
             // Functions, macros: identity

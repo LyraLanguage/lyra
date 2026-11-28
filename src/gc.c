@@ -131,22 +131,22 @@ static void gc_trace(GC *gc, void *obj, GCObjectType type) {
         case GC_VALUE: {
             Value *value = obj;
             switch (value->type) {
-                case CONS:
+                case TYPE_CONS:
                     push_object(gc, value->data.as_cons);
                     break;
-                case STRING:
+                case TYPE_STRING:
                     push_object(gc, value->data.as_string);
                     break;
-                case SYMBOL:
-                case VARIADIC_MARKER:  // a `*name` parameter; holds its name like a symbol
+                case TYPE_SYMBOL:
+                case TYPE_VARIADIC_MARKER:  // a `*name` parameter; holds its name like a symbol
                     push_object(gc, value->data.as_symbol);
                     break;
-                case FUNCTION:
-                case MACRO:
+                case TYPE_FUNCTION:
+                case TYPE_MACRO:
                     push_object(gc, value->data.as_function);
                     break;
-                case DICT:
-                case SET:
+                case TYPE_DICT:
+                case TYPE_SET:
                     push_champ(gc, value->data.as_champ);
                     break;
                 default:

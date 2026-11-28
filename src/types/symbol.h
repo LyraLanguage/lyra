@@ -1,6 +1,6 @@
 #include "value.h"
 
-/// Symbols come in two flavours, both of type SYMBOL:
+/// Symbols come in two flavours, both of type TYPE_SYMBOL:
 ///
 /// - Interned symbols (everything the reader or `symbol` produces) are
 ///   identified by their name: two interned symbols named `x` are equal.
