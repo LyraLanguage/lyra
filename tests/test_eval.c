@@ -1292,6 +1292,16 @@ START_TEST(test_and_short_circuit)
     ck_assert_ptr_nonnull(result);
     ck_assert_str_eq(utstring_body(result->data.as_symbol), "G__0");
 
+    // A falsy operand short-circuits to its own value: nil stays nil (#48)
+    ck_assert_ptr_eq(eval_string(&gc, closure, "(and 1 nil 2)"), NIL);
+    ck_assert_ptr_eq(eval_string(&gc, closure, "(and 1 false 2)"), FALSE);
+    ck_assert_ptr_eq(eval_string(&gc, closure, "(and nil false)"), NIL);
+    // The last operand's value is returned unchanged, falsy or not
+    ck_assert_ptr_eq(eval_string(&gc, closure, "(and 1 nil)"), NIL);
+    ck_assert_ptr_eq(eval_string(&gc, closure, "(and 1 '())"), NIL);
+    // 0 is truthy for and (unlike if)
+    ck_assert_int_eq(eval_string(&gc, closure, "(and 0 5)")->data.as_int, 5);
+
     result = eval_string(&gc, closure, "(and false (gensym))");  // gensym should not execute
     ck_assert_ptr_nonnull(result);
     ck_assert_int_eq(result->type, TYPE_BOOLEAN);
@@ -3018,6 +3028,175 @@ START_TEST(test_eq_structural_lists)
 }
 END_TEST
 
+// --- Proper tail calls (#48) ---
+//
+// Before the evaluator became a trampoline, every Lyra call cost several C
+// frames, and a few thousand nested calls overflowed the 1 MB Windows stack.
+// These loops run far past that, so they only pass if tail calls run in
+// constant C stack. (Memory still grows with the iteration count, since the
+// GC only collects between top-level forms; the counts are sized for that.)
+
+#define TAIL_LOOP_LONG 1000000
+#define TAIL_LOOP_SHORT 20000
+
+typedef struct {
+    GC gc;
+    Closure *global;
+} TailInterp;
+
+static void tail_interp_init(TailInterp *in) {
+    gc_init(&in->gc);
+    in->global = make_closure(&in->gc, NULL);
+    prelude(&in->gc, in->global);
+}
+
+// Define `name` (a function of one argument n) from `definition`, call it
+// with n, and assert the result repr is `expected`.
+static void assert_tail_loop(const char *definition, const char *call_fmt, int n,
+                             const char *expected) {
+    TailInterp in;
+    tail_interp_init(&in);
+    Value *defined = eval_string(&in.gc, in.global, definition);
+    ck_assert_msg(defined != NULL, "definition failed: %s", definition);
+
+    char call_src[128];
+    snprintf(call_src, sizeof call_src, call_fmt, n);
+    Value *result = eval_string(&in.gc, in.global, call_src);
+    ck_assert_ptr_nonnull(result);
+    ck_assert_str_eq(utstring_body(repr(&in.gc, result)), expected);
+    gc_free_all(&in.gc);
+}
+
+START_TEST(test_tail_self_recursion)
+{
+    assert_tail_loop(
+        "(define count-down (lambda (n acc) "
+        "  (if (= n 0) acc (count-down (- n 1) (+ acc 1)))))",
+        "(count-down %d 0)", TAIL_LOOP_LONG, "1000000");
+}
+END_TEST
+
+START_TEST(test_tail_mutual_recursion)
+{
+    TailInterp in;
+    tail_interp_init(&in);
+    eval_string(&in.gc, in.global,
+        "(define is-even (lambda (n) (if (= n 0) true (is-odd (- n 1)))))");
+    eval_string(&in.gc, in.global,
+        "(define is-odd (lambda (n) (if (= n 0) false (is-even (- n 1)))))");
+
+    char src[64];
+    snprintf(src, sizeof src, "(is-even %d)", TAIL_LOOP_LONG);
+    ck_assert_ptr_eq(eval_string(&in.gc, in.global, src), TRUE);
+    gc_collect(&in.gc, in.global);  // drop the first loop's garbage before the second
+    snprintf(src, sizeof src, "(is-odd %d)", TAIL_LOOP_LONG);
+    ck_assert_ptr_eq(eval_string(&in.gc, in.global, src), FALSE);
+    gc_free_all(&in.gc);
+}
+END_TEST
+
+START_TEST(test_tail_positions_in_special_forms)
+{
+    // Last form of begin (after a non-tail form)
+    assert_tail_loop(
+        "(define f (lambda (n) (begin (+ n 1) (if (= n 0) 'done (f (- n 1))))))",
+        "(f %d)", TAIL_LOOP_SHORT, "done");
+    // Else branch, with the call in the then branch's position swapped
+    assert_tail_loop(
+        "(define f (lambda (n) (if (> n 0) (f (- n 1)) 'done)))",
+        "(f %d)", TAIL_LOOP_SHORT, "done");
+    // Last body form of a lambda with several body forms
+    assert_tail_loop(
+        "(define f (lambda (n) (define m (- n 1)) (if (< m 0) 'done (f m))))",
+        "(f %d)", TAIL_LOOP_SHORT, "done");
+    // let body (let is a prelude macro expanding to a lambda call)
+    assert_tail_loop(
+        "(define f (lambda (n) (if (= n 0) 'done (let ((m (- n 1))) (+ m 1) (f m)))))",
+        "(f %d)", TAIL_LOOP_SHORT, "done");
+    // match clause body
+    assert_tail_loop(
+        "(define f (lambda (n) (match n (0 'done) (k (+ k 1) (f (- k 1))))))",
+        "(f %d)", TAIL_LOOP_SHORT, "done");
+    // apply of a derived function
+    assert_tail_loop(
+        "(define f (lambda (n) (if (= n 0) 'done (apply f (cons (- n 1) nil)))))",
+        "(f %d)", TAIL_LOOP_SHORT, "done");
+    // Last operand of or
+    assert_tail_loop(
+        "(define f (lambda (n) (or (= n 0) (f (- n 1)))))",
+        "(f %d)", TAIL_LOOP_SHORT, "true");
+    // Last operand of and
+    assert_tail_loop(
+        "(define f (lambda (n) (and (> n 0) (f (- n 1)))))",
+        "(f %d)", TAIL_LOOP_SHORT, "false");
+    // The expansion of a user macro is evaluated in the macro call's position
+    assert_tail_loop(
+        "(begin "
+        "  (define-macro unless (lambda (c body) `(if ,c nil ,body))) "
+        "  (define f (lambda (n) (unless (= n 0) (f (- n 1))))))",
+        "(f %d)", TAIL_LOOP_SHORT, "()");
+    // fn-defined (Z combinator: the call goes through (apply (x x) args))
+    assert_tail_loop(
+        "(fn f (n) (if (= n 0) 'done (f (- n 1))))",
+        "(f %d)", TAIL_LOOP_SHORT, "done");
+}
+END_TEST
+
+// Non-tail calls still nest and return to their continuation correctly.
+START_TEST(test_tail_calls_keep_non_tail_semantics)
+{
+    TailInterp in;
+    tail_interp_init(&in);
+    eval_string(&in.gc, in.global,
+        "(define sum-to (lambda (n) (if (= n 0) 0 (+ n (sum-to (- n 1))))))");
+    ck_assert_int_eq(eval_string(&in.gc, in.global, "(sum-to 100)")->data.as_int, 5050);
+    // A tail call inside a non-tail argument returns into that argument
+    eval_string(&in.gc, in.global,
+        "(define g (lambda (n) (if (= n 0) 7 (g (- n 1)))))");
+    ck_assert_int_eq(eval_string(&in.gc, in.global, "(+ 1 (g 1000) (begin 2))")->data.as_int, 10);
+    // Empty bodies are nil; or with no operands is false
+    ck_assert_ptr_eq(eval_string(&in.gc, in.global, "(begin)"), NIL);
+    ck_assert_ptr_eq(eval_string(&in.gc, in.global, "((lambda ()))"), NIL);
+    ck_assert_ptr_eq(eval_string(&in.gc, in.global, "(or)"), FALSE);
+    ck_assert_ptr_eq(eval_string(&in.gc, in.global, "(or false nil)"), NIL);
+    // apply of an intrinsic, and of a macro
+    ck_assert_int_eq(eval_string(&in.gc, in.global, "(apply + '(1 2 3))")->data.as_int, 6);
+    ck_assert_int_eq(eval_string(&in.gc, in.global, "(apply if '(false 1 2))")->data.as_int, 2);
+    gc_free_all(&in.gc);
+}
+END_TEST
+
+// Bind `name` to the list (0 1 ... n-1), built in C.
+static void define_range(TailInterp *in, const char *name, int n) {
+    Value *list = NIL;
+    for (int i = n - 1; i >= 0; i--) list = list_append(&in->gc, make_int(&in->gc, i), list);
+    set_var(&in->gc, in->global, gc_test_name(&in->gc, name), list);
+}
+
+// map and filter are accumulate-then-reverse over foldl, so they run in
+// constant C stack too. (foldr is genuinely non-tail and isn't tested here.)
+START_TEST(test_tail_map_filter_long_list)
+{
+    TailInterp in;
+    tail_interp_init(&in);
+    define_range(&in, "xs", TAIL_LOOP_SHORT);
+
+    Value *mapped = eval_string(&in.gc, in.global, "(map (lambda (x) (* x 2)) xs)");
+    ck_assert_int_eq(list_length(mapped), TAIL_LOOP_SHORT);
+    ck_assert_int_eq(list_index(mapped, 0)->data.as_int, 0);
+    ck_assert_int_eq(list_index(mapped, TAIL_LOOP_SHORT - 1)->data.as_int, 2 * (TAIL_LOOP_SHORT - 1));
+
+    Value *evens = eval_string(&in.gc, in.global,
+        "(filter (lambda (x) (= (car (cdr (divmod x 2))) 0)) xs)");
+    ck_assert_int_eq(list_length(evens), TAIL_LOOP_SHORT / 2);
+    ck_assert_int_eq(list_index(evens, 1)->data.as_int, 2);
+
+    Value *sum = eval_string(&in.gc, in.global, "(foldl + 0 xs)");
+    ck_assert_int_eq(sum->data.as_int, (TAIL_LOOP_SHORT / 2) * (TAIL_LOOP_SHORT - 1));
+    gc_free_all(&in.gc);
+}
+END_TEST
+
 Suite *eval_suite(void)
 {
     Suite *s;
@@ -3136,6 +3315,16 @@ Suite *eval_suite(void)
     tcase_add_test(tc_core, test_match_no_side_effects_in_unmatched);
 
     suite_add_tcase(s, tc_core);
+
+    // Long loops: well past Check's 4 s default timeout in Debug builds
+    TCase *tc_tail = tcase_create("TailCalls");
+    tcase_set_timeout(tc_tail, 600);
+    tcase_add_test(tc_tail, test_tail_self_recursion);
+    tcase_add_test(tc_tail, test_tail_mutual_recursion);
+    tcase_add_test(tc_tail, test_tail_positions_in_special_forms);
+    tcase_add_test(tc_tail, test_tail_calls_keep_non_tail_semantics);
+    tcase_add_test(tc_tail, test_tail_map_filter_long_list);
+    suite_add_tcase(s, tc_tail);
 
     return s;
 }

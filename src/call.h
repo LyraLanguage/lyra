@@ -2,7 +2,17 @@
 
 #include "types/value.h"
 
+#include "closure.h"
+
+// Apply `callable` to `arguments` (already evaluated for a function,
+// unevaluated for a macro) and return the result. Defined in eval.c, as the
+// entry into the evaluator's tail-call loop. An intrinsic that wants this
+// call in its own tail position returns apply_tail(...) instead (eval.h).
 Value *call(GC *gc, Closure *closure, Callable *callable, Value *arguments);
+
+// Bind a derived callable's processed parameter list to `args` in `closure`
+// (destructuring, variadics). Panics on an arity or destructuring mismatch.
+void assign_args(GC *gc, Closure *closure, Value *params, Value *args);
 
 // Run a derived macro's body against (unevaluated) args in a child of
 // `closure` and return the expansion, without evaluating it.

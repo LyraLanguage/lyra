@@ -164,6 +164,28 @@ Split like Rust's `Hash`/`Hasher`: [src/value_hash.c](src/value_hash.c) decides 
   - Example: `` `(define ,name (lambda ,params ,body))``
   - Works from files; **don't use in REPL** (EditLine waits for closing backtick)
 
+## Tail Calls
+Lyra **guarantees proper tail calls**, as Scheme does (decided in #48). This is a semantic promise every backend must keep, not an optimization: a call in tail position doesn't grow the stack, so loops written as recursion run in constant C stack however many times they iterate. A call that isn't in tail position still costs C stack, so deep *non-tail* recursion (e.g. `foldr` over a very long list, or a deeply nested expression) can still overflow.
+
+**Tail positions.** The form in tail position is evaluated *in place of* the form containing it:
+- the last body form of a derived function (`lambda`, `fn`). `let` expands to a lambda call, so its last body form is a tail position too
+- both branches of `if`
+- the last form of `begin`
+- the last body form of the matching `match` clause
+- the last operand of `and` and of `or`. Both return the last operand's value unchanged, so nothing is left to do after it
+- the call `apply` makes, to any callable
+- a macro call's expansion, which is evaluated in the macro call's own position (so a macro expanding to `(if c x (f y))` keeps `(f y)` in tail position). Prelude macros (`let`, `fn`, `import`, ...) get this for free
+
+Not tail positions: operands and call heads, `if` conditions, all but the last form of a body, `define`'s value, `module`'s body (the exports are registered after it), each form evaluated by `eval-string`, and `quasiquote`'s unquotes.
+
+**Implementation** ([src/eval.c](src/eval.c), "Proper tail calls"). `run` is the evaluator, a trampoline over two states: *evaluate `expr` in `closure`*, or *apply `callable` to `args` in `closure`*. `eval_s_expr(gc, closure, expr)` and `call(gc, closure, callable, args)` are both thin entries into it. A tail position updates the state and loops instead of recursing:
+- applying a derived function binds the arguments (`assign_args`, [src/call.c](src/call.c)), evaluates all but the last body form with ordinary recursive `eval_s_expr`, then continues with the last form in the new closure
+- a derived macro's expansion (`expand_derived_macro`) is continued with in the caller's closure
+- intrinsics keep the plain `Intrinsic` signature. One that has a tail position returns `eval_tail(closure, expr)` or `apply_tail(closure, callable, args)` (or `eval_body_tail` for a body) instead of evaluating that form itself. These park the next state in a static `pending` slot and return a private marker value. `run` is the only caller of intrinsics, so it is the only code that ever sees the marker, and it reads `pending` back right after the intrinsic returns. **A new special form with a tail position should use these**; calling `eval_s_expr` there instead is still correct, just not a tail call
+- **GC**: collection only runs at top-level safe points, never inside `run`, so objects reachable only from the loop's locals can't be swept mid-loop. If collection ever runs mid-evaluation, `run`'s `closure`/`expr`/`args` locals (and `pending`) will need rooting like any other C-held value
+- **Panics**: no `setjmp` frame is installed inside the evaluator, so a tail call never jumps over a handler. Every handler is a C top-level one
+- **Memory still grows** with the number of iterations of a long loop, though the stack doesn't: each call allocates a closure, its variable table and its argument list, and nothing is collected until the top-level form finishes. In a Debug MSVC build that is roughly 2 KB per iteration of a simple loop (about 2 GB for 1,000,000 iterations), and several times that for `fn`-defined functions, which go through the Z combinator. Collecting during evaluation would fix it; see Known Issues
+
 ## Intrinsic Functions & Special Forms
 Available built-in functions and special forms defined in [src/prelude.c](src/prelude.c):
 
@@ -177,6 +199,10 @@ Available built-in functions and special forms defined in [src/prelude.c](src/pr
 - `begin` - Sequence expressions without creating scope: `(begin expr1 expr2 expr3)` → returns value of expr3
   - **Critical for macros**: Unlike `(lambda () ...)`, `begin` doesn't create a new closure
   - Allows `define` in macro expansions to affect caller's scope
+- `and`, `or` - Short-circuiting, and they return operand **values** rather than booleans, as in Python and JS (decided on #48). For `and` and `or`, only `false` and `nil` are falsy (unlike `if`, where `0` is also false)
+  - `and` evaluates operands left to right and returns the first falsy one's value as-is: `(and 1 nil 2)` → `nil`, `(and 1 false 2)` → `false`. If none is falsy it returns the last operand's value: `(and 1 2)` → `2`. `(and)` → `true`
+  - `or` returns the first truthy operand's value, else the last operand's value: `(or false 3)` → `3`, `(or false nil)` → `nil`. `(or)` → `false`
+  - The last operand of each is in tail position (see Tail Calls)
 - `module` - Declare module with exports: `(module name (export sym1 sym2 ...) body...)`
   - Evaluates body and registers specified symbols in global `*module-exports*` registry
   - Multiple files can declare the same module - exports are merged
@@ -465,7 +491,7 @@ The Lyra interpreter supports multiple modes:
 - **GC freed variadic parameter names** ([src/gc.c](src/gc.c), `gc_mark_from_value`): `VARIADIC_MARKER` values (the processed form of a `*args` parameter) hold their name in `data.as_symbol`, but the mark phase only marked that string for `SYMBOL`. The first `gc_collect` freed the name of every variadic parameter still in use, e.g. the ones inside the prelude's `Z` combinator, so in the REPL any second expression that called an `fn`-defined function (`map`, `foldl`, ...) crashed. Found while testing that the REPL survives a panic.
 
 ### Code Patterns
-- **Macro expansion**: Macros receive unevaluated arguments, run the macro body (the transformer) in a fresh child of the closure **captured where the macro was defined** (lexical scope; params are bound there, and expansion-time `define`s stay there), then evaluate the resulting expansion in the **caller's** closure ([src/call.c](src/call.c), `call_derived_macro`)
+- **Macro expansion**: Macros receive unevaluated arguments, run the macro body (the transformer) in a fresh child of the closure **captured where the macro was defined** (lexical scope; params are bound there, and expansion-time `define`s stay there), then evaluate the resulting expansion in the **caller's** closure ([src/call.c](src/call.c) `expand_derived_macro`; the expansion is then evaluated in the macro call's tail position by `run` in [src/eval.c](src/eval.c))
   - Expansion and evaluation are separate steps: `expand_derived_macro` produces the expansion only, and `call_derived_macro` = expand + `eval_s_expr`
   - `macroexpand_1` / `macroexpand` ([src/call.h](src/call.h)) are the C-level "expand without evaluating" helpers behind the `expand-macro-1` / `expand-macro` intrinsics: they resolve the head symbol in the given closure like `eval_s_expr` does, expand only **derived** macros (special forms / intrinsic macros, functions, unbound or non-symbol heads, and atoms come back unchanged, by pointer), and never descend into subforms. `macroexpand` repeats at the head until the form stops being a derived-macro call
 - **Function application**: Functions receive evaluated arguments and execute in a new closure derived from their definition environment
@@ -527,6 +553,7 @@ The Lyra interpreter supports multiple modes:
   - `test_string.c`: 18 tests for the string intrinsics: `count`, `byte`, `slice` (including UTF-8 boundary rejection), `find`, `starts-with?`/`ends-with?`, `parse-int` bounds, `bytes`/`from-bytes` round trips and errors, `join`, bytewise ordering, and NUL handling in equality, hashing, `string`, `write`, `repr`/reader round trip, `symbol` and GC
   - `test_dict.c`: 23 tests for dicts, sets and hashing: SipHash-1-3 reference vectors and streaming, equal-values-hash-equal, trie persistence, random insert/remove workloads checked against an array and `champ_validate` (normal hash, all-colliding hash, few-bucket hash, deep-path hashes), canonical equality across insertion orders, `missing` vs `nil`, unhashable keys, printing round trips, set algebra, 3000-key dicts, and GC survival (including collision nodes)
   - GC tests include a collection over a 1M-element list and a 100k-deep nested list (`test_eval.c`), which overflowed the recursive marker
+  - Tail-call tests (`test_eval.c`, TCase `TailCalls`, 600 s timeout): self- and mutually tail-recursive loops of 1,000,000 iterations; 20,000-iteration loops through each tail position (`begin`, both `if` branches, multi-form lambda bodies, `let`, `match`, `apply`, `and`, `or`, a user macro's expansion, `fn`); `map`/`filter`/`foldl` over a 20,000-element list. Each overflowed the 1 MB Windows stack before the trampoline (checked against the old evaluator). The counts are kept down by memory, not stack (see Tail Calls)
 - Run tests with `make test` (Linux/macOS) or `ctest --test-dir build -C Debug` (Windows)
 - Tests verify:
   - Basic evaluation (integers, floats, strings, symbols)
@@ -551,7 +578,5 @@ The Lyra interpreter supports multiple modes:
   - `gensym` generates uninterned symbols (printed `#:G__0`, `#:G__1`, ...) that can't be forged by typing their name
   - See "Macro Hygiene Patterns" section for usage examples
 - **Error handling**: Programmer errors panic (see Panics section), but there are no stack traces or source locations yet, many intrinsics still return `nil` silently on bad input, and recoverable errors have no result values yet
-- **Tail-call optimization (TCO)**: Not implemented - recursive functions will overflow stack on large inputs
-  - `foldl`, `reverse`, `map`, `filter` are all tail-recursive (would benefit from TCO)
-  - These use `foldl` internally, so they're stack-efficient once TCO is added
-  - `foldr` is inherently not tail-recursive (needs stack proportional to list length)
+- **Tail calls**: ✅ guaranteed (see the Tail Calls section). `foldl`, `reverse`, `map` and `filter` (built on `foldl`) run in constant C stack. `foldr` is inherently not tail-recursive and still needs C stack proportional to the list length
+- **No collection during evaluation**: the GC only runs between top-level forms, so a long-running loop's garbage accumulates until it finishes (about 2 KB per iteration of a simple loop in a Debug build). Long loops such as a self-hosted compiler walking every form in a file will need mid-evaluation collection, which means rooting the values C code holds in locals

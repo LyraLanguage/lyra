@@ -1,5 +1,6 @@
 #include "eval.h"
 #include "call.h"
+#include "closure.h"
 #include "types/list.h"
 #include "types/symbol.h"
 #include <stdio.h>
@@ -126,26 +127,83 @@ Value *eval_quasiquote(GC *gc, Closure *closure, Value *expr) {
     return list_reverse(gc, result);
 }
 
-// Call `value` (the evaluated head of `expr`) with the rest of `expr`:
-// evaluated arguments for a function, unevaluated ones for a macro.
-// Panics if `value` isn't callable.
-static Value *apply_callable(GC *gc, Closure *closure, Value *value, Value *expr) {
-    if (value->type == TYPE_FUNCTION) {
-        return call(gc, closure, value->data.as_function, eval_args(gc, closure, list_tail(expr)));
-    } else if (value->type == TYPE_MACRO) {
-        return call(gc, closure, value->data.as_macro, list_tail(expr));
-    }
-    lyra_panic("not callable: %s", utstring_body(repr(gc, value)));
+// ---- Proper tail calls ------------------------------------------------------
+//
+// Lyra guarantees proper tail calls (ARCHITECTURE.md "Tail Calls"): a call in
+// tail position must not grow the C stack. `run` is the evaluator proper, a
+// trampoline over one of two states:
+//
+//   - evaluate `expr` in `closure`             (callable == NULL)
+//   - apply `callable` to `args` in `closure`  (callable != NULL)
+//
+// Every tail position replaces the state and loops instead of recursing.
+// Applying a derived function evaluates all but the last body form and
+// continues with the last one in the new closure. A derived macro's expansion
+// is continued with in the caller's closure. Intrinsic special forms (`if`,
+// `begin`, `and`, `or`, `match`, `apply`) hand their tail position back by returning
+// `eval_tail(...)` / `apply_tail(...)`, which park the next state in
+// `pending` and return the TAIL_CALL marker. Only `run` ever sees the marker:
+// every intrinsic is invoked from `run`, which consumes `pending` as soon as
+// the intrinsic returns.
+//
+// GC: collection only runs at top-level safe points, never inside `run`, so
+// objects reachable only from these loop locals can't be swept mid-loop.
+
+static Value tail_call_marker;
+#define TAIL_CALL (&tail_call_marker)
+
+static struct {
+    Closure *closure;
+    Value *expr;
+    Callable *callable;
+    Value *args;
+} pending;
+
+Value *eval_tail(Closure *closure, Value *expr) {
+    pending.closure = closure;
+    pending.expr = expr;
+    pending.callable = NULL;
+    pending.args = NULL;
+    return TAIL_CALL;
 }
 
-Value *eval_s_expr(GC *gc, Closure *closure, Value *expr) {
-    switch (expr->type) {
-        case TYPE_CONS:
-            // () is nil, and nil evaluates to itself.
-            if (is_nil(expr)) {
+Value *apply_tail(Closure *closure, Callable *callable, Value *args) {
+    pending.closure = closure;
+    pending.expr = NULL;
+    pending.callable = callable;
+    pending.args = args;
+    return TAIL_CALL;
+}
+
+Value *eval_body_tail(GC *gc, Closure *closure, Value *body) {
+    if (is_nil(body)) {
+        return NIL;
+    }
+    while (!is_nil(list_tail(body))) {
+        eval_s_expr(gc, closure, list_head(body));
+        body = list_tail(body);
+    }
+    return eval_tail(closure, list_head(body));
+}
+
+static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Value *args) {
+    for (;;) {
+        if (callable == NULL) {
+            // ---- Evaluate `expr` in `closure` ----
+            if (expr->type == TYPE_SYMBOL) {
+                Value *value = get_var(closure, expr->data.as_symbol);
+                if (value == NULL) {
+                    lyra_panic("undefined variable: `%s`", utstring_body(expr->data.as_symbol));
+                }
+                return value;
+            }
+            // Everything but a non-empty list evaluates to itself; () is nil.
+            if (expr->type != TYPE_CONS || is_nil(expr)) {
                 return expr;
             }
+
             Value *head = list_head(expr);
+            Value *value;
             if (head->type == TYPE_SYMBOL) {
                 // Special form: quote
                 if (symbol_is(head, "quote")) {
@@ -167,36 +225,82 @@ Value *eval_s_expr(GC *gc, Closure *closure, Value *expr) {
                 }
 
                 // Normal function/macro lookup
-                Value *value = get_var(closure, head->data.as_symbol);
+                value = get_var(closure, head->data.as_symbol);
                 if (value == NULL) {
                     lyra_panic("undefined variable used as function/macro: `%s`",
                                utstring_body(head->data.as_symbol));
                 }
-                return apply_callable(gc, closure, value, expr);
             } else if (head->type == TYPE_CONS) {
-                Value *value = eval_s_expr(gc, closure, head);
+                value = eval_s_expr(gc, closure, head);
                 if (value == NULL) {
                     lyra_panic("call head evaluated to no value: %s", utstring_body(repr(gc, head)));
                 }
-                return apply_callable(gc, closure, value, expr);
             } else {
                 lyra_panic("not callable: %s", utstring_body(repr(gc, head)));
             }
-        case TYPE_SYMBOL: {
-            Value *value = get_var(closure, expr->data.as_symbol);
-            if (value == NULL) {
-                lyra_panic("undefined variable: `%s`", utstring_body(expr->data.as_symbol));
+
+            // Call `value` with the rest of `expr`: evaluated arguments for a
+            // function, unevaluated ones for a macro.
+            if (value->type == TYPE_FUNCTION) {
+                callable = value->data.as_function;
+                args = eval_args(gc, closure, list_tail(expr));
+            } else if (value->type == TYPE_MACRO) {
+                callable = value->data.as_macro;
+                args = list_tail(expr);
+            } else {
+                lyra_panic("not callable: %s", utstring_body(repr(gc, value)));
             }
-            return value;
+            continue;
         }
-        case TYPE_INT:
-        case TYPE_FLOAT: 
-        case TYPE_STRING:
-        case TYPE_FUNCTION:
-        case TYPE_MACRO:
-        default:
-            return expr;
+
+        // ---- Apply `callable` to `args` in `closure` ----
+        Callable *target = callable;
+        callable = NULL;
+        Value *result;
+        switch (target->type) {
+            case DERIVED_FUNCTION: {
+                // The body runs in a fresh child of the closure captured at
+                // definition; its last form is in tail position.
+                Derived derived = target->data.as_derived;
+                Closure *body_closure = make_closure(gc, derived.closure);
+                assign_args(gc, body_closure, derived.params, args);
+                result = eval_body_tail(gc, body_closure, derived.definition);
+                break;
+            }
+            case DERIVED_MACRO: {
+                // The expansion is evaluated in the CALLER's closure, in the
+                // macro call's own position.
+                Value *expansion = expand_derived_macro(gc, target->data.as_derived, args);
+                if (expansion == NULL) {
+                    return NULL;
+                }
+                result = eval_tail(closure, expansion);
+                break;
+            }
+            case INTRINSIC_FUNCTION:
+            case INTRINSIC_MACRO:
+                result = target->data.as_intrinsic(gc, closure, args);
+                break;
+            default:
+                lyra_panic("internal error: unknown callable type %d", target->type);
+        }
+
+        if (result != TAIL_CALL) {
+            return result;
+        }
+        closure = pending.closure;
+        expr = pending.expr;
+        callable = pending.callable;
+        args = pending.args;
     }
+}
+
+Value *eval_s_expr(GC *gc, Closure *closure, Value *expr) {
+    return run(gc, closure, expr, NULL, NULL);
+}
+
+Value *call(GC *gc, Closure *closure, Callable *callable, Value *args) {
+    return run(gc, closure, NULL, callable, args);
 }
 
 Value *eval(GC *gc, Closure *closure, char *lyra) {
