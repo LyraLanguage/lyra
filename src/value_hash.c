@@ -33,7 +33,7 @@ static void add_entry_hash(void *ctx, Value *key, Value *value) {
 
 static void hash_into(Hasher *h, Value *v) {
     switch (v->type) {
-        case CONS: {
+        case TYPE_CONS: {
             hasher_write_u8(h, HASH_TAG_LIST);
             hasher_write_u64(h, (uint64_t)list_length(v));
             for (Value *rest = v; !is_nil(rest); rest = list_tail(rest)) {
@@ -41,32 +41,32 @@ static void hash_into(Hasher *h, Value *v) {
             }
             break;
         }
-        case INT:
+        case TYPE_INT:
             hasher_write_u8(h, HASH_TAG_INT);
             hasher_write_u64(h, (uint64_t)(int64_t)v->data.as_int);
             break;
-        case BOOLEAN:
+        case TYPE_BOOLEAN:
             hasher_write_u8(h, HASH_TAG_BOOLEAN);
             hasher_write_u8(h, v->data.as_boolean ? 1 : 0);
             break;
-        case STRING: {
+        case TYPE_STRING: {
             hasher_write_u8(h, HASH_TAG_STRING);
             hasher_write(h, utstring_body(v->data.as_string), utstring_len(v->data.as_string));
             hasher_write_u8(h, 0xff);
             break;
         }
-        case SYMBOL: {
+        case TYPE_SYMBOL: {
             UT_string *key = v->data.as_symbol;
             hasher_write_u8(h, HASH_TAG_SYMBOL);
             hasher_write_u64(h, (uint64_t)utstring_len(key));
             hasher_write(h, utstring_body(key), utstring_len(key));
             break;
         }
-        case DICT:
-        case SET: {
+        case TYPE_DICT:
+        case TYPE_SET: {
             EntrySum acc = {0};
             champ_foreach(v->data.as_champ, add_entry_hash, &acc);
-            hasher_write_u8(h, v->type == DICT ? HASH_TAG_DICT : HASH_TAG_SET);
+            hasher_write_u8(h, v->type == TYPE_DICT ? HASH_TAG_DICT : HASH_TAG_SET);
             hasher_write_u64(h, (uint64_t)v->data.as_champ->size);
             hasher_write_u64(h, acc.sum);
             break;
@@ -96,25 +96,25 @@ static void check_dict_value(void *ctx, Value *key, Value *value) {
 
 Value *value_unhashable_part(Value *v) {
     switch (v->type) {
-        case INT:
-        case BOOLEAN:
-        case STRING:
-        case SYMBOL:
-        case SET:  // members were checked when they were added
+        case TYPE_INT:
+        case TYPE_BOOLEAN:
+        case TYPE_STRING:
+        case TYPE_SYMBOL:
+        case TYPE_SET:  // members were checked when they were added
             return NULL;
-        case CONS:
+        case TYPE_CONS:
             for (Value *rest = v; !is_nil(rest); rest = list_tail(rest)) {
                 Value *bad = value_unhashable_part(list_head(rest));
                 if (bad) return bad;
             }
             return NULL;
-        case DICT: {
+        case TYPE_DICT: {
             // Keys were checked when they were added; values weren't.
             FirstUnhashable acc = {NULL};
             champ_foreach(v->data.as_champ, check_dict_value, &acc);
             return acc.found;
         }
-        default:  // FLOAT, FUNCTION, MACRO, VARIADIC_MARKER
+        default:  // TYPE_FLOAT, TYPE_FUNCTION, TYPE_MACRO, TYPE_VARIADIC_MARKER
             return v;
     }
 }

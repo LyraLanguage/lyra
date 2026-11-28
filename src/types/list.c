@@ -3,7 +3,7 @@
 #include "value.h"
 #include "../gc.h"
 
-Value NIL_VALUE = {.type = CONS, .data = {.as_cons = NULL}};
+Value NIL_VALUE = {.type = TYPE_CONS, .data = {.as_cons = NULL}};
 Value *NIL = &NIL_VALUE;
 
 int list_length(Value *list) {
@@ -28,7 +28,7 @@ Value *list_append(GC *gc, Value *item, Value *list) {
     cons->car = item;
     cons->cdr = list;
 
-    Value *val = gc_alloc_value(gc, CONS, (ValueData){.as_cons = cons});
+    Value *val = gc_alloc_value(gc, TYPE_CONS, (ValueData){.as_cons = cons});
 
     return val;
 }
@@ -36,7 +36,7 @@ Value *list_append(GC *gc, Value *item, Value *list) {
 Value *list_range(GC *gc, int stop) {
     Value *result = NIL;
     for (int i = stop - 1; i >= 0; i--) {
-        result = list_append(gc, gc_alloc_value(gc, INT, (ValueData){.as_int = i}), result);
+        result = list_append(gc, gc_alloc_value(gc, TYPE_INT, (ValueData){.as_int = i}), result);
     }
 
     return result;
@@ -118,7 +118,7 @@ static ListWithEnd list_copy_internal(GC *gc, Value *list, int max_items) {
     do {
         Cons *cons = gc_alloc_cons(gc);
         cons->car = current->data.as_cons->car;
-        Value *val = gc_alloc_value(gc, CONS, (ValueData){.as_cons = cons});
+        Value *val = gc_alloc_value(gc, TYPE_CONS, (ValueData){.as_cons = cons});
 
         if (result == NULL) {
             result = end = val;

@@ -51,31 +51,31 @@ void assign_args(GC *gc, Closure *closure, Value *params, Value *args) {
     bool has_variadic = false;
     int expected = 0;
     for (Value *p = params; !is_nil(p); p = list_tail(p)) {
-        if (list_head(p)->type == VARIADIC_MARKER) {
+        if (list_head(p)->type == TYPE_VARIADIC_MARKER) {
             has_variadic = true;
         } else {
             expected++;
         }
     }
 
-    while (!is_nil(params) && (!is_nil(args_iter) || list_head(params)->type == VARIADIC_MARKER)) {
+    while (!is_nil(params) && (!is_nil(args_iter) || list_head(params)->type == TYPE_VARIADIC_MARKER)) {
         Value *param = list_head(params);
 
-        if (param->type == CONS) {
+        if (param->type == TYPE_CONS) {
             // Destructuring assignment
             Value *sub_args = list_head(args_iter);
-            if (sub_args->type != CONS) {
+            if (sub_args->type != TYPE_CONS) {
                 lyra_panic("cannot destructure %s: expected a list", utstring_body(repr(gc, sub_args)));
             }
             assign_args(gc, closure, param, sub_args);
-        } else if (param->type == VARIADIC_MARKER) {
+        } else if (param->type == TYPE_VARIADIC_MARKER) {
             // Variadic assignment: takes whatever is left (possibly nothing)
             set_var(gc, closure, param->data.as_symbol, args_iter);
             params = NIL;
             args_iter = NIL;
             break;
         } else {
-            // Assumed that param->type == SYMBOL
+            // Assumed that param->type == TYPE_SYMBOL
             // Regular assignment
             set_var(gc, closure, param->data.as_symbol, list_head(args_iter));
         }
@@ -146,17 +146,17 @@ Value *macroexpand_1(GC *gc, Closure *closure, Value *form, bool *expanded) {
     // Only a non-empty list headed by a symbol can be a macro call.
     // (Head expressions that are themselves lists would have to be
     // evaluated to find out, which expansion must not do.)
-    if (form == NULL || form->type != CONS || is_nil(form)) {
+    if (form == NULL || form->type != TYPE_CONS || is_nil(form)) {
         return form;
     }
     Value *head = list_head(form);
-    if (head->type != SYMBOL) {
+    if (head->type != TYPE_SYMBOL) {
         return form;
     }
 
     // Resolve the head the same way eval_s_expr does: in the caller's closure.
     Value *value = get_var(closure, head->data.as_symbol);
-    if (value == NULL || value->type != MACRO) {
+    if (value == NULL || value->type != TYPE_MACRO) {
         return form;
     }
 

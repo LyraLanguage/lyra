@@ -7,7 +7,7 @@
 /// @param name The symbol's identity key (see symbol.h).
 /// @return Symbol Value
 Value *make_symbol(GC *gc, UT_string *name) {
-    Value *result = gc_alloc_value(gc, SYMBOL, (ValueData){.as_string = name});
+    Value *result = gc_alloc_value(gc, TYPE_SYMBOL, (ValueData){.as_string = name});
     return result;
 }
 
@@ -39,7 +39,7 @@ bool symbol_eq(Value *a, Value *b) {
 }
 
 bool symbol_is(Value *val, const char *name) {
-    return val->type == SYMBOL && symbol_is_interned(val) &&
+    return val->type == TYPE_SYMBOL && symbol_is_interned(val) &&
            strcmp(utstring_body(val->data.as_symbol), name) == 0;
 }
 
@@ -52,6 +52,6 @@ UT_string *symbol_key_suffix(GC *gc, UT_string *key, size_t skip) {
 }
 
 Value *make_variadic_marker(GC *gc, UT_string *name) {
-    Value *result = gc_alloc_value(gc, VARIADIC_MARKER, (ValueData){.as_symbol = name});
+    Value *result = gc_alloc_value(gc, TYPE_VARIADIC_MARKER, (ValueData){.as_symbol = name});
     return result;
 }

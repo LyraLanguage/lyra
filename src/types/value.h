@@ -15,17 +15,17 @@ typedef struct ChampNode ChampNode;
 
 
 typedef enum ValueType {
-    CONS,
-    INT,
-    FLOAT,
-    BOOLEAN,
-    STRING,
-    SYMBOL,
-    FUNCTION,
-    MACRO,
-    DICT,  // persistent hash map (types/champ.h)
-    SET,   // persistent hash set (types/champ.h)
-    VARIADIC_MARKER  // Internal marker for variadic parameters (*name)
+    TYPE_CONS,
+    TYPE_INT,
+    TYPE_FLOAT,
+    TYPE_BOOLEAN,
+    TYPE_STRING,
+    TYPE_SYMBOL,
+    TYPE_FUNCTION,
+    TYPE_MACRO,
+    TYPE_DICT,  // persistent hash map (types/champ.h)
+    TYPE_SET,   // persistent hash set (types/champ.h)
+    TYPE_VARIADIC_MARKER  // Internal marker for variadic parameters (*name)
 } ValueType;
 
 typedef enum CallableType{
@@ -135,7 +135,7 @@ typedef union ValueData {
     UT_string *as_symbol;
     Callable *as_function;
     Callable *as_macro;
-    ChampNode *as_champ;  // DICT and SET: the trie's root node
+    ChampNode *as_champ;  // TYPE_DICT and TYPE_SET: the trie's root node
 } ValueData;
 
 /// @brief 

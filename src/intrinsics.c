@@ -36,7 +36,7 @@ static void pattern_bind_vars(GC *gc, Closure *closure, Value *pattern, Value *v
 static void expect_arity(const char *name, Value *args, int n);
 
 Value *process_params(GC *gc, Value *params) {
-    // Process parameter list to convert *name to VARIADIC_MARKER
+    // Process parameter list to convert *name to TYPE_VARIADIC_MARKER
     Value *processed_params = NIL;
     bool seen_variadic = false;
 
@@ -47,7 +47,7 @@ Value *process_params(GC *gc, Value *params) {
 
     for (Value *p = params; !is_nil(p); p = list_tail(p)) {
         // Defensive check: p must be a cons to call list_head
-        if (p->type != CONS) {
+        if (p->type != TYPE_CONS) {
             lyra_panic("improper parameter list: %s", utstring_body(repr(gc, params)));
         }
 
@@ -58,7 +58,7 @@ Value *process_params(GC *gc, Value *params) {
             lyra_panic("internal error: null parameter in parameter list");
         }
 
-        if (param->type == CONS && !is_nil(param)) {
+        if (param->type == TYPE_CONS && !is_nil(param)) {
             // Destructuring pattern - process and add to params
             if (seen_variadic) {
                 lyra_panic("no parameters allowed after variadic parameter");
@@ -67,7 +67,7 @@ Value *process_params(GC *gc, Value *params) {
             Value *processed_pattern = process_params(gc, param);
             // Note: processed_pattern could be NIL (empty list) which is valid
             list_push(gc, processed_pattern, &processed_params);
-        } else if (param->type == SYMBOL) {
+        } else if (param->type == TYPE_SYMBOL) {
             UT_string *sym = param->data.as_symbol;
             const char *name = utstring_body(sym);
 
@@ -100,7 +100,7 @@ Value *process_params(GC *gc, Value *params) {
 
 
 Value *intrinsic_lambda(GC *gc, Closure *closure, Value *args) {
-    // args->car = parameter list (should be a CONS-typed Value)
+    // args->car = parameter list (should be a TYPE_CONS-typed Value)
     // args->cdr = body expressions (implicit progn)
 
     DEBUG_LAMBDA_PRINT("DEBUG LAMBDA: Called with args\n");
@@ -146,9 +146,9 @@ Value *intrinsic_if(GC *gc, Closure *closure, Value *args) {
 
     // Determine falsiness: NULL, false boolean, 0, or nil
     int is_false = (condition == NULL) ||
-                   (condition->type == BOOLEAN && !condition->data.as_boolean) ||
-                   (condition->type == INT && condition->data.as_int == 0) ||
-                   (condition->type == CONS && condition->data.as_cons == NULL);
+                   (condition->type == TYPE_BOOLEAN && !condition->data.as_boolean) ||
+                   (condition->type == TYPE_INT && condition->data.as_int == 0) ||
+                   (condition->type == TYPE_CONS && condition->data.as_cons == NULL);
 
     if (!is_false) {
         // Evaluate then branch
@@ -168,7 +168,7 @@ Value *intrinsic_define(GC *gc, Closure *closure, Value *args) {
     // args->cdr->car = value expression (to be evaluated)
 
     expect_arity("define", args, 2);
-    if (list_head(args)->type != SYMBOL) {
+    if (list_head(args)->type != TYPE_SYMBOL) {
         lyra_panic("define expects a symbol as its name, but got %s",
                    utstring_body(repr(gc, list_head(args))));
     }
@@ -184,7 +184,7 @@ Value *intrinsic_define(GC *gc, Closure *closure, Value *args) {
 
 Value *intrinsic_define_macro(GC *gc, Closure *closure, Value *args) {
     expect_arity("define-macro", args, 2);
-    if (list_head(args)->type != SYMBOL) {
+    if (list_head(args)->type != TYPE_SYMBOL) {
         lyra_panic("define-macro expects a symbol as its name, but got %s",
                    utstring_body(repr(gc, list_head(args))));
     }
@@ -194,7 +194,7 @@ Value *intrinsic_define_macro(GC *gc, Closure *closure, Value *args) {
 
     // Convert function to macro
     Value *macro_value = NULL;
-    if (function && function->type == FUNCTION) {
+    if (function && function->type == TYPE_FUNCTION) {
         Callable *func_callable = function->data.as_function;
         if (func_callable->type == DERIVED_FUNCTION) {
             // Create a derived macro from the derived function
@@ -271,14 +271,14 @@ static void expect_arity(const char *name, Value *args, int n) {
 
 // Panic unless `v` is an int or a float.
 static void expect_number(GC *gc, const char *name, Value *v) {
-    if (v->type != INT && v->type != FLOAT) {
+    if (v->type != TYPE_INT && v->type != TYPE_FLOAT) {
         lyra_panic("%s expects numbers, but got %s", name, utstring_body(repr(gc, v)));
     }
 }
 
 // Panic unless `v` is a list (a cons cell or nil).
 static void expect_list(GC *gc, const char *name, Value *v) {
-    if (v->type != CONS) {
+    if (v->type != TYPE_CONS) {
         lyra_panic("%s expects a list, but got %s", name, utstring_body(repr(gc, v)));
     }
 }
@@ -312,11 +312,11 @@ static Value *arith_fold(GC *gc, const char *name, ArithOp op, Value *args) {
 
         if (!first_arg) {
             first_arg = arg;
-            if (arg->type == FLOAT) {
+            if (arg->type == TYPE_FLOAT) {
                 float_result = (op == ARITH_MUL) ? 1.0f : 0.0f;
             }
             if (op == ARITH_SUB) {
-                if (arg->type == FLOAT) float_result = arg->data.as_float;
+                if (arg->type == TYPE_FLOAT) float_result = arg->data.as_float;
                 else int_result = (unsigned int)arg->data.as_int;
                 continue;
             }
@@ -325,7 +325,7 @@ static Value *arith_fold(GC *gc, const char *name, ArithOp op, Value *args) {
                        utstring_body(repr(gc, first_arg)), utstring_body(repr(gc, arg)));
         }
 
-        if (arg->type == FLOAT) {
+        if (arg->type == TYPE_FLOAT) {
             float operand = arg->data.as_float;
             switch (op) {
                 case ARITH_ADD: float_result += operand; break;
@@ -347,11 +347,11 @@ static Value *arith_fold(GC *gc, const char *name, ArithOp op, Value *args) {
     }
     if (op == ARITH_SUB && is_nil(list_tail(all_args))) {
         // (- x) negates
-        if (first_arg->type == FLOAT) return make_float(gc, -float_result);
+        if (first_arg->type == TYPE_FLOAT) return make_float(gc, -float_result);
         return make_int(gc, wrapping_negate((int)int_result));
     }
 
-    if (first_arg && first_arg->type == FLOAT) return make_float(gc, float_result);
+    if (first_arg && first_arg->type == TYPE_FLOAT) return make_float(gc, float_result);
     return make_int(gc, (int)int_result);
 }
 
@@ -383,7 +383,7 @@ Value *intrinsic_div(GC *gc, Closure *closure, Value *args) {
 
     Value *first = list_head(args);
     expect_number(gc, "/", first);
-    float float_result = (first->type == FLOAT) ? first->data.as_float : (float)first->data.as_int;
+    float float_result = (first->type == TYPE_FLOAT) ? first->data.as_float : (float)first->data.as_int;
 
     // (/ x) is the reciprocal 1/x
     if (is_nil(list_tail(args))) {
@@ -400,7 +400,7 @@ Value *intrinsic_div(GC *gc, Closure *closure, Value *args) {
             lyra_panic("/ cannot combine %s and %s: mixed int and float",
                        utstring_body(repr(gc, first)), utstring_body(repr(gc, arg)));
         }
-        float divisor = (arg->type == FLOAT) ? arg->data.as_float : (float)arg->data.as_int;
+        float divisor = (arg->type == TYPE_FLOAT) ? arg->data.as_float : (float)arg->data.as_int;
         if (divisor == 0.0f) {
             lyra_panic("division by zero");
         }
@@ -419,7 +419,7 @@ Value *intrinsic_divmod(GC *gc, Closure *closure, Value *args) {
     Value *divisor = list_index(args, 1);
 
     // Only works with integers
-    if (dividend->type != INT || divisor->type != INT) {
+    if (dividend->type != TYPE_INT || divisor->type != TYPE_INT) {
         lyra_panic("divmod expects integers, but got %s and %s",
                    utstring_body(repr(gc, dividend)), utstring_body(repr(gc, divisor)));
     }
@@ -478,7 +478,7 @@ static Value *compare_numbers(GC *gc, const char *name, CmpOp op, Value *args) {
 
     Value *a = list_index(args, 0);
     Value *b = list_index(args, 1);
-    if (a->type == STRING && b->type == STRING) {
+    if (a->type == TYPE_STRING && b->type == TYPE_STRING) {
         int c = string_compare(a, b);
         return (op == CMP_LT ? c < 0 : op == CMP_LE ? c <= 0 : op == CMP_GT ? c > 0 : c >= 0) ? TRUE : FALSE;
     }
@@ -490,7 +490,7 @@ static Value *compare_numbers(GC *gc, const char *name, CmpOp op, Value *args) {
     }
 
     bool result;
-    if (a->type == INT) {
+    if (a->type == TYPE_INT) {
         int x = a->data.as_int, y = b->data.as_int;
         result = op == CMP_LT ? x < y : op == CMP_LE ? x <= y : op == CMP_GT ? x > y : x >= y;
     } else {
@@ -556,9 +556,9 @@ Value *intrinsic_apply(GC *gc, Closure *closure, Value *args) {
     expect_list(gc, "apply", arg_list);
 
     // Call the function with the arg list
-    if (fn->type == FUNCTION) {
+    if (fn->type == TYPE_FUNCTION) {
         return call(gc, closure, fn->data.as_function, arg_list);
-    } else if (fn->type == MACRO) {
+    } else if (fn->type == TYPE_MACRO) {
         return call(gc, closure, fn->data.as_macro, arg_list);
     }
 
@@ -588,7 +588,7 @@ Value *intrinsic_unique(GC *gc, Closure *closure, Value *args) {
         return make_uninterned_symbol(gc, "unique");
     }
     Value *name = list_head(args);
-    if (name->type != SYMBOL && name->type != STRING) {
+    if (name->type != TYPE_SYMBOL && name->type != TYPE_STRING) {
         lyra_panic("unique expects a symbol or string name, but got %s", utstring_body(repr(gc, name)));
     }
     // Same field either way; utstring_body stops at an uninterned key's NUL
@@ -618,7 +618,7 @@ Value *intrinsic_is_cons(GC *gc, Closure *closure, Value *args) {
     (void)closure;
     expect_arity("is-cons", args, 1);
     Value *val = list_head(args);
-    return val->type == CONS ? TRUE : FALSE;
+    return val->type == TYPE_CONS ? TRUE : FALSE;
 }
 
 Value *intrinsic_is_int(GC *gc, Closure *closure, Value *args) {
@@ -626,7 +626,7 @@ Value *intrinsic_is_int(GC *gc, Closure *closure, Value *args) {
     (void)closure;
     expect_arity("is-int", args, 1);
     Value *val = list_head(args);
-    return val->type == INT ? TRUE : FALSE;
+    return val->type == TYPE_INT ? TRUE : FALSE;
 }
 
 Value *intrinsic_is_float(GC *gc, Closure *closure, Value *args) {
@@ -634,7 +634,7 @@ Value *intrinsic_is_float(GC *gc, Closure *closure, Value *args) {
     (void)closure;
     expect_arity("is-float", args, 1);
     Value *val = list_head(args);
-    return val->type == FLOAT ? TRUE : FALSE;
+    return val->type == TYPE_FLOAT ? TRUE : FALSE;
 }
 
 Value *intrinsic_is_boolean(GC *gc, Closure *closure, Value *args) {
@@ -642,7 +642,7 @@ Value *intrinsic_is_boolean(GC *gc, Closure *closure, Value *args) {
     (void)closure;
     expect_arity("is-boolean", args, 1);
     Value *val = list_head(args);
-    return val->type == BOOLEAN ? TRUE : FALSE;
+    return val->type == TYPE_BOOLEAN ? TRUE : FALSE;
 }
 
 Value *intrinsic_is_string(GC *gc, Closure *closure, Value *args) {
@@ -650,7 +650,7 @@ Value *intrinsic_is_string(GC *gc, Closure *closure, Value *args) {
     (void)closure;
     expect_arity("is-string", args, 1);
     Value *val = list_head(args);
-    return val->type == STRING ? TRUE : FALSE;
+    return val->type == TYPE_STRING ? TRUE : FALSE;
 }
 
 Value *intrinsic_is_symbol(GC *gc, Closure *closure, Value *args) {
@@ -658,7 +658,7 @@ Value *intrinsic_is_symbol(GC *gc, Closure *closure, Value *args) {
     (void)closure;
     expect_arity("is-symbol", args, 1);
     Value *val = list_head(args);
-    return val->type == SYMBOL ? TRUE : FALSE;
+    return val->type == TYPE_SYMBOL ? TRUE : FALSE;
 }
 
 Value *intrinsic_is_function(GC *gc, Closure *closure, Value *args) {
@@ -666,7 +666,7 @@ Value *intrinsic_is_function(GC *gc, Closure *closure, Value *args) {
     (void)closure;
     expect_arity("is-function", args, 1);
     Value *val = list_head(args);
-    return val->type == FUNCTION ? TRUE : FALSE;
+    return val->type == TYPE_FUNCTION ? TRUE : FALSE;
 }
 
 Value *intrinsic_is_macro(GC *gc, Closure *closure, Value *args) {
@@ -674,7 +674,7 @@ Value *intrinsic_is_macro(GC *gc, Closure *closure, Value *args) {
     (void)closure;
     expect_arity("is-macro", args, 1);
     Value *val = list_head(args);
-    return val->type == MACRO ? TRUE : FALSE;
+    return val->type == TYPE_MACRO ? TRUE : FALSE;
 }
 
 Value *intrinsic_is_nil(GC *gc, Closure *closure, Value *args) {
@@ -693,7 +693,7 @@ Value *intrinsic_load_file(GC *gc, Closure *closure, Value *args) {
     }
 
     Value *filename_val = list_index(args, 0);
-    if (filename_val->type != STRING) {
+    if (filename_val->type != TYPE_STRING) {
         lyra_panic("load-file requires a string filename");
     }
 
@@ -742,7 +742,7 @@ Value *intrinsic_read_file(GC *gc, Closure *closure, Value *args) {
     // (read-file "path") => contents as a string, or nil on failure
     expect_arity("read-file", args, 1);
     Value *path_val = list_head(args);
-    if (path_val->type != STRING) {
+    if (path_val->type != TYPE_STRING) {
         lyra_panic("read-file requires a string path");
     }
 
@@ -796,10 +796,10 @@ Value *intrinsic_write_file(GC *gc, Closure *closure, Value *args) {
     expect_arity("write-file", args, 2);
     Value *path_val = list_index(args, 0);
     Value *contents_val = list_index(args, 1);
-    if (path_val->type != STRING) {
+    if (path_val->type != TYPE_STRING) {
         lyra_panic("write-file requires a string path");
     }
-    if (contents_val->type != STRING) {
+    if (contents_val->type != TYPE_STRING) {
         lyra_panic("write-file requires a string to write");
     }
 
@@ -823,7 +823,7 @@ Value *intrinsic_eval_string(GC *gc, Closure *closure, Value *args) {
     }
 
     Value *code_val = list_index(args, 0);
-    if (code_val->type != STRING) {
+    if (code_val->type != TYPE_STRING) {
         lyra_panic("eval-string requires a string argument");
     }
 
@@ -871,7 +871,7 @@ void intrinsic_set_print_stream(FILE *stream) {
 // A future file-handle variant of write can peel a handle off the front of args here.
 static Value *write_strings(Value *args, const char *name, bool newline) {
     for (Value *p = args; !is_nil(p); p = list_tail(p)) {
-        if (list_head(p)->type != STRING) {
+        if (list_head(p)->type != TYPE_STRING) {
             lyra_panic("%s requires string arguments", name);
         }
     }
@@ -907,7 +907,7 @@ static UT_string *panic_message_from_args(GC *gc, Value *args, const char *name)
     UT_string *message = gc_alloc_string(gc);
     for (Value *p = args; !is_nil(p); p = list_tail(p)) {
         Value *arg = list_head(p);
-        if (arg->type != STRING) {
+        if (arg->type != TYPE_STRING) {
             lyra_panic("%s requires string arguments", name);
         }
         utstring_concat(message, arg->data.as_string);
@@ -930,7 +930,7 @@ Value *intrinsic_panic_with_status(GC *gc, Closure *closure, Value *args) {
         lyra_panic("panic-with-status requires an exit status");
     }
     Value *status = list_head(args);
-    if (status->type != INT) {
+    if (status->type != TYPE_INT) {
         lyra_panic("panic-with-status requires an int exit status, got %s",
                    utstring_body(repr(gc, status)));
     }
@@ -950,7 +950,7 @@ Value *intrinsic_get_var(GC *gc, Closure *closure, Value *args) {
     }
 
     Value *sym = list_index(args, 0);
-    if (sym->type != SYMBOL) {
+    if (sym->type != TYPE_SYMBOL) {
         lyra_panic("get-var requires a symbol argument");
     }
 
@@ -982,8 +982,8 @@ typedef enum { ROUND_TRUNC, ROUND_FLOOR, ROUND_CEIL, ROUND_AWAY } RoundMode;
 static Value *float_to_int(GC *gc, const char *name, RoundMode mode, Value *args) {
     expect_arity(name, args, 1);
     Value *v = list_head(args);
-    if (v->type == INT) return v;
-    if (v->type != FLOAT) {
+    if (v->type == TYPE_INT) return v;
+    if (v->type != TYPE_FLOAT) {
         lyra_panic("%s expects a number, but got %s", name, utstring_body(repr(gc, v)));
     }
     float f = v->data.as_float;
@@ -1035,8 +1035,8 @@ Value *intrinsic_float(GC *gc, Closure *closure, Value *args) {
     // nearest float32 above 2^24, where precision is lost).
     expect_arity("float", args, 1);
     Value *v = list_head(args);
-    if (v->type == FLOAT) return v;
-    if (v->type != INT) {
+    if (v->type == TYPE_FLOAT) return v;
+    if (v->type != TYPE_INT) {
         lyra_panic("float expects a number, but got %s", utstring_body(repr(gc, v)));
     }
     return make_float(gc, (float)v->data.as_int);
@@ -1060,16 +1060,16 @@ Value *intrinsic_string(GC *gc, Closure *closure, Value *args) {
         UT_string *str = gc_alloc_string(gc);
 
         switch (arg->type) {
-            case STRING:
+            case TYPE_STRING:
                 utstring_concat(str, arg->data.as_string);
                 break;
-            case SYMBOL:
+            case TYPE_SYMBOL:
                 utstring_printf(str, "%s", utstring_body(arg->data.as_symbol));
                 break;
-            case INT:
+            case TYPE_INT:
                 utstring_printf(str, "%d", arg->data.as_int);
                 break;
-            case FLOAT:
+            case TYPE_FLOAT:
                 utstring_printf(str, "%f", arg->data.as_float);
                 break;
             default:
@@ -1082,7 +1082,7 @@ Value *intrinsic_string(GC *gc, Closure *closure, Value *args) {
     UT_string *result = gc_alloc_string(gc);
     while (!is_nil(args)) {
         Value *arg = list_head(args);
-        if (arg->type != STRING) {
+        if (arg->type != TYPE_STRING) {
             lyra_panic("string: multiple arguments must all be strings");
         }
         utstring_concat(result, arg->data.as_string);
@@ -1104,13 +1104,13 @@ Value *intrinsic_symbol(GC *gc, Closure *closure, Value *args) {
     UT_string *sym = gc_alloc_string(gc);
 
     switch (arg->type) {
-        case STRING:
+        case TYPE_STRING:
             if (memchr(utstring_body(arg->data.as_string), 0, utstring_len(arg->data.as_string))) {
                 lyra_panic("symbol: a symbol name cannot contain a NUL byte");
             }
             utstring_concat(sym, arg->data.as_string);
             break;
-        case SYMBOL:
+        case TYPE_SYMBOL:
             // Symbol to symbol is identity
             return arg;
         default:
@@ -1130,13 +1130,13 @@ Value *intrinsic_module(GC *gc, Closure *closure, Value *args) {
 
     // Get module name (unevaluated - it's a special form)
     Value *name_val = list_index(args, 0);
-    if (name_val->type != SYMBOL) {
+    if (name_val->type != TYPE_SYMBOL) {
         lyra_panic("module: name must be a symbol");
     }
 
     // Get export list: (export sym1 sym2 ...)
     Value *export_form = list_index(args, 1);
-    if (export_form->type != CONS || list_length(export_form) < 1) {
+    if (export_form->type != TYPE_CONS || list_length(export_form) < 1) {
         lyra_panic("module: expected (export ...) form");
     }
 
@@ -1179,7 +1179,7 @@ Value *intrinsic_module(GC *gc, Closure *closure, Value *args) {
     Value *exports_alist = NIL;
     for (Value *syms = export_syms; !is_nil(syms); syms = list_tail(syms)) {
         Value *sym = list_head(syms);
-        if (sym->type != SYMBOL) {
+        if (sym->type != TYPE_SYMBOL) {
             lyra_panic("module: export list must contain only symbols");
         }
 
@@ -1206,7 +1206,7 @@ Value *intrinsic_module(GC *gc, Closure *closure, Value *args) {
     for (Value *entries = registry; !is_nil(entries); entries = list_tail(entries)) {
         Value *entry = list_head(entries);
         Value *entry_name = list_head(entry);
-        if (entry_name->type == SYMBOL && symbol_eq(entry_name, name_val)) {
+        if (entry_name->type == TYPE_SYMBOL && symbol_eq(entry_name, name_val)) {
             // Found existing module entry - save its exports for merging
             // Entry format is (name . exports), so tail gives (exports), we need car of that
             Value *exports_cell = list_tail(entry);
@@ -1232,7 +1232,7 @@ Value *intrinsic_module(GC *gc, Closure *closure, Value *args) {
         for (Value *new_exp = exports_alist; !is_nil(new_exp); new_exp = list_tail(new_exp)) {
             Value *new_pair = list_head(new_exp);
             Value *new_sym = list_head(new_pair);
-            if (new_sym->type == SYMBOL && existing_sym->type == SYMBOL &&
+            if (new_sym->type == TYPE_SYMBOL && existing_sym->type == TYPE_SYMBOL &&
                 symbol_eq(new_sym, existing_sym)) {
                 found = 1;
                 break;
@@ -1266,7 +1266,7 @@ Value *intrinsic_list_directory(GC *gc, Closure *closure, Value *args) {
     }
 
     Value *path_val = list_index(args, 0);
-    if (path_val->type != STRING) {
+    if (path_val->type != TYPE_STRING) {
         lyra_panic("list-directory requires a string path");
     }
 
@@ -1325,7 +1325,7 @@ Value *intrinsic_match(GC *gc, Closure *closure, Value *args) {
         Value *clause = list_head(clause_list);
 
         // Each clause should be a list: (pattern body...)
-        if (clause->type != CONS || is_nil(clause)) {
+        if (clause->type != TYPE_CONS || is_nil(clause)) {
             lyra_panic("match: invalid clause %s (expected a list)", utstring_body(repr(gc, clause)));
         }
 
@@ -1360,7 +1360,7 @@ Value *intrinsic_match(GC *gc, Closure *closure, Value *args) {
 // If `pattern` is a (unquote expr) or (unquote-splicing expr) form, returns
 // the form's head symbol name; otherwise NULL.
 static const char *pattern_unquote_kind(Value *pattern) {
-    if (pattern->type != CONS || is_nil(pattern)) return NULL;
+    if (pattern->type != TYPE_CONS || is_nil(pattern)) return NULL;
     Value *head = list_head(pattern);
     if (symbol_is(head, "unquote")) return "unquote";
     if (symbol_is(head, "unquote-splicing")) return "unquote-splicing";
@@ -1386,7 +1386,7 @@ static bool pattern_matches_impl(GC *gc, Closure *closure, Value *pattern, Value
 
     // Check if entire pattern is a STANDALONE quoted literal: (quote value)
     // This is different from a list pattern like ((quote foo) bar baz)
-    if (pattern->type == CONS && !is_nil(pattern) && list_length(pattern) == 2) {
+    if (pattern->type == TYPE_CONS && !is_nil(pattern) && list_length(pattern) == 2) {
         Value *pattern_head = list_head(pattern);
         if (symbol_is(pattern_head, "quote")) {
             // This is a standalone (quote something) - match the literal value
@@ -1396,14 +1396,14 @@ static bool pattern_matches_impl(GC *gc, Closure *closure, Value *pattern, Value
     }
 
     // Wildcard matches anything
-    if (pattern->type == SYMBOL) {
+    if (pattern->type == TYPE_SYMBOL) {
         const char *sym = utstring_body(pattern->data.as_symbol);
         if (symbol_is(pattern, "_")) {
             return true;  // Wildcard
         }
         if (sym[0] == '*') {
             // Variadic pattern - value must be a list (or nil)
-            return value->type == CONS || is_nil(value);
+            return value->type == TYPE_CONS || is_nil(value);
         }
         // Regular symbol - matches anything (variable binding)
         return true;
@@ -1415,15 +1415,15 @@ static bool pattern_matches_impl(GC *gc, Closure *closure, Value *pattern, Value
     }
 
     // List patterns
-    if (pattern->type == CONS) {
+    if (pattern->type == TYPE_CONS) {
         // Value must also be a list
-        if (value->type != CONS && !is_nil(value)) {
+        if (value->type != TYPE_CONS && !is_nil(value)) {
             return false;
         }
 
         // Check if first element of pattern is a quoted symbol (literal match)
         Value *pattern_head = list_head(pattern);
-        if (pattern_head->type == CONS && !is_nil(pattern_head)) {
+        if (pattern_head->type == TYPE_CONS && !is_nil(pattern_head)) {
             Value *pattern_head_first = list_head(pattern_head);
             if (symbol_is(pattern_head_first, "quote")) {
                 // This is a quoted value - must match exactly
@@ -1442,7 +1442,7 @@ static bool pattern_matches_impl(GC *gc, Closure *closure, Value *pattern, Value
         }
 
         // Check for variadic pattern
-        if (pattern_head->type == SYMBOL) {
+        if (pattern_head->type == TYPE_SYMBOL) {
             const char *sym = utstring_body(pattern_head->data.as_symbol);
             if (sym[0] == '*') {
                 // Variadic matches rest of list - must be last in pattern
@@ -1481,7 +1481,7 @@ static void pattern_bind_vars(GC *gc, Closure *closure, Value *pattern, Value *v
     }
 
     // Check if entire pattern is a STANDALONE quoted literal - don't bind anything
-    if (pattern->type == CONS && !is_nil(pattern) && list_length(pattern) == 2) {
+    if (pattern->type == TYPE_CONS && !is_nil(pattern) && list_length(pattern) == 2) {
         Value *pattern_head = list_head(pattern);
         if (symbol_is(pattern_head, "quote")) {
             // Standalone quoted literal - no binding
@@ -1490,7 +1490,7 @@ static void pattern_bind_vars(GC *gc, Closure *closure, Value *pattern, Value *v
     }
 
     // Wildcard and literal patterns don't bind
-    if (pattern->type == SYMBOL) {
+    if (pattern->type == TYPE_SYMBOL) {
         const char *sym = utstring_body(pattern->data.as_symbol);
         if (symbol_is(pattern, "_")) {
             return;  // Wildcard - don't bind
@@ -1510,17 +1510,17 @@ static void pattern_bind_vars(GC *gc, Closure *closure, Value *pattern, Value *v
     }
 
     // Nil and literals don't bind
-    if (is_nil(pattern) || pattern->type == INT || pattern->type == FLOAT ||
-        pattern->type == STRING || pattern->type == BOOLEAN) {
+    if (is_nil(pattern) || pattern->type == TYPE_INT || pattern->type == TYPE_FLOAT ||
+        pattern->type == TYPE_STRING || pattern->type == TYPE_BOOLEAN) {
         return;
     }
 
     // List patterns - recursively bind
-    if (pattern->type == CONS) {
+    if (pattern->type == TYPE_CONS) {
         Value *pattern_head = list_head(pattern);
 
         // Handle quoted literals - don't bind
-        if (pattern_head->type == CONS && !is_nil(pattern_head)) {
+        if (pattern_head->type == TYPE_CONS && !is_nil(pattern_head)) {
             Value *pattern_head_first = list_head(pattern_head);
             if (symbol_is(pattern_head_first, "quote")) {
                 // Skip the literal, continue with rest
@@ -1530,7 +1530,7 @@ static void pattern_bind_vars(GC *gc, Closure *closure, Value *pattern, Value *v
         }
 
         // Handle variadic patterns
-        if (pattern_head->type == SYMBOL) {
+        if (pattern_head->type == TYPE_SYMBOL) {
             const char *sym = utstring_body(pattern_head->data.as_symbol);
             if (sym[0] == '*') {
                 // Bind variadic to rest of list

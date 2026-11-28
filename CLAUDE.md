@@ -36,7 +36,7 @@ Everything reachable from a `Value*` is GC-managed (`src/gc.c`) — never call `
 Any symbol written literally inside a `quasiquote` template that isn't supplied by the macro's caller needs `gensym`, or it risks capturing/colliding with the caller's own variables. Symbols used only during macro *expansion* (before the template) are safe as-is.
 
 ### Cross-platform code (Windows/MSVC)
-`windows.h` typedefs `INT`, `FLOAT`, and `BOOLEAN` — the exact same identifiers as `ValueType` enum constants in `src/types/value.h`. Never let `windows.h` and `value.h` end up in the same translation unit; MSVC will fail with a wall of redefinition errors. If you need a Win32 API, isolate it behind a small platform-neutral header — see `src/platform_dir.h`/`.c` for the pattern (hides `FindFirstFile` vs `opendir` behind a plain `char **` API).
+`windows.h` defines many short, common identifiers (`INT`, `FLOAT`, `BOOLEAN`, `STRING`, ...). Lyra's own enum constants are prefixed (`TYPE_INT`, `TYPE_FLOAT`, ...) so `windows.h` and `src/types/value.h` can share a translation unit; keep new global identifiers prefixed or otherwise unlikely to collide, and never name a bare all-caps constant after a common word. Isolating OS APIs behind a small platform-neutral header is still the preferred style (see `src/platform_dir.h`/`.c`, which hides `FindFirstFile` vs `opendir` behind a plain `char **` API), but it is a matter of tidiness, not a compile-failure workaround.
 
 ### Test after non-trivial changes
 `make test` (Linux/macOS) or `ctest --test-dir build -C Debug` (Windows). Both build systems auto-discover new test files the same way they do `src/`.

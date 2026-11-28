@@ -47,13 +47,13 @@ static Value *run(Interp *in, const char *src) {
 
 static bool run_true(Interp *in, const char *src) {
     Value *v = run(in, src);
-    ck_assert_msg(v->type == BOOLEAN, "expected a boolean from %s", src);
+    ck_assert_msg(v->type == TYPE_BOOLEAN, "expected a boolean from %s", src);
     return v->data.as_boolean;
 }
 
 static int run_int(Interp *in, const char *src) {
     Value *v = run(in, src);
-    ck_assert_msg(v->type == INT, "expected an int from %s", src);
+    ck_assert_msg(v->type == TYPE_INT, "expected an int from %s", src);
     return v->data.as_int;
 }
 
@@ -64,7 +64,7 @@ static bool run_missing(Interp *in, const char *src) {
 // Compares the result's full bytes, so embedded NULs count.
 static void assert_string(Interp *in, const char *src, const char *expected, size_t len) {
     Value *v = run(in, src);
-    ck_assert_msg(v->type == STRING, "expected a string from %s", src);
+    ck_assert_msg(v->type == TYPE_STRING, "expected a string from %s", src);
     UT_string *s = v->data.as_string;
     ck_assert_msg(utstring_len(s) == len, "length %zu, expected %zu, from %s", (size_t)utstring_len(s), len, src);
     ck_assert_msg(memcmp(utstring_body(s), expected, len) == 0, "wrong bytes from %s", src);

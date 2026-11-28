@@ -1,6 +1,6 @@
 #pragma once
 
-// Persistent hash tries for DICT and SET values: CHAMP, the "Compressed
+// Persistent hash tries for TYPE_DICT and TYPE_SET values: CHAMP, the "Compressed
 // Hash-Array Mapped Prefix-tree" of Steindorfer & Vinju, "Optimizing
 // Hash-Array Mapped Tries for Fast and Lean Immutable JVM Collections"
 // (OOPSLA 2015).
@@ -97,6 +97,6 @@ void champ_foreach(ChampNode *root, void (*fn)(void *ctx, Value *key, Value *val
 // first violation. For tests.
 const char *champ_validate(ChampNode *root);
 
-// Wrap a trie as a DICT or SET value.
+// Wrap a trie as a TYPE_DICT or TYPE_SET value.
 Value *make_dict(GC *gc, ChampNode *root);
 Value *make_set(GC *gc, ChampNode *root);

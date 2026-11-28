@@ -8,7 +8,7 @@ START_TEST(test_nil)
 {
     Value *nil = NIL;
     ck_assert_ptr_nonnull(nil);
-    ck_assert_int_eq(nil->type, CONS);
+    ck_assert_int_eq(nil->type, TYPE_CONS);
     ck_assert_ptr_null(nil->data.as_cons);
 }
 END_TEST
@@ -53,7 +53,7 @@ START_TEST(test_list_head_nonempty)
     GC gc;
     gc_init(&gc);
     Value *list = make_list(&gc, 1);
-    Value *first = gc_alloc_value(&gc, INT, (ValueData){.as_int = 4});
+    Value *first = gc_alloc_value(&gc, TYPE_INT, (ValueData){.as_int = 4});
     list->data.as_cons->car = first;
 
     Value *head = list_head(list);
@@ -102,7 +102,7 @@ START_TEST(test_list_append)
     GC gc;
     gc_init(&gc);
     Value *nil = NIL;
-    Value *item = gc_alloc_value(&gc, INT, (ValueData){.as_int = 42});
+    Value *item = gc_alloc_value(&gc, TYPE_INT, (ValueData){.as_int = 42});
     Value *list = list_append(&gc, item, nil);
 
     ck_assert_ptr_nonnull(list);
@@ -117,8 +117,8 @@ START_TEST(test_list_tail_nonempty)
 {
     GC gc;
     gc_init(&gc);
-    Value *item1 = gc_alloc_value(&gc, INT, (ValueData){.as_int = 1});
-    Value *item2 = gc_alloc_value(&gc, INT, (ValueData){.as_int = 2});
+    Value *item1 = gc_alloc_value(&gc, TYPE_INT, (ValueData){.as_int = 1});
+    Value *item2 = gc_alloc_value(&gc, TYPE_INT, (ValueData){.as_int = 2});
     Value *nil = NIL;
     Value *list = list_append(&gc, item1, list_append(&gc, item2, nil));
 

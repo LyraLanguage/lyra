@@ -3,7 +3,7 @@
 #include "../gc.h"
 
 Value *make_function(GC *gc, Callable *function) {
-    Value *result = gc_alloc_value(gc, FUNCTION, (ValueData){.as_function = function});
+    Value *result = gc_alloc_value(gc, TYPE_FUNCTION, (ValueData){.as_function = function});
     return result;
 }
 

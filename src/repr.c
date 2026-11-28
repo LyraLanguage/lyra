@@ -60,7 +60,7 @@ UT_string *repr_list(Value *list, UT_string *out) {
 // inside them get a quote, and the printed form reads back as an equal value
 // (as long as no dict or set sits inside one of those quoted lists).
 static void repr_as_expression(Value *val, UT_string *out) {
-    if (val->type == SYMBOL || (val->type == CONS && !is_nil(val))) {
+    if (val->type == TYPE_SYMBOL || (val->type == TYPE_CONS && !is_nil(val))) {
         utstring_printf(out, "'");
     }
     repr_internal(val, out);
@@ -82,19 +82,19 @@ static void repr_champ_entry(void *ctx, Value *key, Value *value) {
 
 static UT_string *repr_internal(Value *val, UT_string *out) {
     switch (val->type) {
-        case DICT:
-        case SET:
-            utstring_printf(out, "(%s", val->type == DICT ? "dict" : "set");
+        case TYPE_DICT:
+        case TYPE_SET:
+            utstring_printf(out, "(%s", val->type == TYPE_DICT ? "dict" : "set");
             champ_foreach(val->data.as_champ, repr_champ_entry, out);
             utstring_printf(out, ")");
             break;
-        case CONS:
+        case TYPE_CONS:
             repr_list(val, out);
             break;
-        case INT:
+        case TYPE_INT:
             utstring_printf(out, "%d", val->data.as_int);
             break;
-        case FLOAT:
+        case TYPE_FLOAT:
             // Whole numbers keep a ".0" so floats stay distinguishable from ints.
             // (The range check also keeps the comparison away from NaN/inf and
             // from values too large for an int, where the old cast was UB.)
@@ -104,24 +104,24 @@ static UT_string *repr_internal(Value *val, UT_string *out) {
                 utstring_printf(out, "%g", val->data.as_float);    // "3.14159" (strips trailing zeros)
             }
             break;
-        case STRING:
+        case TYPE_STRING:
             repr_string(val->data.as_string, out);
             break;
-        case SYMBOL:
+        case TYPE_SYMBOL:
             // Print name only; uninterned symbols get a `#:` marker (see symbol.h)
             utstring_printf(out, "%s%s", symbol_is_interned(val) ? "" : "#:",
                             utstring_body(val->data.as_symbol));
             break;
-        case BOOLEAN:
+        case TYPE_BOOLEAN:
             utstring_printf(out, "%s", val->data.as_boolean ? "true" : "false");
             break;
-        case FUNCTION:
+        case TYPE_FUNCTION:
             utstring_printf(out, "<<fn 0x%lx>>", (uintptr_t)val->data.as_function);
             break;
-        case MACRO:
+        case TYPE_MACRO:
             utstring_printf(out, "<<macro 0x%lx>>", (uintptr_t)val->data.as_function);
             break;
-        case VARIADIC_MARKER:
+        case TYPE_VARIADIC_MARKER:
             utstring_printf(out, "*%s", utstring_body(val->data.as_symbol));
             break;
         default:

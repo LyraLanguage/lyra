@@ -75,7 +75,7 @@ START_TEST(test_eval_integer)
 
     Value *result = eval_string(&gc, closure, "42");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, INT);
+    ck_assert_int_eq(result->type, TYPE_INT);
     ck_assert_int_eq(result->data.as_int, 42);
 
     gc_free_all(&gc);
@@ -91,7 +91,7 @@ START_TEST(test_eval_float)
 
     Value *result = eval_string(&gc, closure, "3.14");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, FLOAT);
+    ck_assert_int_eq(result->type, TYPE_FLOAT);
     ck_assert_float_eq(result->data.as_float, 3.14);
 
     gc_free_all(&gc);
@@ -107,7 +107,7 @@ START_TEST(test_eval_string)
 
     Value *result = eval_string(&gc, closure, "\"hello\"");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, STRING);
+    ck_assert_int_eq(result->type, TYPE_STRING);
     ck_assert_str_eq(utstring_body(result->data.as_string), "hello");
 
     gc_free_all(&gc);
@@ -123,7 +123,7 @@ START_TEST(test_eval_add)
 
     Value *result = eval_string(&gc, closure, "(+ 1 2)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, INT);
+    ck_assert_int_eq(result->type, TYPE_INT);
     ck_assert_int_eq(result->data.as_int, 3);
 
     gc_free_all(&gc);
@@ -139,7 +139,7 @@ START_TEST(test_eval_add_multiple)
 
     Value *result = eval_string(&gc, closure, "(+ 1 2 3 4)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, INT);
+    ck_assert_int_eq(result->type, TYPE_INT);
     ck_assert_int_eq(result->data.as_int, 10);
 
     gc_free_all(&gc);
@@ -155,7 +155,7 @@ START_TEST(test_eval_sub)
 
     Value *result = eval_string(&gc, closure, "(- 10 3)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, INT);
+    ck_assert_int_eq(result->type, TYPE_INT);
     ck_assert_int_eq(result->data.as_int, 7);
 
     gc_free_all(&gc);
@@ -171,7 +171,7 @@ START_TEST(test_eval_mul)
 
     Value *result = eval_string(&gc, closure, "(* 3 4)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, INT);
+    ck_assert_int_eq(result->type, TYPE_INT);
     ck_assert_int_eq(result->data.as_int, 12);
 
     gc_free_all(&gc);
@@ -187,7 +187,7 @@ START_TEST(test_eval_div)
 
     Value *result = eval_string(&gc, closure, "(/ 20 4)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, FLOAT);
+    ck_assert_int_eq(result->type, TYPE_FLOAT);
     ck_assert_float_eq(result->data.as_float, 5.0);
 
     gc_free_all(&gc);
@@ -203,7 +203,7 @@ START_TEST(test_eval_nested_arithmetic)
 
     Value *result = eval_string(&gc, closure, "(+ (* 2 3) (* 4 5))");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, INT);
+    ck_assert_int_eq(result->type, TYPE_INT);
     ck_assert_int_eq(result->data.as_int, 26);
 
     gc_free_all(&gc);
@@ -219,7 +219,7 @@ START_TEST(test_eval_quote)
 
     Value *result = eval_string(&gc, closure, "(quote (1 2 3))");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, CONS);
+    ck_assert_int_eq(result->type, TYPE_CONS);
     ck_assert_int_eq(list_length(result), 3);
 
     gc_free_all(&gc);
@@ -236,7 +236,7 @@ START_TEST(test_eval_quote_symbol)
     // Quote should return the symbol itself, not evaluate it
     Value *result = eval_string(&gc, closure, "(quote x)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, SYMBOL);
+    ck_assert_int_eq(result->type, TYPE_SYMBOL);
     ck_assert_str_eq(utstring_body(result->data.as_symbol), "x");
 
     gc_free_all(&gc);
@@ -253,7 +253,7 @@ START_TEST(test_eval_quote_number)
     // Quote of a number should return the number
     Value *result = eval_string(&gc, closure, "(quote 42)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, INT);
+    ck_assert_int_eq(result->type, TYPE_INT);
     ck_assert_int_eq(result->data.as_int, 42);
 
     gc_free_all(&gc);
@@ -270,12 +270,12 @@ START_TEST(test_eval_quote_nested)
     // Quote should preserve nested structure without evaluation
     Value *result = eval_string(&gc, closure, "(quote (+ 1 2))");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, CONS);
+    ck_assert_int_eq(result->type, TYPE_CONS);
     ck_assert_int_eq(list_length(result), 3);
 
     // First element should be the + symbol, not evaluated
     Value *first = list_index(result, 0);
-    ck_assert_int_eq(first->type, SYMBOL);
+    ck_assert_int_eq(first->type, TYPE_SYMBOL);
     ck_assert_str_eq(utstring_body(first->data.as_symbol), "+");
 
     // Numbers should be preserved
@@ -312,7 +312,7 @@ START_TEST(test_eval_define)
     eval_string(&gc, closure, "(define x 42)");
     Value *result = eval_string(&gc, closure, "x");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, INT);
+    ck_assert_int_eq(result->type, TYPE_INT);
     ck_assert_int_eq(result->data.as_int, 42);
 
     gc_free_all(&gc);
@@ -328,7 +328,7 @@ START_TEST(test_eval_if_true)
 
     Value *result = eval_string(&gc, closure, "(if true 10 20)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, INT);
+    ck_assert_int_eq(result->type, TYPE_INT);
     ck_assert_int_eq(result->data.as_int, 10);
 
     gc_free_all(&gc);
@@ -344,7 +344,7 @@ START_TEST(test_eval_if_false)
 
     Value *result = eval_string(&gc, closure, "(if false 10 20)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, INT);
+    ck_assert_int_eq(result->type, TYPE_INT);
     ck_assert_int_eq(result->data.as_int, 20);
 
     gc_free_all(&gc);
@@ -360,7 +360,7 @@ START_TEST(test_eval_lambda)
 
     Value *result = eval_string(&gc, closure, "(lambda (x) x)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, FUNCTION);
+    ck_assert_int_eq(result->type, TYPE_FUNCTION);
 
     gc_free_all(&gc);
 }
@@ -376,7 +376,7 @@ START_TEST(test_eval_lambda_call)
     eval_string(&gc, closure, "(define identity (lambda (x) x))");
     Value *result = eval_string(&gc, closure, "(identity 42)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, INT);
+    ck_assert_int_eq(result->type, TYPE_INT);
     ck_assert_int_eq(result->data.as_int, 42);
 
     gc_free_all(&gc);
@@ -393,7 +393,7 @@ START_TEST(test_eval_lambda_with_arithmetic)
     eval_string(&gc, closure, "(define double (lambda (x) (* x 2)))");
     Value *result = eval_string(&gc, closure, "(double 21)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, INT);
+    ck_assert_int_eq(result->type, TYPE_INT);
     ck_assert_int_eq(result->data.as_int, 42);
 
     gc_free_all(&gc);
@@ -411,7 +411,7 @@ START_TEST(test_eval_closure)
     eval_string(&gc, closure, "(define add-x (lambda (y) (+ x y)))");
     Value *result = eval_string(&gc, closure, "(add-x 5)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, INT);
+    ck_assert_int_eq(result->type, TYPE_INT);
     ck_assert_int_eq(result->data.as_int, 15);
 
     gc_free_all(&gc);
@@ -444,7 +444,7 @@ START_TEST(test_eval_z_combinator_factorial)
     // Test factorial(5) = 120
     Value *result = eval_string(&gc, closure, "(factorial 5)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, INT);
+    ck_assert_int_eq(result->type, TYPE_INT);
     ck_assert_int_eq(result->data.as_int, 120);
 
     gc_free_all(&gc);
@@ -461,7 +461,7 @@ START_TEST(test_eval_quasiquote_simple)
     // Quasiquote without unquote is like quote
     Value *result = eval_string(&gc, closure, "`(1 2 3)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, CONS);
+    ck_assert_int_eq(result->type, TYPE_CONS);
     ck_assert_int_eq(list_length(result), 3);
     ck_assert_int_eq(list_index(result, 0)->data.as_int, 1);
 
@@ -481,7 +481,7 @@ START_TEST(test_eval_quasiquote_with_unquote)
     // Unquote evaluates the expression
     Value *result = eval_string(&gc, closure, "`(1 ,x 3)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, CONS);
+    ck_assert_int_eq(result->type, TYPE_CONS);
     ck_assert_int_eq(list_length(result), 3);
     ck_assert_int_eq(list_index(result, 0)->data.as_int, 1);
     ck_assert_int_eq(list_index(result, 1)->data.as_int, 42);
@@ -506,12 +506,12 @@ START_TEST(test_eval_quasiquote_nested)
     ck_assert_int_eq(list_length(result), 3);
 
     // First element is symbol +
-    ck_assert_int_eq(list_index(result, 0)->type, SYMBOL);
+    ck_assert_int_eq(list_index(result, 0)->type, TYPE_SYMBOL);
     // Second element is 10 (unquoted x)
     ck_assert_int_eq(list_index(result, 1)->data.as_int, 10);
     // Third element is unevaluated list (+ 1 2)
     Value *third = list_index(result, 2);
-    ck_assert_int_eq(third->type, CONS);
+    ck_assert_int_eq(third->type, TYPE_CONS);
     ck_assert_int_eq(list_length(third), 3);
 
     gc_free_all(&gc);
@@ -554,7 +554,7 @@ START_TEST(test_eval_fn_macro_simple)
     // Test it
     Value *result = eval_string(&gc, closure, "(id 42)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, INT);
+    ck_assert_int_eq(result->type, TYPE_INT);
     ck_assert_int_eq(result->data.as_int, 42);
 
     gc_free_all(&gc);
@@ -578,7 +578,7 @@ START_TEST(test_eval_fn_macro_factorial)
     // Test factorial(5) = 120
     Value *result = eval_string(&gc, closure, "(factorial 5)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, INT);
+    ck_assert_int_eq(result->type, TYPE_INT);
     ck_assert_int_eq(result->data.as_int, 120);
 
     gc_free_all(&gc);
@@ -619,14 +619,14 @@ START_TEST(test_eval_lambda_destructure_simple)
         "(define get-first (lambda ((a b)) a))");
     Value *result = eval_string(&gc, closure, "(get-first '(10 20))");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, INT);
+    ck_assert_int_eq(result->type, TYPE_INT);
     ck_assert_int_eq(result->data.as_int, 10);
 
     eval_string(&gc, closure,
         "(define get-second (lambda ((a b)) b))");
     result = eval_string(&gc, closure, "(get-second '(10 20))");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, INT);
+    ck_assert_int_eq(result->type, TYPE_INT);
     ck_assert_int_eq(result->data.as_int, 20);
 
     gc_free_all(&gc);
@@ -708,7 +708,7 @@ START_TEST(test_eval_apply)
     // Test apply with list of arguments
     Value *result = eval_string(&gc, closure, "(apply + (quote (1 2 3)))");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, INT);
+    ck_assert_int_eq(result->type, TYPE_INT);
     ck_assert_int_eq(result->data.as_int, 6);
 
     gc_free_all(&gc);
@@ -725,7 +725,7 @@ START_TEST(test_foldl)
     // Test foldl with sum: (foldl f acc lst)
     Value *result = eval_string(&gc, closure, "(foldl + 0 (quote (1 2 3 4 5)))");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, INT);
+    ck_assert_int_eq(result->type, TYPE_INT);
     ck_assert_int_eq(result->data.as_int, 15);
 
     gc_free_all(&gc);
@@ -861,7 +861,7 @@ START_TEST(test_let_macro)
     Value *result = eval_string(&gc, closure,
         "(let ((x 10) (y 20)) (+ x y))");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, INT);
+    ck_assert_int_eq(result->type, TYPE_INT);
     ck_assert_int_eq(result->data.as_int, 30);
 
     gc_free_all(&gc);
@@ -883,12 +883,12 @@ START_TEST(test_gensym)
     // Verify they're different by checking if they're not equal
     Value *result = eval_string(&gc, closure, "(= s1 s2)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, BOOLEAN);
+    ck_assert_int_eq(result->type, TYPE_BOOLEAN);
     ck_assert(result->data.as_boolean == false);
 
     result = eval_string(&gc, closure, "(= s2 s3)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, BOOLEAN);
+    ck_assert_int_eq(result->type, TYPE_BOOLEAN);
     ck_assert(result->data.as_boolean == false);
 
     gc_free_all(&gc);
@@ -912,7 +912,7 @@ START_TEST(test_gensym_in_macro)
     // Test the macro
     Value *result = eval_string(&gc, closure, "(safe-double 21)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, INT);
+    ck_assert_int_eq(result->type, TYPE_INT);
     ck_assert_int_eq(result->data.as_int, 42);
 
     gc_free_all(&gc);
@@ -1231,25 +1231,25 @@ START_TEST(test_not)
     // not true => false
     Value *result = eval_string(&gc, closure, "(not true)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, BOOLEAN);
+    ck_assert_int_eq(result->type, TYPE_BOOLEAN);
     ck_assert_int_eq(result->data.as_boolean, false);
 
     // not false => true
     result = eval_string(&gc, closure, "(not false)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, BOOLEAN);
+    ck_assert_int_eq(result->type, TYPE_BOOLEAN);
     ck_assert_int_eq(result->data.as_boolean, true);
 
     // not of truthy value (non-false) => false
     result = eval_string(&gc, closure, "(not 42)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, BOOLEAN);
+    ck_assert_int_eq(result->type, TYPE_BOOLEAN);
     ck_assert_int_eq(result->data.as_boolean, false);
 
     // not of nil
     result = eval_string(&gc, closure, "(not nil)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, BOOLEAN);
+    ck_assert_int_eq(result->type, TYPE_BOOLEAN);
     ck_assert_int_eq(result->data.as_boolean, true);
 
     gc_free_all(&gc);
@@ -1266,25 +1266,25 @@ START_TEST(test_and_short_circuit)
     // and with no args => true
     Value *result = eval_string(&gc, closure, "(and)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, BOOLEAN);
+    ck_assert_int_eq(result->type, TYPE_BOOLEAN);
     ck_assert_int_eq(result->data.as_boolean, true);
 
     // and with one arg => that arg
     result = eval_string(&gc, closure, "(and 42)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, INT);
+    ck_assert_int_eq(result->type, TYPE_INT);
     ck_assert_int_eq(result->data.as_int, 42);
 
     // and with all true => last value
     result = eval_string(&gc, closure, "(and true 1 2 3)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, INT);
+    ck_assert_int_eq(result->type, TYPE_INT);
     ck_assert_int_eq(result->data.as_int, 3);
 
     // and with false => false (returns first false)
     result = eval_string(&gc, closure, "(and true false 'unreachable)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, BOOLEAN);
+    ck_assert_int_eq(result->type, TYPE_BOOLEAN);
     ck_assert_int_eq(result->data.as_boolean, false);
 
     // Test short-circuiting: gensym should NOT be called if first arg is false
@@ -1294,7 +1294,7 @@ START_TEST(test_and_short_circuit)
 
     result = eval_string(&gc, closure, "(and false (gensym))");  // gensym should not execute
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, BOOLEAN);
+    ck_assert_int_eq(result->type, TYPE_BOOLEAN);
     ck_assert_int_eq(result->data.as_boolean, false);
 
     result = eval_string(&gc, closure, "(gensym)");  // Should still be G__1, not G__2
@@ -1315,25 +1315,25 @@ START_TEST(test_or_short_circuit)
     // or with no args => false
     Value *result = eval_string(&gc, closure, "(or)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, BOOLEAN);
+    ck_assert_int_eq(result->type, TYPE_BOOLEAN);
     ck_assert_int_eq(result->data.as_boolean, false);
 
     // or with one arg => that arg
     result = eval_string(&gc, closure, "(or 42)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, INT);
+    ck_assert_int_eq(result->type, TYPE_INT);
     ck_assert_int_eq(result->data.as_int, 42);
 
     // or with first true => first truthy value
     result = eval_string(&gc, closure, "(or false false 42 'unreachable)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, INT);
+    ck_assert_int_eq(result->type, TYPE_INT);
     ck_assert_int_eq(result->data.as_int, 42);
 
     // or with all false => false
     result = eval_string(&gc, closure, "(or false false false)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, BOOLEAN);
+    ck_assert_int_eq(result->type, TYPE_BOOLEAN);
     ck_assert_int_eq(result->data.as_boolean, false);
 
     // Test short-circuiting: gensym should NOT be called if first arg is truthy
@@ -1343,7 +1343,7 @@ START_TEST(test_or_short_circuit)
 
     result = eval_string(&gc, closure, "(or 42 (gensym))");  // gensym should not execute
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, INT);
+    ck_assert_int_eq(result->type, TYPE_INT);
     ck_assert_int_eq(result->data.as_int, 42);
 
     result = eval_string(&gc, closure, "(gensym)");  // Should still be G__1, not G__2
@@ -1353,7 +1353,7 @@ START_TEST(test_or_short_circuit)
     // Test that 'or' doesn't evaluate first arg twice (important for side effects)
     result = eval_string(&gc, closure, "(or (gensym) 'unreachable)");  // Uses G__2
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, SYMBOL);
+    ck_assert_int_eq(result->type, TYPE_SYMBOL);
     ck_assert_str_eq(utstring_body(result->data.as_symbol), "G__2");
 
     result = eval_string(&gc, closure, "(gensym)");  // Should be G__3, proving gensym in 'or' was only called once
@@ -1374,17 +1374,17 @@ START_TEST(test_boolean_combinations)
     // Complex boolean expressions
     Value *result = eval_string(&gc, closure, "(and (or false true) (not false))");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, BOOLEAN);
+    ck_assert_int_eq(result->type, TYPE_BOOLEAN);
     ck_assert_int_eq(result->data.as_boolean, true);
 
     result = eval_string(&gc, closure, "(or (and false true) (and true true))");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, BOOLEAN);
+    ck_assert_int_eq(result->type, TYPE_BOOLEAN);
     ck_assert_int_eq(result->data.as_boolean, true);
 
     result = eval_string(&gc, closure, "(not (or false false))");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, BOOLEAN);
+    ck_assert_int_eq(result->type, TYPE_BOOLEAN);
     ck_assert_int_eq(result->data.as_boolean, true);
 
     gc_free_all(&gc);
@@ -1401,39 +1401,39 @@ START_TEST(test_less_than)
     // Integer comparisons
     Value *result = eval_string(&gc, closure, "(< 1 2)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, BOOLEAN);
+    ck_assert_int_eq(result->type, TYPE_BOOLEAN);
     ck_assert_int_eq(result->data.as_boolean, true);
 
     result = eval_string(&gc, closure, "(< 2 1)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, BOOLEAN);
+    ck_assert_int_eq(result->type, TYPE_BOOLEAN);
     ck_assert_int_eq(result->data.as_boolean, false);
 
     result = eval_string(&gc, closure, "(< 2 2)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, BOOLEAN);
+    ck_assert_int_eq(result->type, TYPE_BOOLEAN);
     ck_assert_int_eq(result->data.as_boolean, false);
 
     // Float comparisons
     result = eval_string(&gc, closure, "(< 1.5 2.5)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, BOOLEAN);
+    ck_assert_int_eq(result->type, TYPE_BOOLEAN);
     ck_assert_int_eq(result->data.as_boolean, true);
 
     result = eval_string(&gc, closure, "(< 2.5 1.5)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, BOOLEAN);
+    ck_assert_int_eq(result->type, TYPE_BOOLEAN);
     ck_assert_int_eq(result->data.as_boolean, false);
 
     // Negative numbers
     result = eval_string(&gc, closure, "(< -5 -3)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, BOOLEAN);
+    ck_assert_int_eq(result->type, TYPE_BOOLEAN);
     ck_assert_int_eq(result->data.as_boolean, true);
 
     result = eval_string(&gc, closure, "(< -3 -5)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, BOOLEAN);
+    ck_assert_int_eq(result->type, TYPE_BOOLEAN);
     ck_assert_int_eq(result->data.as_boolean, false);
 
     gc_free_all(&gc);
@@ -1450,28 +1450,28 @@ START_TEST(test_less_than_or_equal)
     // Integer comparisons
     Value *result = eval_string(&gc, closure, "(<= 1 2)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, BOOLEAN);
+    ck_assert_int_eq(result->type, TYPE_BOOLEAN);
     ck_assert_int_eq(result->data.as_boolean, true);
 
     result = eval_string(&gc, closure, "(<= 2 2)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, BOOLEAN);
+    ck_assert_int_eq(result->type, TYPE_BOOLEAN);
     ck_assert_int_eq(result->data.as_boolean, true);
 
     result = eval_string(&gc, closure, "(<= 3 2)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, BOOLEAN);
+    ck_assert_int_eq(result->type, TYPE_BOOLEAN);
     ck_assert_int_eq(result->data.as_boolean, false);
 
     // Float comparisons
     result = eval_string(&gc, closure, "(<= 1.5 2.5)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, BOOLEAN);
+    ck_assert_int_eq(result->type, TYPE_BOOLEAN);
     ck_assert_int_eq(result->data.as_boolean, true);
 
     result = eval_string(&gc, closure, "(<= 2.5 2.5)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, BOOLEAN);
+    ck_assert_int_eq(result->type, TYPE_BOOLEAN);
     ck_assert_int_eq(result->data.as_boolean, true);
 
     gc_free_all(&gc);
@@ -1488,23 +1488,23 @@ START_TEST(test_greater_than)
     // Integer comparisons
     Value *result = eval_string(&gc, closure, "(> 2 1)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, BOOLEAN);
+    ck_assert_int_eq(result->type, TYPE_BOOLEAN);
     ck_assert_int_eq(result->data.as_boolean, true);
 
     result = eval_string(&gc, closure, "(> 1 2)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, BOOLEAN);
+    ck_assert_int_eq(result->type, TYPE_BOOLEAN);
     ck_assert_int_eq(result->data.as_boolean, false);
 
     result = eval_string(&gc, closure, "(> 2 2)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, BOOLEAN);
+    ck_assert_int_eq(result->type, TYPE_BOOLEAN);
     ck_assert_int_eq(result->data.as_boolean, false);
 
     // Float comparisons
     result = eval_string(&gc, closure, "(> 2.5 1.5)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, BOOLEAN);
+    ck_assert_int_eq(result->type, TYPE_BOOLEAN);
     ck_assert_int_eq(result->data.as_boolean, true);
 
     gc_free_all(&gc);
@@ -1521,28 +1521,28 @@ START_TEST(test_greater_than_or_equal)
     // Integer comparisons
     Value *result = eval_string(&gc, closure, "(>= 2 1)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, BOOLEAN);
+    ck_assert_int_eq(result->type, TYPE_BOOLEAN);
     ck_assert_int_eq(result->data.as_boolean, true);
 
     result = eval_string(&gc, closure, "(>= 2 2)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, BOOLEAN);
+    ck_assert_int_eq(result->type, TYPE_BOOLEAN);
     ck_assert_int_eq(result->data.as_boolean, true);
 
     result = eval_string(&gc, closure, "(>= 1 2)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, BOOLEAN);
+    ck_assert_int_eq(result->type, TYPE_BOOLEAN);
     ck_assert_int_eq(result->data.as_boolean, false);
 
     // Float comparisons
     result = eval_string(&gc, closure, "(>= 2.5 1.5)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, BOOLEAN);
+    ck_assert_int_eq(result->type, TYPE_BOOLEAN);
     ck_assert_int_eq(result->data.as_boolean, true);
 
     result = eval_string(&gc, closure, "(>= 2.5 2.5)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, BOOLEAN);
+    ck_assert_int_eq(result->type, TYPE_BOOLEAN);
     ck_assert_int_eq(result->data.as_boolean, true);
 
     gc_free_all(&gc);
@@ -1563,7 +1563,7 @@ START_TEST(test_match_literal_int)
         "  (42 'forty-two) "
         "  (x 'other))");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, SYMBOL);
+    ck_assert_int_eq(result->type, TYPE_SYMBOL);
     ck_assert_str_eq(utstring_body(result->data.as_symbol), "forty-two");
 
     gc_free_all(&gc);
@@ -1585,7 +1585,7 @@ START_TEST(test_match_literal_symbol)
         "  ('define 'define-form) "
         "  (x 'other))");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, SYMBOL);
+    ck_assert_int_eq(result->type, TYPE_SYMBOL);
     ck_assert_str_eq(utstring_body(result->data.as_symbol), "lambda-form");
 
     gc_free_all(&gc);
@@ -1605,7 +1605,7 @@ START_TEST(test_match_variable_binding)
         "  (0 'zero) "
         "  (x x))");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, INT);
+    ck_assert_int_eq(result->type, TYPE_INT);
     ck_assert_int_eq(result->data.as_int, 99);
 
     gc_free_all(&gc);
@@ -1625,9 +1625,9 @@ START_TEST(test_match_list_pattern_fixed)
         "  (('lambda params body) params) "
         "  (x 'no-match))");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, CONS);
+    ck_assert_int_eq(result->type, TYPE_CONS);
     ck_assert_int_eq(list_length(result), 1);
-    ck_assert_int_eq(list_index(result, 0)->type, SYMBOL);
+    ck_assert_int_eq(list_index(result, 0)->type, TYPE_SYMBOL);
     ck_assert_str_eq(utstring_body(list_index(result, 0)->data.as_symbol), "x");
 
     gc_free_all(&gc);
@@ -1647,7 +1647,7 @@ START_TEST(test_match_list_pattern_variadic)
         "  (('apply fn *args) args) "
         "  (x 'no-match))");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, CONS);
+    ck_assert_int_eq(result->type, TYPE_CONS);
     ck_assert_int_eq(list_length(result), 3);
     ck_assert_int_eq(list_index(result, 0)->data.as_int, 1);
     ck_assert_int_eq(list_index(result, 1)->data.as_int, 2);
@@ -1670,10 +1670,10 @@ START_TEST(test_match_nested_patterns)
         "  (('if cond then else) cond) "
         "  (x 'no-match))");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, CONS);
+    ck_assert_int_eq(result->type, TYPE_CONS);
     ck_assert_int_eq(list_length(result), 3);
     // First element should be '='
-    ck_assert_int_eq(list_index(result, 0)->type, SYMBOL);
+    ck_assert_int_eq(list_index(result, 0)->type, TYPE_SYMBOL);
     ck_assert_str_eq(utstring_body(list_index(result, 0)->data.as_symbol), "=");
 
     gc_free_all(&gc);
@@ -1694,7 +1694,7 @@ START_TEST(test_match_with_guard)
         "(match 4 "
         "  (n (if (even? n) 'even 'odd)))");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, SYMBOL);
+    ck_assert_int_eq(result->type, TYPE_SYMBOL);
     ck_assert_str_eq(utstring_body(result->data.as_symbol), "even");
 
     gc_free_all(&gc);
@@ -1714,7 +1714,7 @@ START_TEST(test_match_empty_list)
         "  (() 'empty) "
         "  (x 'not-empty))");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, SYMBOL);
+    ck_assert_int_eq(result->type, TYPE_SYMBOL);
     ck_assert_str_eq(utstring_body(result->data.as_symbol), "empty");
 
     // Also test matching nil token
@@ -1723,7 +1723,7 @@ START_TEST(test_match_empty_list)
         "  (() 'empty) "
         "  (x 'not-empty))");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, SYMBOL);
+    ck_assert_int_eq(result->type, TYPE_SYMBOL);
     ck_assert_str_eq(utstring_body(result->data.as_symbol), "empty");
 
     gc_free_all(&gc);
@@ -1745,7 +1745,7 @@ START_TEST(test_match_nested_empty_list)
         "  ((()) 'list-containing-nil) "
         "  (x 'other))");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, SYMBOL);
+    ck_assert_int_eq(result->type, TYPE_SYMBOL);
     ck_assert_str_eq(utstring_body(result->data.as_symbol), "list-containing-nil");
 
     // Match list containing nil and other elements
@@ -1754,7 +1754,7 @@ START_TEST(test_match_nested_empty_list)
         "  ((() x y) (cons x (cons y '()))) "
         "  (other 'no-match))");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, CONS);
+    ck_assert_int_eq(result->type, TYPE_CONS);
     ck_assert_int_eq(list_length(result), 2);
     ck_assert_int_eq(list_index(result, 0)->data.as_int, 1);
     ck_assert_int_eq(list_index(result, 1)->data.as_int, 2);
@@ -1777,9 +1777,9 @@ START_TEST(test_match_wildcard)
         "  (('lambda _ body) body) "
         "  (x 'no-match))");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, CONS);
+    ck_assert_int_eq(result->type, TYPE_CONS);
     ck_assert_int_eq(list_length(result), 3);
-    ck_assert_int_eq(list_index(result, 0)->type, SYMBOL);
+    ck_assert_int_eq(list_index(result, 0)->type, TYPE_SYMBOL);
     ck_assert_str_eq(utstring_body(list_index(result, 0)->data.as_symbol), "+");
 
     // Multiple wildcards in same pattern
@@ -1788,7 +1788,7 @@ START_TEST(test_match_wildcard)
         "  ((a _ c _ e) (cons a (cons c (cons e '())))) "
         "  (x 'no-match))");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, CONS);
+    ck_assert_int_eq(result->type, TYPE_CONS);
     ck_assert_int_eq(list_length(result), 3);
     ck_assert_int_eq(list_index(result, 0)->data.as_int, 1);
     ck_assert_int_eq(list_index(result, 1)->data.as_int, 3);
@@ -1800,7 +1800,7 @@ START_TEST(test_match_wildcard)
         "  (('if _ then _) then) "
         "  (x 'no-match))");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, INT);
+    ck_assert_int_eq(result->type, TYPE_INT);
     ck_assert_int_eq(result->data.as_int, 42);
 
     // Wildcard with variadic
@@ -1809,7 +1809,7 @@ START_TEST(test_match_wildcard)
         "  (('define name _) name) "
         "  (x 'no-match))");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, SYMBOL);
+    ck_assert_int_eq(result->type, TYPE_SYMBOL);
     ck_assert_str_eq(utstring_body(result->data.as_symbol), "foo");
 
     // Variadic wildcard *_ - matches rest but doesn't bind
@@ -1818,7 +1818,7 @@ START_TEST(test_match_wildcard)
         "  (('+ x *_) x) "
         "  (other 'no-match))");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, INT);
+    ck_assert_int_eq(result->type, TYPE_INT);
     ck_assert_int_eq(result->data.as_int, 1);
 
     gc_free_all(&gc);
@@ -1839,7 +1839,7 @@ START_TEST(test_match_first_match_wins)
         "  (42 'second) "
         "  (y 'third))");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, SYMBOL);
+    ck_assert_int_eq(result->type, TYPE_SYMBOL);
     ck_assert_str_eq(utstring_body(result->data.as_symbol), "first");
 
     gc_free_all(&gc);
@@ -1866,22 +1866,22 @@ START_TEST(test_match_compile_expr)
     Value *result = eval_string(&gc, closure,
         "(compile-expr '(lambda (x) x))");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, CONS);
-    ck_assert_int_eq(list_index(result, 0)->type, SYMBOL);
+    ck_assert_int_eq(result->type, TYPE_CONS);
+    ck_assert_int_eq(list_index(result, 0)->type, TYPE_SYMBOL);
     ck_assert_str_eq(utstring_body(list_index(result, 0)->data.as_symbol), "LAMBDA");
 
     // Test compiling if
     result = eval_string(&gc, closure,
         "(compile-expr '(if true 1 2))");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(list_index(result, 0)->type, SYMBOL);
+    ck_assert_int_eq(list_index(result, 0)->type, TYPE_SYMBOL);
     ck_assert_str_eq(utstring_body(list_index(result, 0)->data.as_symbol), "IF");
 
     // Test compiling literal
     result = eval_string(&gc, closure,
         "(compile-expr 42)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(list_index(result, 0)->type, SYMBOL);
+    ck_assert_int_eq(list_index(result, 0)->type, TYPE_SYMBOL);
     ck_assert_str_eq(utstring_body(list_index(result, 0)->data.as_symbol), "LIT");
     ck_assert_int_eq(list_index(result, 1)->data.as_int, 42);
 
@@ -1902,7 +1902,7 @@ START_TEST(test_match_list_length_mismatch)
         "  (('lambda params body) 'matched-three) "
         "  (x 'no-match))");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, SYMBOL);
+    ck_assert_int_eq(result->type, TYPE_SYMBOL);
     ck_assert_str_eq(utstring_body(result->data.as_symbol), "no-match");
 
     gc_free_all(&gc);
@@ -1935,42 +1935,42 @@ START_TEST(test_match_nested)
     Value *result = eval_string(&gc, closure,
         "(classify '(lambda (*args) args))");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, SYMBOL);
+    ck_assert_int_eq(result->type, TYPE_SYMBOL);
     ck_assert_str_eq(utstring_body(result->data.as_symbol), "variadic-lambda");
 
     // Test unary lambda
     result = eval_string(&gc, closure,
         "(classify '(lambda (x) x))");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, SYMBOL);
+    ck_assert_int_eq(result->type, TYPE_SYMBOL);
     ck_assert_str_eq(utstring_body(result->data.as_symbol), "unary-lambda");
 
     // Test multi-arg lambda
     result = eval_string(&gc, closure,
         "(classify '(lambda (x y z) x))");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, SYMBOL);
+    ck_assert_int_eq(result->type, TYPE_SYMBOL);
     ck_assert_str_eq(utstring_body(result->data.as_symbol), "multi-lambda");
 
     // Test function definition
     result = eval_string(&gc, closure,
         "(classify '(define foo (lambda (x) x)))");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, SYMBOL);
+    ck_assert_int_eq(result->type, TYPE_SYMBOL);
     ck_assert_str_eq(utstring_body(result->data.as_symbol), "function-def");
 
     // Test variable definition
     result = eval_string(&gc, closure,
         "(classify '(define x 42))");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, SYMBOL);
+    ck_assert_int_eq(result->type, TYPE_SYMBOL);
     ck_assert_str_eq(utstring_body(result->data.as_symbol), "variable-def");
 
     // Test unknown form
     result = eval_string(&gc, closure,
         "(classify '(if true 1 2))");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, SYMBOL);
+    ck_assert_int_eq(result->type, TYPE_SYMBOL);
     ck_assert_str_eq(utstring_body(result->data.as_symbol), "unknown");
 
     gc_free_all(&gc);
@@ -1990,7 +1990,7 @@ START_TEST(test_match_no_side_effects_in_unmatched)
     // First, establish baseline - gensym should produce G__0
     Value *result = eval_string(&gc, closure, "(gensym)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, SYMBOL);
+    ck_assert_int_eq(result->type, TYPE_SYMBOL);
     ck_assert_str_eq(utstring_body(result->data.as_symbol), "G__0");
 
     // Match on first pattern - gensym should only be called once (in matched branch)
@@ -2002,13 +2002,13 @@ START_TEST(test_match_no_side_effects_in_unmatched)
 
     // Should be G__1 (only the matched branch executed)
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, SYMBOL);
+    ck_assert_int_eq(result->type, TYPE_SYMBOL);
     ck_assert_str_eq(utstring_body(result->data.as_symbol), "G__1");
 
     // Next gensym should be G__2, not G__4 (proving unmatched branches didn't execute)
     result = eval_string(&gc, closure, "(gensym)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, SYMBOL);
+    ck_assert_int_eq(result->type, TYPE_SYMBOL);
     ck_assert_str_eq(utstring_body(result->data.as_symbol), "G__2");
 
     // Match on second pattern
@@ -2020,13 +2020,13 @@ START_TEST(test_match_no_side_effects_in_unmatched)
 
     // Should be G__3 (only second branch executed)
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, SYMBOL);
+    ck_assert_int_eq(result->type, TYPE_SYMBOL);
     ck_assert_str_eq(utstring_body(result->data.as_symbol), "G__3");
 
     // Next gensym should be G__4
     result = eval_string(&gc, closure, "(gensym)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, SYMBOL);
+    ck_assert_int_eq(result->type, TYPE_SYMBOL);
     ck_assert_str_eq(utstring_body(result->data.as_symbol), "G__4");
 
     gc_free_all(&gc);
@@ -2461,7 +2461,7 @@ END_TEST
 
 static const char *eval_str_of(GC *gc, Closure *closure, const char *src) {
     Value *v = eval_string(gc, closure, src);
-    return (v && v->type == STRING) ? utstring_body(v->data.as_string) : NULL;
+    return (v && v->type == TYPE_STRING) ? utstring_body(v->data.as_string) : NULL;
 }
 
 START_TEST(test_file_io_round_trip)
@@ -2520,7 +2520,7 @@ START_TEST(test_file_io_binary_mode)
     fclose(f);
 
     Value *v = eval_string(&gc, closure, "(read-file \"" IO_TEST_NAME "\")");
-    ck_assert(v != NULL && v->type == STRING);
+    ck_assert(v != NULL && v->type == TYPE_STRING);
     ck_assert_uint_eq(utstring_len(v->data.as_string), raw_len);
     ck_assert(memcmp(utstring_body(v->data.as_string), raw, raw_len) == 0);
 
@@ -2721,7 +2721,7 @@ START_TEST(test_gc_deeply_nested_list)
     gc_collect(&gc, closure);
     Value *v = nested;
     int depth = 0;
-    while (v->type == CONS) {
+    while (v->type == TYPE_CONS) {
         v = list_head(v);
         depth++;
     }
@@ -2760,7 +2760,7 @@ END_TEST
 static bool eval_bool(GC *gc, Closure *closure, const char *src) {
     Value *result = eval_string(gc, closure, src);
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, BOOLEAN);
+    ck_assert_int_eq(result->type, TYPE_BOOLEAN);
     return result->data.as_boolean;
 }
 
@@ -2850,7 +2850,7 @@ START_TEST(test_uninterned_bindings_do_not_collide)
         "  `(let ((,t 1)) ,body)))");
     Value *result = eval_string(&gc, closure, "(with-gensym G__0)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, INT);
+    ck_assert_int_eq(result->type, TYPE_INT);
     ck_assert_int_eq(result->data.as_int, 100);
 
     // Same with a unique whose print name is the user's variable name
@@ -2860,7 +2860,7 @@ START_TEST(test_uninterned_bindings_do_not_collide)
         "  `(let ((,t 1)) (+ ,t ,body))))");
     result = eval_string(&gc, closure, "(with-unique tmp)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, INT);
+    ck_assert_int_eq(result->type, TYPE_INT);
     ck_assert_int_eq(result->data.as_int, 201);
 
     // Two uniques with the same print name are two distinct variables
@@ -2909,7 +2909,7 @@ START_TEST(test_match_uninterned)
         "  `(match ,v (,g (+ ,g G__0)))))");
     Value *result = eval_string(&gc, closure, "(inc-match 5)");
     ck_assert_ptr_nonnull(result);
-    ck_assert_int_eq(result->type, INT);
+    ck_assert_int_eq(result->type, TYPE_INT);
     ck_assert_int_eq(result->data.as_int, 105);
 
     gc_free_all(&gc);
