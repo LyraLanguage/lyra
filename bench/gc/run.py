@@ -14,6 +14,7 @@ Usage:
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -72,6 +73,17 @@ def peak_memory_runner():
 RUN = peak_memory_runner()
 
 
+def normalize(out):
+    """Program output with pointer values (printed functions) blanked."""
+    return re.sub(r"0x[0-9a-fA-F]+", "0x?", out.strip())
+
+
+def base_env():
+    env = dict(os.environ)
+    env["LYRA_HASH_SEED"] = "1"  # same dict iteration order in every run
+    return env
+
+
 def stats_of(stderr):
     for line in stderr.splitlines():
         if line.startswith("LYRA_GC_STATS "):
@@ -80,7 +92,7 @@ def stats_of(stderr):
 
 
 def run_stats(lyra, workload, **env_extra):
-    env = dict(os.environ)
+    env = base_env()
     for k in ("LYRA_GC_PROBE_EVERY", "LYRA_GC_PROBE_SWEEP"):
         env.pop(k, None)
     env.update({k: str(v) for k, v in env_extra.items()})
@@ -90,7 +102,7 @@ def run_stats(lyra, workload, **env_extra):
     d = stats_of(err)
     d["wall_s"] = secs
     d["peak_bytes"] = peak
-    d["stdout"] = out.strip().splitlines()[-1] if out.strip() else ""
+    d["stdout"] = normalize(out)
     return d
 
 
@@ -102,11 +114,11 @@ def measure(plain, stats, repeat):
         if plain:
             best = None
             for _ in range(repeat):
-                secs, peak, out, err, rc = RUN([plain, path], dict(os.environ))
+                secs, peak, out, err, rc = RUN([plain, path], base_env())
                 if rc != 0:
                     raise RuntimeError(f"{w} exited {rc}:\n{err[-2000:]}")
                 if best is None or secs < best[0]:
-                    best = (secs, peak, out.strip().splitlines()[-1] if out.strip() else "")
+                    best = (secs, peak, normalize(out))
             r["plain"] = {"wall_s": best[0], "peak_bytes": best[1], "stdout": best[2]}
         if stats:
             r["count"] = run_stats(stats, w)
