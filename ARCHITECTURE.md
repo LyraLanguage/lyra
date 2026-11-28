@@ -595,6 +595,7 @@ The Lyra interpreter supports multiple modes:
   - `test_eval.c`: 91 tests covering evaluation, special forms, macros, recursion, folds, list functions, gensym, match patterns, print/write, panics
   - `test_list.c`: 25 tests covering list operations
   - `test_parser.c`: 18 tests covering lexing and parsing (including integer literal bounds)
+  - `test_read.c`: 9 tests for `read`/`read-many`: atoms and lists, no evaluation, round trips with `repr` (strings with NUL escapes, quote forms), comments, failures returning `missing`, multi-form strings, `#:` syntax, argument errors, GC
   - `test_string.c`: 18 tests for the string intrinsics: `count`, `byte`, `slice` (including UTF-8 boundary rejection), `find`, `starts-with?`/`ends-with?`, `parse-int` bounds, `bytes`/`from-bytes` round trips and errors, `join`, bytewise ordering, and NUL handling in equality, hashing, `string`, `write`, `repr`/reader round trip, `symbol` and GC
   - `test_dict.c`: 23 tests for dicts, sets and hashing: SipHash-1-3 reference vectors and streaming, equal-values-hash-equal, trie persistence, random insert/remove workloads checked against an array and `champ_validate` (normal hash, all-colliding hash, few-bucket hash, deep-path hashes), canonical equality across insertion orders, `missing` vs `nil`, unhashable keys, printing round trips, set algebra, 3000-key dicts, and GC survival (including collision nodes)
   - GC tests include a collection over a 1M-element list and a 100k-deep nested list (`test_eval.c`), which overflowed the recursive marker

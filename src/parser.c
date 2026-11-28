@@ -11,6 +11,21 @@
 #include <errno.h>
 #include <limits.h>
 #include <stdbool.h>
+#include <stdarg.h>
+
+// Parse diagnostics go to stderr unless suppressed (see parse_form_quiet). A
+// file-static flag rather than a parameter threaded through every helper; the
+// interpreter is single-threaded. A later version that reports positions can
+// replace this with a diagnostic record filled in at the failure site.
+static bool diagnostics_enabled = true;
+
+static void parse_diag(const char *fmt, ...) {
+    if (!diagnostics_enabled) return;
+    va_list ap;
+    va_start(ap, fmt);
+    vfprintf(stderr, fmt, ap);
+    va_end(ap);
+}
 
 // Helper to create tokens (takes ownership of value)
 static Token make_token(TokenType type, UT_string *value, size_t line, size_t column) {
@@ -98,7 +113,7 @@ static Token lex_string(Lexer* lex) {
                 default:
                     // Unknown escapes are errors, so a meaning can be added
                     // later without breaking existing programs.
-                    fprintf(stderr, "Unknown escape sequence in string literal: \\%c (line %zu)\n",
+                    parse_diag("Unknown escape sequence in string literal: \\%c (line %zu)\n",
                             next, lex->line);
                     utstring_free(buffer);
                     return make_token(TOKEN_ERROR, NULL, start_line, start_col);
@@ -245,7 +260,7 @@ static Value* parse_atom(GC *gc, Token* tok) {
                 errno = 0;
                 long long n = strtoll(text, NULL, 10);
                 if (errno == ERANGE || n < INT_MIN || n > INT_MAX) {
-                    fprintf(stderr, "Integer literal out of range: %s\n", text);
+                    parse_diag("Integer literal out of range: %s\n", text);
                     return NULL;
                 }
                 val = make_int(gc, (int)n);
@@ -269,7 +284,7 @@ static Value* parse_atom(GC *gc, Token* tok) {
             break;  // the lexer already reported it
 
         default:
-            fprintf(stderr, "Unexpected token type in parse_atom\n");
+            parse_diag("Unexpected token type in parse_atom\n");
             break;
     }
 
@@ -293,8 +308,12 @@ static Value* parse_list(GC *gc, Lexer* lex) {
 
         if (tok.type == TOKEN_EOF) {
             free_token(&tok);
+<<<<<<< HEAD
             fprintf(stderr, "Unexpected EOF while parsing list\n");
             gc_root_restore(gc, roots);
+=======
+            parse_diag("Unexpected EOF while parsing list\n");
+>>>>>>> 424bab4 (Add read and read-many intrinsics)
             return NULL;
         }
 
@@ -355,19 +374,33 @@ static Value* parse_expr(GC *gc, Lexer *lex, Token *current) {
 }
 
 // Main parse function with position tracking
-Value* parse_with_pos(GC *gc, const char *input, size_t *consumed) {
+static Value *parse_form_impl(GC *gc, const char *input, size_t *consumed, ParseStatus *status) {
     Lexer lex = make_lexer(input);
     Token tok = next_token(&lex);
 
     if (tok.type == TOKEN_EOF) {
         free_token(&tok);
         if (consumed) *consumed = lex.pos;
+        if (status) *status = PARSE_EOF;
         return NULL;
     }
 
     Value *result = parse_expr(gc, &lex, &tok);
     if (consumed) *consumed = lex.pos;
+    if (status) *status = result ? PARSE_OK : PARSE_ERROR;
     return result;
+}
+
+Value *parse_form(GC *gc, const char *input, size_t *consumed, ParseStatus *status, bool quiet) {
+    bool saved = diagnostics_enabled;
+    diagnostics_enabled = !quiet;
+    Value *result = parse_form_impl(gc, input, consumed, status);
+    diagnostics_enabled = saved;
+    return result;
+}
+
+Value* parse_with_pos(GC *gc, const char *input, size_t *consumed) {
+    return parse_form(gc, input, consumed, NULL, false);
 }
 
 // Main parse function (backward compatibility)

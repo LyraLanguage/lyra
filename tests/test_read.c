@@ -1,0 +1,215 @@
+// Tests for `read` and `read-many` (src/intrinsics_read.c).
+#include <check.h>
+#include <stdlib.h>
+#include <stdio.h>
+#include <string.h>
+#include <stdbool.h>
+#include "../src/eval.h"
+#include "../src/parser.h"
+#include "../src/prelude.h"
+#include "../src/closure.h"
+#include "../src/gc.h"
+#include "../src/intrinsics.h"
+#include "../src/repr.h"
+#include "../src/panic.h"
+#include "../src/types/value.h"
+#include "../src/types/list.h"
+#include "../src/types/string.h"
+
+typedef struct Interp {
+    GC gc;
+    Closure *global;
+} Interp;
+
+static void interp_init(Interp *in) {
+    gc_init(&in->gc);
+    in->global = make_closure(&in->gc, NULL);
+    prelude(&in->gc, in->global);
+}
+
+static void interp_free(Interp *in) {
+    gc_free_all(&in->gc);
+}
+
+static Value *run(Interp *in, const char *src) {
+    Value *parsed = parse(&in->gc, src);
+    ck_assert_msg(parsed != NULL, "parse failed: %s", src);
+    Value *result = eval_s_expr(&in->gc, in->global, parsed);
+    ck_assert_msg(result != NULL, "evaluation failed: %s", src);
+    return result;
+}
+
+static bool run_true(Interp *in, const char *src) {
+    Value *v = run(in, src);
+    ck_assert_msg(v->type == TYPE_BOOLEAN, "expected a boolean from %s", src);
+    return v->data.as_boolean;
+}
+
+static bool eval_panics(Interp *in, const char *src) {
+    Value *parsed = parse(&in->gc, src);
+    ck_assert_msg(parsed != NULL, "parse failed: %s", src);
+    PanicHandler handler;
+    panic_push(&handler);
+    if (setjmp(handler.env) == 0) {
+        eval_s_expr(&in->gc, in->global, parsed);
+        panic_pop(&handler);
+        return false;
+    }
+    return true;
+}
+
+#define ASSERT_TRUE(in, src) ck_assert_msg(run_true((in), (src)), "expected true: %s", (src))
+#define ASSERT_MISSING(in, src) ck_assert_msg(run((in), (src)) == MISSING, "expected missing: %s", (src))
+
+START_TEST(test_read_atoms_and_lists)
+{
+    Interp in; interp_init(&in);
+    ASSERT_TRUE(&in, "(= (read \"42\") 42)");
+    ASSERT_TRUE(&in, "(= (read \"-7\") -7)");
+    ASSERT_TRUE(&in, "(= (read \"3.5\") 3.5)");
+    ASSERT_TRUE(&in, "(= (read \"foo\") 'foo)");
+    ASSERT_TRUE(&in, "(= (read \"\\\"hi\\\"\") \"hi\")");
+    ASSERT_TRUE(&in, "(= (read \"(1 (2 3) foo)\") '(1 (2 3) foo))");
+    ASSERT_TRUE(&in, "(= (read \"()\") nil)");
+    ASSERT_TRUE(&in, "(= (read \"'x\") '(quote x))");
+    ASSERT_TRUE(&in, "(= (read \"`(a ,b ,@c)\") '(quasiquote (a (unquote b) (unquote-splicing c))))");
+    interp_free(&in);
+}
+END_TEST
+
+START_TEST(test_read_does_not_evaluate)
+{
+    Interp in; interp_init(&in);
+    ASSERT_TRUE(&in, "(= (read \"(panic \\\"boom\\\")\") '(panic \"boom\"))");
+    ASSERT_TRUE(&in, "(= (read \"(define zzz 1)\") '(define zzz 1))");
+    interp_free(&in);
+}
+END_TEST
+
+// Evaluates `expr`, prints the result with repr, reads that text back through
+// the `read` intrinsic and checks the two values are equal. (`repr` is a C
+// function, not yet a Lyra one, so the round trip is driven from C.)
+static void assert_roundtrip(Interp *in, const char *expr) {
+    Value *v = run(in, expr);
+    UT_string *text = gc_alloc_string(&in->gc);
+    utstring_concat(text, repr(&in->gc, v));
+    Value *args = NIL;
+    list_push(&in->gc, make_string(&in->gc, text), &args);
+    Value *back = intrinsic_read(&in->gc, in->global, args);
+    ck_assert_msg(values_equal(v, back), "round trip failed for %s (printed %s)", expr, utstring_body(text));
+}
+
+START_TEST(test_read_roundtrip_repr)
+{
+    Interp in; interp_init(&in);
+    assert_roundtrip(&in, "'(1 2.5 \"s\" (sym) (quote q))");
+    assert_roundtrip(&in, "\"a\0b\n\\\"q\\\"\\\t\r\01\"");
+    assert_roundtrip(&in, "'abc");
+    assert_roundtrip(&in, "-123");
+    assert_roundtrip(&in, "0.25");
+    assert_roundtrip(&in, "''x");
+    assert_roundtrip(&in, "'(quasiquote (a (unquote b) (unquote-splicing c)))");
+    assert_roundtrip(&in, "nil");
+    interp_free(&in);
+}
+END_TEST
+
+START_TEST(test_read_comments)
+{
+    Interp in; interp_init(&in);
+    ASSERT_TRUE(&in, "(= (read \"; leading\\n(1 ; inner\\n 2)\") '(1 2))");
+    interp_free(&in);
+}
+END_TEST
+
+START_TEST(test_read_failures_are_missing)
+{
+    Interp in; interp_init(&in);
+    ASSERT_MISSING(&in, "(read \"(1 2\")");
+    ASSERT_MISSING(&in, "(read \")\")");
+    ASSERT_MISSING(&in, "(read \"\\\"bad \\\\q escape\\\"\")");
+    ASSERT_MISSING(&in, "(read \"99999999999\")");
+    ASSERT_MISSING(&in, "(read \"'\")");
+    ASSERT_MISSING(&in, "(read-many \"(1) (2\")");
+    ASSERT_MISSING(&in, "(read-many \"1 )\")");
+    // The interpreter is still usable afterwards.
+    ASSERT_TRUE(&in, "(= (read \"1\") 1)");
+    interp_free(&in);
+}
+END_TEST
+
+START_TEST(test_read_many)
+{
+    Interp in; interp_init(&in);
+    ASSERT_TRUE(&in, "(= (read-many \"1 (a b) \\\"s\\\" 'q\") '(1 (a b) \"s\" (quote q)))");
+    ASSERT_TRUE(&in, "(= (read-many \"\") nil)");
+    ASSERT_TRUE(&in, "(= (read-many \"  \\n\\t \") nil)");
+    ASSERT_TRUE(&in, "(= (read-many \"; only a comment\\n\") nil)");
+    ASSERT_TRUE(&in, "(= (read-many \"(a) ; c\\n(b) ; trailing\") '((a) (b)))");
+    interp_free(&in);
+}
+END_TEST
+
+START_TEST(test_read_uninterned_syntax)
+{
+    // `#:name` isn't special to the reader: it's an ordinary interned symbol
+    // whose name is "#:name", never the uninterned symbol it was printed from.
+    Interp in; interp_init(&in);
+    ASSERT_TRUE(&in, "(= (read \"#:G__0\") (symbol \"#:G__0\"))");
+    Value *g = run(&in, "(gensym)");
+    UT_string *text = gc_alloc_string(&in.gc);
+    utstring_concat(text, repr(&in.gc, g));
+    Value *args = NIL;
+    list_push(&in.gc, make_string(&in.gc, text), &args);
+    Value *back = intrinsic_read(&in.gc, in.global, args);
+    ck_assert(!values_equal(g, back));
+    ASSERT_TRUE(&in, "(= (string (read \"#:foo\")) \"#:foo\")");
+    interp_free(&in);
+}
+END_TEST
+
+START_TEST(test_read_arg_errors)
+{
+    Interp in; interp_init(&in);
+    ck_assert(eval_panics(&in, "(read 1)"));
+    ck_assert(eval_panics(&in, "(read)"));
+    ck_assert(eval_panics(&in, "(read \"a\" \"b\")"));
+    ck_assert(eval_panics(&in, "(read-many 'x)"));
+    interp_free(&in);
+}
+END_TEST
+
+START_TEST(test_read_survives_gc)
+{
+    Interp in; interp_init(&in);
+    run(&in, "(define forms (read-many \"(a b c) (d e f) \\\"str\\\"\"))");
+    gc_collect(&in.gc, in.global);
+    ASSERT_TRUE(&in, "(= forms '((a b c) (d e f) \"str\"))");
+    interp_free(&in);
+}
+END_TEST
+
+static Suite *read_suite(void) {
+    Suite *s = suite_create("Read");
+    TCase *tc = tcase_create("Read");
+    tcase_set_timeout(tc, 300);
+    tcase_add_test(tc, test_read_atoms_and_lists);
+    tcase_add_test(tc, test_read_does_not_evaluate);
+    tcase_add_test(tc, test_read_roundtrip_repr);
+    tcase_add_test(tc, test_read_comments);
+    tcase_add_test(tc, test_read_failures_are_missing);
+    tcase_add_test(tc, test_read_many);
+    tcase_add_test(tc, test_read_uninterned_syntax);
+    tcase_add_test(tc, test_read_arg_errors);
+    tcase_add_test(tc, test_read_survives_gc);
+    suite_add_tcase(s, tc);
+    return s;
+}
+
+int main(void) {
+    SRunner *sr = srunner_create(read_suite());
+    srunner_run_all(sr, CK_NORMAL);
+    int number_failed = srunner_ntests_failed(sr);
+    srunner_free(sr);
+    return number_failed == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+}
