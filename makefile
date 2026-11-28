@@ -23,7 +23,7 @@ TEST_SRCS = $(wildcard $(TEST_DIR)/*.c)
 TEST_BINS = $(TEST_SRCS:$(TEST_DIR)/%.c=$(BUILD_DIR)/%)
 LIB_OBJS = $(filter-out $(BUILD_DIR)/main.o, $(OBJS))
 
-.PHONY: all clean install test
+.PHONY: all clean install test bench
 
 all: $(TARGET)
 
@@ -48,6 +48,13 @@ test: $(TEST_BINS)
 
 $(BUILD_DIR)/test_%: $(TEST_DIR)/test_%.c $(LIB_OBJS) | $(BUILD_DIR)
 	$(CC) $(CFLAGS) $< $(LIB_OBJS) -o $@ $(LDFLAGS) -lcheck -pthread -lm
+
+# Allocation/time benchmark (bench/): `make bench && bench/run.sh build/lyra_bench`
+BENCH_SRCS = $(wildcard bench/*.c)
+bench: $(BUILD_DIR)/lyra_bench
+
+$(BUILD_DIR)/lyra_bench: $(BENCH_SRCS) $(LIB_OBJS) | $(BUILD_DIR)
+	$(CC) $(CFLAGS) -I$(SRC_DIR) $(BENCH_SRCS) $(LIB_OBJS) -o $@ $(LDFLAGS) -pthread -lm
 
 clean:
 	rm -rf $(BUILD_DIR) $(TARGET)

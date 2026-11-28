@@ -63,6 +63,12 @@ typedef struct GC {
     size_t gensym_counter;  // numbers gensym print names (G__0, G__1, ...)
     size_t uninterned_counter;  // serial in uninterned symbol keys (see symbol.h)
     UT_array *mark_stack;  // the mark phase's worklist of object pointers, kept between collections
+    // Cumulative allocation statistics, never reset by a collection (readers
+    // take deltas). Bytes include each object's GCObject header. Malloc'd
+    // memory outside GC objects (uthash tables, string buffers) isn't counted.
+    size_t total_allocs;
+    size_t total_bytes;
+    size_t collections;
 } GC;
 
 /// @struct Cons
@@ -79,7 +85,7 @@ struct Cons {
 };
 
 /// @struct Variable
-/// @brief Variable is an item in a Closure's hash table.
+/// @brief Variable is an item in a Closure's overflow hash table (`defs`).
 struct Variable {
     /// @brief The variable's name. 
     UT_string *key;
@@ -89,15 +95,37 @@ struct Variable {
     UT_hash_handle hh;
 };
 
+/// @brief One inline binding in a Closure's `slots`.
+typedef struct Binding {
+    UT_string *key;
+    Value *value;
+} Binding;
+
 /// @struct Closure
-/// @brief Storage mechanism for variable definitions.
+/// @brief An environment frame: the variables bound in one scope.
 ///
-/// Each Function call creates a Closure capturing the definitions inside the function.
-/// The closures form a linked list back to the global closure with lexical binding semantics.
+/// Each derived function or macro call creates a Closure for its parameters;
+/// the closures form a linked list back to the global closure with lexical
+/// binding semantics. A frame is one GC block with room for `capacity` inline
+/// bindings (`slots`, sized at creation, e.g. to a lambda's parameter count).
+/// A binding that doesn't fit (every binding of the global closure, a
+/// `define` beyond a frame's capacity) goes into the `defs` uthash table,
+/// created only on first use. A key lives in exactly one of the two, so the
+/// order lookup checks them in doesn't matter (closure.c).
+#ifdef _MSC_VER
+#pragma warning(push)
+#pragma warning(disable : 4200)  // flexible array member: standard C99, but MSVC warns
+#endif
 struct Closure {
-    Variable *defs;
     Closure *parent;
+    Variable *defs;
+    size_t count;     // slots in use
+    size_t capacity;  // slots allocated
+    Binding slots[];
 };
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif
 
 /// @brief C lang definition of a function or macro. 
 ///

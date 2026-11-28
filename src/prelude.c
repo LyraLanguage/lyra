@@ -144,12 +144,17 @@ void prelude(GC *gc, Closure *closure) {
         "   (lambda (x) (f (lambda (*args) (apply (x x) args)))))))"
     );
 
-    // Define fn macro: (fn name (params...) body) => (define name (Z (lambda (name) (lambda (params...) body))))
-    // This allows the function to reference itself by name for recursion
+    // Define fn macro: (fn name (params...) body)
+    //   => (define name ((lambda () (define name (lambda (params...) body)) name)))
+    // The function refers to itself through `name` bound in a private frame
+    // that nothing else can reach, so its recursive calls are fixed at
+    // definition: redefining `name` outside later doesn't redirect them.
+    // (Until #61 this used the Z combinator, which cost two fresh lambdas and
+    // three extra frames per recursive call; `Z` itself stays defined above.)
     // NOTE: Hygienic - all symbols in template are user-provided (name, params, body)
     eval(gc, closure,
         "(define-macro fn (lambda (name params body) "
-        "  `(define ,name (Z (lambda (,name) (lambda ,params ,body))))))"
+        "  `(define ,name ((lambda () (define ,name (lambda ,params ,body)) ,name)))))"
     );
 
     eval(gc, closure,

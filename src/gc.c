@@ -25,6 +25,9 @@ void gc_init(GC *gc) {
     gc->max_objects = GC_INITIAL_THRESHOLD;
     gc->gensym_counter = 0;
     gc->uninterned_counter = 0;
+    gc->total_allocs = 0;
+    gc->total_bytes = 0;
+    gc->collections = 0;
     static const UT_icd ptr_icd = {sizeof(void *), NULL, NULL, NULL};
     utarray_new(gc->mark_stack, &ptr_icd);
 }
@@ -45,6 +48,8 @@ static void *gc_alloc_block(GC *gc, size_t size, GCObjectType type) {
     obj->type = type;
     gc->head = obj;
     gc->num_objects++;
+    gc->total_allocs++;
+    gc->total_bytes += sizeof(GCObject) + size;
     return obj + 1;
 }
 
@@ -65,10 +70,12 @@ Cons *gc_alloc_cons(GC *gc) {
     return cons;
 }
 
-Closure *gc_alloc_closure(GC *gc) {
-    Closure *closure = gc_alloc_block(gc, sizeof(Closure), GC_CLOSURE);
+Closure *gc_alloc_closure(GC *gc, size_t capacity) {
+    Closure *closure = gc_alloc_block(gc, sizeof(Closure) + capacity * sizeof(Binding), GC_CLOSURE);
     closure->defs = NULL;
     closure->parent = NULL;
+    closure->count = 0;
+    closure->capacity = capacity;
     return closure;
 }
 
@@ -165,6 +172,10 @@ static void gc_trace(GC *gc, void *obj, GCObjectType type) {
         case GC_CLOSURE: {
             Closure *closure = obj;
             push_object(gc, closure->parent);
+            for (size_t i = 0; i < closure->count; i++) {
+                push_object(gc, closure->slots[i].key);
+                push_value(gc, closure->slots[i].value);
+            }
             Variable *var, *tmp;
             HASH_ITER(hh, closure->defs, var, tmp) {
                 push_object(gc, var);
@@ -252,6 +263,7 @@ void gc_sweep(GC *gc) {
 
 // Run a full mark-and-sweep cycle
 void gc_collect(GC *gc, Closure *root_closure) {
+    gc->collections++;
     // Mark phase: mark all reachable objects from roots
     gc_mark(gc, root_closure);
 

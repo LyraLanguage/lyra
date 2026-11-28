@@ -14,6 +14,14 @@ Value *call(GC *gc, Closure *closure, Callable *callable, Value *arguments);
 // (destructuring, variadics). Panics on an arity or destructuring mismatch.
 void assign_args(GC *gc, Closure *closure, Value *params, Value *args);
 
+// The number of names a processed parameter list binds (destructuring
+// patterns counted by their leaves): the inline slots its call frame needs.
+size_t count_param_slots(Value *params);
+
+// A new frame under `parent`, sized for `params`, with `args` bound to them
+// (assign_args).
+Closure *bind_args(GC *gc, Closure *parent, Value *params, Value *args);
+
 // Run a derived macro's body against (unevaluated) args in a child of
 // `closure` and return the expansion, without evaluating it.
 Value *expand_derived_macro(GC *gc, Derived callable, Value *args);

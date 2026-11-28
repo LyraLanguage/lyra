@@ -107,7 +107,11 @@ Lyra's error model (DESIGN.md "Error Handling"): **panic** for programmer errors
 
 ## Value Types
 - Core types defined in `src/types/value.h`: TYPE_CONS, TYPE_INT, TYPE_FLOAT, TYPE_BOOLEAN, TYPE_STRING, TYPE_SYMBOL, TYPE_FUNCTION, TYPE_MACRO, TYPE_DICT, TYPE_SET
-- Closures use uthash for variable storage, keyed by the symbol's `as_symbol` UT_string bytes (with explicit length, so embedded NULs count)
+- **Closures (environment frames)** ([src/closure.c](src/closure.c), struct in `value.h`): one GC block holding `parent`, `capacity` inline `Binding` slots (key + value) sized at creation, and a `defs` uthash table that is only allocated when a binding doesn't fit in the slots (#61). Keys are the symbol's `as_symbol` UT_string bytes, compared with explicit length in both places (embedded NULs count).
+  - `make_frame(gc, parent, n)` sizes a frame for `n` bindings; `make_closure(gc, parent)` is `n = 0`, so the global closure keeps everything in its hash table. A derived call's frame is sized by `count_param_slots` (each parameter name, destructuring patterns counted by their leaves); a `match` clause frame by the pattern's symbol count (an upper bound).
+  - `set_var` replaces an existing binding in either place, else appends a slot while there's room, else adds to the hash table. So a key is in exactly one of the two, and a `define` in a body, a repeated parameter name (the last occurrence wins), `begin`/`eval-string` defining into the calling frame, and `del_var` (which compacts the slots) all keep the old semantics. `get_var` walks the parent chain checking each frame's slots (linear scan; frames are small) then its table
+  - **Direct argument binding**: when a call's head is a derived function with a plain parameter list (symbols, optionally a final variadic) and the argument count fits, `run` evaluates each argument straight into the new frame's slots (`bind_arg_exprs` in eval.c) instead of building an argument list first. Anything else (destructuring, an arity mismatch, `apply`, macros) takes the general path, `eval_args` then `bind_args`/`assign_args`, which also raises the arity panic after evaluating every argument, as before
+  - **GC**: `gc_trace` pushes `parent`, each used slot's key and value, then the table's `Variable`s. Sweep's `release_closure_tables` is unchanged (`HASH_CLEAR` is a no-op on a frame with no table)
 - **Interned vs. uninterned symbols** (`src/types/symbol.h`): both are SYMBOL (`is-symbol` is true for both).
   - Interned symbols (from the reader and `symbol`) are equal when their names are equal.
   - Uninterned symbols (from `unique` and `gensym`) are equal only to themselves, never to an interned symbol of the same name.
@@ -138,7 +142,7 @@ Split like Rust's `Hash`/`Hasher`: [src/value_hash.c](src/value_hash.c) decides 
 - **Equality** (`values_equal`) moved from `intrinsics.c` to [src/types/value.c](src/types/value.c) so the trie can use it; it compares dicts and sets with `champ_equal`.
 
 ## Recursion & Macros
-- **Z Combinator**: The Z combinator (call-by-value Y combinator) now works correctly for recursive functions
+- **Z Combinator**: The Z combinator (call-by-value Y combinator) is defined in the prelude as `Z` and works for recursive functions. `fn` used it until #61; nothing in the prelude needs it now, but it stays as an ordinary function
   - Fixed GC bugs that were incorrectly freeing live values in closures
   - The Z combinator creates complex closure references, making it a good stress test for the GC
   - Updated to support variadic arguments: `(lambda (*args) (apply (x x) args))`
@@ -154,8 +158,9 @@ Split like Rust's `Hash`/`Hasher`: [src/value_hash.c](src/value_hash.c) decides 
 
 - **`fn` Macro**: Convenient syntax for defining recursive functions
   - Syntax: `(fn name (params...) body)`
-  - Expands to: `(define name (Z (lambda (name) (lambda (params...) body))))`
-  - Automatically wraps function in Z combinator for recursion
+  - Expands to: `(define name ((lambda () (define name (lambda (params...) body)) name)))`
+  - The function sees itself through `name` bound in a private frame (the inner `lambda ()` call's) that nothing else can reach. So the self-reference is fixed at definition: redefining `name` in the outer scope later doesn't redirect the old function's recursive calls (Ysanne preferred this to plain late-bound `(define name (lambda ...))`, which invites redefinition bugs; #61). Inside the body, `name` is the same function object as outside
+  - Until #61 it expanded to `(define name (Z (lambda (name) (lambda (params...) body))))`. Same semantics, but every recursive call went through Z's `(lambda (*args) (apply (x x) args))`, which built two fresh lambdas and three extra frames per call: a `fn` loop cost 3x a `lambda` loop, and so did `map`/`filter`/`foldl`, which are `fn`s
   - Example: `(fn factorial (n) (if (= n 0) 1 (* n (factorial (- n 1)))))`
 
 - **Quasiquote/Unquote**: Template mechanism for macros
@@ -184,7 +189,7 @@ Not tail positions: operands and call heads, `if` conditions, all but the last f
 - intrinsics keep the plain `Intrinsic` signature. One that has a tail position returns `eval_tail(closure, expr)` or `apply_tail(closure, callable, args)` (or `eval_body_tail` for a body) instead of evaluating that form itself. These park the next state in a static `pending` slot and return a private marker value. `run` is the only caller of intrinsics, so it is the only code that ever sees the marker, and it reads `pending` back right after the intrinsic returns. **A new special form with a tail position should use these**; calling `eval_s_expr` there instead is still correct, just not a tail call
 - **GC**: collection only runs at top-level safe points, never inside `run`, so objects reachable only from the loop's locals can't be swept mid-loop. If collection ever runs mid-evaluation, `run`'s `closure`/`expr`/`args` locals (and `pending`) will need rooting like any other C-held value
 - **Panics**: no `setjmp` frame is installed inside the evaluator, so a tail call never jumps over a handler. Every handler is a C top-level one
-- **Memory still grows** with the number of iterations of a long loop, though the stack doesn't: each call allocates a closure, its variable table and its argument list, and nothing is collected until the top-level form finishes. In a Debug MSVC build that is roughly 2 KB per iteration of a simple loop (about 2 GB for 1,000,000 iterations), and several times that for `fn`-defined functions, which go through the Z combinator. Collecting during evaluation would fix it; see Known Issues
+- **Memory still grows** with the number of iterations of a long loop, though the stack doesn't: each call allocates a frame, the argument lists of any intrinsic calls and boxed int results, and nothing is collected until the top-level form finishes. After #61's inline-slot frames a simple loop allocates 10 GC objects (512 bytes, about 0.7 KB of process memory) per iteration, and a `fn` loop the same since `fn` no longer goes through the Z combinator; measure with `lyra_bench` (see Benchmarks). Collecting during evaluation would fix the growth; see Known Issues
 
 ## Intrinsic Functions & Special Forms
 Available built-in functions and special forms defined in [src/prelude.c](src/prelude.c):
@@ -286,7 +291,7 @@ Available built-in functions and special forms defined in [src/prelude.c](src/pr
 - `get-var` - Get value of variable by symbol: `(get-var 'x)` → value of x
   - Used internally by module system
 - `expand-macro-1` - Expand a quoted form **one step** without evaluating it: `(expand-macro-1 '(let ((x 1)) x))` → `((lambda (x) x) 1)`
-- `expand-macro` - Expand repeatedly **at the head** until the head is no longer a macro (subforms are not expanded): `(expand-macro '(fn id (x) x))` → `(define id (Z (lambda (id) (lambda (x) x))))`
+- `expand-macro` - Expand repeatedly **at the head** until the head is no longer a macro (subforms are not expanded): `(expand-macro '(fn id (x) x))` → `(define id ((lambda () (define id (lambda (x) x)) id)))`
   - Both are ordinary functions, so the form must be quoted (it may also be computed); the head is resolved in the caller's scope, but the macro body runs in its definition-site scope
   - Only derived (user/prelude) macros expand. Special forms (`if`, `lambda`, `define`, ...), function calls, unbound heads and atoms come back unchanged
   - No `expand-macro-all`: a tree walker (e.g. a compiler written in Lyra) is expected to call these itself
@@ -319,7 +324,7 @@ Available built-in functions and special forms defined in [src/prelude.c](src/pr
   - In file / `-c` mode the process exits with that status. In the REPL it behaves exactly like `panic` (message printed, back to the prompt, status ignored)
 
 **Higher-Level Forms** (defined in Lisp):
-- `Z` - Z combinator for recursion
+- `Z` - Z combinator for recursion (no longer used by `fn`)
 - `fn` - Convenient recursive function definition: `(fn factorial (n) ...)`
 - `foldl` - Left fold over list: `(foldl + 0 '(1 2 3))` → `6`
   - Signature: `(foldl f acc lst)`
@@ -421,7 +426,7 @@ The module system supports **multi-file modules** with explicit exports! Multipl
 - **Export merging**: When a module is declared multiple times, exports are merged (new exports added, existing kept unless redefined)
 - **Selective imports**: Only requested symbols are imported into caller's scope
 - **Directory scanning**: `list-directory` intrinsic uses `platform_list_directory()` (see Windows/MSVC support above) to find module files
-- **Load helpers**: `load-files` recursively loads all files from a list using the Z combinator
+- **Load helpers**: `load-files` recursively loads all files from a list (defined with `fn`)
 
 **Features**:
 - ✅ Multi-file modules (C#-style partial modules)
@@ -562,7 +567,7 @@ The Lyra interpreter supports multiple modes:
   - Control flow (if, quote)
   - Functions (lambda, closures, variadic args)
   - Macros (define-macro, fn, quasiquote/unquote)
-  - Recursion (Z combinator, fn macro)
+  - Recursion (Z combinator, fn macro, fn's early-bound self-reference)
   - Macro hygiene (gensym usage)
   - **Pattern matching (match macro)** - 15 tests covering:
     - Literal int/symbol matching, variable binding
@@ -572,6 +577,11 @@ The Lyra interpreter supports multiple modes:
     - Realistic compiler example (`compile-expr`)
 
 **Note**: The module system is tested manually via CLI but not yet in the test suites.
+
+- Frame tests (`test_eval.c`, TCase `Frames`): `fn`'s self-reference (early-bound, identical to the outer binding, local when used in a body, independent of `Z`); parameters in slots (repeated names, destructuring, variadics, shadowing), defines in a body spilling into the hash table, `begin`/`eval-string`/`get-var`/`match` against frames, captured frames surviving a collection, arity panics still evaluating every argument first, and the C-level `set_var`/`get_var`/`del_var` on a slot frame
+
+### Benchmarks
+`lyra_bench` ([bench/bench.c](bench/bench.c), built by CMake and by `make bench`, not run by the tests) measures evaluator workloads: `lyra_bench WORKLOAD [N]`, `lyra_bench list`, or `bench/run.sh PATH/TO/lyra_bench [N]` for all of them, one process each. Workloads: `tail-loop` (self-tail-recursive `lambda`), `fn-loop` (the same loop with `fn`) and `map` (over an N-element list). It reports GC objects and bytes per iteration, exact, from the GC's cumulative counters (`total_allocs`, `total_bytes` incl. headers, and `collections` in the `GC` struct, never reset); peak process memory growth per iteration (`bench_mem.c`: `PeakPagefileUsage` / `ru_maxrss`), which also covers malloc'd memory outside GC objects such as uthash tables; and wall time. Add a workload to the table in bench.c.
 
 ## Known Issues & TODOs
 - **Macro hygiene**: ✅ **Solved!** - Use `gensym` to generate unique symbols in macros

@@ -12,7 +12,8 @@ void gc_init(GC *gc);
 // Allocate a new Value through the GC
 Value *gc_alloc_value(GC *gc, ValueType type, ValueData data);
 Cons *gc_alloc_cons(GC *gc);
-Closure *gc_alloc_closure(GC *gc);
+// A closure with room for `capacity` inline bindings (see Closure in value.h).
+Closure *gc_alloc_closure(GC *gc, size_t capacity);
 Callable *gc_alloc_callable(GC *gc);
 Variable *gc_alloc_variable(GC *gc);
 UT_string *gc_alloc_string(GC *gc);
