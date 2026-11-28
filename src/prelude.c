@@ -73,6 +73,8 @@ void prelude(GC *gc, Closure *closure) {
     define_intrinsic_function(gc, closure, "write", &intrinsic_write);  // Writes to stdout, no newline
     define_intrinsic_function(gc, closure, "panic", &intrinsic_panic);  // Aborts evaluation
     define_intrinsic_function(gc, closure, "panic-with-status", &intrinsic_panic_with_status);
+    define_intrinsic_function(gc, closure, "command-line-args", &intrinsic_command_line_args);
+    define_intrinsic_function(gc, closure, "exit", &intrinsic_exit);
     define_intrinsic_function(gc, closure, "get-var", &intrinsic_get_var);  // Just reads
 
     // Type predicates

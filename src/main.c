@@ -11,6 +11,10 @@
 #include "gc.h"
 #include "panic.h"
 #include "types/list.h"
+#include "cli.h"
+#include "program_args.h"
+#include "platform_args.h"
+#include "platform_file.h"
 
 #ifdef _WIN32
 #include <io.h>
@@ -110,7 +114,7 @@ static void eval_source(GC *gc, Closure *global, const char *source, const char 
                 fprintf(stderr, "Parse error\n");
             }
             free(owned);
-            exit(1);
+            lyra_exit(1);
         }
 
         result = eval_s_expr(gc, global, ast);
@@ -121,7 +125,7 @@ static void eval_source(GC *gc, Closure *global, const char *source, const char 
                 fprintf(stderr, "Evaluation error\n");
             }
             free(owned);
-            exit(1);
+            lyra_exit(1);
         }
 
         input += consumed;
@@ -143,17 +147,17 @@ static void run_source(GC *gc, Closure *global, const char *source, const char *
     if (setjmp(handler.env) != 0) {
         panic_report();
         free(owned);
-        exit(panic_exit_status());
+        lyra_exit(panic_exit_status());
     }
     eval_source(gc, global, source, context, owned);
     panic_pop(&handler);
 }
 
 void run_file(GC *gc, Closure *global, const char *filename) {
-    FILE *f = fopen(filename, "rb");
+    FILE *f = platform_fopen_utf8(filename, "rb");
     if (f == NULL) {
         fprintf(stderr, "Error: Could not open file '%s'\n", filename);
-        exit(1);
+        lyra_exit(1);
     }
 
     fseek(f, 0, SEEK_END);
@@ -170,13 +174,18 @@ void run_file(GC *gc, Closure *global, const char *filename) {
 }
 
 void print_help(const char *program_name) {
-    printf("Usage: %s [options] [file]\n", program_name);
+    printf("Usage: %s [options] [--] [file [args...]]\n", program_name);
+    printf("       %s [options] -c CODE [args...]\n", program_name);
     printf("\n");
-    printf("Options:\n");
+    printf("Options (before the file):\n");
     printf("  -c CODE    Execute CODE and exit\n");
     printf("  -h         Show this help message\n");
+    printf("  --         End of options (for a file name starting with '-')\n");
     printf("\n");
-    printf("If no options are provided:\n");
+    printf("Everything after FILE (or after -c CODE) is passed to the program;\n");
+    printf("a program reads it with (command-line-args).\n");
+    printf("\n");
+    printf("If no file or code is given:\n");
     printf("  %s         Start interactive REPL\n", program_name);
     printf("  %s FILE    Execute FILE and exit\n", program_name);
     printf("\n");
@@ -187,24 +196,37 @@ void run_command(GC *gc, Closure *global, const char *code) {
 }
 
 int main(int argc, char **argv) {
-    // Handle help flag before initializing GC
-    if (argc >= 2 && (strcmp(argv[1], "-h") == 0 || strcmp(argv[1], "--help") == 0)) {
+    // Windows hands main an ANSI-code-page argv; use the UTF-8 form instead.
+    argv = platform_utf8_argv(&argc, argv);
+    CliOptions cli = cli_parse(argc, argv);
+
+    // Handle help and usage errors before initializing GC
+    if (cli.mode == CLI_HELP) {
         print_help(argv[0]);
         return 0;
     }
+    if (cli.mode == CLI_ERROR) {
+        if (cli.error_arg) {
+            fprintf(stderr, "Error: '%s': %s\n", cli.error_arg, cli.error);
+        } else {
+            fprintf(stderr, "Error: %s\n", cli.error);
+        }
+        return 1;
+    }
+
+    program_args_set(cli.program_argc, cli.program_args);
 
     GC gc;
     gc_init(&gc);
     Closure *global = make_closure(&gc, NULL);
     prelude(&gc, global);
 
-    // Parse command-line arguments
-    if (argc >= 3 && strcmp(argv[1], "-c") == 0) {
-        // Command mode: lyra -c "code"
-        run_command(&gc, global, argv[2]);
-    } else if (argc >= 2) {
-        // File mode: lyra file.lisp
-        run_file(&gc, global, argv[1]);
+    if (cli.mode == CLI_COMMAND) {
+        // Command mode: lyra -c "code" [args...]
+        run_command(&gc, global, cli.source);
+    } else if (cli.mode == CLI_FILE) {
+        // File mode: lyra file.lyra [args...]
+        run_file(&gc, global, cli.source);
     } else {
         // REPL mode: lyra
         repl(&gc, global);
@@ -212,6 +234,7 @@ int main(int argc, char **argv) {
 
     // Clean up all GC-managed memory before exit
     gc_free_all(&gc);
+    cli_free(&cli);
 
     return 0;
 }
