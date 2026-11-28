@@ -280,6 +280,8 @@ static Value* parse_atom(GC *gc, Token* tok) {
 static Value* parse_list(GC *gc, Lexer* lex) {
     // We've already seen the '(', build a list of values then reverse it
     Value* result = NIL;
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, result);
 
     while (true) {
         Token tok = next_token(lex);
@@ -292,18 +294,32 @@ static Value* parse_list(GC *gc, Lexer* lex) {
         if (tok.type == TOKEN_EOF) {
             free_token(&tok);
             fprintf(stderr, "Unexpected EOF while parsing list\n");
+            gc_root_restore(gc, roots);
             return NULL;
         }
 
         Value* elem = parse_expr(gc, lex, &tok);
         if (!elem) {
+            gc_root_restore(gc, roots);
             return NULL;
         }
 
         list_push(gc, elem, &result);
     }
 
+    gc_root_restore(gc, roots);
     return list_reverse(gc, result);
+}
+
+// The two-element list (head expr), for the reader's quote shorthands.
+static Value *wrap_form(GC *gc, char *head, Value *expr) {
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, expr);
+    Value *symbol = symbol_from_char(gc, head);
+    GC_ROOT(gc, symbol);
+    Value *result = list_append(gc, symbol, list_append(gc, expr, NIL));
+    gc_root_restore(gc, roots);
+    return result;
 }
 
 // Parse a single expression
@@ -311,72 +327,31 @@ static Value* parse_expr(GC *gc, Lexer *lex, Token *current) {
     if (current->type == TOKEN_LPAREN) {
         free_token(current);
         return parse_list(gc, lex);
-
-    } else if (current->type == TOKEN_QUOTE) {
-        Token next = next_token(lex);
-        Value *expr = parse_expr(gc, lex, &next);
-        if (!expr) {
-            free_token(current);
-            return NULL;
-        }
-        Value *symbol = symbol_from_char(gc, "quote");
-        // Build list (quote expr) by pushing in reverse order
-        Value *result = NIL;
-        list_push(gc, expr, &result);
-        list_push(gc, symbol, &result);
-        free_token(current);
-        return result;
-
-    } else if (current->type == TOKEN_QUASIQUOTE_BACKTICK) {
-        Token next = next_token(lex);
-        Value *expr = parse_expr(gc, lex, &next);
-        if (!expr) {
-            free_token(current);
-            return NULL;
-        }
-        Value *symbol = symbol_from_char(gc, "quasiquote");
-        // Build list (quasiquote expr) by pushing in reverse order
-        Value *result = NIL;
-        list_push(gc, expr, &result);
-        list_push(gc, symbol, &result);
-        free_token(current);
-        return result;
-
-    } else if (current->type == TOKEN_UNQUOTE_COMMA) {
-        Token next = next_token(lex);
-        Value *expr = parse_expr(gc, lex, &next);
-        if (!expr) {
-            free_token(current);
-            return NULL;
-        }
-        Value *symbol = symbol_from_char(gc, "unquote");
-        // Build list (unquote expr) by pushing in reverse order
-        Value *result = NIL;
-        list_push(gc, expr, &result);
-        list_push(gc, symbol, &result);
-        free_token(current);
-        return result;
-
-    } else if (current->type == TOKEN_UNQUOTE_SPLICING_COMMA_AT) {
-        Token next = next_token(lex);
-        Value *expr = parse_expr(gc, lex, &next);
-        if (!expr) {
-            free_token(current);
-            return NULL;
-        }
-        Value *symbol = symbol_from_char(gc, "unquote-splicing");
-        // Build list (unquote-splicing expr) by pushing in reverse order
-        Value *result = NIL;
-        list_push(gc, expr, &result);
-        list_push(gc, symbol, &result);
-        free_token(current);
-        return result;
-
-    } else {
-        Value* val = parse_atom(gc, current);
-        free_token(current);
-        return val;
     }
+
+    char *wrapper = NULL;
+    switch (current->type) {
+        case TOKEN_QUOTE: wrapper = "quote"; break;
+        case TOKEN_QUASIQUOTE_BACKTICK: wrapper = "quasiquote"; break;
+        case TOKEN_UNQUOTE_COMMA: wrapper = "unquote"; break;
+        case TOKEN_UNQUOTE_SPLICING_COMMA_AT: wrapper = "unquote-splicing"; break;
+        default: break;
+    }
+
+    if (wrapper != NULL) {
+        // 'x `x ,x ,@x read as (quote x) (quasiquote x) (unquote x) (unquote-splicing x)
+        Token next = next_token(lex);
+        Value *expr = parse_expr(gc, lex, &next);
+        free_token(current);
+        if (!expr) {
+            return NULL;
+        }
+        return wrap_form(gc, wrapper, expr);
+    }
+
+    Value* val = parse_atom(gc, current);
+    free_token(current);
+    return val;
 }
 
 // Main parse function with position tracking

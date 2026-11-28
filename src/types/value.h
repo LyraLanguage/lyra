@@ -63,12 +63,17 @@ typedef struct GC {
     size_t gensym_counter;  // numbers gensym print names (G__0, G__1, ...)
     size_t uninterned_counter;  // serial in uninterned symbol keys (see symbol.h)
     UT_array *mark_stack;  // the mark phase's worklist of object pointers, kept between collections
+    void ***roots;  // the shadow stack: addresses of rooted C variables (gc.h)
+    size_t root_count;
+    size_t root_capacity;
+    bool auto_collect;  // collect during allocation (gc_set_auto_collect)
     // Cumulative allocation statistics, never reset by a collection (readers
     // take deltas). Bytes include each object's GCObject header. Malloc'd
     // memory outside GC objects (uthash tables, string buffers) isn't counted.
     size_t total_allocs;
     size_t total_bytes;
     size_t collections;
+    size_t peak_objects;  // most objects ever registered at once (statistics, for tests)
 } GC;
 
 /// @struct Cons

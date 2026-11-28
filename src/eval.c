@@ -26,15 +26,18 @@ Value *eval_args(GC *gc, Closure *closure, Value *args) {
 
     Value *result = NULL;
     Value *end = NULL;
+    // `result` keeps `end` alive; `args` is the rest still to evaluate
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, closure);
+    GC_ROOT(gc, args);
+    GC_ROOT(gc, result);
 
     // Walk the list
-    for (Value *item = list_head(args); !is_nil(args); args = list_tail(args), item = list_head(args)) {
-        // Alloc new result item
-        Cons *cons = gc_alloc_cons(gc);
-        Value *next = gc_alloc_value(gc, TYPE_CONS, (ValueData){.as_cons = cons});
-
-        // Eval item
-        cons->car = eval_s_expr(gc, closure, item);
+    for (; !is_nil(args); args = list_tail(args)) {
+        // Evaluate the item first, then append a cell holding it (which
+        // keeps the value alive across its own allocation)
+        Value *value = eval_s_expr(gc, closure, list_head(args));
+        Value *next = gc_alloc_cons_value(gc, value, NIL);
 
         // Add cons to end of result list
         if (result == NULL) {
@@ -45,9 +48,7 @@ Value *eval_args(GC *gc, Closure *closure, Value *args) {
         }
     }
 
-    // Remember to set the cdr of the last cons to nil
-    end->data.as_cons->cdr = NIL;
-
+    gc_root_restore(gc, roots);
     return result;
 }
 
@@ -90,6 +91,13 @@ Value *eval_quasiquote(GC *gc, Closure *closure, Value *expr) {
     // Otherwise, we need to process this list recursively
     // Walk through the list and build a new list
     Value *result = NIL;
+    Value *spliced_list = NIL;
+    // `expr` keeps `curr` alive
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, closure);
+    GC_ROOT(gc, expr);
+    GC_ROOT(gc, result);
+    GC_ROOT(gc, spliced_list);
     DEBUG_QQ_PRINT("DEBUG QQ: Processing list recursively\n");
 
     for (Value *curr = expr; !is_nil(curr); curr = list_tail(curr)) {
@@ -106,7 +114,7 @@ Value *eval_quasiquote(GC *gc, Closure *closure, Value *expr) {
                                list_length(elem) - 1);
                 }
                 Value *spliced_expr = list_index(elem, 1);
-                Value *spliced_list = eval_s_expr(gc, closure, spliced_expr);
+                spliced_list = eval_s_expr(gc, closure, spliced_expr);
                 if (spliced_list->type != TYPE_CONS) {
                     lyra_panic("unquote-splicing expects a list, but got %s",
                                utstring_body(repr(gc, spliced_list)));
@@ -124,6 +132,7 @@ Value *eval_quasiquote(GC *gc, Closure *closure, Value *expr) {
         list_push(gc, processed, &result);
     }
 
+    gc_root_restore(gc, roots);
     return list_reverse(gc, result);
 }
 
@@ -146,8 +155,12 @@ Value *eval_quasiquote(GC *gc, Closure *closure, Value *expr) {
 // every intrinsic is invoked from `run`, which consumes `pending` as soon as
 // the intrinsic returns.
 //
-// GC: collection only runs at top-level safe points, never inside `run`, so
-// objects reachable only from these loop locals can't be swept mid-loop.
+// GC: any allocation may collect, so `run` roots its state (closure, expr,
+// callable, args) and the callable being applied for its whole activation.
+// That also covers every intrinsic: its `closure` and `args` are run's, so
+// they and everything reachable from them stay alive while it runs. `pending`
+// isn't rooted: it is written by the intrinsic's last action and read back by
+// `run` before anything else can allocate.
 
 static Value tail_call_marker;
 #define TAIL_CALL (&tail_call_marker)
@@ -179,10 +192,14 @@ Value *eval_body_tail(GC *gc, Closure *closure, Value *body) {
     if (is_nil(body)) {
         return NIL;
     }
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, closure);
+    GC_ROOT(gc, body);
     while (!is_nil(list_tail(body))) {
         eval_s_expr(gc, closure, list_head(body));
         body = list_tail(body);
     }
+    gc_root_restore(gc, roots);
     return eval_tail(closure, list_head(body));
 }
 
@@ -214,10 +231,14 @@ static Closure *bind_arg_exprs(GC *gc, Closure *caller, Derived *derived, Value 
         return NULL;
     }
 
-    // GC: `frame` is reachable only from this C local while the arguments
-    // are evaluated (like eval_args' partial list); fine while collection
-    // happens only at top-level safe points.
+    // `frame` is reachable only from this C local while the arguments are
+    // evaluated (like eval_args' partial list), so it's rooted. `derived`
+    // points into the callable `run` is applying, which run roots.
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, caller);
+    GC_ROOT(gc, arg_exprs);
     Closure *frame = make_frame(gc, derived->closure, fixed + (variadic ? 1 : 0));
+    GC_ROOT(gc, frame);
     Value *p = derived->params;
     for (size_t i = 0; i < fixed; i++, p = list_tail(p), arg_exprs = list_tail(arg_exprs)) {
         // set_var, not a plain append: a repeated parameter name rebinds its
@@ -227,13 +248,31 @@ static Closure *bind_arg_exprs(GC *gc, Closure *caller, Derived *derived, Value 
     if (variadic) {
         set_var(gc, frame, list_head(p)->data.as_symbol, eval_args(gc, caller, arg_exprs));
     }
+    gc_root_restore(gc, roots);
     return frame;
 }
+
+// Leave `run`, dropping its roots. `value` is computed before the roots go.
+#define RUN_RETURN(value)                       \
+    do {                                        \
+        Value *run_result_ = (value);           \
+        gc_root_restore(gc, run_roots);         \
+        return run_result_;                     \
+    } while (0)
 
 static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Value *args) {
     // A derived function's call frame when the evaluate step already bound
     // its arguments (bind_arg_exprs); NULL means bind `args` when applying.
     Closure *frame = NULL;
+    Callable *target = NULL;  // the callable being applied
+    size_t run_roots = gc_root_depth(gc);
+    GC_ROOT(gc, closure);
+    GC_ROOT(gc, expr);
+    GC_ROOT(gc, callable);
+    GC_ROOT(gc, args);
+    GC_ROOT(gc, target);
+    GC_ROOT(gc, frame);
+
     for (;;) {
         if (callable == NULL) {
             // ---- Evaluate `expr` in `closure` ----
@@ -242,11 +281,11 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
                 if (value == NULL) {
                     lyra_panic("undefined variable: `%s`", utstring_body(expr->data.as_symbol));
                 }
-                return value;
+                RUN_RETURN(value);
             }
             // Everything but a non-empty list evaluates to itself; () is nil.
             if (expr->type != TYPE_CONS || is_nil(expr)) {
-                return expr;
+                RUN_RETURN(expr);
             }
 
             Value *head = list_head(expr);
@@ -258,7 +297,7 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
                         lyra_panic("quote expects exactly 1 argument, but got %d", list_length(expr) - 1);
                     }
                     // Just return the first argument unevaluated
-                    return list_index(expr, 1);
+                    RUN_RETURN(list_index(expr, 1));
                 }
 
                 // Special form: quasiquote
@@ -268,7 +307,7 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
                                    list_length(expr) - 1);
                     }
                     Value *template = list_index(expr, 1);
-                    return eval_quasiquote(gc, closure, template);
+                    RUN_RETURN(eval_quasiquote(gc, closure, template));
                 }
 
                 // Normal function/macro lookup
@@ -304,19 +343,21 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
         }
 
         // ---- Apply `callable` to `args` in `closure` ----
-        Callable *target = callable;
+        target = callable;
         callable = NULL;
         Value *result;
         switch (target->type) {
             case DERIVED_FUNCTION: {
                 // The body runs in a fresh child of the closure captured at
-                // definition; its last form is in tail position.
-                Derived derived = target->data.as_derived;
-                Closure *body_closure = frame != NULL
+                // definition; its last form is in tail position. The caller's
+                // closure isn't needed any more, so the new frame takes its
+                // (rooted) place.
+                Derived *derived = &target->data.as_derived;
+                closure = frame != NULL
                         ? frame
-                        : bind_args(gc, derived.closure, derived.params, args);
+                        : bind_args(gc, derived->closure, derived->params, args);
                 frame = NULL;
-                result = eval_body_tail(gc, body_closure, derived.definition);
+                result = eval_body_tail(gc, closure, derived->definition);
                 break;
             }
             case DERIVED_MACRO: {
@@ -324,7 +365,7 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
                 // macro call's own position.
                 Value *expansion = expand_derived_macro(gc, target->data.as_derived, args);
                 if (expansion == NULL) {
-                    return NULL;
+                    RUN_RETURN(NULL);
                 }
                 result = eval_tail(closure, expansion);
                 break;
@@ -338,7 +379,7 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
         }
 
         if (result != TAIL_CALL) {
-            return result;
+            RUN_RETURN(result);
         }
         closure = pending.closure;
         expr = pending.expr;
@@ -356,7 +397,10 @@ Value *call(GC *gc, Closure *closure, Callable *callable, Value *args) {
 }
 
 Value *eval(GC *gc, Closure *closure, char *lyra) {
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, closure);
     Value *s_expr = parse(gc, lyra);
+    gc_root_restore(gc, roots);
     Value *value = eval_s_expr(gc, closure, s_expr);
     return value;
 }

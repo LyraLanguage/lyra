@@ -46,6 +46,11 @@ Value *process_params(GC *gc, Value *params) {
         return NIL;
     }
 
+    // `params` keeps `p` and `param` alive
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, params);
+    GC_ROOT(gc, processed_params);
+
     for (Value *p = params; !is_nil(p); p = list_tail(p)) {
         // Defensive check: p must be a cons to call list_head
         if (p->type != TYPE_CONS) {
@@ -96,6 +101,7 @@ Value *process_params(GC *gc, Value *params) {
         }
     }
 
+    gc_root_restore(gc, roots);
     return list_reverse(gc, processed_params);
 }
 
@@ -292,6 +298,17 @@ static void expect_list(GC *gc, const char *name, Value *v) {
     }
 }
 
+// Panic with `fmt`, which takes three strings: `name`, then the reprs of `a`
+// and `b`. Each repr allocates, so the first stays rooted while the second
+// is built (the panic itself drops the root).
+LYRA_NORETURN static void panic_with_reprs(GC *gc, const char *fmt, const char *name, Value *a, Value *b) {
+    GC_ROOT(gc, b);
+    UT_string *a_repr = repr(gc, a);
+    GC_ROOT(gc, a_repr);
+    UT_string *b_repr = repr(gc, b);
+    lyra_panic(fmt, name, utstring_body(a_repr), utstring_body(b_repr));
+}
+
 // Two's-complement negation computed in unsigned arithmetic (no signed-overflow
 // UB). Converting unsigned back to int is implementation-defined before C23, but
 // wraps (as we need) on gcc, clang and MSVC.
@@ -330,8 +347,7 @@ static Value *arith_fold(GC *gc, const char *name, ArithOp op, Value *args) {
                 continue;
             }
         } else if (arg->type != first_arg->type) {
-            lyra_panic("%s cannot combine %s and %s: mixed int and float", name,
-                       utstring_body(repr(gc, first_arg)), utstring_body(repr(gc, arg)));
+            panic_with_reprs(gc, "%s cannot combine %s and %s: mixed int and float", name, first_arg, arg);
         }
 
         if (arg->type == TYPE_FLOAT) {
@@ -406,8 +422,7 @@ Value *intrinsic_div(GC *gc, Closure *closure, Value *args) {
         Value *arg = list_head(args);
         expect_number(gc, "/", arg);
         if (arg->type != first->type) {
-            lyra_panic("/ cannot combine %s and %s: mixed int and float",
-                       utstring_body(repr(gc, first)), utstring_body(repr(gc, arg)));
+            panic_with_reprs(gc, "%s cannot combine %s and %s: mixed int and float", "/", first, arg);
         }
         float divisor = (arg->type == TYPE_FLOAT) ? arg->data.as_float : (float)arg->data.as_int;
         if (divisor == 0.0f) {
@@ -429,8 +444,7 @@ Value *intrinsic_divmod(GC *gc, Closure *closure, Value *args) {
 
     // Only works with integers
     if (dividend->type != TYPE_INT || divisor->type != TYPE_INT) {
-        lyra_panic("divmod expects integers, but got %s and %s",
-                   utstring_body(repr(gc, dividend)), utstring_body(repr(gc, divisor)));
+        panic_with_reprs(gc, "%s expects integers, but got %s and %s", "divmod", dividend, divisor);
     }
     if (divisor->data.as_int == 0) {
         lyra_panic("division by zero");
@@ -456,12 +470,12 @@ Value *intrinsic_divmod(GC *gc, Closure *closure, Value *args) {
         rem += divisor->data.as_int;
     }
 
+    Value *result = list_append(gc, make_int(gc, rem), NIL);
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, result);
     Value *quot_val = make_int(gc, quot);
-    Value *rem_val = make_int(gc, rem);
-
-    Value *result = NIL;
-    result = list_append(gc, rem_val, result);
     result = list_append(gc, quot_val, result);
+    gc_root_restore(gc, roots);
 
     return result;
 }
@@ -494,8 +508,7 @@ static Value *compare_numbers(GC *gc, const char *name, CmpOp op, Value *args) {
     expect_number(gc, name, a);
     expect_number(gc, name, b);
     if (a->type != b->type) {
-        lyra_panic("%s cannot compare %s and %s: mixed int and float",
-                   name, utstring_body(repr(gc, a)), utstring_body(repr(gc, b)));
+        panic_with_reprs(gc, "%s cannot compare %s and %s: mixed int and float", name, a, b);
     }
 
     bool result;
@@ -836,11 +849,15 @@ Value *intrinsic_eval_string(GC *gc, Closure *closure, Value *args) {
         lyra_panic("eval-string requires a string argument");
     }
 
+    // `code` points into the string's buffer, which `args` (rooted by the
+    // evaluator) keeps alive
     const char *code = utstring_body(code_val->data.as_string);
 
     // Evaluate all expressions in the string
     const char *input = code;
     Value *result = NIL;
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, result);  // held across the next form's parse
     while (*input != '\0') {
         size_t consumed = 0;
         Value *ast = parse_with_pos(gc, input, &consumed);
@@ -861,11 +878,13 @@ Value *intrinsic_eval_string(GC *gc, Closure *closure, Value *args) {
         }
         result = eval_s_expr(gc, closure, ast);
         if (result == NULL) {
+            gc_root_restore(gc, roots);
             return NIL;
         }
         input += consumed;
     }
 
+    gc_root_restore(gc, roots);
     return result;
 }
 
@@ -1182,12 +1201,32 @@ Value *intrinsic_module(GC *gc, Closure *closure, Value *args) {
 
     Value *export_syms = list_tail(export_form);
 
-    // Evaluate body
+    // Evaluate body. Everything below allocates; `args` (rooted by the
+    // evaluator) keeps the module form's parts alive.
     Value *body = list_tail(list_tail(args));
     Value *result = NIL;
+    UT_string *registry_name = NULL;
+    Value *registry = NIL;
+    Value *exports_alist = NIL;
+    Value *pair = NIL;
+    Value *existing_exports = NIL;
+    Value *new_registry = NIL;
+    Value *merged_exports = NIL;
+    Value *module_entry = NIL;
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, result);
+    GC_ROOT(gc, registry_name);
+    GC_ROOT(gc, registry);
+    GC_ROOT(gc, exports_alist);
+    GC_ROOT(gc, pair);
+    GC_ROOT(gc, existing_exports);
+    GC_ROOT(gc, new_registry);
+    GC_ROOT(gc, merged_exports);
+    GC_ROOT(gc, module_entry);
     while (!is_nil(body)) {
         result = eval_s_expr(gc, closure, list_head(body));
         if (result == NULL) {
+            gc_root_restore(gc, roots);
             return NIL;
         }
         body = list_tail(body);
@@ -1203,15 +1242,14 @@ Value *intrinsic_module(GC *gc, Closure *closure, Value *args) {
     }
 
     // Get or create the registry from root closure
-    UT_string *registry_name = gc_alloc_string(gc);
+    registry_name = gc_alloc_string(gc);
     utstring_printf(registry_name, "*module-exports*");
-    Value *registry = get_var(root_closure, registry_name);
+    registry = get_var(root_closure, registry_name);
     if (registry == NULL) {
         registry = NIL;
     }
 
     // Build export alist for this module
-    Value *exports_alist = NIL;
     for (Value *syms = export_syms; !is_nil(syms); syms = list_tail(syms)) {
         Value *sym = list_head(syms);
         if (sym->type != TYPE_SYMBOL) {
@@ -1226,7 +1264,7 @@ Value *intrinsic_module(GC *gc, Closure *closure, Value *args) {
         }
 
         // Add (sym . val) to exports_alist
-        Value *pair = NIL;
+        pair = NIL;
         list_push(gc, val, &pair);
         list_push(gc, sym, &pair);
         list_push(gc, pair, &exports_alist);
@@ -1235,9 +1273,6 @@ Value *intrinsic_module(GC *gc, Closure *closure, Value *args) {
 
     // Add or update module entry in registry
     // For multi-file modules, merge exports with existing entry
-    Value *existing_exports = NIL;
-    Value *new_registry = NIL;
-
     for (Value *entries = registry; !is_nil(entries); entries = list_tail(entries)) {
         Value *entry = list_head(entries);
         Value *entry_name = list_head(entry);
@@ -1257,7 +1292,7 @@ Value *intrinsic_module(GC *gc, Closure *closure, Value *args) {
 
     // Merge new exports with existing exports
     // New exports overwrite existing ones with same name
-    Value *merged_exports = exports_alist;
+    merged_exports = exports_alist;
     for (Value *existing = existing_exports; !is_nil(existing); existing = list_tail(existing)) {
         Value *existing_pair = list_head(existing);
         Value *existing_sym = list_head(existing_pair);
@@ -1281,7 +1316,6 @@ Value *intrinsic_module(GC *gc, Closure *closure, Value *args) {
     }
 
     // Add new entry: (name . merged_exports)
-    Value *module_entry = NIL;
     list_push(gc, merged_exports, &module_entry);
     list_push(gc, name_val, &module_entry);
     list_push(gc, module_entry, &new_registry);
@@ -1289,6 +1323,7 @@ Value *intrinsic_module(GC *gc, Closure *closure, Value *args) {
     // Store back in root closure registry
     set_var(gc, root_closure, registry_name, new_registry);
 
+    gc_root_restore(gc, roots);
     return result;
 }
 
@@ -1315,6 +1350,8 @@ Value *intrinsic_list_directory(GC *gc, Closure *closure, Value *args) {
     }
 
     Value *result = NIL;
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, result);
     for (char **entry = entries; *entry != NULL; entry++) {
         UT_string *filename = gc_alloc_string(gc);
         utstring_printf(filename, "%s", *entry);
@@ -1324,6 +1361,7 @@ Value *intrinsic_list_directory(GC *gc, Closure *closure, Value *args) {
     }
     platform_free_directory_listing(entries);
 
+    gc_root_restore(gc, roots);
     return list_reverse(gc, result);
 }
 
@@ -1367,6 +1405,9 @@ Value *intrinsic_match(GC *gc, Closure *closure, Value *args) {
     if (value == NULL) {
         lyra_panic("match: failed to evaluate expression");
     }
+    // Value patterns evaluate code, and binding allocates
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, value);
 
     // Rest of arguments are match clauses: ((pattern) body)
     Value *clauses = list_tail(args);
@@ -1388,12 +1429,14 @@ Value *intrinsic_match(GC *gc, Closure *closure, Value *args) {
             // Pattern matches! Bind variables and evaluate body
             // Create a new closure for the bindings
             Closure *match_closure = make_frame(gc, closure, pattern_symbol_count(pattern));
+            GC_ROOT(gc, match_closure);
 
             // Bind pattern variables
             pattern_bind_vars(gc, match_closure, pattern, value);
 
             // Evaluate body (rest of clause after pattern); its last form
             // is in tail position.
+            gc_root_restore(gc, roots);
             return eval_body_tail(gc, match_closure, list_tail(clause));
         }
     }

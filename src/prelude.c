@@ -8,10 +8,14 @@
 #include "eval.h"
 
 void define_intrinsic_value(GC *gc, Closure *closure, char *key, Value *value) {
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, closure);
+    GC_ROOT(gc, value);
     UT_string *ut_key = gc_alloc_string(gc);
     utstring_printf(ut_key, "%s", key);
 
     set_var(gc, closure, ut_key, value);
+    gc_root_restore(gc, roots);
 }
 
 void define_intrinsic_macro(GC *gc, Closure *closure, char *key, Intrinsic intrinsic_macro) {
@@ -25,6 +29,9 @@ void define_intrinsic_function(GC *gc, Closure *closure, char *key, Intrinsic in
 }
 
 void prelude(GC *gc, Closure *closure) {
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, closure);
+
     define_intrinsic_value(gc, closure, "true", TRUE);
     define_intrinsic_value(gc, closure, "false", FALSE);
     define_intrinsic_value(gc, closure, "nil", NIL);
@@ -251,4 +258,6 @@ void prelude(GC *gc, Closure *closure) {
         "                   (find-mod *module-exports*)))) "
         "            symbols))))"
     );
+
+    gc_root_restore(gc, roots);
 }

@@ -26,8 +26,13 @@ size_t count_param_slots(Value *params) {
 }
 
 Closure *bind_args(GC *gc, Closure *parent, Value *params, Value *args) {
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, params);
+    GC_ROOT(gc, args);
     Closure *frame = make_frame(gc, parent, count_param_slots(params));
+    GC_ROOT(gc, frame);
     assign_args(gc, frame, params, args);
+    gc_root_restore(gc, roots);
     return frame;
 }
 
@@ -55,6 +60,15 @@ void assign_args(GC *gc, Closure *closure, Value *params, Value *args) {
             expected++;
         }
     }
+
+    // set_var allocates. `params` and `args_iter` walk lists that `args` and
+    // the callable keep alive, but they are rooted too, like any local used
+    // across an allocation.
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, closure);
+    GC_ROOT(gc, params);
+    GC_ROOT(gc, args);
+    GC_ROOT(gc, args_iter);
 
     while (!is_nil(params) && (!is_nil(args_iter) || list_head(params)->type == TYPE_VARIADIC_MARKER)) {
         Value *param = list_head(params);
@@ -88,14 +102,20 @@ void assign_args(GC *gc, Closure *closure, Value *params, Value *args) {
         lyra_panic("wrong number of arguments: expected %s%d, but got %d",
                    has_variadic ? "at least " : "", expected, list_length(args));
     }
+    gc_root_restore(gc, roots);
 }
 
 Value *expand_derived_macro(GC *gc, Derived callable, Value *args) {
     // The macro body runs lexically: in a fresh child of the closure captured
     // where the macro was defined, not the caller's.
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, callable.closure);
+    GC_ROOT(gc, callable.params);
+    GC_ROOT(gc, callable.definition);
     Closure *new_closure = bind_args(gc, callable.closure, callable.params, args);
+    GC_ROOT(gc, new_closure);
 
-    // Evaluate body to get expansion
+    // Evaluate body to get expansion (`callable.definition` keeps `body` alive)
     Value *expansion = NIL;
     Value *body = callable.definition;
     while (!is_nil(body)) {
@@ -104,6 +124,7 @@ Value *expand_derived_macro(GC *gc, Derived callable, Value *args) {
     }
 
 #ifdef DEBUG_MACRO
+    GC_ROOT(gc, expansion);  // repr allocates
     DEBUG_MACRO_PRINT("DEBUG MACRO: expansion = %s\n", utstring_body(repr(gc, expansion)));
     DEBUG_MACRO_PRINT("DEBUG MACRO: expansion has %d elements\n", list_length(expansion));
     if (list_length(expansion) > 0) {
@@ -123,6 +144,7 @@ Value *expand_derived_macro(GC *gc, Derived callable, Value *args) {
     }
 #endif
 
+    gc_root_restore(gc, roots);
     return expansion;
 }
 
@@ -164,10 +186,14 @@ Value *macroexpand_1(GC *gc, Closure *closure, Value *form, bool *expanded) {
 Value *macroexpand(GC *gc, Closure *closure, Value *form, bool *expanded) {
     bool any = false;
     bool step = true;
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, closure);
+    GC_ROOT(gc, form);
     while (step && form != NULL) {
         form = macroexpand_1(gc, closure, form, &step);
         any = any || step;
     }
+    gc_root_restore(gc, roots);
     if (expanded != NULL) {
         *expanded = any;
     }

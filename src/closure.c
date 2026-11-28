@@ -11,7 +11,10 @@ Closure *make_closure(GC *gc, Closure *parent) {
 }
 
 Closure *make_frame(GC *gc, Closure *parent, size_t slots) {
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, parent);
     Closure *result = gc_alloc_closure(gc, slots);
+    gc_root_restore(gc, roots);
     result->parent = parent;
     return result;
 }
@@ -60,7 +63,12 @@ void set_var(GC *gc, Closure *closure, UT_string *key, Value *value) {
         return;
     }
 
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, closure);
+    GC_ROOT(gc, key);
+    GC_ROOT(gc, value);
     def = gc_alloc_variable(gc);
+    gc_root_restore(gc, roots);
     def->key = key;
     def->value = value;
     HASH_ADD_KEYPTR(hh, closure->defs, utstring_body(key), utstring_len(key), def);

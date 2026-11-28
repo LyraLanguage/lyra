@@ -4,6 +4,10 @@
 #include "../src/types/value.h"
 #include "../src/gc.h"
 
+// These tests drive the list primitives directly and hold their results in
+// unrooted C locals, so each one turns off collection during allocation.
+// (Rooting is exercised by the evaluator tests, under LYRA_GC_STRESS too.)
+
 START_TEST(test_nil)
 {
     Value *nil = NIL;
@@ -24,6 +28,7 @@ START_TEST(test_is_not_nil)
 {
     GC gc;
     gc_init(&gc);
+    gc_set_auto_collect(&gc, false);
     Value *not_nil = make_list(&gc, 1);
     ck_assert(!is_nil(not_nil));
     gc_free_all(&gc);
@@ -41,6 +46,7 @@ START_TEST(test_make_list)
 {
     GC gc;
     gc_init(&gc);
+    gc_set_auto_collect(&gc, false);
     Value *list = make_list(&gc, 3);
     ck_assert_ptr_nonnull(list);
     ck_assert_int_eq(list_length(list), 3);
@@ -52,6 +58,7 @@ START_TEST(test_list_head_nonempty)
 {
     GC gc;
     gc_init(&gc);
+    gc_set_auto_collect(&gc, false);
     Value *list = make_list(&gc, 1);
     Value *first = gc_alloc_value(&gc, TYPE_INT, (ValueData){.as_int = 4});
     list->data.as_cons->car = first;
@@ -74,6 +81,7 @@ START_TEST(test_list_copy_nonempty)
 {
     GC gc;
     gc_init(&gc);
+    gc_set_auto_collect(&gc, false);
     Value *original = list_range(&gc, 3);
     Value *copy = list_copy(&gc, original);
 
@@ -90,6 +98,7 @@ START_TEST(test_list_copy_nil)
 {
     GC gc;
     gc_init(&gc);
+    gc_set_auto_collect(&gc, false);
     Value *nil = NIL;
     Value *copy = list_copy(&gc, nil);
     ck_assert_ptr_eq(copy, nil);
@@ -101,6 +110,7 @@ START_TEST(test_list_append)
 {
     GC gc;
     gc_init(&gc);
+    gc_set_auto_collect(&gc, false);
     Value *nil = NIL;
     Value *item = gc_alloc_value(&gc, TYPE_INT, (ValueData){.as_int = 42});
     Value *list = list_append(&gc, item, nil);
@@ -117,6 +127,7 @@ START_TEST(test_list_tail_nonempty)
 {
     GC gc;
     gc_init(&gc);
+    gc_set_auto_collect(&gc, false);
     Value *item1 = gc_alloc_value(&gc, TYPE_INT, (ValueData){.as_int = 1});
     Value *item2 = gc_alloc_value(&gc, TYPE_INT, (ValueData){.as_int = 2});
     Value *nil = NIL;
@@ -141,6 +152,7 @@ START_TEST(test_list_drop)
 {
     GC gc;
     gc_init(&gc);
+    gc_set_auto_collect(&gc, false);
     Value *list = list_range(&gc, 5);
     Value *dropped = list_drop(list, 2);
 
@@ -154,6 +166,7 @@ START_TEST(test_list_drop_all)
 {
     GC gc;
     gc_init(&gc);
+    gc_set_auto_collect(&gc, false);
     Value *list = list_range(&gc, 3);
     Value *dropped = list_drop(list, 5);
     ck_assert(is_nil(dropped));
@@ -165,6 +178,7 @@ START_TEST(test_list_drop_zero)
 {
     GC gc;
     gc_init(&gc);
+    gc_set_auto_collect(&gc, false);
     Value *list = list_range(&gc, 3);
     Value *dropped = list_drop(list, 0);
     ck_assert_ptr_eq(dropped, list);
@@ -176,6 +190,7 @@ START_TEST(test_list_keep)
 {
     GC gc;
     gc_init(&gc);
+    gc_set_auto_collect(&gc, false);
     Value *list = list_range(&gc, 5);
     Value *kept = list_keep(&gc, list, 3);
 
@@ -191,6 +206,7 @@ START_TEST(test_list_keep_zero)
 {
     GC gc;
     gc_init(&gc);
+    gc_set_auto_collect(&gc, false);
     Value *list = list_range(&gc, 3);
     Value *kept = list_keep(&gc, list, 0);
     ck_assert(is_nil(kept));
@@ -202,6 +218,7 @@ START_TEST(test_list_keep_more_than_length)
 {
     GC gc;
     gc_init(&gc);
+    gc_set_auto_collect(&gc, false);
     Value *list = list_range(&gc, 3);
     Value *kept = list_keep(&gc, list, 10);
     ck_assert_int_eq(list_length(kept), 3);
@@ -213,6 +230,7 @@ START_TEST(test_list_index_valid)
 {
     GC gc;
     gc_init(&gc);
+    gc_set_auto_collect(&gc, false);
     Value *list = list_range(&gc, 5);
     ck_assert_int_eq(list_index(list, 0)->data.as_int, 0);
     ck_assert_int_eq(list_index(list, 2)->data.as_int, 2);
@@ -225,6 +243,7 @@ START_TEST(test_list_index_out_of_bounds)
 {
     GC gc;
     gc_init(&gc);
+    gc_set_auto_collect(&gc, false);
     Value *list = list_range(&gc, 3);
     Value *result = list_index(list, 10);
     ck_assert(is_nil(result));
@@ -236,6 +255,7 @@ START_TEST(test_list_concat)
 {
     GC gc;
     gc_init(&gc);
+    gc_set_auto_collect(&gc, false);
     Value *left = list_range(&gc, 3);
     Value *right = list_range(&gc, 2);
     Value *concatenated = list_concat(&gc, left, right);
@@ -252,6 +272,7 @@ START_TEST(test_list_concat_nil_left)
 {
     GC gc;
     gc_init(&gc);
+    gc_set_auto_collect(&gc, false);
     Value *nil = NIL;
     Value *right = list_range(&gc, 2);
     Value *concatenated = list_concat(&gc, nil, right);
@@ -264,6 +285,7 @@ START_TEST(test_list_concat_nil_right)
 {
     GC gc;
     gc_init(&gc);
+    gc_set_auto_collect(&gc, false);
     Value *left = list_range(&gc, 2);
     Value *nil = NIL;
     Value *concatenated = list_concat(&gc, left, nil);
@@ -276,6 +298,7 @@ START_TEST(test_list_reverse_nonempty)
 {
     GC gc;
     gc_init(&gc);
+    gc_set_auto_collect(&gc, false);
     Value *list = list_range(&gc, 3);
     Value *reversed = list_reverse(&gc, list);
 
@@ -292,6 +315,7 @@ START_TEST(test_list_reverse_empty)
 {
     GC gc;
     gc_init(&gc);
+    gc_set_auto_collect(&gc, false);
     Value *list = NIL;
     Value *reversed = list_reverse(&gc, list);
 

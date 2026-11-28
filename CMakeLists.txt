@@ -27,6 +27,14 @@ else()
     add_compile_options(-Wall -Wextra)
 endif()
 
+# GC stress mode: collect before every allocation, so a GC object some C code
+# forgot to root is freed (and poisoned) right away. Very slow; meant for a
+# separate build directory, e.g. cmake -S . -B build-stress -DLYRA_GC_STRESS=ON
+option(LYRA_GC_STRESS "Collect garbage before every allocation (slow; finds missing GC roots)" OFF)
+if(LYRA_GC_STRESS)
+    add_compile_definitions(LYRA_GC_STRESS)
+endif()
+
 find_path(UTHASH_INCLUDE_DIR NAMES uthash.h REQUIRED)
 find_package(Threads REQUIRED)
 find_package(replxx CONFIG REQUIRED)
