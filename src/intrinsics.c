@@ -150,12 +150,13 @@ Value *intrinsic_if(GC *gc, Closure *closure, Value *args) {
                    (condition->type == TYPE_INT && condition->data.as_int == 0) ||
                    (condition->type == TYPE_CONS && condition->data.as_cons == NULL);
 
+    // Both branches are in tail position.
     if (!is_false) {
         // Evaluate then branch
-        return eval_s_expr(gc, closure, list_index(args, 1));
+        return eval_tail(closure, list_index(args, 1));
     } else if (list_index(args, 2)) {
         // Evaluate else branch if it exists
-        return eval_s_expr(gc, closure, list_index(args, 2));
+        return eval_tail(closure, list_index(args, 2));
     } else {
         // No else branch, return nil
         return NIL;
@@ -229,19 +230,22 @@ Value *intrinsic_and(GC *gc, Closure *closure, Value *args) {
 }
 
 Value *intrinsic_or(GC *gc, Closure *closure, Value *args) {
-    Value *result = FALSE;
+    if (is_nil(args)) {
+        return FALSE;
+    }
 
-    while (!is_nil(args)) {
-        Value *arg = list_head(args);
-        Value *value = eval_s_expr(gc, closure, arg);
+    // Every operand but the last: the first truthy one is the result.
+    while (!is_nil(list_tail(args))) {
+        Value *value = eval_s_expr(gc, closure, list_head(args));
         if (value != FALSE && value != NIL) {
             return value;
         }
-        result = value;
         args = list_tail(args);
     }
 
-    return result;
+    // The last operand's value is the result whatever it is, so it's in
+    // tail position. (Not so for `and`, which turns a nil result into false.)
+    return eval_tail(closure, list_head(args));
 }
 
 Value *intrinsic_not(GC *gc, Closure *closure, Value *args) {
@@ -555,11 +559,11 @@ Value *intrinsic_apply(GC *gc, Closure *closure, Value *args) {
     Value *arg_list = list_index(args, 1);
     expect_list(gc, "apply", arg_list);
 
-    // Call the function with the arg list
+    // Call the function with the arg list, in apply's own tail position
     if (fn->type == TYPE_FUNCTION) {
-        return call(gc, closure, fn->data.as_function, arg_list);
+        return apply_tail(closure, fn->data.as_function, arg_list);
     } else if (fn->type == TYPE_MACRO) {
-        return call(gc, closure, fn->data.as_macro, arg_list);
+        return apply_tail(closure, fn->data.as_macro, arg_list);
     }
 
     lyra_panic("apply: not callable: %s", utstring_body(repr(gc, fn)));
@@ -963,16 +967,8 @@ Value *intrinsic_get_var(GC *gc, Closure *closure, Value *args) {
 
 Value *intrinsic_begin(GC *gc, Closure *closure, Value *args) {
     // (begin expr1 expr2 expr3 ...) - evaluate expressions in sequence, return last
-    // Does NOT create a new scope
-    Value *result = NIL;
-    while (!is_nil(args)) {
-        result = eval_s_expr(gc, closure, list_head(args));
-        if (result == NULL) {
-            return NIL;
-        }
-        args = list_tail(args);
-    }
-    return result;
+    // Does NOT create a new scope. The last expression is in tail position.
+    return eval_body_tail(gc, closure, args);
 }
 
 typedef enum { ROUND_TRUNC, ROUND_FLOOR, ROUND_CEIL, ROUND_AWAY } RoundMode;
@@ -1341,15 +1337,9 @@ Value *intrinsic_match(GC *gc, Closure *closure, Value *args) {
             // Bind pattern variables
             pattern_bind_vars(gc, match_closure, pattern, value);
 
-            // Evaluate body (rest of clause after pattern)
-            Value *body = list_tail(clause);
-            Value *result = NIL;
-            while (!is_nil(body)) {
-                result = eval_s_expr(gc, match_closure, list_head(body));
-                body = list_tail(body);
-            }
-
-            return result;
+            // Evaluate body (rest of clause after pattern); its last form
+            // is in tail position.
+            return eval_body_tail(gc, match_closure, list_tail(clause));
         }
     }
 
