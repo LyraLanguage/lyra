@@ -1,0 +1,15 @@
+; List building with map/foldl/filter over a list that stays live.
+; The 2,000-element source list survives; each pass's results are garbage.
+(define build
+  (lambda (n acc)
+    (if (= n 0) acc (build (- n 1) (cons n acc)))))
+(define xs (build 2000 nil))
+(define pass
+  (lambda (k total)
+    (if (= k 0)
+        total
+        (pass (- k 1)
+              (+ total
+                 (foldl + 0 (map (lambda (x) (* x 2))
+                                 (filter (lambda (x) (< x 1000)) xs))))))))
+(pass 40 0)

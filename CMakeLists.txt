@@ -41,6 +41,12 @@ find_package(replxx CONFIG REQUIRED)
 find_package(check CONFIG REQUIRED)
 set(CHECK_LIBRARY $<IF:$<TARGET_EXISTS:Check::check>,Check::check,Check::checkShared>)
 
+# GC measurement instrumentation (src/gc_stats.h, bench/gc/). Off by default.
+option(LYRA_GC_STATS "Build with GC measurement instrumentation" OFF)
+if(LYRA_GC_STATS)
+    add_compile_definitions(LYRA_GC_STATS)
+endif()
+
 file(GLOB_RECURSE LYRA_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/*.c")
 list(REMOVE_ITEM LYRA_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/main.c")
 

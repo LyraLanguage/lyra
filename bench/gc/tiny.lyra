@@ -1,0 +1,65 @@
+; tiny.lyra: a very small Lisp, written in Lyra, for fun.
+;
+; Globals live in a persistent dict that is threaded through evaluation:
+; a top-level `define` returns a new globals dict instead of mutating one.
+; Closures capture only their local frame and see the globals as they are
+; at *call* time, which is what makes recursion work without mutation.
+
+(define list (lambda (*xs) xs))
+
+; local env: a dict; lookup falls back to globals
+(define lookup
+  (lambda (sym local globals)
+    (match (get local sym)
+      (,missing (match (get globals sym)
+                  (,missing (panic "tiny: unbound " (string sym)))
+                  (v v)))
+      (v v))))
+
+(fn bind (params args env)
+  (match params
+    (() env)
+    ((p *ps) (bind ps (cdr args) (assoc env p (car args))))))
+
+(fn t-eval (x local globals)
+  (match x
+    (('quote v) v)
+    (('if c a b) (if (t-eval c local globals)
+                     (t-eval a local globals)
+                     (t-eval b local globals)))
+    (('lambda params body) (list 'closure params body local))
+    ((f *args)
+     (t-apply (t-eval f local globals)
+              (map (lambda (a) (t-eval a local globals)) args)
+              globals))
+    (v (if (is-symbol v) (lookup v local globals) v))))
+
+(define t-apply
+  (lambda (f args globals)
+    (match f
+      (('closure params body env) (t-eval body (bind params args env) globals))
+      (prim (apply prim args)))))
+
+; top level: (define name expr) extends globals; anything else is printed
+(fn run (forms globals)
+  (match forms
+    (() globals)
+    ((('define name e) *rest)
+     (run rest (assoc globals name (t-eval e (dict) globals))))
+    ((e *rest)
+     (begin (print (string (t-eval e (dict) globals)))
+            (run rest globals)))))
+
+(define base
+  (dict ('+ +) ('- -) ('* *) ('= =) ('< <)
+        ('cons cons) ('car car) ('cdr cdr)))
+
+(run '((define fact (lambda (n) (if (= n 0) 1 (* n (fact (- n 1))))))
+       (fact 10)
+       (define fib (lambda (n) (if (< n 2) n (+ (fib (- n 1)) (fib (- n 2))))))
+       (fib 15)
+       (define compose (lambda (f) (lambda (g) (lambda (x) (f (g x))))))
+       (((compose car) cdr) (quote (pumpkin pecan apple)))
+       (define count-down (lambda (n) (if (= n 0) 0 (count-down (- n 1)))))
+       (count-down 200))
+     base)

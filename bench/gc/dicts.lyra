@@ -1,0 +1,19 @@
+; Dict/set-heavy: repeatedly build a 2,000-entry dict and a set by
+; path-copying inserts, look every key up, and keep only the latest version.
+(define fill
+  (lambda (i d s)
+    (if (= i 0)
+        (cons d (cons s nil))
+        (fill (- i 1) (assoc d i (* i i)) (set-add s (- 0 i))))))
+(define sum-lookups
+  (lambda (i d acc)
+    (if (= i 0) acc (sum-lookups (- i 1) d (+ acc (get d i))))))
+(define round
+  (lambda (k acc)
+    (if (= k 0)
+        acc
+        (begin
+          (define ds (fill 2000 (dict) (set)))
+          (define d (car ds))
+          (round (- k 1) (+ acc (sum-lookups 2000 d 0) (count (car (cdr ds)))))))))
+(round 15 0)

@@ -1,0 +1,8 @@
+; Long tail loop: a counter and an accumulator, nothing kept.
+; Every iteration allocates a call frame, its argument list and boxed ints.
+(define loop
+  (lambda (i acc)
+    (if (= i 0)
+        acc
+        (loop (- i 1) (+ acc 1)))))
+(loop 300000 0)

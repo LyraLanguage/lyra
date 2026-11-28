@@ -51,6 +51,9 @@ typedef enum GCObjectType {
 typedef struct GCObject {
     struct GCObject *next;
     bool marked;
+#ifdef LYRA_GC_STATS
+    unsigned epoch;  // measurement only (gc_stats.h): collections completed when allocated
+#endif
     size_t size;
     GCObjectType type;
 } GCObject;
