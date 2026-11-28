@@ -1256,6 +1256,45 @@ START_TEST(test_not)
 }
 END_TEST
 
+START_TEST(test_truthiness_agrees_everywhere)
+{
+    GC gc;
+    gc_init(&gc);
+    Closure *closure = make_closure(&gc, NULL);
+    prelude(&gc, closure);
+
+    ck_assert_int_eq(eval_string(&gc, closure, "(if 0 1 2)")->data.as_int, 1);
+    ck_assert_int_eq(eval_string(&gc, closure, "(if 0.0 1 2)")->data.as_int, 1);
+    ck_assert_int_eq(eval_string(&gc, closure, "(if \"\" 1 2)")->data.as_int, 1);
+    ck_assert_int_eq(eval_string(&gc, closure, "(if '() 1 2)")->data.as_int, 2);
+    ck_assert_int_eq(eval_string(&gc, closure, "(if nil 1 2)")->data.as_int, 2);
+    ck_assert_int_eq(eval_string(&gc, closure, "(if false 1 2)")->data.as_int, 2);
+    ck_assert_int_eq(eval_string(&gc, closure, "(if true 1 2)")->data.as_int, 1);
+    ck_assert_int_eq(eval_string(&gc, closure, "(if '(1) 1 2)")->data.as_int, 1);
+
+    // if, not, and, or must agree on every value.
+    const char *values[] = {"0", "1", "0.0", "\"\"", "\"a\"", "'()", "nil", "true", "false", "'(1)", "'x"};
+    for (size_t i = 0; i < sizeof values / sizeof *values; i++) {
+        char src[128];
+        snprintf(src, sizeof src, "(if %s 'T 'F)", values[i]);
+        int truthy = strcmp(utstring_body(repr(&gc, eval_string(&gc, closure, src))), "T") == 0;
+
+        snprintf(src, sizeof src, "(not %s)", values[i]);
+        ck_assert_msg((eval_string(&gc, closure, src) == TRUE) == !truthy, "not disagrees on %s", values[i]);
+
+        snprintf(src, sizeof src, "(if (and %s true) 'T 'F)", values[i]);
+        ck_assert_msg(strcmp(utstring_body(repr(&gc, eval_string(&gc, closure, src))), truthy ? "T" : "F") == 0,
+                      "and disagrees on %s", values[i]);
+
+        snprintf(src, sizeof src, "(or %s 'fallback)", values[i]);
+        int or_kept = strcmp(utstring_body(repr(&gc, eval_string(&gc, closure, src))), "fallback") != 0;
+        ck_assert_msg(or_kept == truthy, "or disagrees on %s", values[i]);
+    }
+
+    gc_free_all(&gc);
+}
+END_TEST
+
 START_TEST(test_and_short_circuit)
 {
     GC gc;
@@ -3291,6 +3330,7 @@ Suite *eval_suite(void)
     tcase_add_test(tc_core, test_expand_macro_non_macro_unchanged);
     tcase_add_test(tc_core, test_expand_macro_shows_gensym);
     tcase_add_test(tc_core, test_not);
+    tcase_add_test(tc_core, test_truthiness_agrees_everywhere);
     tcase_add_test(tc_core, test_and_short_circuit);
     tcase_add_test(tc_core, test_or_short_circuit);
     tcase_add_test(tc_core, test_boolean_combinations);

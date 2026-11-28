@@ -191,7 +191,9 @@ Available built-in functions and special forms defined in [src/prelude.c](src/pr
 
 **Special Forms** (don't evaluate arguments):
 - `lambda` - Create anonymous function: `(lambda (x y) (+ x y))`
-- `if` - Conditional: `(if condition then-expr else-expr)`
+- `if` - Conditional: `(if condition then-expr else-expr)`. The condition follows the Truthiness rule below; with no else branch a false condition gives `nil`
+- **Truthiness**: every conditional (`if`, `and`, `or`, `not`) decides through the one helper `is_truthy` in `src/types/boolean.c` (`truthiness` wraps it to a boolean). **Only `false` and `nil` (`()`) are falsy**; everything else is truthy, including `0`, `0.0` and `""`. This is expected to become strict booleans (conditions must be `bool`) once the static type system arrives (#64), so new code should route through `is_truthy` rather than test `FALSE`/`NIL` inline
+- `not` - `(not x)` returns `true` or `false` by the Truthiness rule: `(not 0)` → `false`, `(not nil)` → `true`
 - `define` - Define variable: `(define x 10)`
 - `define-macro` - Define macro: `(define-macro name (lambda ...))`
 - `quote` - Return unevaluated: `(quote (1 2 3))` or `'(1 2 3)`
@@ -199,7 +201,7 @@ Available built-in functions and special forms defined in [src/prelude.c](src/pr
 - `begin` - Sequence expressions without creating scope: `(begin expr1 expr2 expr3)` → returns value of expr3
   - **Critical for macros**: Unlike `(lambda () ...)`, `begin` doesn't create a new closure
   - Allows `define` in macro expansions to affect caller's scope
-- `and`, `or` - Short-circuiting, and they return operand **values** rather than booleans, as in Python and JS (decided on #48). For `and` and `or`, only `false` and `nil` are falsy (unlike `if`, where `0` is also false)
+- `and`, `or` - Short-circuiting, and they return operand **values** rather than booleans, as in Python and JS (decided on #48). Both use the Truthiness rule above, same as `if`
   - `and` evaluates operands left to right and returns the first falsy one's value as-is: `(and 1 nil 2)` → `nil`, `(and 1 false 2)` → `false`. If none is falsy it returns the last operand's value: `(and 1 2)` → `2`. `(and)` → `true`
   - `or` returns the first truthy operand's value, else the last operand's value: `(or false 3)` → `3`, `(or false nil)` → `nil`. `(or)` → `false`
   - The last operand of each is in tail position (see Tail Calls)
