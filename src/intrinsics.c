@@ -976,12 +976,15 @@ Value *intrinsic_command_line_args(GC *gc, Closure *closure, Value *args) {
     (void)closure;
     expect_arity("command-line-args", args, 0);
     Value *list = NIL;
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, list);  // held across each argument's allocations
     for (int i = program_args_count() - 1; i >= 0; i--) {
         const char *arg = program_args_get(i);
         UT_string *s = gc_alloc_string(gc);
         utstring_bincpy(s, arg, strlen(arg));
         list = list_append(gc, make_string(gc, s), list);
     }
+    gc_root_restore(gc, roots);
     return list;
 }
 
