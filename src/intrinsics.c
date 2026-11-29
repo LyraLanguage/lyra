@@ -20,6 +20,7 @@
 #include "platform_dir.h"
 #include "platform_file.h"
 #include "panic.h"
+#include "program_args.h"
 
 // Enable debug output with -DDEBUG_LAMBDA
 #ifdef DEBUG_LAMBDA
@@ -948,6 +949,40 @@ Value *intrinsic_panic_with_status(GC *gc, Closure *closure, Value *args) {
     }
     UT_string *message = panic_message_from_args(gc, list_tail(args), "panic-with-status");
     lyra_panic_with_status(status->data.as_int, "%s", utstring_body(message));
+}
+
+// (command-line-args) - a fresh list of strings: the script path ("-c" for
+// -c code, "" in the REPL), then the program's arguments.
+Value *intrinsic_command_line_args(GC *gc, Closure *closure, Value *args) {
+    (void)closure;
+    expect_arity("command-line-args", args, 0);
+    Value *list = NIL;
+    for (int i = program_args_count() - 1; i >= 0; i--) {
+        const char *arg = program_args_get(i);
+        UT_string *s = gc_alloc_string(gc);
+        utstring_bincpy(s, arg, strlen(arg));
+        list = list_append(gc, make_string(gc, s), list);
+    }
+    return list;
+}
+
+// (exit) / (exit code) - flush stdout and stderr and end the process with
+// `code`, an int defaulting to 0. In the REPL this ends the session.
+Value *intrinsic_exit(GC *gc, Closure *closure, Value *args) {
+    (void)closure;
+    int n = list_length(args);
+    if (n > 1) {
+        lyra_panic("exit expects at most 1 argument, but got %d", n);
+    }
+    int status = 0;
+    if (n == 1) {
+        Value *code = list_head(args);
+        if (code->type != TYPE_INT) {
+            lyra_panic("exit expects an int exit code, but got %s", utstring_body(repr(gc, code)));
+        }
+        status = code->data.as_int;
+    }
+    lyra_exit(status);
 }
 
 Value *intrinsic_get_var(GC *gc, Closure *closure, Value *args) {

@@ -39,6 +39,12 @@ void panic_report(void) {
     fflush(stderr);
 }
 
+void lyra_exit(int status) {
+    fflush(stdout);
+    fflush(stderr);
+    exit(status);
+}
+
 LYRA_NORETURN static void vpanic(int status, const char *fmt, va_list args) {
     vsnprintf(message, sizeof(message), fmt, args);
     exit_status = status;
@@ -46,7 +52,7 @@ LYRA_NORETURN static void vpanic(int status, const char *fmt, va_list args) {
     PanicHandler *handler = innermost;
     if (handler == NULL) {
         panic_report();
-        exit(status);
+        lyra_exit(status);
     }
 
     innermost = handler->prev;

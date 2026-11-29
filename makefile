@@ -40,11 +40,13 @@ $(BUILD_DIR):
 
 
 # Test targets
-test: $(TEST_BINS)
+test: $(TEST_BINS) $(TARGET)
 	@for test in $(TEST_BINS); do \
 		echo "Running $$test..."; \
 		$$test || exit 1; \
 	done
+	@echo "Running CLI process tests..."
+	cmake -DLYRA=$(CURDIR)/$(TARGET) -DWORK=$(CURDIR)/$(BUILD_DIR)/cli_process_test -P $(TEST_DIR)/cli_process_test.cmake
 
 $(BUILD_DIR)/test_%: $(TEST_DIR)/test_%.c $(LIB_OBJS) | $(BUILD_DIR)
 	$(CC) $(CFLAGS) $< $(LIB_OBJS) -o $@ $(LDFLAGS) -lcheck -pthread -lm

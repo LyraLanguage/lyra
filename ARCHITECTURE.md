@@ -94,6 +94,7 @@ Lyra's error model (DESIGN.md "Error Handling"): **panic** for programmer errors
 - **Top-level handlers** ([src/main.c](src/main.c)):
   - REPL (`repl_eval`): prints `panic: <message>` to **stderr**, returns to the prompt. The session survives; definitions completed before the panic are kept (nothing is rolled back)
   - File and `-c` mode (`run_source`): prints `panic: <message>` to stderr and exits with `panic_exit_status()`: 1 (`PANIC_DEFAULT_STATUS`) unless the panic came from `lyra_panic_with_status` / `panic-with-status`
+  - Both go through `lyra_exit` (flush stdout and stderr, then `exit`)
   - `panic_report()` flushes stdout before writing to stderr so output ordering is sane
 - **What panics**: undefined variables (`undefined variable: \`x\``), non-callable call heads (`not callable: 5`), arity/type errors in intrinsics, malformed `lambda` parameter lists, `define-macro` on a non-function, `match` with no matching clause or with `,@` in a pattern, `eval-string` parse errors, and explicit `(panic ...)`
 - **What doesn't (yet)**: I/O failures (`load-file` can't open a file, `list-directory` can't open a directory) still print and return `nil`; they're marked `// TODO: result` and will become err results. `read-file`/`write-file` fail the same way but silently (`nil`), by design of that provisional API. `get-var` on an unbound symbol returns `nil` by design (the module system uses it as a "defined?" check).
@@ -323,6 +324,10 @@ Available built-in functions and special forms defined in [src/prelude.c](src/pr
   - Status must be an int in 1..255 (0 would report success; POSIX truncates beyond 255); otherwise it's an ordinary status-1 panic
   - In file / `-c` mode the process exits with that status. In the REPL it behaves exactly like `panic` (message printed, back to the prompt, status ignored)
 
+**Process** ([src/intrinsics.c](src/intrinsics.c), [src/program_args.c](src/program_args.c)):
+- `command-line-args` - `(command-line-args)` returns a **fresh** list of strings on every call: the script path, then the program's arguments (Python's `sys.argv` form). `lyra build.lyra a b` gives `("build.lyra" "a" "b")`; `lyra -c CODE x` gives `("-c" "x")`; the REPL gives `("")`. It is a prelude intrinsic for now and is expected to move into a standard-library module. Takes no arguments
+- `exit` - `(exit)` / `(exit code)`: flushes stdout and stderr, then ends the process with `code` (an int, default 0; the OS truncates it). Remaining forms are not evaluated and the final value is not printed. In the REPL it ends the session. A non-int or a second argument panics (`exit expects an int exit code, but got "1"`). Implemented by `lyra_exit` ([src/panic.c](src/panic.c)), which every deliberate process exit goes through, including a panic with no handler and the file / `-c` panic handler. Panics themselves are unchanged: they are not `(exit)` calls, because a panic in the REPL must return to the prompt. No cleanup runs on exit yet; whether `exit` should unwind scoped cleanup is a question for when that exists
+
 **Higher-Level Forms** (defined in Lisp):
 - `Z` - Z combinator for recursion (no longer used by `fn`)
 - `fn` - Convenient recursive function definition: `(fn factorial (n) ...)`
@@ -478,9 +483,16 @@ The Lyra interpreter supports multiple modes:
 ./lyra                    # Start REPL
 ./lyra file.lyra          # Execute a file
 ./lyra -c 'code'          # Execute code directly
+./lyra file.lyra a b      # ... with program arguments (see below)
+./lyra -c 'code' a b      # ... likewise
+./lyra -- -weird.lyra a   # `--` ends interpreter flags, for a file starting with '-'
 ./lyra -h                 # Show help
 ./lyra --help             # Show help
 ```
+
+**Argument splitting** ([src/cli.c](src/cli.c), `cli_parse`): interpreter flags (`-c CODE`, `-h`/`--help`, `--`) come *before* the file. The first non-flag argument is the file, and everything after it, or after `-c CODE`, belongs to the program and is never interpreted, so `lyra x.lyra -c y` runs `x.lyra` with arguments `-c` and `y`. An unknown flag before the file (`lyra -x`) and `-c` with no code are errors (exit 1). A lone `-` is a file name. The program reads its arguments with `(command-line-args)` (see Intrinsics).
+
+**UTF-8 arguments on Windows**: `main`'s `argv` arrives in the ANSI code page there (`lyra -c '(count "héllo")'` used to print 5, not 6). `main` therefore replaces it with `platform_utf8_argv` ([src/platform_args.c](src/platform_args.c); `GetCommandLineW` + `CommandLineToArgvW` + `WideCharToMultiByte`; a pass-through elsewhere), and the script path is opened with `platform_fopen_utf8`.
 
 **Examples**:
 ```bash
@@ -559,6 +571,7 @@ The Lyra interpreter supports multiple modes:
   - `test_dict.c`: 23 tests for dicts, sets and hashing: SipHash-1-3 reference vectors and streaming, equal-values-hash-equal, trie persistence, random insert/remove workloads checked against an array and `champ_validate` (normal hash, all-colliding hash, few-bucket hash, deep-path hashes), canonical equality across insertion orders, `missing` vs `nil`, unhashable keys, printing round trips, set algebra, 3000-key dicts, and GC survival (including collision nodes)
   - GC tests include a collection over a 1M-element list and a 100k-deep nested list (`test_eval.c`), which overflowed the recursive marker
   - Tail-call tests (`test_eval.c`, TCase `TailCalls`, 600 s timeout): self- and mutually tail-recursive loops of 1,000,000 iterations; 20,000-iteration loops through each tail position (`begin`, both `if` branches, multi-form lambda bodies, `let`, `match`, `apply`, `and`, `or`, a user macro's expansion, `fn`); `map`/`filter`/`foldl` over a 20,000-element list. Each overflowed the 1 MB Windows stack before the trampoline (checked against the old evaluator). The counts are kept down by memory, not stack (see Tail Calls)
+- CLI tests: `tests/test_cli.c` (suite `Cli`: `cli_parse` splitting, `(command-line-args)` contents and freshness, bad-argument panics for `exit`) and `tests/cli_process_test.cmake` (ctest `cli_process_test`, also run by `make test`: runs the real `lyra` executable and checks stdout, panic/`exit` statuses, `--`, `-c`, REPL `(exit)` via stdin, and UTF-8 arguments)
 - Run tests with `make test` (Linux/macOS) or `ctest --test-dir build -C Debug` (Windows)
 - Tests verify:
   - Basic evaluation (integers, floats, strings, symbols)

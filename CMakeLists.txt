@@ -70,3 +70,8 @@ foreach(TEST_SRC ${TEST_SOURCES})
     target_link_libraries(${TEST_NAME} PRIVATE lyra_core ${CHECK_LIBRARY})
     add_test(NAME ${TEST_NAME} COMMAND ${TEST_NAME})
 endforeach()
+
+# Process-level CLI tests: run the real lyra executable (see the script).
+add_test(NAME cli_process_test
+    COMMAND ${CMAKE_COMMAND} -DLYRA=$<TARGET_FILE:lyra> -DWORK=${CMAKE_BINARY_DIR}/cli_process_test
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_process_test.cmake)
