@@ -223,9 +223,9 @@ Value *intrinsic_if(GC *gc, Closure *closure, Value *args) {
 
 // `_` is a throwaway: it can't be read, so naming a definition `_` is an
 // error too (checked before the value is evaluated).
-static void reject_throwaway_name(const char *form, Value *name) {
+static void reject_throwaway_name(const char *form, const char *verb, Value *name) {
     if (is_throwaway_param(name)) {
-        lyra_panic("%s cannot define `_`: it is a throwaway and cannot be read", form);
+        lyra_panic("%s cannot %s `_`: it is a throwaway and cannot be read", form, verb);
     }
 }
 
@@ -240,7 +240,7 @@ Value *intrinsic_define(GC *gc, Closure *closure, Value *args) {
                    utstring_body(repr(gc, list_head(args))));
     }
 
-    reject_throwaway_name("define", list_head(args));
+    reject_throwaway_name("define", "define", list_head(args));
     UT_string *name = list_head(args)->data.as_symbol;
     Value *value = eval_s_expr(gc, closure, list_index(args, 1));
 
@@ -257,7 +257,7 @@ Value *intrinsic_define_macro(GC *gc, Closure *closure, Value *args) {
                    utstring_body(repr(gc, list_head(args))));
     }
 
-    reject_throwaway_name("define-macro", list_head(args));
+    reject_throwaway_name("define-macro", "define", list_head(args));
     UT_string *name = list_head(args)->data.as_symbol;
     Value *function = eval_s_expr(gc, closure, list_index(args, 1));
 
@@ -1080,6 +1080,7 @@ Value *intrinsic_get_var(GC *gc, Closure *closure, Value *args) {
         lyra_panic("get-var requires a symbol argument");
     }
 
+    reject_throwaway_name("get-var", "read", sym);
     Value *value = get_var(closure, sym->data.as_symbol);
     if (value == NULL) {
         return NIL;
@@ -1264,6 +1265,11 @@ Value *intrinsic_module(GC *gc, Closure *closure, Value *args) {
     }
 
     Value *export_syms = list_tail(export_form);
+
+    // `_` can't be read, so it can't be exported; say so before the body runs.
+    for (Value *syms = export_syms; !is_nil(syms); syms = list_tail(syms)) {
+        reject_throwaway_name("module", "export", list_head(syms));
+    }
 
     // Evaluate body. Everything below allocates; `args` (rooted by the
     // evaluator) keeps the module form's parts alive.

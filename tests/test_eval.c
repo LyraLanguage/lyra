@@ -3609,6 +3609,14 @@ START_TEST(test_throwaway_cannot_be_read)
     assert_frame_panics("(define-macro _ (lambda (x) x))",
                         "define-macro cannot define `_`: it is a throwaway and cannot be read");
     assert_frame_panics("(fn _ (x) x)", "define cannot define `_`: it is a throwaway and cannot be read");
+    // Other ways to read or export `_` by name
+    assert_frame_panics("(get-var '_)", "get-var cannot read `_`: it is a throwaway and cannot be read");
+    assert_frame_panics("(module m (export _) (define x 1))",
+                        "module cannot export `_`: it is a throwaway and cannot be read");
+    assert_frame_panics("(module m (export x _) (define x 1))",
+                        "module cannot export `_`: it is a throwaway and cannot be read");
+    assert_frame_panics("(eval-string \"_\")", "`_` is a throwaway and cannot be read");
+    assert_frame_eval("(begin (define x 1) (get-var 'x))", "1");
     // The name is rejected before the value is evaluated (no side effects)
     assert_frame_eval("(begin (define n 0) (if false (define _ (define n 1)) 0) n)", "0");
     assert_frame_panics("(begin (define n 0) (define _ (define n 1)))",
