@@ -1321,6 +1321,7 @@ START_TEST(test_truthiness_agrees_everywhere)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     ck_assert_int_eq(eval_string(&gc, closure, "(if 0 1 2)")->data.as_int, 1);
