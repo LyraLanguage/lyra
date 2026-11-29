@@ -18,6 +18,12 @@
 #include <stdbool.h>
 #include <string.h>
 #include <wchar.h>
+#ifdef _WIN32
+#include <direct.h>
+#else
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 // Helper to parse and evaluate
 static Value* eval_string(GC *gc, Closure *closure, const char *input) {
@@ -2723,6 +2729,72 @@ START_TEST(test_file_io_utf8_path_and_contents)
 }
 END_TEST
 
+// load-file reads exact bytes (binary mode: CRLF kept, a Ctrl-Z byte doesn't
+// end the read) from a UTF-8 path.
+START_TEST(test_load_file_binary_and_utf8_path)
+{
+    GC gc;
+    gc_init(&gc);
+    Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
+    prelude(&gc, closure);
+
+    FILE *f = platform_fopen_utf8(IO_TEST_UTF8_NAME, "wb");
+    ck_assert_ptr_nonnull(f);
+    fwrite("a\r\nb\x1a" "c\r\n", 1, 8, f);
+    fclose(f);
+
+    const char *s = eval_str_of(&gc, closure, "(load-file \"" IO_TEST_UTF8_NAME "\")");
+    ck_assert_ptr_nonnull(s);
+    ck_assert_str_eq(s, "a\r\nb\x1a" "c\r\n");
+
+#ifdef _WIN32
+    _wremove(L"lyra_io_t\x00e9st_\x20ac.tmp");
+#else
+    remove(IO_TEST_UTF8_NAME);
+#endif
+    gc_free_all(&gc);
+}
+END_TEST
+
+// A module directory and file with non-ASCII names, CRLF line endings.
+#define MOD_TEST_DIR "t\xc3\xabst_m\xc3\xb6" "dule"
+START_TEST(test_load_module_dir_utf8_and_crlf)
+{
+    GC gc;
+    gc_init(&gc);
+    Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
+    prelude(&gc, closure);
+
+#ifdef _WIN32
+    _wmkdir(L"t\x00ebst_m\x00f6" L"dule");
+#else
+    mkdir(MOD_TEST_DIR, 0755);
+#endif
+    FILE *f = platform_fopen_utf8(MOD_TEST_DIR "/t\xc3\xabst_f\xc3\xaf" "le.lyra", "wb");
+    ck_assert_ptr_nonnull(f);
+    const char *src = "(module utf8mod\r\n  (export crlf-a)\r\n  (define crlf-a 42))\r\n";
+    fwrite(src, 1, strlen(src), f);
+    fclose(f);
+
+    eval_string(&gc, closure, "(load-module-dir \"" MOD_TEST_DIR "\")");
+    Value *v = eval_string(&gc, closure, "(car (cdr (car (car (cdr (car *module-exports*))))))");
+    ck_assert_ptr_nonnull(v);
+    ck_assert(v->type == TYPE_INT);
+    ck_assert_int_eq(v->data.as_int, 42);
+
+#ifdef _WIN32
+    _wremove(L"t\x00ebst_m\x00f6" L"dule/t\x00ebst_f\x00ef" L"le.lyra");
+    _wrmdir(L"t\x00ebst_m\x00f6" L"dule");
+#else
+    remove(MOD_TEST_DIR "/t\xc3\xabst_f\xc3\xaf" "le.lyra");
+    rmdir(MOD_TEST_DIR);
+#endif
+    gc_free_all(&gc);
+}
+END_TEST
+
 START_TEST(test_file_io_failures_and_errors)
 {
     GC gc;
@@ -3823,6 +3895,8 @@ Suite *eval_suite(void)
     tcase_add_test(tc_core, test_file_io_missing_and_empty);
     tcase_add_test(tc_core, test_file_io_binary_mode);
     tcase_add_test(tc_core, test_file_io_utf8_path_and_contents);
+    tcase_add_test(tc_core, test_load_file_binary_and_utf8_path);
+    tcase_add_test(tc_core, test_load_module_dir_utf8_and_crlf);
     tcase_add_test(tc_core, test_file_io_failures_and_errors);
     tcase_add_test(tc_core, test_panic_session_survives);
     tcase_add_test(tc_core, test_gc_long_list);
