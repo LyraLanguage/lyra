@@ -123,9 +123,13 @@ static Token lex_string(Lexer* lex) {
         }
     }
 
-    if (peek(lex) == '"') {
-        advance(lex); // Skip closing "
+    if (peek(lex) != '"') {
+        // Ran off the end of the input: an unterminated literal is a syntax error.
+        parse_diag("Unterminated string literal (line %zu)\n", start_line);
+        utstring_free(buffer);
+        return make_token(TOKEN_ERROR, NULL, start_line, start_col);
     }
+    advance(lex); // Skip closing "
 
     return make_token(TOKEN_STRING, buffer, start_line, start_col);
 }
@@ -308,12 +312,8 @@ static Value* parse_list(GC *gc, Lexer* lex) {
 
         if (tok.type == TOKEN_EOF) {
             free_token(&tok);
-<<<<<<< HEAD
-            fprintf(stderr, "Unexpected EOF while parsing list\n");
-            gc_root_restore(gc, roots);
-=======
             parse_diag("Unexpected EOF while parsing list\n");
->>>>>>> 424bab4 (Add read and read-many intrinsics)
+            gc_root_restore(gc, roots);
             return NULL;
         }
 

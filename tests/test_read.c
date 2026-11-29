@@ -49,7 +49,7 @@ static bool eval_panics(Interp *in, const char *src) {
     Value *parsed = parse(&in->gc, src);
     ck_assert_msg(parsed != NULL, "parse failed: %s", src);
     PanicHandler handler;
-    panic_push(&handler);
+    panic_push(&handler, &in->gc);
     if (setjmp(handler.env) == 0) {
         eval_s_expr(&in->gc, in->global, parsed);
         panic_pop(&handler);
@@ -103,7 +103,7 @@ START_TEST(test_read_roundtrip_repr)
 {
     Interp in; interp_init(&in);
     assert_roundtrip(&in, "'(1 2.5 \"s\" (sym) (quote q))");
-    assert_roundtrip(&in, "\"a\0b\n\\\"q\\\"\\\t\r\01\"");
+    assert_roundtrip(&in, "\"a\\0b\\n\\\"q\\\"\\\\\\t\\r\\01\"");
     assert_roundtrip(&in, "'abc");
     assert_roundtrip(&in, "-123");
     assert_roundtrip(&in, "0.25");
@@ -130,10 +130,34 @@ START_TEST(test_read_failures_are_missing)
     ASSERT_MISSING(&in, "(read \"\\\"bad \\\\q escape\\\"\")");
     ASSERT_MISSING(&in, "(read \"99999999999\")");
     ASSERT_MISSING(&in, "(read \"'\")");
+    ASSERT_MISSING(&in, "(read \"\\\"abc\")");
+    ASSERT_MISSING(&in, "(read \"(a \\\"abc)\")");
+    ASSERT_MISSING(&in, "(read \"\\\"abc\\\\\")");
+    ASSERT_MISSING(&in, "(read-many \"1 \\\"abc\")");
     ASSERT_MISSING(&in, "(read-many \"(1) (2\")");
     ASSERT_MISSING(&in, "(read-many \"1 )\")");
     // The interpreter is still usable afterwards.
     ASSERT_TRUE(&in, "(= (read \"1\") 1)");
+    interp_free(&in);
+}
+END_TEST
+
+START_TEST(test_unterminated_string_is_syntax_error)
+{
+    Interp in; interp_init(&in);
+    // Every parsing path rejects it: parse/parse_with_pos (REPL, -c, files),
+    // eval-string, and read.
+    ck_assert_ptr_null(parse(&in.gc, "\"abc"));
+    ck_assert_ptr_null(parse(&in.gc, "(f \"abc)"));
+    ck_assert_ptr_null(parse(&in.gc, "\"abc\\"));
+    // The file/-c loop parses form by form: the first is fine, the second isn't.
+    size_t consumed = 0;
+    ck_assert_ptr_nonnull(parse_with_pos(&in.gc, "1 \"abc", &consumed));
+    ck_assert_ptr_null(parse_with_pos(&in.gc, "1 \"abc" + consumed, &consumed));
+    ck_assert_ptr_nonnull(parse(&in.gc, "\"abc\""));
+    ck_assert(eval_panics(&in, "(eval-string \"\\\"abc\")"));
+    ck_assert(eval_panics(&in, "(eval-string \"1 \\\"abc\")"));
+    ASSERT_MISSING(&in, "(read \"\\\"abc\")");
     interp_free(&in);
 }
 END_TEST
@@ -198,6 +222,7 @@ static Suite *read_suite(void) {
     tcase_add_test(tc, test_read_roundtrip_repr);
     tcase_add_test(tc, test_read_comments);
     tcase_add_test(tc, test_read_failures_are_missing);
+    tcase_add_test(tc, test_unterminated_string_is_syntax_error);
     tcase_add_test(tc, test_read_many);
     tcase_add_test(tc, test_read_uninterned_syntax);
     tcase_add_test(tc, test_read_arg_errors);

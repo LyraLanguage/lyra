@@ -8,7 +8,9 @@
 // (ParseStatus / consumed), so a later version can surface that here.
 //
 // Memory: the parser frees its own tokens on every path, including failure,
-// and parsed Values are GC-managed, so there is nothing to clean up here.
+// and parsed Values are GC-managed. The GC can run during any allocation, so
+// the source string and every form built here are rooted (GC_ROOT) while
+// later forms are parsed.
 
 #include "intrinsics.h"
 #include "panic.h"
@@ -17,7 +19,7 @@
 #include "types/list.h"
 #include "types/string.h"
 
-static UT_string *expect_source(GC *gc, const char *name, Value *args) {
+static Value *expect_source(GC *gc, const char *name, Value *args) {
     int got = list_length(args);
     if (got != 1) {
         lyra_panic("%s expects exactly 1 argument, but got %d", name, got);
@@ -26,16 +28,19 @@ static UT_string *expect_source(GC *gc, const char *name, Value *args) {
     if (v->type != TYPE_STRING) {
         lyra_panic("%s expects a string, but got %s", name, utstring_body(repr(gc, v)));
     }
-    return v->data.as_string;
+    return v;
 }
 
 Value *intrinsic_read(GC *gc, Closure *closure, Value *args) {
     (void)closure;
     // (read "src") => the first top-level form, or `missing` if there is none
     // or it is malformed.
-    UT_string *src = expect_source(gc, "read", args);
+    size_t roots = gc_root_depth(gc);
+    Value *src = expect_source(gc, "read", args);
+    GC_ROOT(gc, src);
     ParseStatus status;
-    Value *form = parse_form(gc, utstring_body(src), NULL, &status, true);
+    Value *form = parse_form(gc, utstring_body(src->data.as_string), NULL, &status, true);
+    gc_root_restore(gc, roots);
     return status == PARSE_OK ? form : MISSING;
 }
 
@@ -43,17 +48,27 @@ Value *intrinsic_read_many(GC *gc, Closure *closure, Value *args) {
     (void)closure;
     // (read-many "src") => list of all top-level forms; `()` for no forms;
     // `missing` if any form is malformed.
-    UT_string *src = expect_source(gc, "read-many", args);
-    const char *input = utstring_body(src);
+    size_t roots = gc_root_depth(gc);
+    Value *src = expect_source(gc, "read-many", args);
+    GC_ROOT(gc, src);
+    const char *input = utstring_body(src->data.as_string);
     Value *forms = NIL;
+    GC_ROOT(gc, forms);
     for (;;) {
         size_t consumed = 0;
         ParseStatus status;
         Value *form = parse_form(gc, input, &consumed, &status, true);
         if (status == PARSE_EOF) break;
-        if (status == PARSE_ERROR) return MISSING;
+        if (status == PARSE_ERROR) {
+            gc_root_restore(gc, roots);
+            return MISSING;
+        }
+        GC_ROOT(gc, form);
         list_push(gc, form, &forms);
+        gc_root_restore(gc, roots + 2);  // drop `form`, keep src and forms
         input += consumed;
     }
-    return list_reverse(gc, forms);
+    Value *result = list_reverse(gc, forms);
+    gc_root_restore(gc, roots);
+    return result;
 }

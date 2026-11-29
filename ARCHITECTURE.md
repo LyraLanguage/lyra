@@ -333,6 +333,17 @@ Available built-in functions and special forms defined in [src/prelude.c](src/pr
   - Paths go through `platform_fopen_utf8` ([src/platform_file.h](src/platform_file.h)/`.c`), which uses `_wfopen` + `MultiByteToWideChar(CP_UTF8)` on Windows (plain `fopen` would read the path in the ANSI code page) and `fopen` elsewhere; same platform-header pattern as `platform_dir`. An invalid UTF-8 path fails (`nil`) on Windows
   - `read-file` reads in a loop until EOF rather than trusting `ftell`
 - `eval-string` - Evaluate string as code: `(eval-string "(+ 1 2)")` → `3`
+- `read` / `read-many` ([src/intrinsics_read.c](src/intrinsics_read.c)) - The parser as data-returning functions; nothing is evaluated. `(read "(1 'x)")` → the first top-level form as data, `(1 (quote x))`. `(read-many "1 (a b)")` → a list of all top-level forms (`()` for an empty, whitespace- or comment-only string).
+  - `read` returns the first form and ignores any trailing content (`(read "1 2")` → `1`). `(read "")` (or whitespace/comments only) returns `missing`, same as a failure. Ysanne plans optional named parameters to make this configurable, possibly merging `read` and `read-many`.
+  - Parse failure (unbalanced paren, stray `)`, bad string escape, unterminated string literal, out-of-range integer, dangling `'`) returns `missing`, silently: `parse_form(..., quiet=true)` suppresses the parser's stderr message, which the REPL and file paths still print. `read-many` returns `missing` if any form is malformed, not the forms before it; once errors are richer, partial results are wanted for tooling. Wrong argument count/type panics.
+  - An unterminated string literal (`"abc` with no closing quote, including a trailing backslash) is a syntax error everywhere the parser runs: REPL, `-c`/files, `eval-string` and `read`.
+  - `parse_form` (parser.h) also reports a `ParseStatus` (`PARSE_OK`/`PARSE_EOF`/`PARSE_ERROR`) so end of input is distinguishable from an error, which `parse_with_pos` can't do (both give `NULL`). It already has `consumed`; a future version that reports error positions can build on that.
+  - Plain data only, no source positions (a separate design question, #66).
+  - `#:name` isn't special to the reader: it lexes as an ordinary *interned* symbol named `#:name`, so a printed gensym never reads back as the same (uninterned) symbol, and it is not a read error either.
+  - Input is a C string, so a raw NUL byte in the source ends it (write `\0` inside string literals, as `repr` does). Moving off C strings is planned separately.
+  - GC: the source string and each form built are rooted while later forms are parsed.
+  - `eval-string` still has its own loop; redefining it via `read-many` waits on `eval` (#46).
+  - `repr` is not exposed to Lyra code yet (only the C function), so the `read`/`repr` round trip is tested from C.
   - Evaluates in **current closure** - definitions affect caller's scope
 
 **Output**:
@@ -595,7 +606,7 @@ The Lyra interpreter supports multiple modes:
   - `test_eval.c`: 91 tests covering evaluation, special forms, macros, recursion, folds, list functions, gensym, match patterns, print/write, panics
   - `test_list.c`: 25 tests covering list operations
   - `test_parser.c`: 18 tests covering lexing and parsing (including integer literal bounds)
-  - `test_read.c`: 9 tests for `read`/`read-many`: atoms and lists, no evaluation, round trips with `repr` (strings with NUL escapes, quote forms), comments, failures returning `missing`, multi-form strings, `#:` syntax, argument errors, GC
+  - `test_read.c`: 10 tests for `read`/`read-many`: atoms and lists, no evaluation, round trips with `repr` (strings with NUL escapes, quote forms), comments, failures returning `missing`, unterminated strings rejected on every parse path, multi-form strings, `#:` syntax, argument errors, GC
   - `test_string.c`: 18 tests for the string intrinsics: `count`, `byte`, `slice` (including UTF-8 boundary rejection), `find`, `starts-with?`/`ends-with?`, `parse-int` bounds, `bytes`/`from-bytes` round trips and errors, `join`, bytewise ordering, and NUL handling in equality, hashing, `string`, `write`, `repr`/reader round trip, `symbol` and GC
   - `test_dict.c`: 23 tests for dicts, sets and hashing: SipHash-1-3 reference vectors and streaming, equal-values-hash-equal, trie persistence, random insert/remove workloads checked against an array and `champ_validate` (normal hash, all-colliding hash, few-bucket hash, deep-path hashes), canonical equality across insertion orders, `missing` vs `nil`, unhashable keys, printing round trips, set algebra, 3000-key dicts, and GC survival (including collision nodes)
   - GC tests include a collection over a 1M-element list and a 100k-deep nested list (`test_eval.c`), which overflowed the recursive marker
