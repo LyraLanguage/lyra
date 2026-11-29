@@ -221,6 +221,14 @@ Value *intrinsic_if(GC *gc, Closure *closure, Value *args) {
     }
 }
 
+// `_` is a throwaway: it can't be read, so naming a definition `_` is an
+// error too (checked before the value is evaluated).
+static void reject_throwaway_name(const char *form, Value *name) {
+    if (is_throwaway_param(name)) {
+        lyra_panic("%s cannot define `_`: it is a throwaway and cannot be read", form);
+    }
+}
+
 Value *intrinsic_define(GC *gc, Closure *closure, Value *args) {
     // (define name value)
     // args->car = name (symbol)
@@ -232,6 +240,7 @@ Value *intrinsic_define(GC *gc, Closure *closure, Value *args) {
                    utstring_body(repr(gc, list_head(args))));
     }
 
+    reject_throwaway_name("define", list_head(args));
     UT_string *name = list_head(args)->data.as_symbol;
     Value *value = eval_s_expr(gc, closure, list_index(args, 1));
 
@@ -248,6 +257,7 @@ Value *intrinsic_define_macro(GC *gc, Closure *closure, Value *args) {
                    utstring_body(repr(gc, list_head(args))));
     }
 
+    reject_throwaway_name("define-macro", list_head(args));
     UT_string *name = list_head(args)->data.as_symbol;
     Value *function = eval_s_expr(gc, closure, list_index(args, 1));
 

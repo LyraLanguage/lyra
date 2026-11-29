@@ -3604,8 +3604,15 @@ START_TEST(test_throwaway_cannot_be_read)
     assert_frame_panics("((lambda (_ x) (+ x _)) 1 2)", msg);
     assert_frame_panics("((lambda (_) (_ 1)) 1)", msg);   // as a call head
     assert_frame_panics("_", msg);
-    // Even with a global `_`, the throwaway binds nothing and can't be read
-    assert_frame_panics("(begin (define _ 9) ((lambda (_ x) (+ _ x)) 1 2))", msg);
+    // A `_` can't be defined either, so there is never a global `_` to read
+    assert_frame_panics("(define _ 9)", "define cannot define `_`: it is a throwaway and cannot be read");
+    assert_frame_panics("(define-macro _ (lambda (x) x))",
+                        "define-macro cannot define `_`: it is a throwaway and cannot be read");
+    assert_frame_panics("(fn _ (x) x)", "define cannot define `_`: it is a throwaway and cannot be read");
+    // The name is rejected before the value is evaluated (no side effects)
+    assert_frame_eval("(begin (define n 0) (if false (define _ (define n 1)) 0) n)", "0");
+    assert_frame_panics("(begin (define n 0) (define _ (define n 1)))",
+                        "define cannot define `_`: it is a throwaway and cannot be read");
     // Not evaluated, so not a read: it is a definition-time non-event
     assert_frame_eval("(begin (define f (lambda (_) _)) 3)", "3");
     assert_frame_eval("(quote (_ 1))", "(_ 1)");
