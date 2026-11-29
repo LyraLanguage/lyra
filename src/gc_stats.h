@@ -11,8 +11,8 @@
 // prints a one-line JSON report to stderr ("LYRA_GC_STATS {...}").
 //
 // Environment variable, read at startup:
-//   LYRA_GC_PROBE_EVERY=N   also collect every N allocations, whatever the
-//                           ordinary threshold says. This simulates a nursery
+//   LYRA_GC_PROBE_EVERY=N   collect every N allocations instead of at the
+//                           ordinary threshold. This simulates a nursery
 //                           of N objects: the share of each N-object cohort
 //                           still reachable at the next collection is what a
 //                           minor GC would have to copy. Without it,
@@ -24,7 +24,9 @@
 #include <stddef.h>
 #include "types/value.h"
 
-// gc_maybe_collect: whether a fixed-interval collection is due.
+// gc_maybe_collect: whether LYRA_GC_PROBE_EVERY is set (it then replaces the
+// ordinary threshold), and if so whether a collection is due.
+bool gc_stats_fixed_interval(void);
 bool gc_stats_collect_due(void);
 
 // gc_alloc_block_nocollect, before the malloc. Counts the allocation and

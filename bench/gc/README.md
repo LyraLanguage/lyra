@@ -15,7 +15,7 @@ whether a generational collector pays off.
 
 ## Instrumented build
 
-The counters and probes live in `src/gc_stats.c` and are compiled in only with
+The counters live in `src/gc_stats.c` and are compiled in only with
 `LYRA_GC_STATS` (see the comment at the top of `src/gc_stats.h`):
 
 ```bash
@@ -24,28 +24,22 @@ cmake --build build-stats --config Release --target lyra
 # Makefile: make CFLAGS+=-DLYRA_GC_STATS (use a separate build directory)
 ```
 
-An instrumented `lyra` prints one `LYRA_GC_STATS {json}` line to stderr at exit.
-Environment variables select the mode:
+An instrumented `lyra` prints one `LYRA_GC_STATS {json}` line to stderr at exit:
+allocations by GC object type and by Value type, bytes (including each
+object's `GCObject` header, the same definition as `gc->total_bytes`), a
+sampled estimate of time spent in `malloc`, every collection's mark and sweep
+time, the largest pause, the live set, and survival by age.
 
-- none: count only. Allocations by GC object type and by Value type, bytes
-  (including each object's `GCObject` header, the same definition as
-  `gc->total_bytes`), a sampled estimate of time spent in `malloc`, and the
-  cost of the ordinary top-level `gc_collect`.
-- `LYRA_GC_PROBE_SWEEP=1`: also collect **during** evaluation, whenever the
-  ordinary threshold (2x the last live set) is reached. Roots are the global
-  closure plus a conservative scan of the C stack. This previews mid-evaluation
-  mark-and-sweep before precise roots (#60) exist.
-- `LYRA_GC_PROBE_SWEEP=1 LYRA_GC_PROBE_EVERY=N`: collect every N allocations
-  instead. That simulates a nursery of N objects: what survives to the next
-  collection is what a minor GC would copy.
+Collections are the real, precise ones (the shadow-stack roots from #60), run
+from `gc_maybe_collect` during evaluation. By default they happen at the
+ordinary threshold (2x the last live set). With `LYRA_GC_PROBE_EVERY=N` the
+instrumented build collects every N allocations instead, which simulates a
+nursery of N objects: what survives to the next collection is what a minor GC
+would copy.
 
-The conservative scan is measurement scaffolding, not a design option: precise
-roots are the plan (DESIGN.md, "Constraints the C backend must respect"). It
-can over-retain, which biases survival slightly upward. On Windows x64 it scans
-up to the thread's real stack base. Elsewhere it scans to an address in
-`main`'s frame plus a small slack, which an optimizer that inlines into `main`
-can defeat (it did on MSVC `/O2` before the stack-base fix); if a collecting
-run crashes or prints a different answer, suspect that first.
+The stats walk between mark and sweep is timed separately and excluded from
+the reported GC times, but it does slow the instrumented run down; take wall
+time and peak memory from a plain build.
 
 ## Running
 
@@ -55,9 +49,10 @@ python bench/gc/run.py --plain build/Release/lyra.exe \
 ```
 
 `--plain` is an ordinary build, used for wall time (best of `--repeat`) and peak
-memory. `--stats` is the instrumented build, run once per mode. The driver
-checks that every collecting run prints the same answer as the non-collecting
-one, and prints Markdown tables.
+memory. `--stats` is the instrumented build, run once at the ordinary threshold
+and once per nursery size. The driver checks that every run prints the same
+output as the plain one (pointer values blanked, `LYRA_HASH_SEED=1`), and prints
+Markdown tables.
 
 #61's `bench/` (`lyra_bench`) measures per-iteration allocation of the
 evaluator's call path through `gc->total_allocs`/`total_bytes`. This directory

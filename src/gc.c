@@ -77,9 +77,10 @@ static GCObject *header_of(void *p) {
 // collection starts during evaluation.
 static void gc_maybe_collect(GC *gc) {
 #ifdef LYRA_GC_STATS
-    // Measurement (gc_stats.h): LYRA_GC_PROBE_EVERY forces fixed-interval collections.
-    if (gc->auto_collect && gc_stats_collect_due()) {
-        gc_collect(gc, NULL);
+    // Measurement (gc_stats.h): LYRA_GC_PROBE_EVERY replaces the threshold
+    // with fixed-interval collections.
+    if (gc_stats_fixed_interval()) {
+        if (gc->auto_collect && (GC_STRESS || gc_stats_collect_due())) gc_collect(gc, NULL);
         return;
     }
 #endif

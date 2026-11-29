@@ -3,9 +3,9 @@
 
 Runs each workload under:
   - a plain build: wall time (best of --repeat) and peak memory
-  - an instrumented build (-DLYRA_GC_STATS): allocation counts, then
-    mid-evaluation collection at the ordinary threshold, then collection every
-    N allocations for each nursery size N (survival rates)
+  - an instrumented build (-DLYRA_GC_STATS): once collecting at the ordinary
+    threshold (allocation counts, mark/sweep time, pauses), then once per
+    nursery size N collecting every N allocations (survival rates)
 
 Usage:
   python bench/gc/run.py --plain build/Release/lyra.exe \
@@ -93,8 +93,7 @@ def stats_of(stderr):
 
 def run_stats(lyra, workload, **env_extra):
     env = base_env()
-    for k in ("LYRA_GC_PROBE_EVERY", "LYRA_GC_PROBE_SWEEP"):
-        env.pop(k, None)
+    env.pop("LYRA_GC_PROBE_EVERY", None)
     env.update({k: str(v) for k, v in env_extra.items()})
     secs, peak, out, err, rc = RUN([lyra, os.path.join(HERE, workload + ".lyra")], env)
     if rc != 0:
@@ -121,13 +120,12 @@ def measure(plain, stats, repeat):
                     best = (secs, peak, normalize(out))
             r["plain"] = {"wall_s": best[0], "peak_bytes": best[1], "stdout": best[2]}
         if stats:
-            r["count"] = run_stats(stats, w)
-            r["threshold"] = run_stats(stats, w, LYRA_GC_PROBE_SWEEP=1)
+            r["threshold"] = run_stats(stats, w)
             r["nursery"] = {}
             for n in NURSERIES:
-                r["nursery"][n] = run_stats(stats, w, LYRA_GC_PROBE_SWEEP=1, LYRA_GC_PROBE_EVERY=n)
-            # The collecting runs must compute the same answer as the plain one.
-            ref = r["count"]["stdout"]
+                r["nursery"][n] = run_stats(stats, w, LYRA_GC_PROBE_EVERY=n)
+            # Every run must compute the same answer as the first.
+            ref = r["plain"]["stdout"] if plain else r["threshold"]["stdout"]
             for run in [r["threshold"]] + list(r["nursery"].values()):
                 if run["stdout"] != ref:
                     raise RuntimeError(f"{w}: collecting run printed {run['stdout']!r}, expected {ref!r}")
@@ -152,34 +150,27 @@ def survival(d, age=1):
 
 def report(results, label):
     lines = [f"### {label}", ""]
-    lines.append("| workload | wall (plain) | peak mem (plain) | objects alloc'd | bytes alloc'd | "
-                 "alloc rate | malloc share | final collect |")
-    lines.append("|---|---|---|---|---|---|---|---|")
-    for w, r in results.items():
-        c = r.get("count")
-        p = r.get("plain", {})
-        if not c:
-            continue
-        wall = p.get("wall_s", c["wall_s"])
-        lines.append(
-            f"| {w} | {wall:.2f} s | {mb(p['peak_bytes']) if p else '-'} | {c['alloc'][0]:,} | {mb(c['alloc'][1])} | "
-            f"{c['alloc'][1] / wall / 1e6:.0f} MB/s | {pct(c['malloc_est_s'] / c['total_s'])} | "
-            f"{c['collect_s'] * 1000:.0f} ms |")
-    lines += ["", "Collecting mid-evaluation at the ordinary threshold (2x live), conservative roots:", ""]
-    lines.append("| workload | collections | live max | mark | sweep | GC share | max pause | peak mem | "
-                 "survival to next GC |")
-    lines.append("|---|---|---|---|---|---|---|---|---|")
+    lines.append("Collecting at the ordinary threshold (2x the last live set). Wall time and peak memory "
+                 "are from the plain build; the rest from the instrumented one, whose GC share excludes "
+                 "its own bookkeeping.")
+    lines.append("")
+    lines.append("| workload | wall | peak mem | objects alloc'd | bytes alloc'd | malloc share (est.) | "
+                 "collections | live max | mark | sweep | GC share | max pause |")
+    lines.append("|---|---|---|---|---|---|---|---|---|---|---|---|")
     for w, r in results.items():
         t = r.get("threshold")
         if not t:
             continue
-        mutator = t["total_s"] - t["scan_s"] - t["walk_s"]
+        p = r.get("plain", {})
+        run = t["total_s"] - t["walk_s"]
         gc = t["mark_s"] + t["sweep_s"]
-        sv = survival(t)
         lines.append(
-            f"| {w} | {t['probes']:,} | {t['live_max'][0]:,} obj / {mb(t['live_max'][1])} | {t['mark_s'] * 1000:.0f} ms | "
-            f"{t['sweep_s'] * 1000:.0f} ms | {pct(gc / mutator)} | {t['max_pause_s'] * 1000:.2f} ms | "
-            f"{mb(t['peak_bytes'])} | {pct(sv[1])} of bytes |")
+            f"| {w} | {p['wall_s']:.2f} s | {mb(p['peak_bytes'])} | " if p else f"| {w} | - | - | ")
+        lines[-1] += (
+            f"{t['alloc'][0]:,} | {mb(t['alloc'][1])} | {pct(t['malloc_est_s'] / run)} | "
+            f"{t['collections']:,} | {t['live_max'][0]:,} obj / {mb(t['live_max'][1])} | "
+            f"{t['mark_s'] * 1000:.0f} ms | {t['sweep_s'] * 1000:.0f} ms | {pct(gc / run)} | "
+            f"{t['max_pause_s'] * 1000:.2f} ms |")
     lines += ["", "Survival by nursery size (share of each cohort still reachable at the next collection; "
               "bytes, with objects in parentheses):", ""]
     lines.append("| workload | " + " | ".join(f"N = {n:,}" for n in NURSERIES) +
@@ -199,7 +190,7 @@ def report(results, label):
         lines.append(f"| {w} | " + " | ".join(cells) + " |")
     lines += ["", "Allocation mix (objects; Value subtypes in parentheses):", ""]
     for w, r in results.items():
-        c = r.get("count")
+        c = r.get("threshold")
         if not c:
             continue
         by = {k: v[0] for k, v in c["alloc_by_type"].items() if v[0]}

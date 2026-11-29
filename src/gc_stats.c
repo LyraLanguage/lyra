@@ -85,9 +85,13 @@ static void tally_add(Tally *t, uint64_t bytes) {
     t->bytes += bytes;
 }
 
-bool gc_stats_collect_due(void) {
+bool gc_stats_fixed_interval(void) {
     init();
-    return st.probe_every && st.since_collect >= st.probe_every;
+    return st.probe_every != 0;
+}
+
+bool gc_stats_collect_due(void) {
+    return st.since_collect >= st.probe_every;
 }
 
 bool gc_stats_on_alloc(size_t size, GCObjectType type) {
@@ -202,5 +206,9 @@ void gc_stats_report(void) {
         print_tally(gc_type_names[i], st.young_survivors_by_type[i], i + 1 < GC_TYPES);
     fprintf(stderr, "}}\n");
 }
+
+#else
+
+typedef int gc_stats_disabled;  // keeps the translation unit non-empty (MSVC C4206)
 
 #endif  // LYRA_GC_STATS
