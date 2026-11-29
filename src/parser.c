@@ -13,10 +13,15 @@
 #include <stdbool.h>
 #include <stdarg.h>
 
-// Parse diagnostics go to stderr unless suppressed (see parse_form_quiet). A
-// file-static flag rather than a parameter threaded through every helper; the
-// interpreter is single-threaded. A later version that reports positions can
-// replace this with a diagnostic record filled in at the failure site.
+// The input is a byte buffer of known length, not a C string: the end of
+// input is `pos == length`, and a NUL byte is just a byte. Inside a string
+// literal it's an ordinary character; anywhere else it's a syntax error
+// (reported by next_token), never a silent end of input.
+
+// Parse diagnostics go to stderr unless suppressed (see parse_next's `quiet`).
+// A file-static flag rather than a parameter threaded through every helper;
+// the interpreter is single-threaded. A later version that returns positions
+// can replace this with a diagnostic record filled in at the failure site.
 static bool diagnostics_enabled = true;
 
 static void parse_diag(const char *fmt, ...) {
@@ -44,22 +49,22 @@ static void free_token(Token* tok) {
     }
 }
 
-// Initialize lexer
-static Lexer make_lexer(const char* input) {
-    Lexer lex;
-    lex.input = input;
-    lex.pos = 0;
-    lex.line = 1;
-    lex.column = 1;
-    return lex;
+// What peek returns past the end of the input. Distinct from every byte, so
+// a NUL (0) is never mistaken for the end.
+#define LEX_EOF (-1)
+
+// The byte `offset` past the current one as an unsigned char value (so the
+// ctype functions get a valid argument), or LEX_EOF past the end.
+static int peek_at(Lexer *lex, size_t offset) {
+    if (offset >= lex->length - lex->pos) return LEX_EOF;
+    return (unsigned char)lex->input[lex->pos + offset];
 }
 
-// Peek current character
-static char peek(Lexer* lex) {
-    return lex->input[lex->pos];
+static int peek(Lexer *lex) {
+    return peek_at(lex, 0);
 }
 
-// Advance one character
+// Advance one byte. Only called when peek(lex) != LEX_EOF.
 static char advance(Lexer* lex) {
     char c = lex->input[lex->pos++];
     if (c == '\n') {
@@ -71,15 +76,16 @@ static char advance(Lexer* lex) {
     return c;
 }
 
-// Skip whitespace and comments
+// Skip whitespace and comments. A NUL ends a comment early, so that
+// next_token reports it (it's outside a string literal).
 static void skip_whitespace(Lexer* lex) {
     while (true) {
-        char c = peek(lex);
-        if (isspace(c)) {
+        int c = peek(lex);
+        if (c != LEX_EOF && isspace(c)) {
             advance(lex);
         } else if (c == ';') {
             // Line comment - skip until newline
-            while (peek(lex) != '\0' && peek(lex) != '\n') {
+            while (peek(lex) != LEX_EOF && peek(lex) != '\n' && peek(lex) != '\0') {
                 advance(lex);
             }
         } else {
@@ -98,9 +104,10 @@ static Token lex_string(Lexer* lex) {
     UT_string *buffer;
     utstring_new(buffer);
 
-    while (peek(lex) != '"' && peek(lex) != '\0') {
+    // A raw NUL inside the literal is an ordinary byte of the string.
+    while (peek(lex) != '"' && peek(lex) != LEX_EOF) {
         char c = advance(lex);
-        if (c == '\\' && peek(lex) != '\0') {
+        if (c == '\\' && peek(lex) != LEX_EOF) {
             // Handle escape sequences
             char next = advance(lex);
             switch (next) {
@@ -113,13 +120,18 @@ static Token lex_string(Lexer* lex) {
                 default:
                     // Unknown escapes are errors, so a meaning can be added
                     // later without breaking existing programs.
-                    parse_diag("Unknown escape sequence in string literal: \\%c (line %zu)\n",
-                            next, lex->line);
+                    if (isprint((unsigned char)next)) {
+                        parse_diag("Unknown escape sequence in string literal: \\%c (line %zu)\n",
+                                next, lex->line);
+                    } else {
+                        parse_diag("Unknown escape sequence in string literal: \\ followed by byte 0x%02X (line %zu)\n",
+                                (unsigned char)next, lex->line);
+                    }
                     utstring_free(buffer);
                     return make_token(TOKEN_ERROR, NULL, start_line, start_col);
             }
         } else {
-            utstring_printf(buffer, "%c", c);
+            utstring_bincpy(buffer, &c, 1);  // not "%c", which would drop a NUL
         }
     }
 
@@ -132,6 +144,11 @@ static Token lex_string(Lexer* lex) {
     advance(lex); // Skip closing "
 
     return make_token(TOKEN_STRING, buffer, start_line, start_col);
+}
+
+static bool is_digit_at(Lexer *lex, size_t offset) {
+    int c = peek_at(lex, offset);
+    return c != LEX_EOF && isdigit(c);
 }
 
 // Lex a number
@@ -147,7 +164,7 @@ static Token lex_number(Lexer* lex) {
         utstring_printf(buffer, "%c", advance(lex));
     }
 
-    while (isdigit(peek(lex)) || peek(lex) == '.') {
+    while (is_digit_at(lex, 0) || peek(lex) == '.') {
         utstring_printf(buffer, "%c", advance(lex));
     }
 
@@ -163,7 +180,9 @@ static Token lex_symbol(Lexer* lex) {
     utstring_new(buffer);
 
     // Symbols can contain letters, digits, and special chars like +, -, *, /, etc.
-    while (peek(lex) != '\0' && !isspace(peek(lex)) &&
+    // A NUL ends the symbol, so that next_token reports it: symbol names never
+    // contain NUL (see symbol.h).
+    while (peek(lex) != LEX_EOF && peek(lex) != '\0' && !isspace(peek(lex)) &&
            peek(lex) != '(' && peek(lex) != ')' && peek(lex) != '"') {
         utstring_printf(buffer, "%c", advance(lex));
     }
@@ -177,10 +196,17 @@ static Token next_token(Lexer* lex) {
 
     size_t line = lex->line;
     size_t col = lex->column;
-    char c = peek(lex);
+    int c = peek(lex);
+
+    if (c == LEX_EOF) {
+        return make_token(TOKEN_EOF, NULL, line, col);
+    }
 
     if (c == '\0') {
-        return make_token(TOKEN_EOF, NULL, line, col);
+        // Outside a string literal a raw NUL is never valid source. Say so
+        // rather than treating it as the end of the input.
+        parse_diag("Syntax error: NUL byte in source (line %zu, column %zu)\n", line, col);
+        return make_token(TOKEN_ERROR, NULL, line, col);
     }
 
     if (c == '(') {
@@ -204,7 +230,7 @@ static Token next_token(Lexer* lex) {
     }
 
     // Number: starts with digit or negative sign followed by digit
-    if (isdigit(c) || (c == '-' && isdigit(lex->input[lex->pos + 1]))) {
+    if (isdigit(c) || (c == '-' && is_digit_at(lex, 1))) {
         return lex_number(lex);
     }
 
@@ -254,7 +280,8 @@ static Value* parse_atom(GC *gc, Token* tok) {
 
     switch (tok->type) {
         case TOKEN_NUMBER: {
-            // Check if it's a float or int
+            // A number token holds only '-', digits and '.', so its body is a
+            // NUL-free C string and the C conversions see all of it.
             if (utstring_find(tok->value, 0, ".", 1) >= 0) {
                 val = make_float(gc, atof(utstring_body(tok->value)));
             } else {
@@ -373,42 +400,42 @@ static Value* parse_expr(GC *gc, Lexer *lex, Token *current) {
     return val;
 }
 
-// Main parse function with position tracking
-static Value *parse_form_impl(GC *gc, const char *input, size_t *consumed, ParseStatus *status) {
-    Lexer lex = make_lexer(input);
-    Token tok = next_token(&lex);
+void parse_source_init(ParseSource *src, const char *data, size_t length) {
+    src->input = data;
+    src->length = length;
+    src->pos = 0;
+    src->line = 1;
+    src->column = 1;
+}
+
+static Value *parse_next_impl(GC *gc, ParseSource *src, ParseStatus *status) {
+    Token tok = next_token(src);
 
     if (tok.type == TOKEN_EOF) {
         free_token(&tok);
-        if (consumed) *consumed = lex.pos;
         if (status) *status = PARSE_EOF;
         return NULL;
     }
 
-    Value *result = parse_expr(gc, &lex, &tok);
-    if (consumed) *consumed = lex.pos;
+    Value *result = parse_expr(gc, src, &tok);
     if (status) *status = result ? PARSE_OK : PARSE_ERROR;
     return result;
 }
 
-Value *parse_form(GC *gc, const char *input, size_t *consumed, ParseStatus *status, bool quiet) {
+Value *parse_next(GC *gc, ParseSource *src, ParseStatus *status, bool quiet) {
     bool saved = diagnostics_enabled;
     diagnostics_enabled = !quiet;
-    Value *result = parse_form_impl(gc, input, consumed, status);
+    Value *result = parse_next_impl(gc, src, status);
     diagnostics_enabled = saved;
     return result;
 }
 
-Value* parse_with_pos(GC *gc, const char *input, size_t *consumed) {
-    return parse_form(gc, input, consumed, NULL, false);
+Value *parse_bytes(GC *gc, const char *data, size_t length) {
+    ParseSource src;
+    parse_source_init(&src, data, length);
+    return parse_next(gc, &src, NULL, false);
 }
 
-// Main parse function (backward compatibility)
-Value* parse(GC *gc, const char *input) {
-    return parse_with_pos(gc, input, NULL);
-}
-
-// Parse from UT_string
-Value* parse_utstring(GC *gc, UT_string *str) {
-    return parse(gc, utstring_body(str));
+Value *parse(GC *gc, const char *input) {
+    return parse_bytes(gc, input, strlen(input));
 }

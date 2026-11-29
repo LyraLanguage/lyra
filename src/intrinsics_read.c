@@ -5,7 +5,7 @@
 // `missing` rather than panicking, silently (the parser's stderr message is
 // suppressed). Wrong argument types still panic. Positions and readable
 // errors are future work; the parser already knows where it failed
-// (ParseStatus / consumed), so a later version can surface that here.
+// (ParseStatus, and the ParseSource's line and column), so a later version can surface that here.
 //
 // Memory: the parser frees its own tokens on every path, including failure,
 // and parsed Values are GC-managed. The GC can run during any allocation, so
@@ -38,8 +38,10 @@ Value *intrinsic_read(GC *gc, Closure *closure, Value *args) {
     size_t roots = gc_root_depth(gc);
     Value *src = expect_source(gc, "read", args);
     GC_ROOT(gc, src);
+    ParseSource source;
+    parse_source_init(&source, utstring_body(src->data.as_string), utstring_len(src->data.as_string));
     ParseStatus status;
-    Value *form = parse_form(gc, utstring_body(src->data.as_string), NULL, &status, true);
+    Value *form = parse_next(gc, &source, &status, true);
     gc_root_restore(gc, roots);
     return status == PARSE_OK ? form : MISSING;
 }
@@ -51,13 +53,13 @@ Value *intrinsic_read_many(GC *gc, Closure *closure, Value *args) {
     size_t roots = gc_root_depth(gc);
     Value *src = expect_source(gc, "read-many", args);
     GC_ROOT(gc, src);
-    const char *input = utstring_body(src->data.as_string);
+    ParseSource source;
+    parse_source_init(&source, utstring_body(src->data.as_string), utstring_len(src->data.as_string));
     Value *forms = NIL;
     GC_ROOT(gc, forms);
     for (;;) {
-        size_t consumed = 0;
         ParseStatus status;
-        Value *form = parse_form(gc, input, &consumed, &status, true);
+        Value *form = parse_next(gc, &source, &status, true);
         if (status == PARSE_EOF) break;
         if (status == PARSE_ERROR) {
             gc_root_restore(gc, roots);
@@ -66,7 +68,6 @@ Value *intrinsic_read_many(GC *gc, Closure *closure, Value *args) {
         GC_ROOT(gc, form);
         list_push(gc, form, &forms);
         gc_root_restore(gc, roots + 2);  // drop `form`, keep src and forms
-        input += consumed;
     }
     Value *result = list_reverse(gc, forms);
     gc_root_restore(gc, roots);
