@@ -95,6 +95,10 @@ Value *intrinsic_list_directory(GC *gc, Closure *closure, Value *args);
 // Pattern matching
 Value *intrinsic_match(GC *gc, Closure *closure, Value *args);
 
+// Reader (intrinsics_read.c): the parser as data-returning functions
+Value *intrinsic_read(GC *gc, Closure *closure, Value *args);
+Value *intrinsic_read_many(GC *gc, Closure *closure, Value *args);
+
 // Dicts and sets (intrinsics_dict.c)
 extern Value *MISSING;  // the `missing` symbol: what `get` returns for an absent key
 Value *intrinsic_dict(GC *gc, Closure *closure, Value *args);  // special form

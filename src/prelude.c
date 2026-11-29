@@ -76,6 +76,8 @@ void prelude(GC *gc, Closure *closure) {
     define_intrinsic_function(gc, closure, "expand-macro", &intrinsic_expand_macro);
     define_intrinsic_function(gc, closure, "load-file", &intrinsic_load_file);  // File I/O
     define_intrinsic_function(gc, closure, "eval-string", &intrinsic_eval_string);  // Dynamic evaluation
+    define_intrinsic_function(gc, closure, "read", &intrinsic_read);  // Parse one form from a string
+    define_intrinsic_function(gc, closure, "read-many", &intrinsic_read_many);  // Parse all forms
     define_intrinsic_function(gc, closure, "print", &intrinsic_print);  // Writes to stdout, with newline
     define_intrinsic_function(gc, closure, "write", &intrinsic_write);  // Writes to stdout, no newline
     define_intrinsic_function(gc, closure, "panic", &intrinsic_panic);  // Aborts evaluation
