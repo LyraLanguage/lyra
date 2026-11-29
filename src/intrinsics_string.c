@@ -224,3 +224,12 @@ Value *intrinsic_join(GC *gc, Closure *closure, Value *args) {
     }
     return make_string(gc, out);
 }
+
+// (repr x): the serializing text form of x, the inverse of `read`. It is not a
+// pretty-printer. Values that can't be read back print as `#<...>`.
+Value *intrinsic_repr(GC *gc, Closure *closure, Value *args) {
+    (void)closure;
+    expect_n_args("repr", args, 1);
+    // make_string roots the fresh string itself
+    return make_string(gc, repr(gc, list_head(args)));
+}

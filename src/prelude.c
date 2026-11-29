@@ -103,6 +103,7 @@ void prelude(GC *gc, Closure *closure) {
     define_intrinsic_function(gc, closure, "round", &intrinsic_round);
     define_intrinsic_function(gc, closure, "float", &intrinsic_float);
     define_intrinsic_function(gc, closure, "string", &intrinsic_string);
+    define_intrinsic_function(gc, closure, "repr", &intrinsic_repr);
     define_intrinsic_function(gc, closure, "symbol", &intrinsic_symbol);
 
     // Dicts and sets (persistent; see types/champ.h)

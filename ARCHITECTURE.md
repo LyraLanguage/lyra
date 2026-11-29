@@ -292,6 +292,10 @@ Available built-in functions and special forms defined in [src/prelude.c](src/pr
   - `(string 'foo)` → `"foo"` (symbol to string)
   - `(string 42)` → `"42"` (int to string)
   - `(string "hello" " " "world")` → `"hello world"` (concatenation)
+- `repr` - `(repr x)` → string: the **serializing** text form of any value (#74), the one the REPL and panic messages use, and the inverse of `read` once that lands. Exactly one argument. It is not a pretty-printer (none exists yet). Contrast with `string`, which is a *conversion*: `(string "a")` is `"a"` but `(repr "a")` is `"\"a\""`; `string` panics on lists, dicts, etc. while `repr` accepts everything; `string` of a float uses `%f` while `repr` keeps the shortest `%g` form (`3.0`, `3.14159`).
+  - Forms: ints and floats as literals, strings quoted with the reader's escapes, symbols bare (uninterned: `#:name`, which reads back interned; `missing` is such a symbol, so it prints `#:missing`), lists `(1 2)`, nil `()`, dicts/sets in constructor form `(dict ('a 1))` / `(set 'a)`, booleans `true`/`false`, bytes are just a list of ints.
+  - **Unreadable values** print as `#<function>`, `#<macro>`, `#<intrinsic>` or `#<intrinsic-macro>` (no address, so output is stable). They carry no data and are not meant to read back (modules aren't values). Cycles are not handled (cons cells are immutable, so none can currently be built).
+  - Known lossy spots: floats print with `%g` (6 significant digits) so some floats don't round-trip exactly, and NaN/inf print as `nan`/`inf`.
 - `symbol` - Convert to symbol
   - `(symbol "foo")` → `'foo` (string to symbol)
   - `(symbol 'foo)` → `'foo` (identity)

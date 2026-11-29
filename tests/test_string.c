@@ -418,6 +418,69 @@ START_TEST(test_string_equality_with_nul)
 }
 END_TEST
 
+// ---- repr ------------------------------------------------------------------
+
+// Evaluates `(repr <expr>)` and compares the resulting string.
+static void assert_repr(Interp *in, const char *expr, const char *expected) {
+    char src[256];
+    snprintf(src, sizeof src, "(repr %s)", expr);
+    assert_string(in, src, expected, strlen(expected));
+}
+
+START_TEST(test_repr_values)
+{
+    Interp in; interp_init(&in);
+    assert_repr(&in, "42", "42");
+    assert_repr(&in, "-7", "-7");
+    assert_repr(&in, "3.0", "3.0");
+    assert_repr(&in, "3.5", "3.5");
+    assert_repr(&in, "\"hi\"", "\"hi\"");
+    assert_repr(&in, "\"\"", "\"\"");
+    // Escapes: the Lyra source `"a\nb\t\"q\\"` prints back as the same text
+    assert_repr(&in, "\"a\\nb\\t\\\"q\\\\\"", "\"a\\nb\\t\\\"q\\\\\"");
+    assert_repr(&in, "'foo", "foo");
+    assert_repr(&in, "'(1 2 3)", "(1 2 3)");
+    assert_repr(&in, "'(1 (2 (3 \"x\")) foo)", "(1 (2 (3 \"x\")) foo)");
+    assert_repr(&in, "(dict ('a 1))", "(dict ('a 1))");
+    assert_repr(&in, "(dict)", "(dict)");
+    assert_repr(&in, "(set 'a)", "(set 'a)");
+    assert_repr(&in, "(set)", "(set)");
+    assert_repr(&in, "(bytes \"abc\")", "(97 98 99)");
+    assert_repr(&in, "true", "true");
+    assert_repr(&in, "false", "false");
+    assert_repr(&in, "nil", "()");
+    assert_repr(&in, "'()", "()");
+    assert_repr(&in, "missing", "#:missing");  // an uninterned symbol
+    // repr of a string result is itself a string that repr's again
+    assert_repr(&in, "(repr \"x\")", "\"\\\"x\\\"\"");
+    interp_free(&in);
+}
+END_TEST
+
+START_TEST(test_repr_unreadable)
+{
+    Interp in; interp_init(&in);
+    assert_repr(&in, "(lambda (x) x)", "#<function>");
+    assert_repr(&in, "+", "#<intrinsic>");
+    assert_repr(&in, "if", "#<intrinsic-macro>");
+    run(&in, "(define-macro m (lambda (x) x))");
+    assert_repr(&in, "m", "#<macro>");
+    assert_repr(&in, "(cons (lambda () 1) (cons + nil))", "(#<function> #<intrinsic>)");
+    // Uninterned symbols print with their marker (and read back interned)
+    assert_repr(&in, "(unique 'g)", "#:g");
+    interp_free(&in);
+}
+END_TEST
+
+START_TEST(test_repr_errors)
+{
+    Interp in; interp_init(&in);
+    ck_assert(eval_panics(&in, "(repr)"));
+    ck_assert(eval_panics(&in, "(repr 1 2)"));
+    interp_free(&in);
+}
+END_TEST
+
 // ---- NUL safety in string, write, repr, the reader and symbol ------------------
 
 START_TEST(test_nul_in_concat_and_conversion)
@@ -515,6 +578,9 @@ static Suite *string_suite(void) {
     tcase_add_test(tc, test_nul_in_concat_and_conversion);
     tcase_add_test(tc, test_nul_in_write);
     tcase_add_test(tc, test_nul_repr_roundtrip);
+    tcase_add_test(tc, test_repr_values);
+    tcase_add_test(tc, test_repr_unreadable);
+    tcase_add_test(tc, test_repr_errors);
     tcase_add_test(tc, test_symbol_rejects_nul);
     tcase_add_test(tc, test_strings_survive_gc);
     suite_add_tcase(s, tc);
