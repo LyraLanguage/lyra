@@ -271,6 +271,16 @@ static Closure *bind_arg_exprs(GC *gc, Closure *caller, Derived *derived, Value 
         return run_result_;                     \
     } while (0)
 
+// `_` is a throwaway: it binds nothing, so evaluating it (as a value or as a
+// call head) is always a mistake, even if a global `_` happens to exist. A
+// runtime check because a definition-time scan can't tell a read from `_`
+// used as macro syntax, quoted data or a `match` pattern.
+static void reject_throwaway_read(Value *symbol) {
+    if (is_throwaway_param(symbol)) {
+        lyra_panic("`_` is a throwaway and cannot be read");
+    }
+}
+
 static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Value *args) {
     // A derived function's call frame when the evaluate step already bound
     // its arguments (bind_arg_exprs); NULL means bind `args` when applying.
@@ -292,6 +302,7 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
         if (callable == NULL) {
             // ---- Evaluate `expr` in `closure` ----
             if (expr->type == TYPE_SYMBOL) {
+                reject_throwaway_read(expr);
                 Value *value = get_var(closure, expr->data.as_symbol);
                 if (value == NULL) {
                     lyra_panic("undefined variable: `%s`", utstring_body(expr->data.as_symbol));
@@ -326,6 +337,7 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
                 }
 
                 // Normal function/macro lookup
+                reject_throwaway_read(head);
                 value = get_var(closure, head->data.as_symbol);
                 if (value == NULL) {
                     lyra_panic("undefined variable used as function/macro: `%s`",

@@ -3594,8 +3594,24 @@ START_TEST(test_throwaway_parameters)
     // let bindings and macros
     assert_frame_eval("(let ((_ 1) (_ 2) (x 3)) x)", "3");
     assert_frame_eval("(begin (define-macro m (lambda (_ x) x)) (m (undefined-thing) 5))", "5");
-    // _ binds nothing: it doesn't shadow a global of that name
-    assert_frame_eval("(begin (define _ 9) ((lambda (_ x) (+ _ x)) 1 2))", "11");
+}
+END_TEST
+
+START_TEST(test_throwaway_cannot_be_read)
+{
+    const char *msg = "`_` is a throwaway and cannot be read";
+    assert_frame_panics("((lambda (_) _) 1)", msg);
+    assert_frame_panics("((lambda (_ x) (+ x _)) 1 2)", msg);
+    assert_frame_panics("((lambda (_) (_ 1)) 1)", msg);   // as a call head
+    assert_frame_panics("_", msg);
+    // Even with a global `_`, the throwaway binds nothing and can't be read
+    assert_frame_panics("(begin (define _ 9) ((lambda (_ x) (+ _ x)) 1 2))", msg);
+    // Not evaluated, so not a read: it is a definition-time non-event
+    assert_frame_eval("(begin (define f (lambda (_) _)) 3)", "3");
+    assert_frame_eval("(quote (_ 1))", "(_ 1)");
+    assert_frame_eval("(match '(1 2) ((_ x) x))", "2");
+    // *_ is a different name, not a read of _
+    assert_frame_eval("((lambda (*_) 4) 1 2)", "4");
 }
 END_TEST
 
@@ -3908,6 +3924,7 @@ Suite *eval_suite(void)
     tcase_add_test(tc_frames, test_duplicate_parameter_error_fires_at_definition);
     tcase_add_test(tc_frames, test_throwaway_parameters);
     tcase_add_test(tc_frames, test_throwaway_arguments_are_still_evaluated);
+    tcase_add_test(tc_frames, test_throwaway_cannot_be_read);
     tcase_add_test(tc_frames, test_match_repeated_names);
     tcase_add_test(tc_frames, test_frame_define_in_body);
     tcase_add_test(tc_frames, test_frame_closures_capture);
