@@ -24,6 +24,7 @@ typedef struct Interp {
 static void interp_init(Interp *in) {
     gc_init(&in->gc);
     in->global = make_closure(&in->gc, NULL);
+    GC_ROOT(&in->gc, in->global);
     prelude(&in->gc, in->global);
 }
 
@@ -90,13 +91,21 @@ END_TEST
 // the `read` intrinsic and checks the two values are equal. (`repr` is a C
 // function, not yet a Lyra one, so the round trip is driven from C.)
 static void assert_roundtrip(Interp *in, const char *expr) {
+    // GC stress mode collects on every allocation, so root what we hold.
+    size_t roots = gc_root_depth(&in->gc);
     Value *v = run(in, expr);
-    UT_string *text = gc_alloc_string(&in->gc);
-    utstring_concat(text, repr(&in->gc, v));
+    GC_ROOT(&in->gc, v);
+    Value *printed = make_string(&in->gc, gc_alloc_string(&in->gc));
+    GC_ROOT(&in->gc, printed);
+    UT_string *text = repr(&in->gc, v);  // utstring_concat is a macro: evaluate its arguments once
+    utstring_concat(printed->data.as_string, text);
     Value *args = NIL;
-    list_push(&in->gc, make_string(&in->gc, text), &args);
+    GC_ROOT(&in->gc, args);
+    list_push(&in->gc, printed, &args);
     Value *back = intrinsic_read(&in->gc, in->global, args);
-    ck_assert_msg(values_equal(v, back), "round trip failed for %s (printed %s)", expr, utstring_body(text));
+    ck_assert_msg(values_equal(v, back), "round trip failed for %s (printed %s)", expr,
+                  utstring_body(printed->data.as_string));
+    gc_root_restore(&in->gc, roots);
 }
 
 START_TEST(test_read_roundtrip_repr)
@@ -181,10 +190,14 @@ START_TEST(test_read_uninterned_syntax)
     Interp in; interp_init(&in);
     ASSERT_TRUE(&in, "(= (read \"#:G__0\") (symbol \"#:G__0\"))");
     Value *g = run(&in, "(gensym)");
-    UT_string *text = gc_alloc_string(&in.gc);
-    utstring_concat(text, repr(&in.gc, g));
+    GC_ROOT(&in.gc, g);
+    Value *printed = make_string(&in.gc, gc_alloc_string(&in.gc));
+    GC_ROOT(&in.gc, printed);
+    UT_string *text = repr(&in.gc, g);
+    utstring_concat(printed->data.as_string, text);
     Value *args = NIL;
-    list_push(&in.gc, make_string(&in.gc, text), &args);
+    GC_ROOT(&in.gc, args);
+    list_push(&in.gc, printed, &args);
     Value *back = intrinsic_read(&in.gc, in.global, args);
     ck_assert(!values_equal(g, back));
     ASSERT_TRUE(&in, "(= (string (read \"#:foo\")) \"#:foo\")");
