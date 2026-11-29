@@ -481,6 +481,54 @@ START_TEST(test_symbol_rejects_nul)
 }
 END_TEST
 
+// Symbol names never contain NUL (#75): unique rejects one like symbol does,
+// instead of truncating the name.
+START_TEST(test_unique_rejects_nul)
+{
+    Interp in; interp_init(&in);
+    ck_assert_panics(&in, "(unique \"a\\0b\")", "unique: a symbol name cannot contain a NUL byte");
+    ck_assert(run_true(&in, "(= (string (unique \"ab\")) \"ab\")"));
+    // A symbol name is fine, uninterned included (its print name is used)
+    ck_assert(run_true(&in, "(= (string (unique (unique 'x))) \"x\")"));
+    interp_free(&in);
+}
+END_TEST
+
+// A path containing NUL panics in every path-taking intrinsic (#75): the OS
+// can't represent it, and truncating could name a different file.
+START_TEST(test_paths_reject_nul)
+{
+    Interp in; interp_init(&in);
+    ck_assert_panics(&in, "(read-file \"a\\0b\")", "read-file: a path cannot contain a NUL byte");
+    ck_assert_panics(&in, "(write-file \"a\\0b\" \"x\")", "write-file: a path cannot contain a NUL byte");
+    ck_assert_panics(&in, "(load-file \"a\\0b\")", "load-file: a path cannot contain a NUL byte");
+    ck_assert_panics(&in, "(list-directory \".\\0\")", "list-directory: a path cannot contain a NUL byte");
+    // The module loader goes through load-file / list-directory
+    ck_assert_panics(&in, "(load-module-dir \"no\\0such\")", "list-directory: a path cannot contain a NUL byte");
+    // A missing file without a NUL still fails the ordinary way
+    ck_assert(run(&in, "(read-file \"no-such-file.tmp\")") == NIL);
+    interp_free(&in);
+}
+END_TEST
+
+// panic keeps every byte of its message, NULs included (#75)
+START_TEST(test_panic_message_keeps_nul)
+{
+    Interp in; interp_init(&in);
+    ck_assert(eval_panics(&in, "(panic \"a\\0b\" \"c\")"));
+    ck_assert_uint_eq(panic_message_length(), 4);
+    ck_assert(memcmp(panic_message(), "a\0bc", 4) == 0);
+    ck_assert(eval_panics(&in, "(panic-with-status 3 \"x\\0\")"));
+    ck_assert_uint_eq(panic_message_length(), 2);
+    ck_assert(memcmp(panic_message(), "x\0", 2) == 0);
+    ck_assert_int_eq(panic_exit_status(), 3);
+    // Formatted panics still record their length
+    ck_assert(eval_panics(&in, "(symbol 1)"));
+    ck_assert_uint_eq(panic_message_length(), strlen(panic_message()));
+    interp_free(&in);
+}
+END_TEST
+
 // ---- GC ----------------------------------------------------------------------
 
 START_TEST(test_strings_survive_gc)
@@ -516,6 +564,9 @@ static Suite *string_suite(void) {
     tcase_add_test(tc, test_nul_in_write);
     tcase_add_test(tc, test_nul_repr_roundtrip);
     tcase_add_test(tc, test_symbol_rejects_nul);
+    tcase_add_test(tc, test_unique_rejects_nul);
+    tcase_add_test(tc, test_paths_reject_nul);
+    tcase_add_test(tc, test_panic_message_keeps_nul);
     tcase_add_test(tc, test_strings_survive_gc);
     suite_add_tcase(s, tc);
     return s;
