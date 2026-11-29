@@ -8,6 +8,11 @@ extern Value FALSE_VALUE;
 extern Value *TRUE;
 extern Value *FALSE;
 
+#include <stdbool.h>
+
+// The single rule every conditional uses: only false and nil are falsy.
+bool is_truthy(Value *value);
+
 Value *truthiness(Value *value);
 
 Value *boolean_not(Value *boolean);

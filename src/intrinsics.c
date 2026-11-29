@@ -145,14 +145,8 @@ Value *intrinsic_if(GC *gc, Closure *closure, Value *args) {
 
     Value *condition = eval_s_expr(gc, closure, list_head(args));
 
-    // Determine falsiness: NULL, false boolean, 0, or nil
-    int is_false = (condition == NULL) ||
-                   (condition->type == TYPE_BOOLEAN && !condition->data.as_boolean) ||
-                   (condition->type == TYPE_INT && condition->data.as_int == 0) ||
-                   (condition->type == TYPE_CONS && condition->data.as_cons == NULL);
-
     // Both branches are in tail position.
-    if (!is_false) {
+    if (is_truthy(condition)) {
         // Evaluate then branch
         return eval_tail(closure, list_index(args, 1));
     } else if (list_index(args, 2)) {
@@ -223,7 +217,7 @@ Value *intrinsic_and(GC *gc, Closure *closure, Value *args) {
     // (`false` or `nil`, as in Python and JS -- decided on #48).
     while (!is_nil(list_tail(args))) {
         Value *value = eval_s_expr(gc, closure, list_head(args));
-        if (value == FALSE || value == NIL) {
+        if (!is_truthy(value)) {
             return value;
         }
         args = list_tail(args);
@@ -242,7 +236,7 @@ Value *intrinsic_or(GC *gc, Closure *closure, Value *args) {
     // Every operand but the last: the first truthy one is the result.
     while (!is_nil(list_tail(args))) {
         Value *value = eval_s_expr(gc, closure, list_head(args));
-        if (value != FALSE && value != NIL) {
+        if (is_truthy(value)) {
             return value;
         }
         args = list_tail(args);
