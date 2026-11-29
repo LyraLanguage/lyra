@@ -115,11 +115,13 @@ static UT_string *repr_internal(Value *val, UT_string *out) {
         case TYPE_BOOLEAN:
             utstring_printf(out, "%s", val->data.as_boolean ? "true" : "false");
             break;
+        // Not data: a function or macro can't be read back. `#<...>` is
+        // deliberately not valid data (and, with no address, is stable).
         case TYPE_FUNCTION:
-            utstring_printf(out, "<<fn 0x%lx>>", (uintptr_t)val->data.as_function);
+            utstring_printf(out, "#<%s>", val->data.as_function->type == INTRINSIC_FUNCTION ? "intrinsic" : "function");
             break;
         case TYPE_MACRO:
-            utstring_printf(out, "<<macro 0x%lx>>", (uintptr_t)val->data.as_function);
+            utstring_printf(out, "#<%s>", val->data.as_macro->type == INTRINSIC_MACRO ? "intrinsic-macro" : "macro");
             break;
         case TYPE_VARIADIC_MARKER:
             utstring_printf(out, "*%s", utstring_body(val->data.as_symbol));

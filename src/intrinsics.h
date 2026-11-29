@@ -131,3 +131,4 @@ Value *intrinsic_parse_int(GC *gc, Closure *closure, Value *args);
 Value *intrinsic_bytes(GC *gc, Closure *closure, Value *args);
 Value *intrinsic_from_bytes(GC *gc, Closure *closure, Value *args);
 Value *intrinsic_join(GC *gc, Closure *closure, Value *args);
+Value *intrinsic_repr(GC *gc, Closure *closure, Value *args);
