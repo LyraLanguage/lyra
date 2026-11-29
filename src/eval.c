@@ -214,15 +214,19 @@ Value *eval_body_tail(GC *gc, Closure *closure, Value *body) {
 // panic exactly as before. Arguments are evaluated left to right either way.
 static Closure *bind_arg_exprs(GC *gc, Closure *caller, Derived *derived, Value *arg_exprs) {
     size_t fixed = 0;
+    size_t slots = 0;  // the parameters that bind a name (not `_` / `*_`)
     bool variadic = false;
     for (Value *p = derived->params; !is_nil(p); p = list_tail(p)) {
-        ValueType type = list_head(p)->type;
-        if (type == TYPE_VARIADIC_MARKER) {
+        Value *param = list_head(p);
+        if (param->type == TYPE_VARIADIC_MARKER) {
             variadic = true;  // always the last parameter (process_params)
-        } else if (type == TYPE_SYMBOL) {
+        } else if (param->type == TYPE_SYMBOL) {
             fixed++;
         } else {
             return NULL;  // destructuring
+        }
+        if (!is_throwaway_param(param)) {
+            slots++;
         }
     }
     size_t given = 0;
@@ -239,16 +243,21 @@ static Closure *bind_arg_exprs(GC *gc, Closure *caller, Derived *derived, Value 
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, caller);
     GC_ROOT(gc, arg_exprs);
-    Closure *frame = make_frame(gc, derived->closure, fixed + (variadic ? 1 : 0));
+    Closure *frame = make_frame(gc, derived->closure, slots);
     GC_ROOT(gc, frame);
     Value *p = derived->params;
     for (size_t i = 0; i < fixed; i++, p = list_tail(p), arg_exprs = list_tail(arg_exprs)) {
-        // set_var, not a plain append: a repeated parameter name rebinds its
-        // slot, so the last occurrence wins as it always has.
-        set_var(gc, frame, list_head(p)->data.as_symbol, eval_s_expr(gc, caller, list_head(arg_exprs)));
+        // A `_` argument is still evaluated (for its effects), then dropped.
+        Value *arg = eval_s_expr(gc, caller, list_head(arg_exprs));
+        if (!is_throwaway_param(list_head(p))) {
+            set_var(gc, frame, list_head(p)->data.as_symbol, arg);
+        }
     }
     if (variadic) {
-        set_var(gc, frame, list_head(p)->data.as_symbol, eval_args(gc, caller, arg_exprs));
+        Value *rest = eval_args(gc, caller, arg_exprs);
+        if (!is_throwaway_param(list_head(p))) {
+            set_var(gc, frame, list_head(p)->data.as_symbol, rest);
+        }
     }
     gc_root_restore(gc, roots);
     return frame;
@@ -261,6 +270,16 @@ static Closure *bind_arg_exprs(GC *gc, Closure *caller, Derived *derived, Value 
         gc_root_restore(gc, run_roots);         \
         return run_result_;                     \
     } while (0)
+
+// `_` is a throwaway: it binds nothing, so evaluating it (as a value or as a
+// call head) is always a mistake, even if a global `_` happens to exist. A
+// runtime check because a definition-time scan can't tell a read from `_`
+// used as macro syntax, quoted data or a `match` pattern.
+static void reject_throwaway_read(Value *symbol) {
+    if (is_throwaway_param(symbol)) {
+        lyra_panic("`_` is a throwaway and cannot be read");
+    }
+}
 
 static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Value *args) {
     // A derived function's call frame when the evaluate step already bound
@@ -283,6 +302,7 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
         if (callable == NULL) {
             // ---- Evaluate `expr` in `closure` ----
             if (expr->type == TYPE_SYMBOL) {
+                reject_throwaway_read(expr);
                 Value *value = get_var(closure, expr->data.as_symbol);
                 if (value == NULL) {
                     lyra_panic("undefined variable: `%s`", utstring_body(expr->data.as_symbol));
@@ -317,6 +337,7 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
                 }
 
                 // Normal function/macro lookup
+                reject_throwaway_read(head);
                 value = get_var(closure, head->data.as_symbol);
                 if (value == NULL) {
                     lyra_panic("undefined variable used as function/macro: `%s`",

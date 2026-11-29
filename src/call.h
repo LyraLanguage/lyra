@@ -14,6 +14,10 @@ Value *call(GC *gc, Closure *closure, Callable *callable, Value *arguments);
 // (destructuring, variadics). Panics on an arity or destructuring mismatch.
 void assign_args(GC *gc, Closure *closure, Value *params, Value *args);
 
+// True for a `_` or `*_` entry of a processed parameter list: a throwaway
+// that takes its argument(s) but binds no name and uses no frame slot.
+bool is_throwaway_param(Value *param);
+
 // The number of names a processed parameter list binds (destructuring
 // patterns counted by their leaves): the inline slots its call frame needs.
 size_t count_param_slots(Value *params);

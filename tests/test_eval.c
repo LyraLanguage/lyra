@@ -3523,8 +3523,6 @@ static void assert_frame_eval(const char *src, const char *expected) {
 START_TEST(test_frame_parameters)
 {
     assert_frame_eval("((lambda (a b c) (- a (- b c))) 10 5 1)", "6");
-    // A repeated parameter name: the last occurrence wins, as it always has
-    assert_frame_eval("((lambda (x x) x) 1 2)", "2");
     // Destructuring and variadics fill slots too
     assert_frame_eval("((lambda ((a b) c) (+ a (+ b c))) '(1 2) 3)", "6");
     assert_frame_eval("((lambda (a *rest) rest) 1 2 3)", "(2 3)");
@@ -3533,6 +3531,142 @@ START_TEST(test_frame_parameters)
     assert_frame_eval("(apply (lambda (a b) (+ a b)) '(1 2))", "3");
     // Inner parameters shadow outer ones and globals
     assert_frame_eval("(begin (define x 1) ((lambda (x) ((lambda (x) x) 3)) 2))", "3");
+}
+END_TEST
+
+// Evaluate `src` in a fresh interpreter and assert that it panics with `message`.
+static void assert_frame_panics(const char *src, const char *message) {
+    TailInterp in;
+    tail_interp_init(&in);
+    ck_assert_panics(&in.gc, in.global, src, message);
+    gc_free_all(&in.gc);
+}
+
+// --- Repeated parameter names, and `_` as a throwaway (#65) ---
+
+START_TEST(test_duplicate_parameters_are_errors)
+{
+    assert_frame_panics("((lambda (x x) x) 2 3)", "parameter list binds `x` more than once");
+    assert_frame_panics("(lambda (a b a) 1)", "parameter list binds `a` more than once");
+    // Through destructuring and variadics
+    assert_frame_panics("(lambda ((a b) a) 1)", "parameter list binds `a` more than once");
+    assert_frame_panics("(lambda (a *a) 1)", "parameter list binds `a` more than once");
+    // define-macro, let and fn all go through lambda
+    assert_frame_panics("(define-macro m (lambda (x x) x))", "parameter list binds `x` more than once");
+    assert_frame_panics("(let ((x 1) (x 2)) x)", "parameter list binds `x` more than once");
+    assert_frame_panics("(fn f (x x) x)", "parameter list binds `x` more than once");
+    // Distinct names are fine, including shadowing across nested lambdas
+    assert_frame_eval("((lambda (x) ((lambda (x) x) 2)) 1)", "2");
+}
+END_TEST
+
+START_TEST(test_duplicate_parameter_error_fires_at_definition)
+{
+    // Nothing is called: defining the lambda is enough
+    assert_frame_panics("(define bad (lambda (x x) x))", "parameter list binds `x` more than once");
+    // ... but a lambda form that is never evaluated is not checked
+    assert_frame_eval("(if false (lambda (x x) 1) 2)", "2");
+    // A repeated name in a match pattern fires before any clause is tried,
+    // even if an earlier clause would have matched
+    assert_frame_panics("(match 5 ((a) 1) ((x x) 2))", "match pattern binds `x` more than once");
+}
+END_TEST
+
+START_TEST(test_throwaway_parameters)
+{
+    assert_frame_eval("((lambda (_ _) 1) 10 20)", "1");
+    assert_frame_eval("((lambda (_ x _) x) 1 2 3)", "2");
+    assert_frame_eval("((lambda (a _ _ b) (+ a b)) 1 2 3 4)", "5");
+    assert_frame_eval("((lambda (_ *rest) rest) 1 2 3)", "(2 3)");
+    // *_ collects nothing; any number of arguments (including none) is fine
+    assert_frame_eval("((lambda (a *_) a) 1 2 3 4)", "1");
+    assert_frame_eval("((lambda (a *_) a) 1)", "1");
+    assert_frame_eval("((lambda (*_) 7))", "7");
+    assert_frame_eval("((lambda (_ *_) 7) 1 2)", "7");
+    // Arity is still enforced
+    assert_frame_panics("((lambda (_ _) 1) 1)", "wrong number of arguments: expected 2, but got 1");
+    assert_frame_panics("((lambda (a *_) 1))", "wrong number of arguments: expected at least 1, but got 0");
+    // Destructuring, with _ in the pattern
+    assert_frame_eval("((lambda ((_ b) _) b) '(1 2) 3)", "2");
+    assert_frame_eval("((lambda ((a *_)) a) '(1 2 3))", "1");
+    // The general (non-direct) call path too
+    assert_frame_eval("(apply (lambda (_ x _) x) '(1 2 3))", "2");
+    // let bindings and macros
+    assert_frame_eval("(let ((_ 1) (_ 2) (x 3)) x)", "3");
+    assert_frame_eval("(begin (define-macro m (lambda (_ x) x)) (m (undefined-thing) 5))", "5");
+}
+END_TEST
+
+START_TEST(test_throwaway_cannot_be_read)
+{
+    const char *msg = "`_` is a throwaway and cannot be read";
+    assert_frame_panics("((lambda (_) _) 1)", msg);
+    assert_frame_panics("((lambda (_ x) (+ x _)) 1 2)", msg);
+    assert_frame_panics("((lambda (_) (_ 1)) 1)", msg);   // as a call head
+    assert_frame_panics("_", msg);
+    // A `_` can't be defined either, so there is never a global `_` to read
+    assert_frame_panics("(define _ 9)", "define cannot define `_`: it is a throwaway and cannot be read");
+    assert_frame_panics("(define-macro _ (lambda (x) x))",
+                        "define-macro cannot define `_`: it is a throwaway and cannot be read");
+    assert_frame_panics("(fn _ (x) x)", "define cannot define `_`: it is a throwaway and cannot be read");
+    // Other ways to read or export `_` by name
+    assert_frame_panics("(get-var '_)", "get-var cannot read `_`: it is a throwaway and cannot be read");
+    assert_frame_panics("(module m (export _) (define x 1))",
+                        "module cannot export `_`: it is a throwaway and cannot be read");
+    assert_frame_panics("(module m (export x _) (define x 1))",
+                        "module cannot export `_`: it is a throwaway and cannot be read");
+    assert_frame_panics("(eval-string \"_\")", "`_` is a throwaway and cannot be read");
+    assert_frame_eval("(begin (define x 1) (get-var 'x))", "1");
+    // The name is rejected before the value is evaluated (no side effects)
+    assert_frame_eval("(begin (define n 0) (if false (define _ (define n 1)) 0) n)", "0");
+    assert_frame_panics("(begin (define n 0) (define _ (define n 1)))",
+                        "define cannot define `_`: it is a throwaway and cannot be read");
+    // Not evaluated, so not a read: it is a definition-time non-event
+    assert_frame_eval("(begin (define f (lambda (_) _)) 3)", "3");
+    assert_frame_eval("(quote (_ 1))", "(_ 1)");
+    assert_frame_eval("(match '(1 2) ((_ x) x))", "2");
+    // *_ is a different name, not a read of _
+    assert_frame_eval("((lambda (*_) 4) 1 2)", "4");
+}
+END_TEST
+
+START_TEST(test_throwaway_arguments_are_still_evaluated)
+{
+    // Direct path (plain parameter list)
+    // An argument expression runs in the caller's scope, so `(define n ...)`
+    // there bumps the global n: each throwaway argument still ran.
+    assert_frame_eval(
+        "(begin (define n 0)"
+        "  ((lambda (_ _ x) x) (define n (+ n 1)) (define n (+ n 1)) 3)"
+        "  n)", "2");
+    // A variadic throwaway evaluates its arguments too
+    assert_frame_eval(
+        "(begin (define n 0)"
+        "  ((lambda (a *_) a) 1 (define n (+ n 1)) (define n (+ n 1)) (define n (+ n 1)))"
+        "  n)", "3");
+    // General path (destructuring forces it)
+    assert_frame_eval(
+        "(begin (define n 0)"
+        "  ((lambda ((a) _ *_) a) '(1) (define n (+ n 1)) (define n (+ n 1)))"
+        "  n)", "2");
+}
+END_TEST
+
+START_TEST(test_match_repeated_names)
+{
+    assert_frame_panics("(match '(1 2) ((x x) x))", "match pattern binds `x` more than once");
+    assert_frame_panics("(match '(1 (2 3)) ((x (y x)) x))", "match pattern binds `x` more than once");
+    assert_frame_panics("(match '(1 2) ((x *x) x))", "match pattern binds `x` more than once");
+    // _ and *_ repeat freely, in any clause
+    assert_frame_eval("(match '(1 2 3) ((_ _ x) x))", "3");
+    assert_frame_eval("(match '(1 2 3 4) ((_ _ *_) 'ok))", "ok");
+    assert_frame_eval("(match '(1 (2 3)) ((_ (_ x)) x))", "3");
+    // Quoted literals and value patterns aren't bindings
+    assert_frame_eval("(match '(a a) (('a 'a) 'ok))", "ok");
+    assert_frame_eval("(begin (define y 1) (match '(1 1) ((,y ,y) 'ok)))", "ok");
+    assert_frame_eval("(begin (define y 1) (match '(1 5) ((,y x) x)))", "5");
+    // The equality constraint is spelled with a value pattern
+    assert_frame_eval("(begin (define x 1) (match '(1 2) ((,x ,x) 'both) ((,x y) y)))", "2");
 }
 END_TEST
 
@@ -3801,6 +3935,12 @@ Suite *eval_suite(void)
 
     TCase *tc_frames = tcase_create("Frames");
     tcase_add_test(tc_frames, test_frame_parameters);
+    tcase_add_test(tc_frames, test_duplicate_parameters_are_errors);
+    tcase_add_test(tc_frames, test_duplicate_parameter_error_fires_at_definition);
+    tcase_add_test(tc_frames, test_throwaway_parameters);
+    tcase_add_test(tc_frames, test_throwaway_arguments_are_still_evaluated);
+    tcase_add_test(tc_frames, test_throwaway_cannot_be_read);
+    tcase_add_test(tc_frames, test_match_repeated_names);
     tcase_add_test(tc_frames, test_frame_define_in_body);
     tcase_add_test(tc_frames, test_frame_closures_capture);
     tcase_add_test(tc_frames, test_frame_arity_mismatch_evaluates_arguments_first);
