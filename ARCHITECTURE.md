@@ -288,7 +288,7 @@ Available built-in functions and special forms defined in [src/prelude.c](src/pr
 - NUL-safe throughout: `string` concatenation, `print`/`write` (`fwrite` of the full length) and `repr` keep every byte. `repr` prints a NUL as `\0`, and the reader's string literals accept `\0`, so `repr` round-trips. The reader's escapes are `\n \t \r \\ \" \0`; any other `\x` is a parse error (message on stderr naming the escape, `NULL` result, like an out-of-range integer literal), so a meaning can be added later without breaking programs. `(symbol s)` panics if `s` contains a NUL, because symbol names are C strings (and an uninterned key is `name NUL serial`). Still truncating: `panic` messages (formatted through `%s`)
 
 **Type Constructors** (polymorphic):
-- `string` - Convert to string or concatenate
+- `string` - `(string x ...)`: converts each argument and concatenates the results, so `(string "n=" 42 " sym=" 'x)` is `"n=42 sym=x"`. `(string)` is `""` and one argument is just its own conversion. A string stays as is, a symbol becomes its name, an int prints with `%d`, a float with `%f`. Any other type panics, naming the value (`repr`) and, when there are several arguments, its 1-based position. One helper (`append_string_form`) does the conversion for every arity
   - `(string 'foo)` → `"foo"` (symbol to string)
   - `(string 42)` → `"42"` (int to string)
   - `(string "hello" " " "world")` → `"hello world"` (concatenation)

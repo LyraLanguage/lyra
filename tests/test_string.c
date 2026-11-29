@@ -420,6 +420,24 @@ END_TEST
 
 // ---- NUL safety in string, write, repr, the reader and symbol ------------------
 
+START_TEST(test_string_converts_each_argument)
+{
+    Interp in; interp_init(&in);
+    assert_string(&in, "(string)", "", 0);
+    assert_string(&in, "(string \"abc\")", "abc", 3);
+    assert_string(&in, "(string 'foo)", "foo", 3);
+    assert_string(&in, "(string 42)", "42", 2);
+    assert_string(&in, "(string \"a\" \"b\" \"c\")", "abc", 3);
+    assert_string(&in, "(string \"n=\" 42 \" sym=\" 'x)", "n=42 sym=x", 10);
+    assert_string(&in, "(string 1.5 \"|\" -7)", "1.500000|-7", 11);
+    assert_string(&in, "(string 'a 'b)", "ab", 2);
+    ck_assert_panics(&in, "(string \"a\" 1 '(1) \"b\")", "string: cannot convert (1) to a string (argument 3)");
+    ck_assert_panics(&in, "(string 1 2 (dict))", "string: cannot convert (dict) to a string (argument 3)");
+    ck_assert_panics(&in, "(string '(1))", "string: cannot convert (1) to a string");
+    interp_free(&in);
+}
+END_TEST
+
 START_TEST(test_nul_in_concat_and_conversion)
 {
     Interp in; interp_init(&in);
@@ -512,6 +530,7 @@ static Suite *string_suite(void) {
     tcase_add_test(tc, test_join_large);
     tcase_add_test(tc, test_string_ordering);
     tcase_add_test(tc, test_string_equality_with_nul);
+    tcase_add_test(tc, test_string_converts_each_argument);
     tcase_add_test(tc, test_nul_in_concat_and_conversion);
     tcase_add_test(tc, test_nul_in_write);
     tcase_add_test(tc, test_nul_repr_roundtrip);

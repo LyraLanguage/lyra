@@ -1161,50 +1161,47 @@ Value *intrinsic_float(GC *gc, Closure *closure, Value *args) {
     return make_float(gc, (float)v->data.as_int);
 }
 
+// Appends the string form of one `string` argument to `out`: a string as is, a
+// symbol's name, an int with %d, a float with %f. `pos` is the argument's
+// 1-based position and `nargs` the argument count; the position is named in
+// the panic message only when there are several arguments. Nothing allocates
+// before the panic path, so `out` needs no root.
+static void append_string_form(GC *gc, UT_string *out, Value *arg, size_t pos, size_t nargs) {
+    switch (arg->type) {
+        case TYPE_STRING:
+            utstring_concat(out, arg->data.as_string);
+            break;
+        case TYPE_SYMBOL:
+            utstring_printf(out, "%s", utstring_body(arg->data.as_symbol));
+            break;
+        case TYPE_INT:
+            utstring_printf(out, "%d", arg->data.as_int);
+            break;
+        case TYPE_FLOAT:
+            utstring_printf(out, "%f", arg->data.as_float);
+            break;
+        default:
+            if (nargs > 1) {
+                lyra_panic("string: cannot convert %s to a string (argument %zu)",
+                           utstring_body(repr(gc, arg)), pos);
+            }
+            lyra_panic("string: cannot convert %s to a string", utstring_body(repr(gc, arg)));
+    }
+}
+
 Value *intrinsic_string(GC *gc, Closure *closure, Value *args) {
     (void)closure;
-    // Polymorphic string constructor:
+    // Each argument is converted by the same rules and the results are
+    // concatenated:
+    // (string) => ""
     // (string 'foo) => "foo"   - symbol to string
     // (string 42) => "42"       - int to string
-    // (string "hello" " " "world") => "hello world" - string concatenation
-
-    if (list_length(args) == 0) {
-        // No args: return empty string
-        return make_string(gc, gc_alloc_string(gc));
-    }
-
-    if (list_length(args) == 1) {
-        // Single arg: convert to string
-        Value *arg = list_index(args, 0);
-        UT_string *str = gc_alloc_string(gc);
-
-        switch (arg->type) {
-            case TYPE_STRING:
-                utstring_concat(str, arg->data.as_string);
-                break;
-            case TYPE_SYMBOL:
-                utstring_printf(str, "%s", utstring_body(arg->data.as_symbol));
-                break;
-            case TYPE_INT:
-                utstring_printf(str, "%d", arg->data.as_int);
-                break;
-            case TYPE_FLOAT:
-                utstring_printf(str, "%f", arg->data.as_float);
-                break;
-            default:
-                lyra_panic("string: cannot convert %s to a string", utstring_body(repr(gc, arg)));
-        }
-        return make_string(gc, str);
-    }
-
-    // Multiple args: concatenate strings
+    // (string "n=" 42 " sym=" 'x) => "n=42 sym=x"
+    size_t nargs = list_length(args);
     UT_string *result = gc_alloc_string(gc);
+    size_t pos = 1;
     while (!is_nil(args)) {
-        Value *arg = list_head(args);
-        if (arg->type != TYPE_STRING) {
-            lyra_panic("string: multiple arguments must all be strings");
-        }
-        utstring_concat(result, arg->data.as_string);
+        append_string_form(gc, result, list_head(args), pos++, nargs);
         args = list_tail(args);
     }
     return make_string(gc, result);

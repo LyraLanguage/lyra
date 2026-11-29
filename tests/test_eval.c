@@ -2291,7 +2291,7 @@ START_TEST(test_panic_programmer_errors)
     ck_assert_panics(&gc, closure, "(get-var 42)", "get-var requires a symbol argument");
     ck_assert_panics(&gc, closure, "(symbol 42)", "symbol: cannot convert 42 to a symbol");
     ck_assert_panics(&gc, closure, "(string '(1))", "string: cannot convert (1) to a string");
-    ck_assert_panics(&gc, closure, "(string \"a\" 1)", "string: multiple arguments must all be strings");
+    ck_assert_panics(&gc, closure, "(string \"a\" '(1) \"b\")", "string: cannot convert (1) to a string (argument 2)");
     ck_assert_panics(&gc, closure, "(expand-macro-1)",
                      "expand-macro-1 requires exactly one argument (a quoted form)");
     ck_assert_panics(&gc, closure, "(load-file 42)", "load-file requires a string filename");
