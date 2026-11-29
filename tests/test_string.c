@@ -30,6 +30,7 @@ typedef struct Interp {
 static void interp_init(Interp *in) {
     gc_init(&in->gc);
     in->global = make_closure(&in->gc, NULL);
+    GC_ROOT(&in->gc, in->global);
     prelude(&in->gc, in->global);
 }
 
@@ -76,7 +77,7 @@ static bool eval_panics(Interp *in, const char *src) {
     Value *parsed = parse(&in->gc, src);
     ck_assert_msg(parsed != NULL, "parse failed: %s", src);
     PanicHandler handler;
-    panic_push(&handler);
+    panic_push(&handler, &in->gc);
     if (setjmp(handler.env) == 0) {
         eval_s_expr(&in->gc, in->global, parsed);
         panic_pop(&handler);
@@ -452,13 +453,16 @@ START_TEST(test_nul_repr_roundtrip)
 {
     Interp in; interp_init(&in);
     Value *s = run(&in, "(from-bytes '(97 0 98 34 92 10 9 13 0 49))");
+    GC_ROOT(&in.gc, s);  // s and its repr are held while the repr is read back
     UT_string *text = repr(&in.gc, s);
+    GC_ROOT(&in.gc, text);
     ck_assert_str_eq(utstring_body(text), "\"a\\0b\\\"\\\\\\n\\t\\r\\01\"");
     Value *back = eval_s_expr(&in.gc, in.global, parse(&in.gc, utstring_body(text)));
     ck_assert(values_equal(s, back));
     // Non-ASCII bytes pass through unchanged
-    Value *u = run(&in, "\"h\xc3\xa9\"");
-    ck_assert(values_equal(u, eval_s_expr(&in.gc, in.global, parse(&in.gc, utstring_body(repr(&in.gc, u))))));
+    s = run(&in, "\"h\xc3\xa9\"");
+    text = repr(&in.gc, s);
+    ck_assert(values_equal(s, eval_s_expr(&in.gc, in.global, parse(&in.gc, utstring_body(text)))));
     // The reader accepts \0 in source
     ck_assert_int_eq(run_int(&in, "(count \"a\\0b\")"), 3);
     ck_assert_int_eq(run_int(&in, "(byte \"a\\0b\" 1)"), 0);

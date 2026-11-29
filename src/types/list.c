@@ -23,21 +23,19 @@ bool is_nil(Value *val) {
 }
 
 Value *list_append(GC *gc, Value *item, Value *list) {
-    Cons *cons = gc_alloc_cons(gc);
-
-    cons->car = item;
-    cons->cdr = list;
-
-    Value *val = gc_alloc_value(gc, TYPE_CONS, (ValueData){.as_cons = cons});
-
-    return val;
+    // Keeps `item` and `list` alive across the allocation
+    return gc_alloc_cons_value(gc, item, list);
 }
 
 Value *list_range(GC *gc, int stop) {
     Value *result = NIL;
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, result);
     for (int i = stop - 1; i >= 0; i--) {
-        result = list_append(gc, gc_alloc_value(gc, TYPE_INT, (ValueData){.as_int = i}), result);
+        Value *item = gc_alloc_value(gc, TYPE_INT, (ValueData){.as_int = i});
+        result = list_append(gc, item, result);
     }
+    gc_root_restore(gc, roots);
 
     return result;
 }
@@ -114,11 +112,13 @@ static ListWithEnd list_copy_internal(GC *gc, Value *list, int max_items) {
     Value *end = NULL;
     Value *current = list;
     int count = 0;
+    // `list` keeps `current` alive and `result` keeps `end` alive
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, list);
+    GC_ROOT(gc, result);
 
     do {
-        Cons *cons = gc_alloc_cons(gc);
-        cons->car = current->data.as_cons->car;
-        Value *val = gc_alloc_value(gc, TYPE_CONS, (ValueData){.as_cons = cons});
+        Value *val = gc_alloc_cons_value(gc, current->data.as_cons->car, NIL);
 
         if (result == NULL) {
             result = end = val;
@@ -130,6 +130,7 @@ static ListWithEnd list_copy_internal(GC *gc, Value *list, int max_items) {
         count++;
     } while (!is_nil(current) && (max_items < 0 || count < max_items));
 
+    gc_root_restore(gc, roots);
     end->data.as_cons->cdr = NIL;
 
     return (ListWithEnd){
@@ -168,7 +169,10 @@ Value *list_concat(GC *gc, Value *left, Value *right) {
         return right;
     }
 
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, right);
     ListWithEnd left_copy = list_copy_internal(gc, left, -1);
+    gc_root_restore(gc, roots);
     left_copy.end->data.as_cons->cdr = right;
 
     return left_copy.list;
@@ -177,12 +181,15 @@ Value *list_concat(GC *gc, Value *left, Value *right) {
 Value *list_reverse(GC *gc, Value *list) {
     Value *result = NIL;
     Value *current = list;
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, current);  // the rest of `list`, still to be copied
 
     while (!is_nil(current)) {
         result = list_append(gc, list_head(current), result);
         current = list_tail(current);
     }
 
+    gc_root_restore(gc, roots);
     return result;
 }
 
@@ -199,12 +206,16 @@ Value *list_map(GC *gc, Value *(*func)(Value *item), Value *list) {
 Value *list_fold(GC *gc, Value *(*func)(GC *gc, Value *accumulator, Value *item), Value *list, Value *start) {
     Value *accumulator = start;
     Value *current = list;
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, accumulator);
+    GC_ROOT(gc, current);
 
     while(!is_nil(current)) {
         accumulator = func(gc, accumulator, list_head(current));
         current = list_tail(current);
     }
 
+    gc_root_restore(gc, roots);
     return accumulator;
 }
 

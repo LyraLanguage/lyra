@@ -38,7 +38,7 @@ static bool eval_panics(GC *gc, Closure *closure, const char *input, Value **res
     ck_assert_msg(parsed != NULL, "parse failed: %s", input);
 
     PanicHandler handler;
-    panic_push(&handler);
+    panic_push(&handler, gc);
     if (setjmp(handler.env) == 0) {
         Value *value = eval_s_expr(gc, closure, parsed);
         panic_pop(&handler);
@@ -61,6 +61,7 @@ START_TEST(test_prelude)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
     gc_free_all(&gc);
 }
@@ -71,6 +72,7 @@ START_TEST(test_eval_integer)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     Value *result = eval_string(&gc, closure, "42");
@@ -87,6 +89,7 @@ START_TEST(test_eval_float)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     Value *result = eval_string(&gc, closure, "3.14");
@@ -103,6 +106,7 @@ START_TEST(test_eval_string)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     Value *result = eval_string(&gc, closure, "\"hello\"");
@@ -119,6 +123,7 @@ START_TEST(test_eval_add)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     Value *result = eval_string(&gc, closure, "(+ 1 2)");
@@ -135,6 +140,7 @@ START_TEST(test_eval_add_multiple)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     Value *result = eval_string(&gc, closure, "(+ 1 2 3 4)");
@@ -151,6 +157,7 @@ START_TEST(test_eval_sub)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     Value *result = eval_string(&gc, closure, "(- 10 3)");
@@ -167,6 +174,7 @@ START_TEST(test_eval_mul)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     Value *result = eval_string(&gc, closure, "(* 3 4)");
@@ -183,6 +191,7 @@ START_TEST(test_eval_div)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     Value *result = eval_string(&gc, closure, "(/ 20 4)");
@@ -199,6 +208,7 @@ START_TEST(test_eval_nested_arithmetic)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     Value *result = eval_string(&gc, closure, "(+ (* 2 3) (* 4 5))");
@@ -215,6 +225,7 @@ START_TEST(test_eval_quote)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     Value *result = eval_string(&gc, closure, "(quote (1 2 3))");
@@ -231,6 +242,7 @@ START_TEST(test_eval_quote_symbol)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     // Quote should return the symbol itself, not evaluate it
@@ -248,6 +260,7 @@ START_TEST(test_eval_quote_number)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     // Quote of a number should return the number
@@ -265,6 +278,7 @@ START_TEST(test_eval_quote_nested)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     // Quote should preserve nested structure without evaluation
@@ -291,6 +305,7 @@ START_TEST(test_eval_quote_empty_list)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     // Quote of empty list should return nil
@@ -307,6 +322,7 @@ START_TEST(test_eval_define)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     eval_string(&gc, closure, "(define x 42)");
@@ -324,6 +340,7 @@ START_TEST(test_eval_if_true)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     Value *result = eval_string(&gc, closure, "(if true 10 20)");
@@ -340,6 +357,7 @@ START_TEST(test_eval_if_false)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     Value *result = eval_string(&gc, closure, "(if false 10 20)");
@@ -356,6 +374,7 @@ START_TEST(test_eval_lambda)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     Value *result = eval_string(&gc, closure, "(lambda (x) x)");
@@ -371,6 +390,7 @@ START_TEST(test_eval_lambda_call)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     eval_string(&gc, closure, "(define identity (lambda (x) x))");
@@ -388,6 +408,7 @@ START_TEST(test_eval_lambda_with_arithmetic)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     eval_string(&gc, closure, "(define double (lambda (x) (* x 2)))");
@@ -405,6 +426,7 @@ START_TEST(test_eval_closure)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     eval_string(&gc, closure, "(define x 10)");
@@ -423,6 +445,7 @@ START_TEST(test_eval_z_combinator_factorial)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     // Define Z combinator (call-by-value Y combinator)
@@ -456,6 +479,7 @@ START_TEST(test_eval_quasiquote_simple)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     // Quasiquote without unquote is like quote
@@ -474,6 +498,7 @@ START_TEST(test_eval_quasiquote_with_unquote)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     eval_string(&gc, closure, "(define x 42)");
@@ -496,6 +521,7 @@ START_TEST(test_eval_quasiquote_nested)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     eval_string(&gc, closure, "(define x 10)");
@@ -523,6 +549,7 @@ START_TEST(test_eval_unquote_splicing)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     eval_string(&gc, closure, "(define xs (quote (2 3 4)))");
@@ -546,6 +573,7 @@ START_TEST(test_eval_fn_macro_simple)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     // Define identity function using fn macro
@@ -566,6 +594,7 @@ START_TEST(test_eval_fn_macro_factorial)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     // Define factorial using fn macro (more convenient than Z combinator)
@@ -590,6 +619,7 @@ START_TEST(test_eval_variadic_args)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     // Define function that collects all args into a list
@@ -612,6 +642,7 @@ START_TEST(test_eval_lambda_destructure_simple)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     // Destructure a pair: (lambda ((a b)) ...)
@@ -638,6 +669,7 @@ START_TEST(test_eval_lambda_destructure_nested)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     // Nested destructuring: (lambda ((a (b c))) ...)
@@ -659,6 +691,7 @@ START_TEST(test_eval_lambda_destructure_mixed)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     // Mix destructured and regular params: (lambda (x (a b) y) ...)
@@ -681,6 +714,7 @@ START_TEST(test_eval_lambda_destructure_variadic)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     // Destructure with variadic: (lambda ((a *rest)) ...)
@@ -703,6 +737,7 @@ START_TEST(test_eval_apply)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     // Test apply with list of arguments
@@ -720,6 +755,7 @@ START_TEST(test_foldl)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     // Test foldl with sum: (foldl f acc lst)
@@ -737,6 +773,7 @@ START_TEST(test_foldr)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     // Test foldr preserves list order when building with cons
@@ -758,6 +795,7 @@ START_TEST(test_foldl_vs_foldr)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     // Compare foldl and foldr with cons
@@ -789,6 +827,7 @@ START_TEST(test_reverse)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     Value *result = eval_string(&gc, closure, "(reverse (quote (1 2 3 4 5)))");
@@ -809,6 +848,7 @@ START_TEST(test_map)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     // Map doubling function over list
@@ -831,6 +871,7 @@ START_TEST(test_filter)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     // Filter even numbers
@@ -855,6 +896,7 @@ START_TEST(test_let_macro)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     // Test let macro with multiple bindings
@@ -873,6 +915,7 @@ START_TEST(test_gensym)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     // Test gensym generates unique symbols
@@ -900,6 +943,7 @@ START_TEST(test_gensym_in_macro)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     // Define a hygienic macro using gensym
@@ -934,6 +978,7 @@ START_TEST(test_macroexpand_1_user_macro)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     eval_string(&gc, closure, "(define-macro twice (lambda (x) `(+ ,x ,x)))");
@@ -954,6 +999,7 @@ START_TEST(test_macroexpand_1_let)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     bool expanded = false;
@@ -973,6 +1019,7 @@ START_TEST(test_macroexpand_does_not_evaluate)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     bool expanded = false;
@@ -992,6 +1039,7 @@ START_TEST(test_macroexpand_1_leaves_non_macro_forms)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
     eval_string(&gc, closure, "(define-macro twice (lambda (x) `(+ ,x ,x)))");
 
@@ -1027,6 +1075,7 @@ START_TEST(test_macroexpand_repeats_at_head)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     eval_string(&gc, closure, "(define-macro inc (lambda (x) `(+ ,x 1)))");
@@ -1051,11 +1100,13 @@ START_TEST(test_macroexpand_resolves_in_caller_closure)
     GC gc;
     gc_init(&gc);
     Closure *global = make_closure(&gc, NULL);
+    GC_ROOT(&gc, global);
     prelude(&gc, global);
     eval_string(&gc, global, "(define-macro m (lambda (x) `(outer ,x)))");
 
     // A child scope that shadows `m` with a different macro
     Closure *inner = make_closure(&gc, global);
+    GC_ROOT(&gc, inner);
     eval_string(&gc, inner, "(define-macro m (lambda (x) `(inner ,x)))");
 
     bool expanded = false;
@@ -1081,6 +1132,7 @@ START_TEST(test_macro_body_is_lexically_scoped)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     eval_string(&gc, closure, "(define helper (lambda (x) (+ x 100)))");
@@ -1100,12 +1152,14 @@ START_TEST(test_macro_expansion_define_affects_caller)
     GC gc;
     gc_init(&gc);
     Closure *global = make_closure(&gc, NULL);
+    GC_ROOT(&gc, global);
     prelude(&gc, global);
 
     eval_string(&gc, global, "(define-macro defzz (lambda (v) `(define zz ,v)))");
 
     // Expansion is still evaluated in the caller's closure
     Closure *caller = make_closure(&gc, global);
+    GC_ROOT(&gc, caller);
     eval_string(&gc, caller, "(defzz 5)");
     UT_string *key;
     utstring_new(key);
@@ -1123,6 +1177,7 @@ START_TEST(test_expand_macro_1_body_is_lexically_scoped)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     eval_string(&gc, closure, "(define helper (lambda (x) `(from-definition ,x)))");
@@ -1140,6 +1195,7 @@ START_TEST(test_expand_macro_1_intrinsic)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     ck_assert_str_eq(eval_repr(&gc, closure, "(expand-macro-1 '(let ((x 1) (y 2)) (+ x y)))"),
@@ -1162,6 +1218,7 @@ START_TEST(test_expand_macro_intrinsic)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     eval_string(&gc, closure, "(define-macro inc (lambda (x) `(+ ,x 1)))");
@@ -1185,6 +1242,7 @@ START_TEST(test_expand_macro_non_macro_unchanged)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     ck_assert_str_eq(eval_repr(&gc, closure, "(expand-macro '(if true 1 2))"), "(if true 1 2)");
@@ -1203,6 +1261,7 @@ START_TEST(test_expand_macro_shows_gensym)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     eval_string(&gc, closure,
@@ -1226,6 +1285,7 @@ START_TEST(test_not)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     // not true => false
@@ -1300,6 +1360,7 @@ START_TEST(test_and_short_circuit)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     // and with no args => true
@@ -1359,6 +1420,7 @@ START_TEST(test_or_short_circuit)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     // or with no args => false
@@ -1418,6 +1480,7 @@ START_TEST(test_boolean_combinations)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     // Complex boolean expressions
@@ -1445,6 +1508,7 @@ START_TEST(test_less_than)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     // Integer comparisons
@@ -1494,6 +1558,7 @@ START_TEST(test_less_than_or_equal)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     // Integer comparisons
@@ -1532,6 +1597,7 @@ START_TEST(test_greater_than)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     // Integer comparisons
@@ -1565,6 +1631,7 @@ START_TEST(test_greater_than_or_equal)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     // Integer comparisons
@@ -1603,6 +1670,7 @@ START_TEST(test_match_literal_int)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     // Match literal integer
@@ -1624,6 +1692,7 @@ START_TEST(test_match_literal_symbol)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     // Match literal symbol - use 'symbol to match specific symbol
@@ -1646,6 +1715,7 @@ START_TEST(test_match_variable_binding)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     // Match with variable binding (catch-all)
@@ -1666,6 +1736,7 @@ START_TEST(test_match_list_pattern_fixed)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     // Match list with fixed structure: ('lambda params body)
@@ -1688,6 +1759,7 @@ START_TEST(test_match_list_pattern_variadic)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     // Match list with variadic pattern: ('apply fn *args)
@@ -1711,6 +1783,7 @@ START_TEST(test_match_nested_patterns)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     // Match nested structure: ('if cond then else)
@@ -1734,6 +1807,7 @@ START_TEST(test_match_with_guard)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     // Match with guard condition (using if in the body)
@@ -1755,6 +1829,7 @@ START_TEST(test_match_empty_list)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     // Match empty list (nil) - () in pattern context is literal nil
@@ -1784,6 +1859,7 @@ START_TEST(test_match_nested_empty_list)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     // Match list containing nil: (())
@@ -1817,6 +1893,7 @@ START_TEST(test_match_wildcard)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     // Wildcard _ matches anything but doesn't bind
@@ -1879,6 +1956,7 @@ START_TEST(test_match_first_match_wins)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     // First matching pattern should win
@@ -1900,6 +1978,7 @@ START_TEST(test_match_compile_expr)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     // Realistic example: compile-expr function
@@ -1943,6 +2022,7 @@ START_TEST(test_match_list_length_mismatch)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     // Pattern with 3 elements shouldn't match list with 2 elements
@@ -1963,6 +2043,7 @@ START_TEST(test_match_nested)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     // Nested match expressions - match inside match body
@@ -2031,6 +2112,7 @@ START_TEST(test_match_no_side_effects_in_unmatched)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     // Side effects (gensym) should NOT occur in unmatched branches
@@ -2087,6 +2169,7 @@ START_TEST(test_print)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     FILE *tmp = tmpfile();
@@ -2126,6 +2209,7 @@ START_TEST(test_panic_intrinsic)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     ck_assert_panics(&gc, closure, "(panic \"boom\")", "boom");
@@ -2153,6 +2237,7 @@ START_TEST(test_panic_with_status)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     ck_assert_panics(&gc, closure, "(panic-with-status 3 \"bad \" \"config\")", "bad config");
@@ -2185,6 +2270,7 @@ START_TEST(test_panic_programmer_errors)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     // Undefined variables
@@ -2228,6 +2314,7 @@ START_TEST(test_loud_list_ops)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     ck_assert_panics(&gc, closure, "(car 5)", "car expects a list, but got 5");
@@ -2254,6 +2341,7 @@ START_TEST(test_loud_arithmetic)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     ck_assert_panics(&gc, closure, "(+ 1 \"a\")", "+ expects numbers, but got \"a\"");
@@ -2307,6 +2395,7 @@ START_TEST(test_no_implicit_promotion)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     ck_assert_panics(&gc, closure, "(+ 1 2.5)", "+ cannot combine 1 and 2.5: mixed int and float");
@@ -2346,6 +2435,7 @@ START_TEST(test_int_float_conversion)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     ck_assert_str_eq(eval_repr(&gc, closure, "(int 42)"), "42");
@@ -2391,6 +2481,7 @@ START_TEST(test_loud_comparison)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     ck_assert_panics(&gc, closure, "(=)", "= expects exactly 2 arguments, but got 0");
@@ -2420,6 +2511,7 @@ START_TEST(test_loud_eval_and_special_forms)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     // () is nil, and evaluates to itself
@@ -2461,6 +2553,7 @@ START_TEST(test_loud_call_arity)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     eval_string(&gc, closure, "(define add (lambda (a b) (+ a b)))");
@@ -2490,6 +2583,7 @@ START_TEST(test_repr_float_writes_into_string)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     // repr of a float used to print straight to stdout and return an empty string
@@ -2518,6 +2612,7 @@ START_TEST(test_file_io_round_trip)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     Value *r = eval_string(&gc, closure, "(write-file \"" IO_TEST_NAME "\" \"hello\\nworld\")");
@@ -2538,6 +2633,7 @@ START_TEST(test_file_io_missing_and_empty)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     Value *r = eval_string(&gc, closure, "(read-file \"no/such/file.txt\")");
@@ -2558,6 +2654,7 @@ START_TEST(test_file_io_binary_mode)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     // CRLF and embedded NUL bytes must survive in both directions.
@@ -2602,6 +2699,7 @@ START_TEST(test_file_io_utf8_path_and_contents)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     Value *r = eval_string(&gc, closure,
@@ -2629,6 +2727,7 @@ START_TEST(test_file_io_failures_and_errors)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     // Writing into a directory that doesn't exist fails with nil, no panic
@@ -2650,6 +2749,7 @@ START_TEST(test_panic_io_failures_are_not_panics)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     // I/O failures will become err results in a later task; for now they
@@ -2672,7 +2772,7 @@ END_TEST
 // outer handler. Returns true if it did.
 static bool nested_panic_reaches_outer(GC *gc, Closure *closure) {
     PanicHandler outer;
-    panic_push(&outer);
+    panic_push(&outer, gc);
     if (setjmp(outer.env) != 0) {
         return true;
     }
@@ -2688,6 +2788,7 @@ START_TEST(test_panic_session_survives)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     eval_string(&gc, closure, "(define x 10)");
@@ -2739,6 +2840,8 @@ START_TEST(test_gc_long_list)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
+    gc_set_auto_collect(&gc, false);  // the list is built unrooted in C; only explicit collections
     Value *list = NIL;
     for (int i = 0; i < 1000000; i++) list = list_append(&gc, make_int(&gc, i), list);
     UT_string *key = gc_test_name(&gc, "big");
@@ -2762,6 +2865,8 @@ START_TEST(test_gc_deeply_nested_list)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
+    gc_set_auto_collect(&gc, false);  // built unrooted in C; only explicit collections
     // ((( ... (1) ... )))
     Value *nested = list_append(&gc, make_int(&gc, 1), NIL);
     for (int i = 0; i < 100000; i++) nested = list_append(&gc, nested, NIL);
@@ -2787,6 +2892,7 @@ START_TEST(test_gc_sweeps_call_closures)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
     eval_string(&gc, closure, "(define f (lambda (a b) (+ a b)))");
     gc_collect(&gc, closure);
@@ -2804,6 +2910,101 @@ START_TEST(test_gc_sweeps_call_closures)
 }
 END_TEST
 
+// --- Collection during evaluation (#60) ---
+
+// The shadow stack: rooted variables survive a collection (and are read at
+// collection time, so reassigning one while rooted is fine); unrooted
+// objects don't; statics and NULL in a slot are skipped.
+START_TEST(test_gc_shadow_stack_roots)
+{
+    GC gc;
+    gc_init(&gc);
+    Value *kept = NULL;
+    Value *reassigned = NULL;
+    Value *static_value = NIL;
+    Closure *empty = NULL;
+    size_t roots = gc_root_depth(&gc);
+    GC_ROOT(&gc, kept);
+    GC_ROOT(&gc, reassigned);
+    GC_ROOT(&gc, static_value);
+    GC_ROOT(&gc, empty);
+    kept = make_int(&gc, 1);
+    reassigned = make_int(&gc, 2);
+    make_int(&gc, 3);  // garbage
+    reassigned = make_int(&gc, 4);  // the 2 is garbage now
+    gc_collect(&gc, NULL);
+    ck_assert_uint_eq(gc.num_objects, 2);
+    ck_assert_int_eq(kept->data.as_int, 1);
+    ck_assert_int_eq(reassigned->data.as_int, 4);
+
+    gc_root_restore(&gc, roots);
+    gc_collect(&gc, NULL);
+    ck_assert_uint_eq(gc.num_objects, 0);
+    gc_free_all(&gc);
+}
+END_TEST
+
+// A panic unwinds past the evaluator's gc_root_restore calls; the handler
+// puts the shadow stack back to its depth at panic_push.
+START_TEST(test_gc_panic_restores_root_depth)
+{
+    GC gc;
+    gc_init(&gc);
+    Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
+    prelude(&gc, closure);
+    size_t depth = gc_root_depth(&gc);
+    ck_assert_panics(&gc, closure, "(+ 1 (car (list-of-nothing)))",
+                     "undefined variable used as function/macro: `list-of-nothing`");
+    ck_assert_uint_eq(gc_root_depth(&gc), depth);
+    ck_assert_panics(&gc, closure,
+                     "(begin (define deep (lambda (n) (if (= n 0) (panic \"bottom\") (+ 1 (deep (- n 1)))))) (deep 50))",
+                     "bottom");
+    ck_assert_uint_eq(gc_root_depth(&gc), depth);
+    // Still works, collections included
+    gc_collect(&gc, NULL);
+    ck_assert_int_eq(eval_string(&gc, closure, "(+ 1 2)")->data.as_int, 3);
+    gc_free_all(&gc);
+}
+END_TEST
+
+// Collections run inside one top-level form, and what the evaluation still
+// needs survives them: a long non-tail recursion builds a list while the
+// heap is collected many times underneath it.
+START_TEST(test_gc_collects_during_evaluation)
+{
+    GC gc;
+    gc_init(&gc);
+    Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
+    prelude(&gc, closure);
+    eval_string(&gc, closure,
+        "(define build (lambda (n) (if (= n 0) nil (cons (string \"item\" (string n)) (build (- n 1))))))");
+    size_t before = gc.collections;
+    Value *result = eval_string(&gc, closure, "(map (lambda (s) (count s)) (build 1000))");
+    ck_assert_uint_gt(gc.collections, before);
+    ck_assert_int_eq(list_length(result), 1000);
+    ck_assert_int_eq(list_index(result, 0)->data.as_int, 8);    // "item1000"
+    ck_assert_int_eq(list_index(result, 999)->data.as_int, 5);  // "item1"
+    gc_free_all(&gc);
+}
+END_TEST
+
+#ifdef LYRA_GC_STRESS
+// Stress mode really is on: every allocation collects.
+START_TEST(test_gc_stress_mode_collects_every_allocation)
+{
+    GC gc;
+    gc_init(&gc);
+    size_t before = gc.collections;
+    make_int(&gc, 1);
+    make_int(&gc, 2);
+    ck_assert_uint_eq(gc.collections, before + 2);
+    gc_free_all(&gc);
+}
+END_TEST
+#endif
+
 // --- Uninterned symbols: unique and gensym ---
 
 static bool eval_bool(GC *gc, Closure *closure, const char *src) {
@@ -2818,6 +3019,7 @@ START_TEST(test_unique_identity)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     eval_string(&gc, closure, "(define file-not-found (unique 'file-not-found))");
@@ -2867,6 +3069,7 @@ START_TEST(test_gensym_cannot_be_forged)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     eval_string(&gc, closure, "(define g (gensym))");
@@ -2886,6 +3089,7 @@ START_TEST(test_uninterned_bindings_do_not_collide)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     // The user has variables whose names match what the macros will generate
@@ -2932,6 +3136,7 @@ START_TEST(test_match_uninterned)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     eval_string(&gc, closure, "(define fnf (unique 'fnf))");
@@ -2970,6 +3175,7 @@ START_TEST(test_match_value_patterns)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     // A unique held in a variable
@@ -3030,6 +3236,7 @@ START_TEST(test_eq_structural_lists)
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     // Lists compare by contents, not by cons-cell identity
@@ -3072,11 +3279,23 @@ END_TEST
 // Before the evaluator became a trampoline, every Lyra call cost several C
 // frames, and a few thousand nested calls overflowed the 1 MB Windows stack.
 // These loops run far past that, so they only pass if tail calls run in
-// constant C stack. (Memory still grows with the iteration count, since the
-// GC only collects between top-level forms; the counts are sized for that.)
+// constant C stack. The GC collects during evaluation, so memory stays
+// bounded too (test_tail_loop_bounded_memory checks that).
+//
+// Under LYRA_GC_STRESS every allocation runs a full collection, so the loops
+// shrink to keep the suite's run time sane. They still cover every path,
+// which is what stress mode is for; the stack-depth claims are made by the
+// normal build.
 
+#ifdef LYRA_GC_STRESS
+#define TAIL_LOOP_LONG 3000
+#define TAIL_LOOP_SHORT 300
+#else
 #define TAIL_LOOP_LONG 1000000
 #define TAIL_LOOP_SHORT 20000
+#endif
+#define STRINGIFY_(x) #x
+#define STRINGIFY(x) STRINGIFY_(x)
 
 typedef struct {
     GC gc;
@@ -3086,6 +3305,7 @@ typedef struct {
 static void tail_interp_init(TailInterp *in) {
     gc_init(&in->gc);
     in->global = make_closure(&in->gc, NULL);
+    GC_ROOT(&in->gc, in->global);
     prelude(&in->gc, in->global);
 }
 
@@ -3106,12 +3326,53 @@ static void assert_tail_loop(const char *definition, const char *call_fmt, int n
     gc_free_all(&in.gc);
 }
 
+// A long tail loop runs in bounded memory: the GC collects during the loop,
+// and the heap never grows much past twice what is live. Without collection
+// during evaluation, each iteration's closure, variables and argument list
+// accumulate (millions of objects for these loops).
+static void assert_loop_memory_bounded(const char *definition, const char *call_fmt, int n) {
+    TailInterp in;
+    tail_interp_init(&in);
+    ck_assert_ptr_nonnull(eval_string(&in.gc, in.global, definition));
+    gc_collect(&in.gc, NULL);
+    size_t baseline = in.gc.num_objects;  // the prelude and the definition
+    in.gc.peak_objects = in.gc.num_objects;
+    size_t collections_before = in.gc.collections;
+
+    char call_src[128];
+    snprintf(call_src, sizeof call_src, call_fmt, n);
+    Value *result = eval_string(&in.gc, in.global, call_src);
+    ck_assert_ptr_nonnull(result);
+    ck_assert_int_eq(result->type, TYPE_INT);
+    ck_assert_int_eq(result->data.as_int, n);
+
+    // The threshold is twice the live heap (at least 1000 objects), and a
+    // simple loop keeps only a handful of objects live beyond the baseline.
+    ck_assert_uint_lt(in.gc.peak_objects, 2 * baseline + 1000);
+    ck_assert_uint_gt(in.gc.collections, collections_before);
+    gc_free_all(&in.gc);
+}
+
+START_TEST(test_tail_loop_bounded_memory)
+{
+    assert_loop_memory_bounded(
+        "(define count-down (lambda (n acc) "
+        "  (if (= n 0) acc (count-down (- n 1) (+ acc 1)))))",
+        "(count-down %d 0)", TAIL_LOOP_LONG);
+    // Through the Z combinator: variadic lambdas, apply and argument lists
+    // on every iteration
+    assert_loop_memory_bounded(
+        "(define count-up (Z (lambda (self) (lambda (i n) (if (= i n) i (self (+ i 1) n))))))",
+        "(count-up 0 %d)", TAIL_LOOP_SHORT * 10);
+}
+END_TEST
+
 START_TEST(test_tail_self_recursion)
 {
     assert_tail_loop(
         "(define count-down (lambda (n acc) "
         "  (if (= n 0) acc (count-down (- n 1) (+ acc 1)))))",
-        "(count-down %d 0)", TAIL_LOOP_LONG, "1000000");
+        "(count-down %d 0)", TAIL_LOOP_LONG, STRINGIFY(TAIL_LOOP_LONG));
 }
 END_TEST
 
@@ -3208,8 +3469,14 @@ END_TEST
 // Bind `name` to the list (0 1 ... n-1), built in C.
 static void define_range(TailInterp *in, const char *name, int n) {
     Value *list = NIL;
-    for (int i = n - 1; i >= 0; i--) list = list_append(&in->gc, make_int(&in->gc, i), list);
+    size_t roots = gc_root_depth(&in->gc);
+    GC_ROOT(&in->gc, list);
+    for (int i = n - 1; i >= 0; i--) {
+        Value *item = make_int(&in->gc, i);
+        list = list_append(&in->gc, item, list);
+    }
     set_var(&in->gc, in->global, gc_test_name(&in->gc, name), list);
+    gc_root_restore(&in->gc, roots);
 }
 
 // map and filter are accumulate-then-reverse over foldl, so they run in
@@ -3358,6 +3625,7 @@ START_TEST(test_frame_c_api)
 {
     GC gc;
     gc_init(&gc);
+    gc_set_auto_collect(&gc, false);  // holds unrooted objects in C locals
     Closure *global = make_closure(&gc, NULL);
     Closure *frame = make_frame(&gc, global, 2);
     UT_string *a = gc_test_name(&gc, "a");
@@ -3425,6 +3693,12 @@ Suite *eval_suite(void)
     tcase_add_test(tc_core, test_gc_long_list);
     tcase_add_test(tc_core, test_gc_deeply_nested_list);
     tcase_add_test(tc_core, test_gc_sweeps_call_closures);
+    tcase_add_test(tc_core, test_gc_shadow_stack_roots);
+    tcase_add_test(tc_core, test_gc_panic_restores_root_depth);
+    tcase_add_test(tc_core, test_gc_collects_during_evaluation);
+#ifdef LYRA_GC_STRESS
+    tcase_add_test(tc_core, test_gc_stress_mode_collects_every_allocation);
+#endif
     tcase_add_test(tc_core, test_eval_float);
     tcase_add_test(tc_core, test_eval_string);
     tcase_add_test(tc_core, test_eval_add);
@@ -3516,6 +3790,7 @@ Suite *eval_suite(void)
     // Long loops: well past Check's 4 s default timeout in Debug builds
     TCase *tc_tail = tcase_create("TailCalls");
     tcase_set_timeout(tc_tail, 600);
+    tcase_add_test(tc_tail, test_tail_loop_bounded_memory);
     tcase_add_test(tc_tail, test_tail_self_recursion);
     tcase_add_test(tc_tail, test_tail_mutual_recursion);
     tcase_add_test(tc_tail, test_tail_positions_in_special_forms);

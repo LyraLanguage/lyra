@@ -17,6 +17,19 @@
 #include "intrinsics.h"
 
 #define GC_INITIAL_THRESHOLD 1000
+#define GC_INITIAL_ROOTS 64
+
+// Stress mode (configure with -DLYRA_GC_STRESS=ON, or compile with
+// -DLYRA_GC_STRESS): collect before every allocation, so a GC object that a C
+// frame forgot to root is freed at the first opportunity instead of rarely.
+// Freed blocks are also overwritten with a poison byte, so a use after free
+// tends to fail loudly instead of reading stale but plausible data.
+#ifdef LYRA_GC_STRESS
+#define GC_STRESS 1
+#else
+#define GC_STRESS 0
+#endif
+#define GC_POISON_BYTE 0xDB
 
 // Initialize the garbage collector
 void gc_init(GC *gc) {
@@ -30,6 +43,26 @@ void gc_init(GC *gc) {
     gc->collections = 0;
     static const UT_icd ptr_icd = {sizeof(void *), NULL, NULL, NULL};
     utarray_new(gc->mark_stack, &ptr_icd);
+    gc->roots = NULL;
+    gc->root_count = 0;
+    gc->root_capacity = 0;
+    gc->auto_collect = true;
+    gc->peak_objects = 0;
+}
+
+void gc_set_auto_collect(GC *gc, bool on) {
+    gc->auto_collect = on;
+}
+
+void gc_root_grow(GC *gc) {
+    size_t capacity = gc->root_capacity ? gc->root_capacity * 2 : GC_INITIAL_ROOTS;
+    void ***grown = realloc(gc->roots, capacity * sizeof *grown);
+    if (!grown) {
+        fputs("lyra: out of memory growing the GC shadow stack\n", stderr);
+        abort();
+    }
+    gc->roots = grown;
+    gc->root_capacity = capacity;
 }
 
 // Every GC object is one malloc block: a GCObject header immediately followed
@@ -38,26 +71,87 @@ static GCObject *header_of(void *p) {
     return (GCObject *)p - 1;
 }
 
-// Allocate `size` bytes of GC object, registered under `type`. Returns the
-// object, which starts right after its header.
-static void *gc_alloc_block(GC *gc, size_t size, GCObjectType type) {
+// Collect if the heap has grown past the threshold (always, in stress mode).
+// Every allocation comes through here first, so this is the only place a
+// collection starts during evaluation.
+static void gc_maybe_collect(GC *gc) {
+    if (gc->auto_collect && (GC_STRESS || gc->num_objects >= gc->max_objects)) {
+        gc_collect(gc, NULL);
+    }
+}
+
+// Allocate `size` bytes of GC object, registered under `type`, without
+// collecting. The object is zeroed, so a collection that reaches it before
+// its creator has filled it in sees NULL pointers and empty bitmaps, never
+// garbage. Returns the object, which starts right after its header.
+static void *gc_alloc_block_nocollect(GC *gc, size_t size, GCObjectType type) {
     GCObject *obj = malloc(sizeof(GCObject) + size);
+    if (!obj) {
+        fputs("lyra: out of memory\n", stderr);
+        abort();
+    }
     obj->next = gc->head;
     obj->marked = false;
     obj->size = size;
     obj->type = type;
+    memset(obj + 1, 0, size);
     gc->head = obj;
     gc->num_objects++;
     gc->total_allocs++;
     gc->total_bytes += sizeof(GCObject) + size;
+    if (gc->num_objects > gc->peak_objects) gc->peak_objects = gc->num_objects;
     return obj + 1;
+}
+
+// Allocate `size` bytes of GC object, collecting first if one is due.
+// Anything the caller still needs afterwards must be rooted.
+static void *gc_alloc_block(GC *gc, size_t size, GCObjectType type) {
+    gc_maybe_collect(gc);
+    return gc_alloc_block_nocollect(gc, size, type);
+}
+
+// Whether a Value of `type` holds a GC object pointer in its data.
+static bool value_type_has_pointer(ValueType type) {
+    switch (type) {
+        case TYPE_CONS:
+        case TYPE_STRING:
+        case TYPE_SYMBOL:
+        case TYPE_VARIADIC_MARKER:
+        case TYPE_FUNCTION:
+        case TYPE_MACRO:
+        case TYPE_DICT:
+        case TYPE_SET:
+            return true;
+        default:
+            return false;
+    }
 }
 
 // Allocate a new Value through the GC
 Value *gc_alloc_value(GC *gc, ValueType type, ValueData data) {
+    // Every pointer member of ValueData is an object pointer at offset 0, so
+    // rooting the union through one of them protects whichever it holds.
+    size_t roots = gc_root_depth(gc);
+    if (value_type_has_pointer(type)) gc_push_root(gc, (void **)&data.as_cons);
     Value *value = gc_alloc_block(gc, sizeof(Value), GC_VALUE);
+    gc_root_restore(gc, roots);
     value->type = type;
     value->data = data;
+    return value;
+}
+
+Value *gc_alloc_cons_value(GC *gc, Value *car, Value *cdr) {
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, car);
+    GC_ROOT(gc, cdr);
+    gc_maybe_collect(gc);
+    gc_root_restore(gc, roots);
+    Cons *cons = gc_alloc_block_nocollect(gc, sizeof(Cons), GC_CONS);
+    cons->car = car;
+    cons->cdr = cdr;
+    Value *value = gc_alloc_block_nocollect(gc, sizeof(Value), GC_VALUE);
+    value->type = TYPE_CONS;
+    value->data.as_cons = cons;
     return value;
 }
 
@@ -71,10 +165,8 @@ Cons *gc_alloc_cons(GC *gc) {
 }
 
 Closure *gc_alloc_closure(GC *gc, size_t capacity) {
+    // Zeroed by the allocator: no parent, no table, no slots in use
     Closure *closure = gc_alloc_block(gc, sizeof(Closure) + capacity * sizeof(Binding), GC_CLOSURE);
-    closure->defs = NULL;
-    closure->parent = NULL;
-    closure->count = 0;
     closure->capacity = capacity;
     return closure;
 }
@@ -129,6 +221,14 @@ static void push_value(GC *gc, Value *value) {
 
 static void push_champ(GC *gc, ChampNode *node) {
     if (node && !champ_is_static(node)) push_object(gc, node);
+}
+
+// A shadow-stack slot may hold any GC object pointer, a static Value or empty
+// trie (which have no header), or NULL.
+static void push_root_slot(GC *gc, void **slot) {
+    void *p = *slot;
+    if (!p || is_static_value(p) || champ_is_static(p)) return;
+    push_object(gc, p);
 }
 
 // Push every object `obj` directly references. This is the one place that
@@ -211,9 +311,12 @@ static void gc_trace(GC *gc, void *obj, GCObjectType type) {
     }
 }
 
-// Mark everything reachable from the root closure
+// Mark everything reachable from the shadow stack and from `root` (may be NULL)
 static void gc_mark(GC *gc, Closure *root) {
     push_object(gc, root);
+    for (size_t i = 0; i < gc->root_count; i++) {
+        push_root_slot(gc, gc->roots[i]);
+    }
     void **top;
     while ((top = (void **)utarray_back(gc->mark_stack)) != NULL) {
         void *obj = *top;
@@ -227,6 +330,7 @@ static void gc_mark(GC *gc, Closure *root) {
 // own block (its character buffer, released by utstring_done).
 static void gc_free_object(GCObject *obj) {
     if (obj->type == GC_UTSTRING) utstring_done((UT_string *)(obj + 1));
+    if (GC_STRESS) memset(obj, GC_POISON_BYTE, sizeof(GCObject) + obj->size);
     free(obj);
 }
 
@@ -264,6 +368,7 @@ void gc_sweep(GC *gc) {
 // Run a full mark-and-sweep cycle
 void gc_collect(GC *gc, Closure *root_closure) {
     gc->collections++;
+
     // Mark phase: mark all reachable objects from roots
     gc_mark(gc, root_closure);
 
@@ -293,4 +398,8 @@ void gc_free_all(GC *gc) {
     gc->num_objects = 0;
     utarray_free(gc->mark_stack);
     gc->mark_stack = NULL;
+    free(gc->roots);
+    gc->roots = NULL;
+    gc->root_count = 0;
+    gc->root_capacity = 0;
 }

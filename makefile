@@ -10,8 +10,17 @@ LDFLAGS = -Lvcpkg_installed/x64-linux/lib
 STRIP = @true
 endif
 
-SRC_DIR = src
+# GC stress mode (`make test GC_STRESS=1`): collect before every allocation,
+# to find missing GC roots. Builds into its own directory so normal and
+# stress objects never mix.
+ifdef GC_STRESS
+CFLAGS += -DLYRA_GC_STRESS
+BUILD_DIR = build-stress
+else
 BUILD_DIR = build
+endif
+
+SRC_DIR = src
 TEST_DIR = tests
 TARGET = lyra
 
@@ -59,7 +68,7 @@ $(BUILD_DIR)/lyra_bench: $(BENCH_SRCS) $(LIB_OBJS) | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -I$(SRC_DIR) $(BENCH_SRCS) $(LIB_OBJS) -o $@ $(LDFLAGS) -pthread -lm
 
 clean:
-	rm -rf $(BUILD_DIR) $(TARGET)
+	rm -rf build build-stress $(TARGET)
 
 external/vcpkg/vcpkg:
 	./external/vcpkg/bootstrap-vcpkg.sh

@@ -132,6 +132,10 @@ static UT_string *repr_internal(Value *val, UT_string *out) {
 }
 
 UT_string *repr(GC *gc, Value *val) {
+    // The only allocation: printing itself only grows the string's buffer
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, val);
     UT_string *result = gc_alloc_string(gc);
+    gc_root_restore(gc, roots);
     return repr_internal(val, result);
 }

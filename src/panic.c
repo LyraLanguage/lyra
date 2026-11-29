@@ -1,4 +1,5 @@
 #include "panic.h"
+#include "gc.h"
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -11,7 +12,9 @@ static PanicHandler *innermost = NULL;
 static char message[PANIC_MESSAGE_MAX];
 static int exit_status = PANIC_DEFAULT_STATUS;
 
-void panic_push(PanicHandler *handler) {
+void panic_push(PanicHandler *handler, GC *gc) {
+    handler->gc = gc;
+    handler->root_depth = gc ? gc_root_depth(gc) : 0;
     handler->prev = innermost;
     innermost = handler;
 }
@@ -56,6 +59,8 @@ LYRA_NORETURN static void vpanic(int status, const char *fmt, va_list args) {
     }
 
     innermost = handler->prev;
+    // Drop the roots of every frame the jump skips (see "GC safety" in panic.h)
+    if (handler->gc) gc_root_restore(handler->gc, handler->root_depth);
     longjmp(handler->env, 1);
 }
 

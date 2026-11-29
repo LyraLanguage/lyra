@@ -71,8 +71,13 @@ static uint64_t checked_hash(GC *gc, const char *name, const char *role, Value *
         lyra_panic("%s: a %s must have total equality, but %s is %s", name, role,
                    repr_of(gc, key), kind_name(key));
     } else if (bad) {
+        // Two reprs: keep the first alive while the second allocates (the
+        // panic drops the root). `bad` is part of `key`.
+        GC_ROOT(gc, key);
+        UT_string *key_repr = repr(gc, key);
+        GC_ROOT(gc, key_repr);
         lyra_panic("%s: a %s must have total equality, but %s contains %s, %s", name, role,
-                   repr_of(gc, key), kind_name(bad), repr_of(gc, bad));
+                   utstring_body(key_repr), kind_name(bad), repr_of(gc, bad));
     }
     return champ_hash(key);
 }
@@ -93,15 +98,20 @@ Value *intrinsic_dict(GC *gc, Closure *closure, Value *args) {
     // (dict (key-expr value-expr) ...): a special form, since its arguments
     // are pairs to evaluate, not calls. A repeated key keeps its last value.
     ChampNode *root = champ_empty(CHAMP_DICT_STRIDE);
+    Value *key = NULL;
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, root);
+    GC_ROOT(gc, key);
     for (; !is_nil(args); args = list_tail(args)) {
         Value *pair = list_head(args);
         if (pair->type != TYPE_CONS || list_length(pair) != 2) {
             lyra_panic("dict expects (key value) pairs, but got %s", repr_of(gc, pair));
         }
-        Value *key = eval_checked(gc, closure, "dict", list_index(pair, 0));
+        key = eval_checked(gc, closure, "dict", list_index(pair, 0));
         Value *value = eval_checked(gc, closure, "dict", list_index(pair, 1));
         root = champ_insert(gc, root, key, value, checked_hash(gc, "dict", "dict key", key));
     }
+    gc_root_restore(gc, roots);
     return make_dict(gc, root);
 }
 
@@ -109,10 +119,13 @@ Value *intrinsic_set(GC *gc, Closure *closure, Value *args) {
     (void)closure;
     // (set member ...)
     ChampNode *root = champ_empty(CHAMP_SET_STRIDE);
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, root);
     for (; !is_nil(args); args = list_tail(args)) {
         Value *member = list_head(args);
         root = champ_insert(gc, root, member, NULL, checked_hash(gc, "set", "set member", member));
     }
+    gc_root_restore(gc, roots);
     return make_set(gc, root);
 }
 
@@ -213,6 +226,9 @@ static void expect_sets(GC *gc, const char *name, Value *args) {
     }
 }
 
+// The set operations build `root` one insertion or removal at a time while
+// iterating over a trie. The callers root `root` (its slot in the struct)
+// and the trie being iterated, since neither need be reachable from `args`.
 typedef struct SetBuild {
     GC *gc;
     ChampNode *root;
@@ -246,17 +262,22 @@ Value *intrinsic_union(GC *gc, Closure *closure, Value *args) {
     expect_sets(gc, "union", args);
     Value *first = list_head(args);
     SetBuild b = {gc, first->data.as_champ, NULL};
+    ChampNode *smaller = NULL;
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, b.root);
+    GC_ROOT(gc, smaller);
     for (Value *rest = list_tail(args); !is_nil(rest); rest = list_tail(rest)) {
         ChampNode *next = list_head(rest)->data.as_champ;
         // Add the smaller set's members to the larger one
         if (next->size > b.root->size) {
-            ChampNode *smaller = b.root;
+            smaller = b.root;
             b.root = next;
             champ_foreach(smaller, add_member, &b);
         } else {
             champ_foreach(next, add_member, &b);
         }
     }
+    gc_root_restore(gc, roots);
     return b.root == first->data.as_champ ? first : make_set(gc, b.root);
 }
 
@@ -266,10 +287,16 @@ Value *intrinsic_intersection(GC *gc, Closure *closure, Value *args) {
     expect_sets(gc, "intersection", args);
     Value *first = list_head(args);
     SetBuild b = {gc, first->data.as_champ, NULL};
+    ChampNode *iterated = NULL;  // the previous result, iterated while b.root changes
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, b.root);
+    GC_ROOT(gc, iterated);
     for (Value *rest = list_tail(args); !is_nil(rest); rest = list_tail(rest)) {
         b.other = list_head(rest)->data.as_champ;
-        champ_foreach(b.root, remove_unless_in_other, &b);
+        iterated = b.root;
+        champ_foreach(iterated, remove_unless_in_other, &b);
     }
+    gc_root_restore(gc, roots);
     return b.root == first->data.as_champ ? first : make_set(gc, b.root);
 }
 
@@ -279,9 +306,12 @@ Value *intrinsic_difference(GC *gc, Closure *closure, Value *args) {
     expect_sets(gc, "difference", args);
     Value *first = list_head(args);
     SetBuild b = {gc, first->data.as_champ, NULL};
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, b.root);
     for (Value *rest = list_tail(args); !is_nil(rest); rest = list_tail(rest)) {
         champ_foreach(list_head(rest)->data.as_champ, remove_member, &b);
     }
+    gc_root_restore(gc, roots);
     return b.root == first->data.as_champ ? first : make_set(gc, b.root);
 }
 
@@ -310,7 +340,11 @@ static void push_entry(void *ctx, Value *key, Value *value) {
 
 static Value *list_contents(GC *gc, Value *coll, ListWhat what) {
     ListBuild b = {gc, what, NIL};
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, coll);
+    GC_ROOT(gc, b.list);
     champ_foreach(coll->data.as_champ, push_entry, &b);
+    gc_root_restore(gc, roots);
     return b.list;
 }
 

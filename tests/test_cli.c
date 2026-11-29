@@ -136,6 +136,7 @@ START_TEST(test_command_line_args_default_and_set) {
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     // Before main sets anything: the REPL's single empty string.
@@ -149,6 +150,7 @@ START_TEST(test_command_line_args_default_and_set) {
 
     // A fresh list each call, so one caller can't see another's changes.
     Value *first = eval_s_expr(&gc, closure, parse(&gc, "(command-line-args)"));
+    GC_ROOT(&gc, first);  // held while the second list is built
     Value *second = eval_s_expr(&gc, closure, parse(&gc, "(command-line-args)"));
     ck_assert_ptr_ne(first, second);
     ck_assert_ptr_ne(first->data.as_cons, second->data.as_cons);
@@ -161,7 +163,7 @@ static bool panics(GC *gc, Closure *closure, const char *input) {
     Value *parsed = parse(gc, input);
     ck_assert_ptr_nonnull(parsed);
     PanicHandler handler;
-    panic_push(&handler);
+    panic_push(&handler, gc);
     if (setjmp(handler.env) == 0) {
         eval_s_expr(gc, closure, parsed);
         panic_pop(&handler);
@@ -174,6 +176,7 @@ START_TEST(test_exit_and_args_bad_arguments) {
     GC gc;
     gc_init(&gc);
     Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
     ck_assert(panics(&gc, closure, "(exit \"1\")"));

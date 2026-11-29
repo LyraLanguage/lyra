@@ -32,6 +32,7 @@ typedef struct Interp {
 static void interp_init(Interp *in) {
     gc_init(&in->gc);
     in->global = make_closure(&in->gc, NULL);
+    GC_ROOT(&in->gc, in->global);
     prelude(&in->gc, in->global);
 }
 
@@ -68,7 +69,7 @@ static bool eval_panics(Interp *in, const char *src) {
     Value *parsed = parse(&in->gc, src);
     ck_assert_msg(parsed != NULL, "parse failed: %s", src);
     PanicHandler handler;
-    panic_push(&handler);
+    panic_push(&handler, &in->gc);
     if (setjmp(handler.env) == 0) {
         eval_s_expr(&in->gc, in->global, parsed);
         panic_pop(&handler);
@@ -173,8 +174,10 @@ START_TEST(test_equal_values_hash_equal)
         {"(set 1 2 3 4 5)", "(set 5 4 3 2 1)"},
         {"(set (dict ('k (set 1))))", "(set (assoc (dict) 'k (set-add (set) 1)))"},
     };
+    Value *a = NULL;
+    GC_ROOT(&in.gc, a);  // held while `b` is evaluated
     for (size_t i = 0; i < sizeof pairs / sizeof pairs[0]; i++) {
-        Value *a = run(&in, pairs[i][0]);
+        a = run(&in, pairs[i][0]);
         Value *b = run(&in, pairs[i][1]);
         ck_assert_msg(values_equal(a, b), "not equal: %s vs %s", pairs[i][0], pairs[i][1]);
         ck_assert_msg(value_hash(a) == value_hash(b), "hashes differ: %s vs %s", pairs[i][0], pairs[i][1]);
@@ -225,7 +228,10 @@ static Value **lookup_int(ChampNode *root, Value *key) {
 #define POOL 6000
 static Value *pool[POOL];
 
+// These tests hold the pool and many trie versions in plain C variables,
+// so they collect only when they say so.
 static void make_pool(GC *gc) {
+    gc_set_auto_collect(gc, false);
     for (int i = 0; i < POOL; i++) pool[i] = make_int(gc, i);
 }
 
@@ -604,9 +610,14 @@ START_TEST(test_dict_printing)
         "(set 1 2 3 'four \"five\" '(6 7))",
         "(dict ('inner (dict ('x (set 1 2)))))",
     };
+    Value *v = NULL;
+    UT_string *printed_str = NULL;
+    GC_ROOT(&in.gc, v);  // both held while the printed form is read back
+    GC_ROOT(&in.gc, printed_str);
     for (size_t i = 0; i < sizeof exprs / sizeof exprs[0]; i++) {
-        Value *v = run(&in, exprs[i]);
-        const char *printed = utstring_body(repr(&in.gc, v));
+        v = run(&in, exprs[i]);
+        printed_str = repr(&in.gc, v);
+        const char *printed = utstring_body(printed_str);
         Value *back = run(&in, printed);
         ck_assert_msg(values_equal(v, back), "%s printed as %s, which reads back differently",
                       exprs[i], printed);
@@ -665,6 +676,14 @@ START_TEST(test_set_operations)
 }
 END_TEST
 
+// Entries in the big Lyra-driven dicts below. Under LYRA_GC_STRESS every
+// allocation marks the whole heap, so they shrink there.
+#ifdef LYRA_GC_STRESS
+#define BIG_DICT 300
+#else
+#define BIG_DICT 3000
+#endif
+
 START_TEST(test_deep_dict_from_lyra)
 {
     Interp in;
@@ -672,23 +691,24 @@ START_TEST(test_deep_dict_from_lyra)
     char buf[128];
     run(&in, "(define d (dict))");
     run(&in, "(define s (set))");
-    for (int i = 0; i < 3000; i++) {
+    for (int i = 0; i < BIG_DICT; i++) {
         snprintf(buf, sizeof buf, "(define d (assoc d '(k %d) %d))", i, i * 2);
         run(&in, buf);
         snprintf(buf, sizeof buf, "(define s (set-add s \"m%d\"))", i);
         run(&in, buf);
     }
-    ck_assert_int_eq(run_int(&in, "(count d)"), 3000);
-    ck_assert_int_eq(run_int(&in, "(count s)"), 3000);
+    ck_assert_int_eq(run_int(&in, "(count d)"), BIG_DICT);
+    ck_assert_int_eq(run_int(&in, "(count s)"), BIG_DICT);
     check_valid(run(&in, "d")->data.as_champ);
     check_valid(run(&in, "s")->data.as_champ);
-    for (int i = 0; i < 3000; i += 7) {
+    for (int i = 0; i < BIG_DICT; i += 7) {
         snprintf(buf, sizeof buf, "(get d '(k %d))", i);
         ck_assert_int_eq(run_int(&in, buf), i * 2);
         snprintf(buf, sizeof buf, "(contains? s \"m%d\")", i);
         ck_assert(run_true(&in, buf));
     }
-    ck_assert(run_true(&in, "(= (get d '(k 3000)) missing)"));
+    snprintf(buf, sizeof buf, "(= (get d '(k %d)) missing)", BIG_DICT);
+    ck_assert(run_true(&in, buf));
     interp_free(&in);
 }
 END_TEST
@@ -700,7 +720,7 @@ START_TEST(test_dicts_survive_gc)
     char buf[160];
     run(&in, "(define d (dict))");
     run(&in, "(define old nil)");
-    for (int i = 0; i < 3000; i++) {
+    for (int i = 0; i < BIG_DICT; i++) {
         // Values are freshly allocated lists and nested sets, so a missed
         // trace would free something still reachable from the trie
         snprintf(buf, sizeof buf,
@@ -720,15 +740,16 @@ START_TEST(test_dicts_survive_gc)
 
     // Allocate over the freed memory, then check everything is intact
     for (int i = 0; i < 1000; i++) run(&in, "(cons 1 (cons \"filler\" nil))");
-    ck_assert_int_eq(run_int(&in, "(count d)"), 3000);
+    ck_assert_int_eq(run_int(&in, "(count d)"), BIG_DICT);
     ck_assert_int_eq(run_int(&in, "(count old)"), 151);
     check_valid(run(&in, "d")->data.as_champ);
     check_valid(run(&in, "old")->data.as_champ);
-    for (int i = 0; i < 3000; i += 7) {
+    for (int i = 0; i < BIG_DICT; i += 7) {
         snprintf(buf, sizeof buf, "(= (get d \"key%d\") (cons %d (cons (set %d) nil)))", i, i, i);
         ck_assert_msg(run_true(&in, buf), "lost entry %d", i);
     }
-    ck_assert(run_true(&in, "(= (get old \"key3000\") missing)"));
+    snprintf(buf, sizeof buf, "(= (get old \"key%d\") missing)", BIG_DICT);
+    ck_assert(run_true(&in, buf));
     ck_assert(run_true(&in, "(= (get old \"key150\") (cons 150 (cons (set 150) nil)))"));
     interp_free(&in);
 }

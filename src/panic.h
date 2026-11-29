@@ -10,7 +10,7 @@
 // Usage (C side; see main.c and tests/test_eval.c):
 //
 //     PanicHandler handler;
-//     panic_push(&handler);
+//     panic_push(&handler, gc);
 //     if (setjmp(handler.env) == 0) {
 //         ... evaluate ...
 //         panic_pop(&handler);
@@ -24,18 +24,21 @@
 // than a single call. Locals modified after setjmp and read in the panic
 // branch must be `volatile`.
 //
-// GC safety: collection only runs at top-level safe points (gc_collect in
-// main.c), never during evaluation, so a panic can't interrupt a collection.
-// Objects allocated by the aborted evaluation stay registered with the GC and
-// are swept by the next collection if they are unreachable from the root
-// closure. Cons cells are allocated with car/cdr = NIL, so a half-built list
-// is never traversed through garbage pointers.
+// GC safety: a panic longjmps past the gc_root_restore of every frame it
+// unwinds, so panic_push records the depth of `gc`'s shadow stack and the
+// panic restores it before jumping: the handler's frame sees the shadow stack
+// exactly as it was when the handler was installed. Objects allocated by the
+// aborted evaluation stay registered with the GC and are swept by a later
+// collection once unreachable. The panic path itself never allocates, so a
+// panic can't start or interrupt a collection.
 //
 // The parser never panics: it reports errors by returning NULL, so its
 // manually managed tokens can't leak through a longjmp. Callers that turn a
 // parse failure into a panic (eval-string) do so after parse() has returned.
 
 #include <setjmp.h>
+#include <stddef.h>
+#include "types/value.h"
 
 #if defined(_MSC_VER)
 #define LYRA_NORETURN __declspec(noreturn)
@@ -54,10 +57,13 @@
 typedef struct PanicHandler {
     jmp_buf env;
     struct PanicHandler *prev;
+    GC *gc;             // whose shadow stack a panic restores (may be NULL)
+    size_t root_depth;  // its depth when the handler was installed
 } PanicHandler;
 
-// Install `handler` as the innermost panic handler.
-void panic_push(PanicHandler *handler);
+// Install `handler` as the innermost panic handler. A panic that reaches it
+// first restores `gc`'s shadow stack (unless `gc` is NULL) to its current depth.
+void panic_push(PanicHandler *handler, GC *gc);
 
 // Remove `handler` after its protected region finished without panicking.
 // It must be the innermost handler.

@@ -31,7 +31,7 @@
 // function so its frame holds no locals that change after setjmp.)
 static void repl_eval(GC *gc, Closure *global, Value *ast) {
     PanicHandler handler;
-    panic_push(&handler);
+    panic_push(&handler, gc);
     if (setjmp(handler.env) != 0) {
         panic_report();
         return;
@@ -97,6 +97,8 @@ static int only_whitespace(const char *input) {
 static void eval_source(GC *gc, Closure *global, const char *source, const char *context, char *owned) {
     const char *input = source;
     Value *result = NIL;
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, result);  // held across the next form's parse and evaluation
 
     while (*input != '\0') {
         size_t consumed = 0;
@@ -133,6 +135,7 @@ static void eval_source(GC *gc, Closure *global, const char *source, const char 
 
     // Print only the final result
     printf("%s\n", utstring_body(repr(gc, result)));
+    gc_root_restore(gc, roots);
     free(owned);
 
     // Run garbage collection after evaluation
@@ -143,7 +146,7 @@ static void eval_source(GC *gc, Closure *global, const char *source, const char 
 // exits with the panic's status (1 unless panic-with-status gave one).
 static void run_source(GC *gc, Closure *global, const char *source, const char *context, char *owned) {
     PanicHandler handler;
-    panic_push(&handler);
+    panic_push(&handler, gc);
     if (setjmp(handler.env) != 0) {
         panic_report();
         free(owned);
@@ -219,6 +222,7 @@ int main(int argc, char **argv) {
     GC gc;
     gc_init(&gc);
     Closure *global = make_closure(&gc, NULL);
+    GC_ROOT(&gc, global);  // for the whole run
     prelude(&gc, global);
 
     if (cli.mode == CLI_COMMAND) {

@@ -173,9 +173,13 @@ Value *intrinsic_bytes(GC *gc, Closure *closure, Value *args) {
     UT_string *s = expect_str(gc, "bytes", list_index(args, 0));
     const char *body = utstring_body(s);
     Value *result = NIL;
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, result);
     for (size_t i = utstring_len(s); i > 0; i--) {
-        result = list_append(gc, make_int(gc, (unsigned char)body[i - 1]), result);
+        Value *byte = make_int(gc, (unsigned char)body[i - 1]);
+        result = list_append(gc, byte, result);
     }
+    gc_root_restore(gc, roots);
     return result;
 }
 

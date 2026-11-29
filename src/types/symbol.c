@@ -44,7 +44,10 @@ bool symbol_is(Value *val, const char *name) {
 }
 
 UT_string *symbol_key_suffix(GC *gc, UT_string *key, size_t skip) {
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, key);
     UT_string *result = gc_alloc_string(gc);
+    gc_root_restore(gc, roots);
     if (skip < utstring_len(key)) {
         utstring_bincpy(result, utstring_body(key) + skip, utstring_len(key) - skip);
     }

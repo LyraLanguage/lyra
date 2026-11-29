@@ -96,43 +96,66 @@ static void put_entry(ChampNode *node, size_t slot, Value *key, Value *value) {
 
 #define COPY_SLOTS(dst, src, n) memcpy((dst), (src), (n) * sizeof(void *))
 
+// new_node allocates, so the copy functions below root the nodes and Values
+// they read afterwards. CHAMP_ROOTS opens the rooted region (every function
+// using it has a `gc` in scope) and CHAMP_RETURN closes it.
+#define CHAMP_ROOTS size_t champ_roots_ = gc_root_depth(gc)
+#define CHAMP_RETURN(node)                          \
+    do {                                            \
+        ChampNode *champ_result_ = (node);          \
+        gc_root_restore(gc, champ_roots_);          \
+        return champ_result_;                       \
+    } while (0)
+
 // Same node with the value of inline entry `index` replaced (dicts only).
 static ChampNode *copy_with_value(GC *gc, ChampNode *n, size_t index, Value *value) {
+    CHAMP_ROOTS;
+    GC_ROOT(gc, n);
+    GC_ROOT(gc, value);
     size_t total = slot_count(n);
     ChampNode *m = new_node(gc, n->stride, n->collision, n->datamap, n->nodemap, n->size, total);
     COPY_SLOTS(m->slots, n->slots, total);
     m->slots[index * n->stride + 1] = value;
-    return m;
+    CHAMP_RETURN(m);
 }
 
 // Same node with a new inline entry in slot `bit`.
 static ChampNode *copy_with_entry(GC *gc, ChampNode *n, uint32_t bit, Value *key, Value *value) {
     size_t s = n->stride, total = slot_count(n);
     size_t at = bit_index(n->datamap, bit) * s;
+    CHAMP_ROOTS;
+    GC_ROOT(gc, n);
+    GC_ROOT(gc, key);
+    GC_ROOT(gc, value);
     ChampNode *m = new_node(gc, n->stride, false, n->datamap | bit, n->nodemap, n->size + 1, total + s);
     COPY_SLOTS(m->slots, n->slots, at);
     put_entry(m, at, key, value);
     COPY_SLOTS(m->slots + at + s, n->slots + at, total - at);
-    return m;
+    CHAMP_RETURN(m);
 }
 
 // Same node without the inline entry in slot `bit`.
 static ChampNode *copy_without_entry(GC *gc, ChampNode *n, uint32_t bit) {
     size_t s = n->stride, total = slot_count(n);
     size_t at = bit_index(n->datamap, bit) * s;
+    CHAMP_ROOTS;
+    GC_ROOT(gc, n);
     ChampNode *m = new_node(gc, n->stride, false, n->datamap ^ bit, n->nodemap, n->size - 1, total - s);
     COPY_SLOTS(m->slots, n->slots, at);
     COPY_SLOTS(m->slots + at, n->slots + at + s, total - at - s);
-    return m;
+    CHAMP_RETURN(m);
 }
 
 // Same node with the child in slot `bit` replaced by `child`.
 static ChampNode *copy_with_child(GC *gc, ChampNode *n, uint32_t bit, ChampNode *child, size_t new_size) {
     size_t total = slot_count(n);
+    CHAMP_ROOTS;
+    GC_ROOT(gc, n);
+    GC_ROOT(gc, child);
     ChampNode *m = new_node(gc, n->stride, false, n->datamap, n->nodemap, new_size, total);
     COPY_SLOTS(m->slots, n->slots, total);
     m->slots[champ_payload_arity(n) * n->stride + bit_index(n->nodemap, bit)] = child;
-    return m;
+    CHAMP_RETURN(m);
 }
 
 // The inline entry in slot `bit` replaced by `child`, which holds that entry
@@ -142,13 +165,16 @@ static ChampNode *copy_entry_to_child(GC *gc, ChampNode *n, uint32_t bit, ChampN
     size_t pay = champ_payload_arity(n) * s;
     size_t at = bit_index(n->datamap, bit) * s;
     size_t child_at_old = pay + bit_index(n->nodemap, bit);
+    CHAMP_ROOTS;
+    GC_ROOT(gc, n);
+    GC_ROOT(gc, child);
     ChampNode *m = new_node(gc, n->stride, false, n->datamap ^ bit, n->nodemap | bit, n->size + 1,
                             total - s + 1);
     COPY_SLOTS(m->slots, n->slots, at);                                    // entries before
     COPY_SLOTS(m->slots + at, n->slots + at + s, child_at_old - at - s);   // entries after, children before
     m->slots[child_at_old - s] = child;
     COPY_SLOTS(m->slots + child_at_old - s + 1, n->slots + child_at_old, total - child_at_old);
-    return m;
+    CHAMP_RETURN(m);
 }
 
 // The child in slot `bit` replaced by its last remaining entry (`child` is
@@ -158,24 +184,32 @@ static ChampNode *copy_child_to_entry(GC *gc, ChampNode *n, uint32_t bit, ChampN
     size_t pay = champ_payload_arity(n) * s;
     size_t at = bit_index(n->datamap, bit) * s;  // same index once `bit` joins datamap
     size_t child_at_old = pay + bit_index(n->nodemap, bit);
+    CHAMP_ROOTS;
+    GC_ROOT(gc, n);
+    GC_ROOT(gc, child);
     ChampNode *m = new_node(gc, n->stride, false, n->datamap | bit, n->nodemap ^ bit, n->size - 1,
                             total - 1 + s);
     COPY_SLOTS(m->slots, n->slots, at);                                    // entries before
     put_entry(m, at, child->slots[0], s == CHAMP_DICT_STRIDE ? child->slots[1] : NULL);
     COPY_SLOTS(m->slots + at + s, n->slots + at, child_at_old - at);       // entries after, children before
     COPY_SLOTS(m->slots + child_at_old + s, n->slots + child_at_old + 1, total - child_at_old - 1);
-    return m;
+    CHAMP_RETURN(m);
 }
 
 // The smallest subtree holding two distinct entries, starting at depth `shift`.
 static ChampNode *merge_entries(GC *gc, uint8_t stride, Value *k0, Value *v0, uint64_t h0,
                                 Value *k1, Value *v1, uint64_t h1, unsigned shift) {
+    CHAMP_ROOTS;
+    GC_ROOT(gc, k0);
+    GC_ROOT(gc, v0);
+    GC_ROOT(gc, k1);
+    GC_ROOT(gc, v1);
     if (shift >= CHAMP_HASH_BITS) {
         assert(h0 == h1);
         ChampNode *m = new_node(gc, stride, true, 0, 0, 2, 2 * (size_t)stride);
         put_entry(m, 0, k0, v0);
         put_entry(m, stride, k1, v1);
-        return m;
+        CHAMP_RETURN(m);
     }
 
     uint32_t b0 = champ_bit(h0, shift), b1 = champ_bit(h1, shift);
@@ -184,13 +218,14 @@ static ChampNode *merge_entries(GC *gc, uint8_t stride, Value *k0, Value *v0, ui
         bool first = b0 < b1;
         put_entry(m, 0, first ? k0 : k1, first ? v0 : v1);
         put_entry(m, stride, first ? k1 : k0, first ? v1 : v0);
-        return m;
+        CHAMP_RETURN(m);
     }
 
     ChampNode *child = merge_entries(gc, stride, k0, v0, h0, k1, v1, h1, shift + CHAMP_BITS);
+    GC_ROOT(gc, child);
     ChampNode *m = new_node(gc, stride, false, 0, b0, 2, 1);
     m->slots[0] = child;
-    return m;
+    CHAMP_RETURN(m);
 }
 
 // ---- Lookup ----------------------------------------------------------------
@@ -222,12 +257,16 @@ Value **champ_lookup(ChampNode *root, Value *key, uint64_t hash) {
 static ChampNode *node_insert(GC *gc, ChampNode *n, Value *key, Value *value, uint64_t hash,
                               unsigned shift, bool *added) {
     size_t s = n->stride;
+    CHAMP_ROOTS;
+    GC_ROOT(gc, n);
+    GC_ROOT(gc, key);
+    GC_ROOT(gc, value);
 
     if (n->collision) {
         for (size_t i = 0; i < n->size; i++) {
             if (keys_equal(n->slots[i * s], key)) {
-                if (s == CHAMP_SET_STRIDE || n->slots[i * s + 1] == value) return n;
-                return copy_with_value(gc, n, i, value);
+                if (s == CHAMP_SET_STRIDE || n->slots[i * s + 1] == value) CHAMP_RETURN(n);
+                CHAMP_RETURN(copy_with_value(gc, n, i, value));
             }
         }
         size_t total = n->size * s;
@@ -235,7 +274,7 @@ static ChampNode *node_insert(GC *gc, ChampNode *n, Value *key, Value *value, ui
         COPY_SLOTS(m->slots, n->slots, total);
         put_entry(m, total, key, value);
         *added = true;
-        return m;
+        CHAMP_RETURN(m);
     }
 
     uint32_t bit = champ_bit(hash, shift);
@@ -244,27 +283,27 @@ static ChampNode *node_insert(GC *gc, ChampNode *n, Value *key, Value *value, ui
         size_t index = bit_index(n->datamap, bit);
         Value *existing = n->slots[index * s];
         if (keys_equal(existing, key)) {
-            if (s == CHAMP_SET_STRIDE || n->slots[index * s + 1] == value) return n;
-            return copy_with_value(gc, n, index, value);
+            if (s == CHAMP_SET_STRIDE || n->slots[index * s + 1] == value) CHAMP_RETURN(n);
+            CHAMP_RETURN(copy_with_value(gc, n, index, value));
         }
         Value *existing_value = s == CHAMP_DICT_STRIDE ? n->slots[index * s + 1] : NULL;
         ChampNode *child = merge_entries(gc, n->stride, existing, existing_value, champ_hash(existing),
                                          key, value, hash, shift + CHAMP_BITS);
         *added = true;
-        return copy_entry_to_child(gc, n, bit, child);
+        CHAMP_RETURN(copy_entry_to_child(gc, n, bit, child));
     }
 
     if (n->nodemap & bit) {
         ChampNode *child = child_at(n, bit_index(n->nodemap, bit));
         bool child_added = false;
         ChampNode *new_child = node_insert(gc, child, key, value, hash, shift + CHAMP_BITS, &child_added);
-        if (new_child == child) return n;
+        if (new_child == child) CHAMP_RETURN(n);
         *added = child_added;
-        return copy_with_child(gc, n, bit, new_child, n->size + (child_added ? 1 : 0));
+        CHAMP_RETURN(copy_with_child(gc, n, bit, new_child, n->size + (child_added ? 1 : 0)));
     }
 
     *added = true;
-    return copy_with_entry(gc, n, bit, key, value);
+    CHAMP_RETURN(copy_with_entry(gc, n, bit, key, value));
 }
 
 ChampNode *champ_insert(GC *gc, ChampNode *root, Value *key, Value *value, uint64_t hash) {
@@ -278,6 +317,9 @@ ChampNode *champ_insert(GC *gc, ChampNode *root, Value *key, Value *value, uint6
 // parent then inlines its entry, which keeps the trie canonical.
 static ChampNode *node_remove(GC *gc, ChampNode *n, Value *key, uint64_t hash, unsigned shift) {
     size_t s = n->stride;
+    CHAMP_ROOTS;
+    GC_ROOT(gc, n);
+    GC_ROOT(gc, key);
 
     if (n->collision) {
         for (size_t i = 0; i < n->size; i++) {
@@ -286,30 +328,30 @@ static ChampNode *node_remove(GC *gc, ChampNode *n, Value *key, uint64_t hash, u
                 ChampNode *m = new_node(gc, n->stride, true, 0, 0, n->size - 1, total - s);
                 COPY_SLOTS(m->slots, n->slots, i * s);
                 COPY_SLOTS(m->slots + i * s, n->slots + (i + 1) * s, total - (i + 1) * s);
-                return m;
+                CHAMP_RETURN(m);
             }
         }
-        return n;
+        CHAMP_RETURN(n);
     }
 
     uint32_t bit = champ_bit(hash, shift);
 
     if (n->datamap & bit) {
         size_t at = bit_index(n->datamap, bit) * s;
-        if (!keys_equal(n->slots[at], key)) return n;
-        if (n->size == 1) return champ_empty(n->stride);  // only the root can be this small
-        return copy_without_entry(gc, n, bit);
+        if (!keys_equal(n->slots[at], key)) CHAMP_RETURN(n);
+        if (n->size == 1) CHAMP_RETURN(champ_empty(n->stride));  // only the root can be this small
+        CHAMP_RETURN(copy_without_entry(gc, n, bit));
     }
 
     if (n->nodemap & bit) {
         ChampNode *child = child_at(n, bit_index(n->nodemap, bit));
         ChampNode *new_child = node_remove(gc, child, key, hash, shift + CHAMP_BITS);
-        if (new_child == child) return n;
-        if (new_child->size == 1) return copy_child_to_entry(gc, n, bit, new_child);
-        return copy_with_child(gc, n, bit, new_child, n->size - 1);
+        if (new_child == child) CHAMP_RETURN(n);
+        if (new_child->size == 1) CHAMP_RETURN(copy_child_to_entry(gc, n, bit, new_child));
+        CHAMP_RETURN(copy_with_child(gc, n, bit, new_child, n->size - 1));
     }
 
-    return n;
+    CHAMP_RETURN(n);
 }
 
 ChampNode *champ_remove(GC *gc, ChampNode *root, Value *key, uint64_t hash) {

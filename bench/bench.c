@@ -73,6 +73,7 @@ static int run_workload(const Workload *w, int n) {
     GC gc;
     gc_init(&gc);
     Closure *global = make_closure(&gc, NULL);
+    GC_ROOT(&gc, global);
     prelude(&gc, global);
 
     char *setup = format_n(w->setup, n);
