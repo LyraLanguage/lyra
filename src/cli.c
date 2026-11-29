@@ -25,8 +25,7 @@ static CliOptions run_file(CliOptions o, int argc, char **argv, int file_index) 
 CliOptions cli_parse(int argc, char **argv) {
     CliOptions o = {CLI_REPL, NULL, NULL, 0, NULL, NULL};
 
-    int i = 1;
-    for (; i < argc; i++) {
+    for (int i = 1; i < argc; i++) {
         const char *arg = argv[i];
         if (strcmp(arg, "--") == 0) {
             // The next argument, if any, is the file even if it starts with '-'.
