@@ -252,6 +252,140 @@ START_TEST(test_parse_int_out_of_range)
 }
 END_TEST
 
+// ---- Length-carrying input (#75) ----
+// Sources below are (bytes, length) with embedded NULs, so they're written as
+// arrays and measured with sizeof, never strlen.
+#define BYTES(lit) (lit), (sizeof(lit) - 1)
+
+// The status of parsing the next form, checking nothing else.
+static ParseStatus next_status(GC *gc, ParseSource *src) {
+    ParseStatus status;
+    parse_next(gc, src, &status, true);
+    return status;
+}
+
+START_TEST(test_parse_nul_outside_string_is_error)
+{
+    GC gc;
+    gc_init(&gc);
+    ParseSource src;
+
+    // A NUL isn't the end of input: the form before it parses, then the NUL
+    // is an error (not PARSE_EOF, which is what truncation would give).
+    parse_source_init(&src, BYTES("1 \0 2"));
+    ck_assert_int_eq(next_status(&gc, &src), PARSE_OK);
+    ck_assert_int_eq(next_status(&gc, &src), PARSE_ERROR);
+
+    parse_source_init(&src, BYTES("\0"));
+    ck_assert_int_eq(next_status(&gc, &src), PARSE_ERROR);
+
+    // Inside a list, after a quote, and ending a symbol
+    parse_source_init(&src, BYTES("(1 \0 2)"));
+    ck_assert_int_eq(next_status(&gc, &src), PARSE_ERROR);
+    parse_source_init(&src, BYTES("'\0"));
+    ck_assert_int_eq(next_status(&gc, &src), PARSE_ERROR);
+    parse_source_init(&src, BYTES("(ab\0cd)"));
+    ck_assert_int_eq(next_status(&gc, &src), PARSE_ERROR);
+    parse_source_init(&src, BYTES("ab\0"));
+    Value *sym = parse_next(&gc, &src, NULL, true);
+    ck_assert_ptr_nonnull(sym);
+    ck_assert_int_eq(sym->type, TYPE_SYMBOL);
+    ck_assert_uint_eq(utstring_len(sym->data.as_symbol), 2);
+    ck_assert_int_eq(next_status(&gc, &src), PARSE_ERROR);
+
+    // In a comment too: a comment is outside a string literal
+    parse_source_init(&src, BYTES("; x\0y\n1"));
+    ck_assert_int_eq(next_status(&gc, &src), PARSE_ERROR);
+
+    // The convenience entry points agree
+    ck_assert_ptr_null(parse_bytes(&gc, BYTES("\0 1")));
+    gc_free_all(&gc);
+}
+END_TEST
+
+START_TEST(test_parse_nul_inside_string_is_a_byte)
+{
+    GC gc;
+    gc_init(&gc);
+    Value *v = parse_bytes(&gc, BYTES("\"a\0b\""));
+    ck_assert_ptr_nonnull(v);
+    ck_assert_int_eq(v->type, TYPE_STRING);
+    ck_assert_uint_eq(utstring_len(v->data.as_string), 3);
+    ck_assert(memcmp(utstring_body(v->data.as_string), "a\0b", 3) == 0);
+
+    // A raw NUL and a \0 escape give the same string
+    GC_ROOT(&gc, v);  // held across the next parse's allocations
+    Value *escaped = parse(&gc, "\"a\\0b\"");
+    ck_assert(values_equal(v, escaped));
+
+    // A backslash followed by a raw NUL is an unknown escape
+    ck_assert_ptr_null(parse_bytes(&gc, BYTES("\"\\\0\"")));
+    // An unterminated literal containing a NUL is still unterminated
+    ck_assert_ptr_null(parse_bytes(&gc, BYTES("\"a\0")));
+    gc_free_all(&gc);
+}
+END_TEST
+
+START_TEST(test_parse_respects_length)
+{
+    GC gc;
+    gc_init(&gc);
+    // The buffer needn't be NUL-terminated: only `length` bytes are read.
+    Value *v = parse_bytes(&gc, "12345", 2);
+    ck_assert_ptr_nonnull(v);
+    ck_assert_int_eq(v->data.as_int, 12);
+    ck_assert_ptr_null(parse_bytes(&gc, "\"ab\"", 3));   // closing quote is past the end
+    ck_assert_ptr_null(parse_bytes(&gc, "(a b)", 4));    // so is the )
+    v = parse_bytes(&gc, "-5", 1);                       // the - lookahead stops at the end
+    ck_assert_ptr_nonnull(v);
+    ck_assert_int_eq(v->type, TYPE_SYMBOL);
+    ck_assert_ptr_null(parse_bytes(&gc, "", 0));
+    ParseSource src;
+    parse_source_init(&src, "  ; only a comment", 18);
+    ck_assert_int_eq(next_status(&gc, &src), PARSE_EOF);
+    gc_free_all(&gc);
+}
+END_TEST
+
+START_TEST(test_parse_next_walks_forms)
+{
+    GC gc;
+    gc_init(&gc);
+    ParseSource src;
+    // A trailing comment after the last form is end of input, not an error
+    parse_source_init(&src, BYTES("1 (a\n b) ; done\n; more\n"));
+    ck_assert_int_eq(next_status(&gc, &src), PARSE_OK);
+    ck_assert_int_eq(next_status(&gc, &src), PARSE_OK);
+    ck_assert_uint_eq(src.line, 2);  // positions carry across forms
+    ck_assert_int_eq(next_status(&gc, &src), PARSE_EOF);
+    ck_assert_uint_eq(src.pos, src.length);
+    ck_assert_uint_eq(src.line, 4);
+
+    // A NUL on a later line is reported there (the position isn't reset per form)
+    parse_source_init(&src, BYTES("1\n2\n  \0"));
+    ck_assert_int_eq(next_status(&gc, &src), PARSE_OK);
+    ck_assert_int_eq(next_status(&gc, &src), PARSE_OK);
+    ck_assert_int_eq(next_status(&gc, &src), PARSE_ERROR);
+    ck_assert_uint_eq(src.line, 3);
+    ck_assert_uint_eq(src.column, 3);
+    gc_free_all(&gc);
+}
+END_TEST
+
+START_TEST(test_parse_non_ascii_bytes)
+{
+    GC gc;
+    gc_init(&gc);
+    // Bytes >= 0x80 (UTF-8) go to the ctype functions as unsigned char
+    Value *v = parse(&gc, "(\xc3\xa9t\xc3\xa9 \"\xe2\x9c\x93\")");
+    ck_assert_ptr_nonnull(v);
+    Value *sym = list_head(v);
+    ck_assert_int_eq(sym->type, TYPE_SYMBOL);
+    ck_assert_uint_eq(utstring_len(sym->data.as_symbol), 5);
+    gc_free_all(&gc);
+}
+END_TEST
+
 Suite *parser_suite(void)
 {
     Suite *s;
@@ -278,6 +412,11 @@ Suite *parser_suite(void)
     tcase_add_test(tc_core, test_parse_mixed_types);
     tcase_add_test(tc_core, test_parse_int_bounds);
     tcase_add_test(tc_core, test_parse_int_out_of_range);
+    tcase_add_test(tc_core, test_parse_nul_outside_string_is_error);
+    tcase_add_test(tc_core, test_parse_nul_inside_string_is_a_byte);
+    tcase_add_test(tc_core, test_parse_respects_length);
+    tcase_add_test(tc_core, test_parse_next_walks_forms);
+    tcase_add_test(tc_core, test_parse_non_ascii_bytes);
 
     suite_add_tcase(s, tc_core);
 

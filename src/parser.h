@@ -2,6 +2,7 @@
 
 #include <utstring.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include "types/value.h"
 
 // Token types
@@ -27,30 +28,42 @@ typedef struct {
     size_t column;
 } Token;
 
-// Lexer state
-typedef struct {
+// Source text being read form by form: `length` bytes at `input` (not a C
+// string; it needn't be NUL-terminated, and a NUL byte in it is a syntax
+// error outside string literals rather than the end of input). `pos` is the
+// byte offset of the next unread byte; `line`/`column` (1-based, columns in
+// bytes) are its position, carried across forms so diagnostics name the
+// right line in multi-form input. The lexer's state is the same struct.
+typedef struct ParseSource {
     const char *input;
+    size_t length;
     size_t pos;
     size_t line;
     size_t column;
-} Lexer;
+} ParseSource;
+typedef ParseSource Lexer;
 
-// Parse a string into a Value
-// If consumed is not NULL, it will be set to the number of characters consumed
-Value* parse(GC *gc, const char* input);
-Value* parse_with_pos(GC *gc, const char* input, size_t *consumed);
-
-// How a parse_form call ended.
+// How a parse_next call ended.
 typedef enum ParseStatus {
     PARSE_OK,     // a form was returned
     PARSE_EOF,    // nothing but whitespace/comments left (returns NULL)
     PARSE_ERROR   // malformed input (returns NULL)
 } ParseStatus;
 
-// Parse one form. Unlike parse_with_pos, tells end-of-input apart from a parse
-// error via *status (may be NULL), and with quiet=true doesn't print the
-// error message to stderr. Never panics; tokens are freed on every path.
-Value* parse_form(GC *gc, const char *input, size_t *consumed, ParseStatus *status, bool quiet);
+// Start reading `length` bytes at `data`. The buffer must outlive the
+// ParseSource (if it's a Lyra string's buffer, keep the string rooted).
+void parse_source_init(ParseSource *src, const char *data, size_t length);
 
-// Parse from UT_string for compatibility
-Value* parse_utstring(GC *gc, UT_string* str);
+// Parse the next form from `src` and advance past it. *status (may be NULL)
+// tells end of input apart from a parse error; both return NULL. With
+// quiet=true the error message isn't printed to stderr. Never panics; tokens
+// are freed on every path. After PARSE_ERROR the position is unspecified.
+Value *parse_next(GC *gc, ParseSource *src, ParseStatus *status, bool quiet);
+
+// The first form of `length` bytes at `data` (NULL at end of input or on a
+// parse error, with the error printed to stderr).
+Value *parse_bytes(GC *gc, const char *data, size_t length);
+
+// parse_bytes over a C string, for NUL-free text such as C literals (the
+// prelude, tests): strlen gives the length.
+Value *parse(GC *gc, const char *input);

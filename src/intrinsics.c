@@ -805,12 +805,12 @@ Value *intrinsic_load_file(GC *gc, Closure *closure, Value *args) {
     }
 
     size_t read_size = fread(buffer, 1, file_size, file);
-    buffer[read_size] = '\0';
     fclose(file);
 
-    // Create a GC-managed string
+    // Create a GC-managed string with every byte read: a NUL in the file is
+    // kept (eval-string then reports it as a syntax error), not a truncation.
     UT_string *contents = gc_alloc_string(gc);
-    utstring_printf(contents, "%s", buffer);
+    utstring_bincpy(contents, buffer, read_size);
     free(buffer);
 
     return make_string(gc, contents);
@@ -910,30 +910,23 @@ Value *intrinsic_eval_string(GC *gc, Closure *closure, Value *args) {
         lyra_panic("eval-string requires a string argument");
     }
 
-    // `code` points into the string's buffer, which `args` (rooted by the
-    // evaluator) keeps alive
-    const char *code = utstring_body(code_val->data.as_string);
+    // The source points into the string's buffer, which `args` (rooted by the
+    // evaluator) keeps alive. All of its bytes are read, NULs included (a NUL
+    // outside a string literal is a syntax error, not the end).
+    UT_string *code = code_val->data.as_string;
+    ParseSource src;
+    parse_source_init(&src, utstring_body(code), utstring_len(code));
 
     // Evaluate all expressions in the string
-    const char *input = code;
     Value *result = NIL;
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, result);  // held across the next form's parse
-    while (*input != '\0') {
-        size_t consumed = 0;
-        Value *ast = parse_with_pos(gc, input, &consumed);
-        if (ast == NULL) {
-            // Check for whitespace only
-            int only_whitespace = 1;
-            for (const char *p = input; *p != '\0'; p++) {
-                if (*p != ' ' && *p != '\t' && *p != '\n' && *p != '\r') {
-                    only_whitespace = 0;
-                    break;
-                }
-            }
-            if (only_whitespace) break;
-
-            // parse_with_pos has returned (and freed its tokens) by now, so
+    for (;;) {
+        ParseStatus status;
+        Value *ast = parse_next(gc, &src, &status, false);
+        if (status == PARSE_EOF) break;
+        if (status == PARSE_ERROR) {
+            // parse_next has returned (and freed its tokens) by now, so
             // panicking here can't leak parser memory.
             lyra_panic("eval-string: parse error");
         }
@@ -942,7 +935,6 @@ Value *intrinsic_eval_string(GC *gc, Closure *closure, Value *args) {
             gc_root_restore(gc, roots);
             return NIL;
         }
-        input += consumed;
     }
 
     gc_root_restore(gc, roots);

@@ -64,6 +64,7 @@ void repl(GC *gc, Closure *global) {
         // Add to history
         replxx_history_add(replxx, line);
 
+        // replxx hands back a C string; a terminal line can't carry a NUL
         Value *ast = parse(gc, line);
         if (ast == NULL) {
             printf("Parse error\n");
@@ -80,36 +81,27 @@ void repl(GC *gc, Closure *global) {
     replxx_end(replxx);
 }
 
-static int only_whitespace(const char *input) {
-    for (const char *p = input; *p != '\0'; p++) {
-        if (*p != ' ' && *p != '\t' && *p != '\n' && *p != '\r') {
-            return 0;
-        }
-    }
-    return 1;
-}
-
-// Parse and evaluate every expression in `source`, printing only the final
-// result. Any failure (parse error, evaluation error, panic) is reported on
-// stderr and exits with status 1. `context` (may be NULL) names the source in
-// parse/evaluation error messages. `owned` (may be NULL) is freed before
-// exiting or returning.
-static void eval_source(GC *gc, Closure *global, const char *source, const char *context, char *owned) {
-    const char *input = source;
+// Parse and evaluate every expression in the `length` bytes at `source`,
+// printing only the final result. Any failure (parse error, evaluation error,
+// panic) is reported on stderr and exits with status 1. `context` (may be
+// NULL) names the source in parse/evaluation error messages. `owned` (may be
+// NULL) is freed before exiting or returning.
+static void eval_source(GC *gc, Closure *global, const char *source, size_t length,
+                        const char *context, char *owned) {
+    ParseSource src;
+    parse_source_init(&src, source, length);
     Value *result = NIL;
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, result);  // held across the next form's parse and evaluation
 
-    while (*input != '\0') {
-        size_t consumed = 0;
-        Value *ast = parse_with_pos(gc, input, &consumed);
+    for (;;) {
+        ParseStatus status;
+        Value *ast = parse_next(gc, &src, &status, false);
 
-        if (ast == NULL) {
-            // Reached the end (only whitespace/comments left)?
-            if (only_whitespace(input)) {
-                break;
-            }
-
+        if (status == PARSE_EOF) {
+            break;  // only whitespace/comments left
+        }
+        if (status == PARSE_ERROR) {
             if (context) {
                 fprintf(stderr, "Parse error in file '%s'\n", context);
             } else {
@@ -129,8 +121,6 @@ static void eval_source(GC *gc, Closure *global, const char *source, const char 
             free(owned);
             lyra_exit(1);
         }
-
-        input += consumed;
     }
 
     // Print only the final result
@@ -144,7 +134,8 @@ static void eval_source(GC *gc, Closure *global, const char *source, const char 
 
 // eval_source under a panic handler: a panic is reported on stderr and
 // exits with the panic's status (1 unless panic-with-status gave one).
-static void run_source(GC *gc, Closure *global, const char *source, const char *context, char *owned) {
+static void run_source(GC *gc, Closure *global, const char *source, size_t length,
+                       const char *context, char *owned) {
     PanicHandler handler;
     panic_push(&handler, gc);
     if (setjmp(handler.env) != 0) {
@@ -152,7 +143,7 @@ static void run_source(GC *gc, Closure *global, const char *source, const char *
         free(owned);
         lyra_exit(panic_exit_status());
     }
-    eval_source(gc, global, source, context, owned);
+    eval_source(gc, global, source, length, context, owned);
     panic_pop(&handler);
 }
 
@@ -167,13 +158,18 @@ void run_file(GC *gc, Closure *global, const char *filename) {
     long fsize = ftell(f);
     fseek(f, 0, SEEK_SET);
 
-    char *string = malloc(fsize + 1);
-    fread(string, fsize, 1, f);
+    // The source is the bytes read, with an explicit length: a NUL in the
+    // file is a syntax error, not the end of the program.
+    char *string = malloc(fsize > 0 ? (size_t)fsize : 1);
+    if (string == NULL) {
+        fclose(f);
+        fprintf(stderr, "Error: Could not read file '%s'\n", filename);
+        lyra_exit(1);
+    }
+    size_t length = fsize > 0 ? fread(string, 1, (size_t)fsize, f) : 0;
     fclose(f);
 
-    string[fsize] = 0;
-
-    run_source(gc, global, string, filename, string);
+    run_source(gc, global, string, length, filename, string);
 }
 
 void print_help(const char *program_name) {
@@ -195,7 +191,8 @@ void print_help(const char *program_name) {
 }
 
 void run_command(GC *gc, Closure *global, const char *code) {
-    run_source(gc, global, code, NULL, NULL);
+    // argv strings can't contain NUL, so strlen is the whole argument
+    run_source(gc, global, code, strlen(code), NULL, NULL);
 }
 
 int main(int argc, char **argv) {

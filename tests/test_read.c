@@ -154,15 +154,18 @@ END_TEST
 START_TEST(test_unterminated_string_is_syntax_error)
 {
     Interp in; interp_init(&in);
-    // Every parsing path rejects it: parse/parse_with_pos (REPL, -c, files),
+    // Every parsing path rejects it: parse/parse_next (REPL, -c, files),
     // eval-string, and read.
     ck_assert_ptr_null(parse(&in.gc, "\"abc"));
     ck_assert_ptr_null(parse(&in.gc, "(f \"abc)"));
     ck_assert_ptr_null(parse(&in.gc, "\"abc\\"));
     // The file/-c loop parses form by form: the first is fine, the second isn't.
-    size_t consumed = 0;
-    ck_assert_ptr_nonnull(parse_with_pos(&in.gc, "1 \"abc", &consumed));
-    ck_assert_ptr_null(parse_with_pos(&in.gc, "1 \"abc" + consumed, &consumed));
+    ParseSource src;
+    ParseStatus status;
+    parse_source_init(&src, "1 \"abc", 6);
+    ck_assert_ptr_nonnull(parse_next(&in.gc, &src, &status, false));
+    ck_assert_ptr_null(parse_next(&in.gc, &src, &status, false));
+    ck_assert_int_eq(status, PARSE_ERROR);
     ck_assert_ptr_nonnull(parse(&in.gc, "\"abc\""));
     ck_assert(eval_panics(&in, "(eval-string \"\\\"abc\")"));
     ck_assert(eval_panics(&in, "(eval-string \"1 \\\"abc\")"));
@@ -226,6 +229,51 @@ START_TEST(test_read_survives_gc)
 }
 END_TEST
 
+// The Lyra sources below use the \0 escape, so the *string* handed to read /
+// eval-string contains a raw NUL byte (#75).
+START_TEST(test_read_nul_bytes)
+{
+    Interp in; interp_init(&in);
+    // Outside a string literal: a syntax error, not the end of the input
+    ASSERT_MISSING(&in, "(read \"\\0\")");
+    ASSERT_MISSING(&in, "(read \"(1 \\0 2)\")");
+    ASSERT_MISSING(&in, "(read-many \"1 \\0 2\")");
+    ASSERT_MISSING(&in, "(read-many \"1 ; c\\0\")");
+    // Inside a string literal: an ordinary byte
+    ASSERT_TRUE(&in, "(= (read \"\\\"a\\0b\\\"\") \"a\\0b\")");
+    ASSERT_TRUE(&in, "(= (count (read \"\\\"a\\0b\\\"\")) 3)");
+    ASSERT_TRUE(&in, "(= (read-many \"1 \\\"\\0\\\" 2\") '(1 \"\\0\" 2))");
+    interp_free(&in);
+}
+END_TEST
+
+START_TEST(test_eval_string_nul_bytes)
+{
+    Interp in; interp_init(&in);
+    ck_assert(eval_panics(&in, "(eval-string \"\\0\")"));
+    ck_assert(eval_panics(&in, "(eval-string \"1 \\0 2\")"));
+    ASSERT_TRUE(&in, "(= (eval-string \"\\\"x\\0y\\\"\") \"x\\0y\")");
+    // A trailing comment after the last form is fine (it used to be a parse error)
+    ASSERT_TRUE(&in, "(= (eval-string \"(+ 1 2) ; done\") 3)");
+    ASSERT_TRUE(&in, "(= (eval-string \"; only a comment\") nil)");
+    interp_free(&in);
+}
+END_TEST
+
+#define NUL_TEST_FILE "lyra_read_nul_test.tmp"
+
+START_TEST(test_load_file_keeps_nul_bytes)
+{
+    Interp in; interp_init(&in);
+    // load-file feeds the module loader; it used to truncate at a NUL
+    run(&in, "(write-file \"" NUL_TEST_FILE "\" \"(+ 1 2)\\0(+ 3 4)\")");
+    ASSERT_TRUE(&in, "(= (count (load-file \"" NUL_TEST_FILE "\")) 15)");
+    ck_assert(eval_panics(&in, "(eval-string (load-file \"" NUL_TEST_FILE "\"))"));
+    remove(NUL_TEST_FILE);
+    interp_free(&in);
+}
+END_TEST
+
 static Suite *read_suite(void) {
     Suite *s = suite_create("Read");
     TCase *tc = tcase_create("Read");
@@ -240,6 +288,9 @@ static Suite *read_suite(void) {
     tcase_add_test(tc, test_read_uninterned_syntax);
     tcase_add_test(tc, test_read_arg_errors);
     tcase_add_test(tc, test_read_survives_gc);
+    tcase_add_test(tc, test_read_nul_bytes);
+    tcase_add_test(tc, test_eval_string_nul_bytes);
+    tcase_add_test(tc, test_load_file_keeps_nul_bytes);
     suite_add_tcase(s, tc);
     return s;
 }

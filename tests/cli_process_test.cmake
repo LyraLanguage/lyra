@@ -91,6 +91,16 @@ file(WRITE "${WORK}/utf8.lyra" "(count (car (cdr (command-line-args))))\n")
 run("file args are UTF-8" EXPECT_STATUS 0 EXPECT_OUT "6" ARGS utf8.lyra "héllo")
 run("-c code is UTF-8" EXPECT_STATUS 0 EXPECT_OUT "6" ARGS -c "(count \"héllo\")")
 
+# ---- source is read with its length, not as a C string (#75) ----
+run("-c: a trailing comment is not a parse error" EXPECT_STATUS 0 EXPECT_OUT "3" ARGS -c "(+ 1 2) ; done")
+file(WRITE "${WORK}/comment.lyra" "(+ 1 2)\n; trailing comment")
+run("file: a trailing comment is not a parse error" EXPECT_STATUS 0 EXPECT_OUT "3" ARGS comment.lyra)
+# CMake strings can't hold a NUL, so lyra writes the file itself (\0 escape).
+run("write a source file containing a NUL" EXPECT_STATUS 0
+    ARGS -c "(write-file \"nul.lyra\" \"(write \\\"a\\\")\\n(write \\\"b\\\") \\0 (write \\\"c\\\")\")")
+run("file: a NUL in source is a syntax error with its position" EXPECT_STATUS 1 EXPECT_OUT "ab"
+    EXPECT_ERR_CONTAINS "Syntax error: NUL byte in source (line 2, column 13)" ARGS nul.lyra)
+
 if(failures GREATER 0)
     message(FATAL_ERROR "${failures} CLI process test(s) failed")
 endif()
