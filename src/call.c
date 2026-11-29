@@ -16,11 +16,25 @@
 // `call` itself lives in eval.c: applying a callable is part of the
 // evaluator's tail-call loop (see "Proper tail calls" there).
 
+bool is_throwaway_param(Value *param) {
+    if (param->type != TYPE_SYMBOL && param->type != TYPE_VARIADIC_MARKER) {
+        return false;
+    }
+    // The identity key is exactly "_": an interned `_` (or `*_`'s marker),
+    // never an uninterned symbol, whose key carries a NUL and a serial.
+    UT_string *key = param->data.as_symbol;
+    return utstring_len(key) == 1 && utstring_body(key)[0] == '_';
+}
+
 size_t count_param_slots(Value *params) {
     size_t count = 0;
     for (Value *p = params; !is_nil(p); p = list_tail(p)) {
         Value *param = list_head(p);
-        count += param->type == TYPE_CONS ? count_param_slots(param) : 1;
+        if (param->type == TYPE_CONS) {
+            count += count_param_slots(param);
+        } else if (!is_throwaway_param(param)) {
+            count++;
+        }
     }
     return count;
 }
@@ -82,14 +96,18 @@ void assign_args(GC *gc, Closure *closure, Value *params, Value *args) {
             assign_args(gc, closure, param, sub_args);
         } else if (param->type == TYPE_VARIADIC_MARKER) {
             // Variadic assignment: takes whatever is left (possibly nothing)
-            set_var(gc, closure, param->data.as_symbol, args_iter);
+            if (!is_throwaway_param(param)) {
+                set_var(gc, closure, param->data.as_symbol, args_iter);
+            }
             params = NIL;
             args_iter = NIL;
             break;
         } else {
             // Assumed that param->type == TYPE_SYMBOL
-            // Regular assignment
-            set_var(gc, closure, param->data.as_symbol, list_head(args_iter));
+            // Regular assignment (a `_` throwaway binds nothing)
+            if (!is_throwaway_param(param)) {
+                set_var(gc, closure, param->data.as_symbol, list_head(args_iter));
+            }
         }
 
         params = list_tail(params);

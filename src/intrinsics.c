@@ -105,6 +105,62 @@ Value *process_params(GC *gc, Value *params) {
     return list_reverse(gc, processed_params);
 }
 
+// Repeated-name checks. A parameter list or a `match` pattern binds each name
+// at most once; `_` (and `*_`) bind nothing and may repeat. The walkers
+// enumerate the names a processed parameter list / a pattern binds, as
+// (bytes, length) identity keys, and a check panics on the first name that
+// occurs twice (O(n^2): these lists are tiny, and it needs no allocation).
+
+typedef void (*NameVisitor)(const char *key, size_t len, void *ctx);
+typedef void (*NameWalker)(Value *tree, NameVisitor visit, void *ctx);
+
+static void walk_param_names(Value *params, NameVisitor visit, void *ctx) {
+    for (Value *p = params; !is_nil(p); p = list_tail(p)) {
+        Value *param = list_head(p);
+        if (param->type == TYPE_CONS) {
+            walk_param_names(param, visit, ctx);
+        } else if (!is_throwaway_param(param)) {
+            UT_string *key = param->data.as_symbol;  // a *rest marker's is already stripped
+            visit(utstring_body(key), utstring_len(key), ctx);
+        }
+    }
+}
+
+typedef struct {
+    const char *key;
+    size_t len;
+    int seen;
+} NameCount;
+
+static void count_name(const char *key, size_t len, void *ctx) {
+    NameCount *c = ctx;
+    if (len == c->len && memcmp(key, c->key, len) == 0) {
+        c->seen++;
+    }
+}
+
+typedef struct {
+    NameWalker walk;
+    Value *root;
+    const char *what;
+} UniqueCheck;
+
+static void check_name_once(const char *key, size_t len, void *ctx) {
+    UniqueCheck *check = ctx;
+    NameCount count = {key, len, 0};
+    check->walk(check->root, count_name, &count);
+    if (count.seen > 1) {
+        lyra_panic("%s binds `%s` more than once", check->what, key);
+    }
+}
+
+// Panic if a processed parameter list binds any name twice (destructuring
+// included, a `*rest` counting as `rest`).
+static void check_params_unique(Value *params) {
+    UniqueCheck check = {walk_param_names, params, "parameter list"};
+    walk_param_names(params, check_name_once, &check);
+}
+
 
 Value *intrinsic_lambda(GC *gc, Closure *closure, Value *args) {
     // args->car = parameter list (should be a TYPE_CONS-typed Value)
@@ -124,6 +180,7 @@ Value *intrinsic_lambda(GC *gc, Closure *closure, Value *args) {
     }
 
     Value *processed_params = process_params(gc, list_head(args));
+    check_params_unique(processed_params);
 
     Value *result = make_derived_function(
         gc,
@@ -1389,9 +1446,20 @@ static size_t pattern_symbol_count(Value *pattern) {
     return count;
 }
 
+static void check_pattern_unique(Value *pattern);
+
 Value *intrinsic_match(GC *gc, Closure *closure, Value *args) {
     if (list_length(args) < 2) {
         lyra_panic("match requires at least an expression and one clause");
+    }
+
+    // Reject a pattern that repeats a name before anything is evaluated or
+    // tried, whether or not that clause would be reached.
+    for (Value *c = list_tail(args); !is_nil(c); c = list_tail(c)) {
+        Value *clause = list_head(c);
+        if (clause->type == TYPE_CONS && !is_nil(clause)) {
+            check_pattern_unique(list_head(clause));
+        }
     }
 
     // First argument is the expression to match (unevaluated)
@@ -1450,6 +1518,44 @@ static const char *pattern_unquote_kind(Value *pattern) {
     if (symbol_is(head, "unquote")) return "unquote";
     if (symbol_is(head, "unquote-splicing")) return "unquote-splicing";
     return NULL;
+}
+
+// The names `pattern` binds, mirroring pattern_bind_vars: `_` and `*_` bind
+// nothing, `*rest` binds `rest`, value patterns (,expr) and quoted literals
+// bind nothing.
+static void walk_pattern_names(Value *pattern, NameVisitor visit, void *ctx) {
+    if (pattern_unquote_kind(pattern) != NULL) {
+        return;
+    }
+    if (pattern->type == TYPE_SYMBOL) {
+        if (symbol_is(pattern, "_") || symbol_is(pattern, "*_")) {
+            return;
+        }
+        UT_string *key = pattern->data.as_symbol;
+        size_t skip = utstring_body(key)[0] == '*' ? 1 : 0;
+        visit(utstring_body(key) + skip, utstring_len(key) - skip, ctx);
+        return;
+    }
+    if (pattern->type != TYPE_CONS || is_nil(pattern)) {
+        return;
+    }
+    if (symbol_is(list_head(pattern), "quote") && list_length(pattern) == 2) {
+        return;  // standalone quoted literal
+    }
+    for (Value *p = pattern; !is_nil(p); p = list_tail(p)) {
+        Value *element = list_head(p);
+        if (element->type == TYPE_CONS && !is_nil(element) && symbol_is(list_head(element), "quote")) {
+            continue;  // quoted literal element
+        }
+        walk_pattern_names(element, visit, ctx);
+    }
+}
+
+// Panic if `pattern` binds any name twice (`_` may repeat; `,x` value
+// patterns are the way to ask for equality).
+static void check_pattern_unique(Value *pattern) {
+    UniqueCheck check = {walk_pattern_names, pattern, "match pattern"};
+    walk_pattern_names(pattern, check_name_once, &check);
 }
 
 // Helper function to recursively check pattern matching.
