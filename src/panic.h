@@ -81,13 +81,21 @@ LYRA_NORETURN void lyra_panic(const char *fmt, ...) LYRA_PRINTF_FORMAT(1, 2);
 // exits with `status`. Handlers that don't exit (the REPL) ignore it.
 LYRA_NORETURN void lyra_panic_with_status(int status, const char *fmt, ...) LYRA_PRINTF_FORMAT(2, 3);
 
+// Same, with a message of `length` raw bytes (NULs allowed) instead of a
+// format: `(panic ...)`'s message is the program's own string, and it is
+// reported byte for byte, as print/write do.
+LYRA_NORETURN void lyra_panic_bytes(int status, const char *bytes, size_t length);
+
 // Flush stdout and stderr, then end the process with `status`. The one way
 // Lyra ends the process on purpose: `(exit)`, a panic with no handler, and the
 // file / -c mode panic handler all go through it.
 LYRA_NORETURN void lyra_exit(int status);
 
-// The message of the most recent panic (without any "panic: " prefix).
+// The message of the most recent panic (without any "panic: " prefix):
+// panic_message_length() bytes, which may contain NULs, followed by a NUL. As
+// a C string it stops at the first NUL.
 const char *panic_message(void);
+size_t panic_message_length(void);
 
 // The exit status requested by the most recent panic.
 int panic_exit_status(void);

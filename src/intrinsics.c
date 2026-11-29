@@ -345,6 +345,17 @@ static void expect_arity(const char *name, Value *args, int n) {
     }
 }
 
+// The C string the OS needs for a path argument (already checked to be a
+// string). A NUL byte can't be represented in a path, and truncating at it
+// could name a different file, so it panics: it's always a programmer error.
+static const char *path_arg(const char *name, Value *path) {
+    UT_string *s = path->data.as_string;
+    if (memchr(utstring_body(s), 0, utstring_len(s))) {
+        lyra_panic("%s: a path cannot contain a NUL byte", name);
+    }
+    return utstring_body(s);
+}
+
 // Panic unless `v` is an int or a float.
 static void expect_number(GC *gc, const char *name, Value *v) {
     if (v->type != TYPE_INT && v->type != TYPE_FLOAT) {
@@ -674,7 +685,14 @@ Value *intrinsic_unique(GC *gc, Closure *closure, Value *args) {
     if (name->type != TYPE_SYMBOL && name->type != TYPE_STRING) {
         lyra_panic("unique expects a symbol or string name, but got %s", utstring_body(repr(gc, name)));
     }
-    // Same field either way; utstring_body stops at an uninterned key's NUL
+    // Symbol names never contain NUL (symbol.h), so a string name with one is
+    // rejected, as `symbol` does, rather than silently truncated.
+    if (name->type == TYPE_STRING &&
+        memchr(utstring_body(name->data.as_string), 0, utstring_len(name->data.as_string))) {
+        lyra_panic("unique: a symbol name cannot contain a NUL byte");
+    }
+    // Same field either way; for a symbol, utstring_body stops at an
+    // uninterned key's NUL, giving its print name
     return make_uninterned_symbol(gc, utstring_body(name->data.as_string));
 }
 
@@ -780,7 +798,7 @@ Value *intrinsic_load_file(GC *gc, Closure *closure, Value *args) {
         lyra_panic("load-file requires a string filename");
     }
 
-    const char *filename = utstring_body(filename_val->data.as_string);
+    const char *filename = path_arg("load-file", filename_val);
 
     // Open the file
     FILE *file = fopen(filename, "r");
@@ -829,7 +847,7 @@ Value *intrinsic_read_file(GC *gc, Closure *closure, Value *args) {
         lyra_panic("read-file requires a string path");
     }
 
-    FILE *file = platform_fopen_utf8(utstring_body(path_val->data.as_string), "rb");
+    FILE *file = platform_fopen_utf8(path_arg("read-file", path_val), "rb");
     if (!file) {
         return NIL;
     }
@@ -886,7 +904,7 @@ Value *intrinsic_write_file(GC *gc, Closure *closure, Value *args) {
         lyra_panic("write-file requires a string to write");
     }
 
-    FILE *file = platform_fopen_utf8(utstring_body(path_val->data.as_string), "wb");
+    FILE *file = platform_fopen_utf8(path_arg("write-file", path_val), "wb");
     if (!file) {
         return NIL;
     }
@@ -999,7 +1017,7 @@ static UT_string *panic_message_from_args(GC *gc, Value *args, const char *name)
 Value *intrinsic_panic(GC *gc, Closure *closure, Value *args) {
     (void)closure;
     UT_string *message = panic_message_from_args(gc, args, "panic");
-    lyra_panic("%s", utstring_body(message));
+    lyra_panic_bytes(PANIC_DEFAULT_STATUS, utstring_body(message), utstring_len(message));
 }
 
 // (panic-with-status status "a" "b" ...) - like panic, but when the panic
@@ -1020,7 +1038,7 @@ Value *intrinsic_panic_with_status(GC *gc, Closure *closure, Value *args) {
                    status->data.as_int);
     }
     UT_string *message = panic_message_from_args(gc, list_tail(args), "panic-with-status");
-    lyra_panic_with_status(status->data.as_int, "%s", utstring_body(message));
+    lyra_panic_bytes(status->data.as_int, utstring_body(message), utstring_len(message));
 }
 
 // (command-line-args) - a fresh list of strings: the script path ("-c" for
@@ -1402,7 +1420,7 @@ Value *intrinsic_list_directory(GC *gc, Closure *closure, Value *args) {
         lyra_panic("list-directory requires a string path");
     }
 
-    const char *path = utstring_body(path_val->data.as_string);
+    const char *path = path_arg("list-directory", path_val);
 
     char **entries = platform_list_directory(path);
     if (!entries) {
