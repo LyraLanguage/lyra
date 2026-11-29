@@ -10,7 +10,16 @@
 // collection is still reachable (survival by age, in collections). At exit it
 // prints a one-line JSON report to stderr ("LYRA_GC_STATS {...}").
 //
-// Environment variable, read at startup:
+// Environment variables, read at startup:
+//   LYRA_GC_GROWTH=F        heap growth factor: after a collection, the next
+//                           one runs when the heap reaches F x the live set
+//                           (default 2, as in gc.c).
+//   LYRA_GC_MIN_OBJECTS=M   ...but never below M objects (default 1000).
+//                           These two exist to measure the time/memory
+//                           tradeoff of the threshold policy; they are not a
+//                           user-facing tuning knob.
+//   LYRA_GC_SURVIVAL=0      skip the per-collection survival walk, so the
+//                           run's time is closer to an uninstrumented one.
 //   LYRA_GC_PROBE_EVERY=N   collect every N allocations instead of at the
 //                           ordinary threshold. This simulates a nursery
 //                           of N objects: the share of each N-object cohort
@@ -23,6 +32,11 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include "types/value.h"
+
+// gc_init / gc_collect: the next collection threshold, given the live object
+// count after a collection (0 at startup) and gc.c's own choice; it differs
+// only when LYRA_GC_GROWTH or LYRA_GC_MIN_OBJECTS is set.
+size_t gc_stats_threshold(size_t live, size_t ordinary);
 
 // gc_maybe_collect: whether LYRA_GC_PROBE_EVERY is set (it then replaces the
 // ordinary threshold), and if so whether a collection is due.
@@ -50,13 +64,15 @@ double gc_stats_now(void);
 // Print the report. Called from gc_free_all; also registered with atexit so
 // runs that exit early still report. Prints only once.
 void gc_stats_report(void);
+// gc->peak_objects at exit, for the report.
+void gc_stats_note_peak(size_t peak_objects);
 
 #define GC_STATS_VALUE_TYPE(t) gc_stats_value_type(t)
-#define GC_STATS_REPORT() gc_stats_report()
+#define GC_STATS_REPORT(gc) (gc_stats_note_peak((gc)->peak_objects), gc_stats_report())
 
 #else
 
 #define GC_STATS_VALUE_TYPE(t) ((void)0)
-#define GC_STATS_REPORT() ((void)0)
+#define GC_STATS_REPORT(gc) ((void)0)
 
 #endif

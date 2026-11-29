@@ -1,0 +1,57 @@
+; k-nucleotide (Computer Language Benchmarks Game), with its input generated
+; in-process the way fasta does (the Game's linear congruential generator and
+; the homo sapiens nucleotide frequencies), 20,000 nucleotides. Dict-heavy:
+; every k-mer of each length is a fresh string, counted in a persistent dict
+; by path-copying assoc. Prints the counts the Game asks for, unsorted.
+
+; (str a b ...): concatenate the printed forms of any values.
+(define str (lambda (*xs) (join (map string xs) "")))
+
+(define len 20000)
+
+; fasta's generator: seed = (seed * 3877 + 29573) mod 139968. Cumulative
+; frequencies of a, c, g, t scaled to 139968.
+(fn next-seed (s) (car (cdr (divmod (+ (* s 3877) 29573) 139968))))
+(fn nucleotide (r)
+  (if (< r 42396) 65 (if (< r 70110) 67 (if (< r 97754) 71 84))))   ; A C G T
+
+(fn gen (k seed acc)
+  (if (= k 0)
+      acc
+      (begin
+        (define s (next-seed seed))
+        (gen (- k 1) s (cons (nucleotide s) acc)))))
+
+(define dna (from-bytes (gen len 42 nil)))
+
+; Counts of every k-mer in dna.
+(fn frequencies (k)
+  (begin
+    (fn walk (i counts)
+      (if (> (+ i k) len)
+          counts
+          (begin
+            (define key (slice dna i (+ i k)))
+            (define old (get counts key))
+            (walk (+ i 1) (assoc counts key (if (= old missing) 1 (+ old 1)))))))
+    (walk 0 (dict))))
+
+(fn count-of (counts key)
+  (begin (define c (get counts key)) (if (= c missing) 0 c)))
+
+(fn show (k keys)
+  (begin
+    (define counts (frequencies k))
+    (fn each (ks)
+      (if (is-nil ks)
+          nil
+          (begin (print (str (car ks) " " (count-of counts (car ks)))) (each (cdr ks)))))
+    (each keys)))
+
+(show 1 '("A" "C" "G" "T"))
+(show 2 '("AA" "AC" "AG" "AT" "CA" "CC" "CG" "CT" "GA" "GC" "GG" "GT" "TA" "TC" "TG" "TT"))
+(show 3 '("GGT"))
+(show 4 '("GGTA"))
+(show 6 '("GGTATT"))
+(show 12 '("GGTATTTTAATT"))
+(show 18 '("GGTATTTTAATTTATAGT"))

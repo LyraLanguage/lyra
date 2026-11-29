@@ -1,0 +1,43 @@
+; spectral-norm (Computer Language Benchmarks Game), n = 60. Float-heavy:
+; every arithmetic result is a boxed float, and vectors are lists. Lyra floats
+; are 32-bit, so the result (about 1.2742) matches the Game's double-precision
+; output only to about five digits. There is no sqrt intrinsic, so the final
+; square root is a few Newton steps.
+(define n 60)
+
+(fn half (x) (car (divmod x 2)))
+
+(fn a (i j)
+  (/ 1.0 (float (+ (half (* (+ i j) (+ i j 1))) i 1))))
+
+; (sum over j of (f i j) * v_j), for v given as a list starting at index j.
+(fn row-dot (f i j v acc)
+  (if (is-nil v) acc (row-dot f i (+ j 1) (cdr v) (+ acc (* (f i j) (car v))))))
+
+; The matrix-vector product with entries (f i j), rows i = 0 .. n-1.
+(fn mul (f v)
+  (begin
+    (fn rows (i)
+      (if (= i n) nil (cons (row-dot f i 0 v 0.0) (rows (+ i 1)))))
+    (rows 0)))
+
+(define at (lambda (i j) (a j i)))
+(fn mul-ata (v) (mul at (mul a v)))
+
+(fn ones (k) (if (= k 0) nil (cons 1.0 (ones (- k 1)))))
+
+(fn iterate (k u v)
+  (if (= k 0)
+      (cons u (cons v nil))
+      (begin
+        (define v2 (mul-ata u))
+        (iterate (- k 1) (mul-ata v2) v2))))
+
+(fn dot (x y acc) (if (is-nil x) acc (dot (cdr x) (cdr y) (+ acc (* (car x) (car y))))))
+
+(fn sqrt-iter (x g k) (if (= k 0) g (sqrt-iter x (* 0.5 (+ g (/ x g))) (- k 1))))
+
+(define uv (iterate 10 (ones n) nil))
+(define u (car uv))
+(define v (car (cdr uv)))
+(print (string (sqrt-iter (/ (dot u v 0.0) (dot v v 0.0)) 1.0 20)))

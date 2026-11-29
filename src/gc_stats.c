@@ -27,6 +27,9 @@ typedef struct {
 static struct {
     bool initialized, reported;
     uint64_t probe_every;    // 0: collect only at the ordinary threshold
+    double growth;           // LYRA_GC_GROWTH, 0 if unset
+    uint64_t min_objects;    // LYRA_GC_MIN_OBJECTS, 0 if unset
+    bool survival;           // run the survival walk (LYRA_GC_SURVIVAL, default on)
     double start;
 
     Tally alloc_by_type[GC_TYPES];
@@ -49,6 +52,7 @@ static struct {
     double pending_mark;     // this collection's mark time, until its sweep ends
     Tally live_last, live_max;
     Tally heap_max;          // largest heap seen at a collection (before sweeping)
+    size_t peak_objects;     // gc->peak_objects at exit
     // Survival by age: at a collection, a cohort's age is 1 if it was
     // allocated since the previous collection, 2 if before that, and so on.
     // alive_at_age[a] sums what was still reachable at age a; cohort_at_age[a]
@@ -73,6 +77,12 @@ static void init(void) {
     st.start = gc_stats_now();
     const char *every = getenv("LYRA_GC_PROBE_EVERY");
     if (every) st.probe_every = strtoull(every, NULL, 10);
+    const char *growth = getenv("LYRA_GC_GROWTH");
+    if (growth) st.growth = strtod(growth, NULL);
+    const char *min_objects = getenv("LYRA_GC_MIN_OBJECTS");
+    if (min_objects) st.min_objects = strtoull(min_objects, NULL, 10);
+    const char *survival = getenv("LYRA_GC_SURVIVAL");
+    st.survival = !(survival && survival[0] == '0');
     // Calibrate the clock's own cost, so malloc samples measure malloc.
     double c0 = gc_stats_now(), c1 = c0;
     for (int i = 0; i < 10000; i++) c1 = gc_stats_now();
@@ -83,6 +93,15 @@ static void init(void) {
 static void tally_add(Tally *t, uint64_t bytes) {
     t->count++;
     t->bytes += bytes;
+}
+
+size_t gc_stats_threshold(size_t live, size_t ordinary) {
+    init();
+    if (!st.growth && !st.min_objects) return ordinary;
+    double growth = st.growth > 0 ? st.growth : 2.0;
+    size_t min_objects = st.min_objects ? (size_t)st.min_objects : 1000;
+    size_t next = (size_t)((double)live * growth);
+    return next < min_objects ? min_objects : next;
 }
 
 bool gc_stats_fixed_interval(void) {
@@ -125,6 +144,9 @@ void gc_stats_value_type(ValueType type) {
 
 void gc_stats_after_mark(GC *gc, double mark_seconds) {
     init();
+    st.mark_seconds += mark_seconds;
+    st.pending_mark = mark_seconds;
+    if (!st.survival) return;
     double t0 = gc_stats_now();
     unsigned now = st.epoch;
     Tally live = {0, 0}, heap = {0, 0};
@@ -150,8 +172,6 @@ void gc_stats_after_mark(GC *gc, double mark_seconds) {
     st.live_last = live;
     if (live.bytes > st.live_max.bytes) st.live_max = live;
     if (heap.bytes > st.heap_max.bytes) st.heap_max = heap;
-    st.pending_mark = mark_seconds;
-    st.mark_seconds += mark_seconds;
     st.walk_seconds += gc_stats_now() - t0;
 }
 
@@ -162,6 +182,10 @@ void gc_stats_after_sweep(double sweep_seconds) {
     st.collections++;
     st.epoch++;
     st.since_collect = 0;
+}
+
+void gc_stats_note_peak(size_t peak_objects) {
+    st.peak_objects = peak_objects;
 }
 
 // ---- Report ----------------------------------------------------------------
@@ -179,7 +203,9 @@ void gc_stats_report(void) {
         ? st.malloc_seconds / (double)st.malloc_samples * (double)st.alloc_total.count : 0;
 
     fprintf(stderr, "LYRA_GC_STATS {");
-    fprintf(stderr, "\"probe_every\":%llu,\"total_s\":%.6f,", (unsigned long long)st.probe_every, total);
+    fprintf(stderr, "\"probe_every\":%llu,\"growth\":%g,\"min_objects\":%llu,\"survival_walk\":%s,\"total_s\":%.6f,",
+            (unsigned long long)st.probe_every, st.growth, (unsigned long long)st.min_objects,
+            st.survival ? "true" : "false", total);
     print_tally("alloc", st.alloc_total, true);
     fprintf(stderr, "\"alloc_by_type\":{");
     for (int i = 0; i < GC_TYPES; i++) print_tally(gc_type_names[i], st.alloc_by_type[i], i + 1 < GC_TYPES);
@@ -194,6 +220,7 @@ void gc_stats_report(void) {
     print_tally("live_last", st.live_last, true);
     print_tally("live_max", st.live_max, true);
     print_tally("heap_max", st.heap_max, true);
+    fprintf(stderr, "\"peak_objects\":%zu,", st.peak_objects);
     // [age, alive objects, cohort objects, alive bytes, cohort bytes]
     fprintf(stderr, "\"survival\":[");
     for (int a = 1; a < MAX_AGE; a++)

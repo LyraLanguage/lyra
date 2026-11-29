@@ -12,6 +12,24 @@ whether a generational collector pays off.
 | `lists.lyra` | `filter` / `map` / `foldl` over a 2,000-element list that stays live, 40 passes |
 | `dicts.lyra` | 15 rounds of building a 2,000-entry dict and set by path-copying inserts, then 2,000 lookups |
 | `tiny.lyra` | a ~60-line Lisp interpreter written in Lyra, running `fact`, `fib 15` and friends |
+| `binary_trees.lyra` | Benchmarks Game binary-trees, max depth 10: many short-lived complete trees beside one long-lived tree (the canonical GC stress test) |
+| `fannkuch.lyra` | Benchmarks Game fannkuch-redux, n = 7, list version: all 5,040 permutations stay live while each flip sequence allocates short-lived copies |
+| `spectral_norm.lyra` | Benchmarks Game spectral-norm, n = 60: float-heavy, every result a boxed float, vectors as lists |
+| `k_nucleotide.lyra` | Benchmarks Game k-nucleotide on 20,000 nucleotides generated with fasta's generator: string slices counted in persistent dicts |
+
+The Benchmarks Game programs are written in idiomatic Lyra rather than ported
+line by line, at sizes that run in about a second. binary-trees prints exactly
+the Game's output for its depth, and fannkuch prints the correct maximum flip
+count, but not the Game's checksum, which depends on the Game's permutation
+order. spectral-norm matches the Game to about five digits, since Lyra floats
+are 32-bit. k-nucleotide prints its counts unsorted. Skipped for now:
+- **pidigits** needs bignums.
+- **regex-redux** needs regular expressions.
+- **n-body** and **mandelbrot** are float workloads like spectral-norm. There's
+  no `sqrt` intrinsic either, which n-body needs every step (spectral-norm
+  needs it once).
+- **reverse-complement** and standalone **fasta** are mostly string I/O.
+  fasta's generator is already in `k_nucleotide.lyra`.
 
 ## Instrumented build
 
@@ -39,13 +57,29 @@ would copy.
 
 The stats walk between mark and sweep is timed separately and excluded from
 the reported GC times, but it does slow the instrumented run down; take wall
-time and peak memory from a plain build.
+time and peak memory from a plain build, or turn the walk off with
+`LYRA_GC_SURVIVAL=0`.
+
+`LYRA_GC_GROWTH=F` and `LYRA_GC_MIN_OBJECTS=M` replace the threshold policy.
+The next collection runs when the heap reaches max(F x live objects, M); gc.c's
+own policy is F = 2, M = 1,000. They exist only in the instrumented build, to
+measure the time/memory tradeoff. They are not a user-facing knob, and whether
+there should be one is an open question on #62.
 
 ## Running
 
 ```bash
 python bench/gc/run.py --plain build/Release/lyra.exe \
     --stats build-stats/Release/lyra.exe --label Release --json release.json
+```
+
+`--sweep` runs the threshold sweep instead: each workload under every
+combination of growth factor and minimum (`GROWTHS` x `MIN_OBJECTS` in
+`run.py`), with the survival walk off, reporting wall time, process peak memory
+and collection count per setting:
+
+```bash
+python bench/gc/run.py --stats build-stats/Release/lyra.exe --sweep --repeat 2
 ```
 
 `--plain` is an ordinary build, used for wall time (best of `--repeat`) and peak

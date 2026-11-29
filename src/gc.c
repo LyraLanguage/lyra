@@ -37,6 +37,9 @@ void gc_init(GC *gc) {
     gc->head = NULL;
     gc->num_objects = 0;
     gc->max_objects = GC_INITIAL_THRESHOLD;
+#ifdef LYRA_GC_STATS
+    gc->max_objects = gc_stats_threshold(0, GC_INITIAL_THRESHOLD);
+#endif
     gc->gensym_counter = 0;
     gc->uninterned_counter = 0;
     gc->total_allocs = 0;
@@ -409,11 +412,14 @@ void gc_collect(GC *gc, Closure *root_closure) {
     if (gc->max_objects < GC_INITIAL_THRESHOLD) {
         gc->max_objects = GC_INITIAL_THRESHOLD;
     }
+#ifdef LYRA_GC_STATS
+    gc->max_objects = gc_stats_threshold(gc->num_objects, gc->max_objects);
+#endif
 }
 
 // Clean up all GC-managed memory
 void gc_free_all(GC *gc) {
-    GC_STATS_REPORT();
+    GC_STATS_REPORT(gc);
     // First pass: release every closure's hash table while all Variables are alive
     release_closure_tables(gc, true);
 

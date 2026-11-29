@@ -20,7 +20,11 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-WORKLOADS = ["loop", "lists", "dicts", "tiny"]
+WORKLOADS = ["loop", "lists", "dicts", "tiny",
+             "binary_trees", "fannkuch", "spectral_norm", "k_nucleotide"]
+# The threshold-policy sweep (--sweep): growth factor x minimum objects.
+GROWTHS = [1.5, 2, 4, 8]
+MIN_OBJECTS = [1_000, 10_000, 100_000]
 NURSERIES = [10_000, 100_000, 1_000_000]
 
 
@@ -93,7 +97,8 @@ def stats_of(stderr):
 
 def run_stats(lyra, workload, **env_extra):
     env = base_env()
-    env.pop("LYRA_GC_PROBE_EVERY", None)
+    for k in ("LYRA_GC_PROBE_EVERY", "LYRA_GC_GROWTH", "LYRA_GC_MIN_OBJECTS", "LYRA_GC_SURVIVAL"):
+        env.pop(k, None)
     env.update({k: str(v) for k, v in env_extra.items()})
     secs, peak, out, err, rc = RUN([lyra, os.path.join(HERE, workload + ".lyra")], env)
     if rc != 0:
@@ -132,6 +137,47 @@ def measure(plain, stats, repeat):
         results[w] = r
         print(f"  measured {w}", file=sys.stderr)
     return results
+
+
+def sweep(stats, repeat):
+    """Time and peak memory for each threshold setting (survival walk off)."""
+    results = {}
+    for w in WORKLOADS:
+        rows = {}
+        ref = None
+        for g in GROWTHS:
+            for m in MIN_OBJECTS:
+                best = None
+                for _ in range(repeat):
+                    d = run_stats(stats, w, LYRA_GC_GROWTH=g, LYRA_GC_MIN_OBJECTS=m, LYRA_GC_SURVIVAL=0)
+                    if best is None or d["wall_s"] < best["wall_s"]:
+                        best = d
+                ref = ref or best["stdout"]
+                if best["stdout"] != ref:
+                    raise RuntimeError(f"{w}: output differs at growth {g}, min {m}")
+                rows[f"{g}/{m}"] = best
+        results[w] = rows
+        print(f"  swept {w}", file=sys.stderr)
+    return results
+
+
+def sweep_report(results, label):
+    settings = [(g, m) for g in GROWTHS for m in MIN_OBJECTS]
+    ws = list(results)
+    lines = [f"### {label}: collection threshold sweep", "",
+             "Rows: growth factor x minimum objects (the next collection runs when the heap reaches "
+             "max(growth x live, minimum)); 2 x 1,000 is the current policy. Cells: wall time / peak "
+             "memory of the process / collections. Instrumented build with the survival walk off.", ""]
+    lines.append("| growth x min | " + " | ".join(ws) + " |")
+    lines.append("|---|" + "---|" * len(ws))
+    for g, m in settings:
+        cells = []
+        for w in ws:
+            d = results[w][f"{g}/{m}"]
+            cells.append(f"{d['wall_s']:.2f} s / {d['peak_bytes'] / 1e6:.0f} MB / {d['collections']:,}")
+        mark = " **(current)**" if (g, m) == (2, 1_000) else ""
+        lines.append(f"| {g} x {m:,}{mark} | " + " | ".join(cells) + " |")
+    return "\n".join(lines)
 
 
 def mb(b):
@@ -208,11 +254,21 @@ def main():
     ap.add_argument("--repeat", type=int, default=3)
     ap.add_argument("--json", help="also write raw results here")
     ap.add_argument("--workloads", nargs="*", help=f"subset of {WORKLOADS}")
+    ap.add_argument("--sweep", action="store_true",
+                    help="instead, sweep the collection threshold (LYRA_GC_GROWTH x LYRA_GC_MIN_OBJECTS) "
+                         "with the --stats build")
     args = ap.parse_args()
     if args.workloads:
         WORKLOADS[:] = args.workloads
     args.plain = args.plain and os.path.abspath(args.plain)
     args.stats = args.stats and os.path.abspath(args.stats)
+    if args.sweep:
+        results = sweep(args.stats, args.repeat)
+        if args.json:
+            with open(args.json, "w") as f:
+                json.dump(results, f, indent=1)
+        print(sweep_report(results, args.label))
+        return
     results = measure(args.plain, args.stats, args.repeat)
     if args.json:
         with open(args.json, "w") as f:
