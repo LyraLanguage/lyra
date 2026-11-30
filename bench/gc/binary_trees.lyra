@@ -3,9 +3,6 @@
 ; long-lived tree stays live. A node is the list (left right); a leaf is
 ; (nil nil). Max depth 10 here (the Game uses 21).
 
-; (str a b ...): concatenate the printed forms of any values.
-(define str (lambda (*xs) (join (map string xs) "")))
-
 (define min-depth 4)
 (define max-depth 10)
 
@@ -24,7 +21,7 @@
 (fn sum-checks (i d acc)
   (if (= i 0) acc (sum-checks (- i 1) d (+ acc (check (make d))))))
 
-(print (str "stretch tree of depth " (+ max-depth 1) "\t check: "
+(print (string "stretch tree of depth " (+ max-depth 1) "\t check: "
                (check (make (+ max-depth 1)))))
 
 (define long-lived (make max-depth))
@@ -34,9 +31,9 @@
       nil
       (begin
         (define iterations (pow2 (+ (- max-depth d) min-depth)))
-        (print (str iterations "\t trees of depth " d "\t check: "
+        (print (string iterations "\t trees of depth " d "\t check: "
                        (sum-checks iterations d 0)))
         (depths (+ d 2)))))
 (depths min-depth)
 
-(print (str "long lived tree of depth " max-depth "\t check: " (check long-lived)))
+(print (string "long lived tree of depth " max-depth "\t check: " (check long-lived)))

@@ -5,9 +5,6 @@
 ; maximum flip count (16 for n = 7). The Game's checksum depends on its exact
 ; permutation order, so it is not reproduced.
 
-; (str a b ...): concatenate the printed forms of any values.
-(define str (lambda (*xs) (join (map string xs) "")))
-
 (define n 7)
 
 (fn range (lo hi) (if (> lo hi) nil (cons lo (range (+ lo 1) hi))))
@@ -37,6 +34,6 @@
 
 (define all (perms (range 1 n)))
 
-(print (str "Pfannkuchen(" n ") = "
+(print (string "Pfannkuchen(" n ") = "
                (foldl (lambda (best p) (begin (define f (count-flips p 0)) (if (> f best) f best)))
                       0 all)))

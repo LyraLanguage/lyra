@@ -4,9 +4,6 @@
 ; every k-mer of each length is a fresh string, counted in a persistent dict
 ; by path-copying assoc. Prints the counts the Game asks for, unsorted.
 
-; (str a b ...): concatenate the printed forms of any values.
-(define str (lambda (*xs) (join (map string xs) "")))
-
 (define len 20000)
 
 ; fasta's generator: seed = (seed * 3877 + 29573) mod 139968. Cumulative
@@ -45,7 +42,7 @@
     (fn each (ks)
       (if (is-nil ks)
           nil
-          (begin (print (str (car ks) " " (count-of counts (car ks)))) (each (cdr ks)))))
+          (begin (print (string (car ks) " " (count-of counts (car ks)))) (each (cdr ks)))))
     (each keys)))
 
 (show 1 '("A" "C" "G" "T"))
