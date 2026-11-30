@@ -1,4 +1,7 @@
 #include "repr.h"
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include "types/value.h"
 #include "types/list.h"
 #include "types/symbol.h"
@@ -6,6 +9,50 @@
 
 
 static UT_string *repr_internal(Value *val, UT_string *out);
+
+// Print a float as the shortest decimal text that reads back to the identical
+// float (#74). Lyra floats are 32-bit, so 9 significant digits always suffice.
+// The reader has no exponent syntax (a number token is '-', digits and '.'),
+// so the digits are laid out positionally, and a whole number keeps a ".0" so
+// it reads back as a float, not an int. The digits come from "%.*e" and are
+// collected by hand, so the C locale's decimal point never matters. inf and
+// nan have no reader syntax; they print as the C library spells them.
+static void repr_float(float f, UT_string *out) {
+    if (!isfinite(f)) {
+        utstring_printf(out, "%g", f);
+        return;
+    }
+    char buf[64];
+    for (int precision = 1; precision <= 9; precision++) {
+        snprintf(buf, sizeof buf, "%.*e", precision - 1, f);
+        if (precision == 9 || strtof(buf, NULL) == f) break;
+    }
+    char digits[16];
+    size_t ndigits = 0;
+    const char *p = buf;
+    if (*p == '-') p++;
+    for (; *p && *p != 'e' && *p != 'E'; p++) {
+        if (*p >= '0' && *p <= '9' && ndigits < sizeof digits - 1) digits[ndigits++] = *p;
+    }
+    digits[ndigits] = '\0';
+    int exp10 = (*p == 'e' || *p == 'E') ? atoi(p + 1) : 0;
+    int point = exp10 + 1;  // digits before the decimal point
+
+    if (signbit(f)) utstring_printf(out, "-");
+    if (f == 0) {
+        utstring_printf(out, "0.0");
+    } else if (point <= 0) {
+        utstring_printf(out, "0.");
+        for (int i = 0; i < -point; i++) utstring_printf(out, "0");
+        utstring_printf(out, "%s", digits);
+    } else if ((size_t)point >= ndigits) {
+        utstring_printf(out, "%s", digits);
+        for (int i = 0; i < point - (int)ndigits; i++) utstring_printf(out, "0");
+        utstring_printf(out, ".0");
+    } else {
+        utstring_printf(out, "%.*s.%s", point, digits, digits + point);
+    }
+}
 
 UT_string *repr_string(UT_string *s, UT_string *out) {
     utstring_printf(out, "\"");
@@ -95,14 +142,7 @@ static UT_string *repr_internal(Value *val, UT_string *out) {
             utstring_printf(out, "%d", val->data.as_int);
             break;
         case TYPE_FLOAT:
-            // Whole numbers keep a ".0" so floats stay distinguishable from ints.
-            // (The range check also keeps the comparison away from NaN/inf and
-            // from values too large for an int, where the old cast was UB.)
-            if (val->data.as_float > -1e9f && val->data.as_float < 1e9f && val->data.as_float == (float)(long long)val->data.as_float) {
-                utstring_printf(out, "%.1f", val->data.as_float);  // "3.0"
-            } else {
-                utstring_printf(out, "%g", val->data.as_float);    // "3.14159" (strips trailing zeros)
-            }
+            repr_float(val->data.as_float, out);
             break;
         case TYPE_STRING:
             repr_string(val->data.as_string, out);

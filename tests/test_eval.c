@@ -2461,17 +2461,17 @@ START_TEST(test_int_float_conversion)
     ck_assert_str_eq(eval_repr(&gc, closure, "(round -3.5)"), "-4");
     ck_assert_str_eq(eval_repr(&gc, closure, "(truncate -2.9)"), "-2");
     ck_assert_str_eq(eval_repr(&gc, closure, "(truncate 5)"), "5");
-    ck_assert_panics(&gc, closure, "(truncate 3000000000.0)", "truncate cannot convert 3e+09: out of range");
+    ck_assert_panics(&gc, closure, "(truncate 3000000000.0)", "truncate cannot convert 3000000000.0: out of range");
     ck_assert_str_eq(eval_repr(&gc, closure, "(floor 7)"), "7");
-    ck_assert_panics(&gc, closure, "(floor 3000000000.0)", "floor cannot convert 3e+09: out of range");
+    ck_assert_panics(&gc, closure, "(floor 3000000000.0)", "floor cannot convert 3000000000.0: out of range");
     ck_assert_panics(&gc, closure, "(round 'x)", "round expects a number, but got x");
     ck_assert_panics(&gc, closure, "(ceiling)", "ceiling expects exactly 1 argument, but got 0");
     ck_assert_panics(&gc, closure, "(int)", "int expects exactly 1 argument, but got 0");
     ck_assert_panics(&gc, closure, "(float 1 2)", "float expects exactly 1 argument, but got 2");
     ck_assert_panics(&gc, closure, "(int \"42\")", "int expects a number, but got \"42\"");
     ck_assert_panics(&gc, closure, "(float 'x)", "float expects a number, but got x");
-    ck_assert_panics(&gc, closure, "(int 3000000000.0)", "int cannot convert 3e+09: out of range");
-    ck_assert_panics(&gc, closure, "(int -3000000000.0)", "int cannot convert -3e+09: out of range");
+    ck_assert_panics(&gc, closure, "(int 3000000000.0)", "int cannot convert 3000000000.0: out of range");
+    ck_assert_panics(&gc, closure, "(int -3000000000.0)", "int cannot convert -3000000000.0: out of range");
 
     gc_free_all(&gc);
 }
