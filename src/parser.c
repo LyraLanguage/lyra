@@ -283,7 +283,7 @@ static Value* parse_atom(GC *gc, Token* tok) {
             // A number token holds only '-', digits and '.', so its body is a
             // NUL-free C string and the C conversions see all of it.
             if (utstring_find(tok->value, 0, ".", 1) >= 0) {
-                val = make_float(gc, atof(utstring_body(tok->value)));
+                val = make_float(gc, strtof(utstring_body(tok->value), NULL));
             } else {
                 // strtoll, not strtol: long is 32-bit on Windows. Out-of-range
                 // literals are a parse error (NULL), never a silent wrap.

@@ -481,6 +481,80 @@ START_TEST(test_repr_errors)
 }
 END_TEST
 
+// ---- repr / read round trip ---------------------------------------------------
+
+// Whether `(= (read (repr x)) x)` holds for the Lyra expression `x`.
+static bool roundtrips(Interp *in, const char *expr) {
+    char src[256];
+    snprintf(src, sizeof src, "(= (read (repr %s)) %s)", expr, expr);
+    return run_true(in, src);
+}
+
+START_TEST(test_repr_read_roundtrip)
+{
+    Interp in; interp_init(&in);
+    const char *exprs[] = {
+        "42", "-7", "0", "3.0", "3.5", "0.25", "\"hi\"", "\"\"",
+        "\"a\\nb\\t\\\"q\\\\\\r\"", "(from-bytes '(97 0 98))",
+        "'foo", "'(1 2 3)", "'(1 (2 (3 \"x\")) foo)", "'(a 'b (c 2.5))", "nil", "'()",
+        "(bytes \"abc\")",
+    };
+    for (size_t i = 0; i < sizeof exprs / sizeof *exprs; i++) {
+        ck_assert_msg(roundtrips(&in, exprs[i]), "round trip failed for %s", exprs[i]);
+    }
+    // `read` doesn't evaluate, so dicts and sets (printed in constructor form)
+    // come back as the constructor call; evaluating it rebuilds an equal value.
+    ck_assert(run_true(&in, "(= (eval-string (repr (dict ('a 1) ('b '(2 3))))) (dict ('a 1) ('b '(2 3))))"));
+    ck_assert(run_true(&in, "(= (eval-string (repr (set 'a 2 \"s\"))) (set 'a 2 \"s\"))"));
+    ck_assert(run_true(&in, "(= (eval-string (repr (dict))) (dict))"));
+    interp_free(&in);
+}
+END_TEST
+
+// Lyra floats are 32-bit. repr prints the shortest text that reads back to the
+// same float, positionally (the reader has no exponent syntax), and a whole
+// number keeps its ".0" so it reads back as a float, not an int.
+START_TEST(test_repr_float_roundtrip)
+{
+    Interp in; interp_init(&in);
+    const char *exprs[] = {
+        "0.1", "(+ 0.1 0.2)", "3.14159265", "1.0", "-1.0", "100.0", "0.0", "-0.0",
+        "1000000000.0", "123456789.0", "340282300000000000000000000000000000000.0",
+        "0.00000000000000000000000000000000000001", "0.000001", "16777216.0",
+        "-2.5", "0.3", "(/ 1.0 3.0)", "(float 7)",
+    };
+    for (size_t i = 0; i < sizeof exprs / sizeof *exprs; i++) {
+        ck_assert_msg(roundtrips(&in, exprs[i]), "round trip failed for %s", exprs[i]);
+        char src[256];
+        snprintf(src, sizeof src, "(is-float (read (repr %s)))", exprs[i]);
+        ck_assert_msg(run_true(&in, src), "not read back as a float: %s", exprs[i]);
+    }
+    // Shortest digits, and the exact text for the cases the task named.
+    assert_repr(&in, "0.1", "0.1");
+    assert_repr(&in, "(+ 0.1 0.2)", "0.3");
+    assert_repr(&in, "3.14159265", "3.1415927");
+    assert_repr(&in, "1.0", "1.0");
+    assert_repr(&in, "-0.0", "-0.0");
+    assert_repr(&in, "1000000000.0", "1000000000.0");
+    assert_repr(&in, "0.000001", "0.000001");
+    interp_free(&in);
+}
+END_TEST
+
+// Known limits, pinned so a change is noticed (open questions, #74):
+// `missing` prints as `#:missing`, and `true`/`false` read back as symbols.
+START_TEST(test_repr_read_roundtrip_limits)
+{
+    Interp in; interp_init(&in);
+    ck_assert(!roundtrips(&in, "missing"));
+    // `true`/`false` are variables, not literals: `read` gives the symbol, and
+    // evaluating it gives the boolean back.
+    ck_assert(!roundtrips(&in, "true"));
+    ck_assert(run_true(&in, "(= (eval-string (repr true)) true)"));
+    interp_free(&in);
+}
+END_TEST
+
 // ---- NUL safety in string, write, repr, the reader and symbol ------------------
 
 START_TEST(test_nul_in_concat_and_conversion)
@@ -629,6 +703,9 @@ static Suite *string_suite(void) {
     tcase_add_test(tc, test_repr_values);
     tcase_add_test(tc, test_repr_unreadable);
     tcase_add_test(tc, test_repr_errors);
+    tcase_add_test(tc, test_repr_read_roundtrip);
+    tcase_add_test(tc, test_repr_float_roundtrip);
+    tcase_add_test(tc, test_repr_read_roundtrip_limits);
     tcase_add_test(tc, test_symbol_rejects_nul);
     tcase_add_test(tc, test_unique_rejects_nul);
     tcase_add_test(tc, test_paths_reject_nul);
