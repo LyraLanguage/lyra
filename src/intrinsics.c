@@ -801,7 +801,7 @@ Value *intrinsic_load_file(GC *gc, Closure *closure, Value *args) {
     const char *filename = path_arg("load-file", filename_val);
 
     // Open the file
-    FILE *file = fopen(filename, "r");
+    FILE *file = platform_fopen_utf8(filename, "rb");
     if (!file) {
         // TODO: result
         printf("load-file: could not open file '%s'\n", filename);

@@ -3,16 +3,44 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+#include <wchar.h>
 
 #ifdef _WIN32
 #include <windows.h>
 
-char **platform_list_directory(const char *path) {
-    char pattern[MAX_PATH];
-    snprintf(pattern, sizeof(pattern), "%s/*", path);
+// The path is UTF-8 and the names returned are UTF-8 (the ANSI FindFirstFileA
+// would mangle non-ASCII text; see platform_file.h).
+static char *wide_to_utf8(const wchar_t *w) {
+    int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, NULL, 0, NULL, NULL);
+    if (n <= 0) return NULL;
+    char *out = malloc((size_t)n);
+    if (!out) return NULL;
+    if (WideCharToMultiByte(CP_UTF8, 0, w, -1, out, n, NULL, NULL) <= 0) {
+        free(out);
+        return NULL;
+    }
+    return out;
+}
 
-    WIN32_FIND_DATAA entry;
-    HANDLE dir = FindFirstFileA(pattern, &entry);
+char **platform_list_directory(const char *path) {
+    size_t path_len = strlen(path);
+    char *pattern = malloc(path_len + 3);
+    if (!pattern) return NULL;
+    memcpy(pattern, path, path_len);
+    memcpy(pattern + path_len, "/*", 3);
+    int wlen = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, pattern, -1, NULL, 0);
+    wchar_t *wpattern = wlen > 0 ? malloc((size_t)wlen * sizeof(wchar_t)) : NULL;
+    if (!wpattern ||
+        MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, pattern, -1, wpattern, wlen) <= 0) {
+        free(pattern);
+        free(wpattern);
+        return NULL;
+    }
+    free(pattern);
+
+    WIN32_FIND_DATAW entry;
+    HANDLE dir = FindFirstFileW(wpattern, &entry);
+    free(wpattern);
     if (dir == INVALID_HANDLE_VALUE) {
         return NULL;
     }
@@ -22,7 +50,12 @@ char **platform_list_directory(const char *path) {
     char **entries = malloc(capacity * sizeof(char *));
 
     do {
-        if (strcmp(entry.cFileName, ".") == 0 || strcmp(entry.cFileName, "..") == 0) {
+        if (wcscmp(entry.cFileName, L".") == 0 || wcscmp(entry.cFileName, L"..") == 0) {
+            continue;
+        }
+
+        char *name = wide_to_utf8(entry.cFileName);
+        if (!name) {
             continue;
         }
 
@@ -31,8 +64,8 @@ char **platform_list_directory(const char *path) {
             entries = realloc(entries, capacity * sizeof(char *));
         }
 
-        entries[count++] = _strdup(entry.cFileName);
-    } while (FindNextFileA(dir, &entry) != 0);
+        entries[count++] = name;
+    } while (FindNextFileW(dir, &entry) != 0);
 
     FindClose(dir);
     entries[count] = NULL;
