@@ -11,6 +11,8 @@ Read CLAUDE.md first, then your task's GitHub issue (`gh issue view N --comments
 
 You act as `lyra-agent-app[bot]`. `gh`, `git push` and commit authorship are already configured for that, so don't change git identity or credentials. Several agents share this one account, so start every issue or PR comment with a line naming yourself and the issue, e.g. `**implementer · #12**`. Write comments so a future reader, or a fresh agent picking the task up cold, can follow them without your session.
 
+When you answer a PR review comment, reply in its thread rather than posting a general PR comment, so the answer sits next to the line it's about. `gh` has no subcommand for this, but the REST endpoint works: find the comment's id with `gh api repos/{owner}/{repo}/pulls/N/comments`, then `gh api -X POST repos/{owner}/{repo}/pulls/N/comments/<id>/replies -f body=...` (or `-F body=@file.md` for a long reply).
+
 ## Before writing code: is the task right?
 
 If you think the task itself is wrong — a bad premise, a conflict with DESIGN.md, a better framing of the problem — **stop before implementing**, post your reasoning on the issue, and report back. Don't quietly do a different task, and don't do the task while believing it's wrong.
