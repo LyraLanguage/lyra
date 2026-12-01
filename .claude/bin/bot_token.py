@@ -77,7 +77,18 @@ def atomic_write(path, text):
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path))
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(text)
-    os.replace(tmp, path)
+    # On Windows, replacing a file that another process has open (a gh call
+    # reading hosts.yml, or a concurrent refresh from the hook or the poller)
+    # fails with "Access is denied". Such holds are brief, so retry for a while.
+    for attempt in range(20):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            if attempt == 19:
+                os.unlink(tmp)
+                raise
+            time.sleep(0.25)
 
 
 def main():
