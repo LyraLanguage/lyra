@@ -61,7 +61,7 @@ Value *intrinsic_read_many(GC *gc, Closure *closure, Value *args) {
         ParseStatus status;
         Value *form = parse_next(gc, &source, &status, true);
         if (status == PARSE_EOF) break;
-        if (status == PARSE_ERROR) {
+        if (status != PARSE_OK) {
             gc_root_restore(gc, roots);
             return MISSING;
         }

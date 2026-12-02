@@ -47,7 +47,11 @@ typedef ParseSource Lexer;
 typedef enum ParseStatus {
     PARSE_OK,     // a form was returned
     PARSE_EOF,    // nothing but whitespace/comments left (returns NULL)
-    PARSE_ERROR   // malformed input (returns NULL)
+    PARSE_ERROR,  // malformed input (returns NULL)
+    PARSE_INCOMPLETE  // the input ended inside a form: an unclosed '(', an
+                      // unterminated string, or a quote prefix with nothing
+                      // after it. More text could complete it (returns NULL).
+                      // Everything else malformed is PARSE_ERROR.
 } ParseStatus;
 
 // Start reading `length` bytes at `data`. The buffer must outlive the
@@ -67,3 +71,8 @@ Value *parse_bytes(GC *gc, const char *data, size_t length);
 // parse_bytes over a C string, for NUL-free text such as C literals (the
 // prelude, tests): strlen gives the length.
 Value *parse(GC *gc, const char *input);
+
+// How many '(' are still open after the first `length` bytes at `data`, by a
+// plain token scan (comments and strings respected; stops quietly at a lexer
+// error). The REPL uses it to indent its continuation prompt.
+size_t parse_open_depth(const char *data, size_t length);

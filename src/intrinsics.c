@@ -943,7 +943,7 @@ Value *intrinsic_eval_string(GC *gc, Closure *closure, Value *args) {
         ParseStatus status;
         Value *ast = parse_next(gc, &src, &status, false);
         if (status == PARSE_EOF) break;
-        if (status == PARSE_ERROR) {
+        if (status != PARSE_OK) {
             // parse_next has returned (and freed its tokens) by now, so
             // panicking here can't leak parser memory.
             lyra_panic("eval-string: parse error");
