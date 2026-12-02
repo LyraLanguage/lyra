@@ -202,6 +202,11 @@ run("-c: nesting too deep is a parse error" EXPECT_STATUS 1
 run("REPL: nesting too deep is a parse error, then the session goes on" EXPECT_STATUS 9
     EXPECT_OUT "Parse error" EXPECT_ERR_CONTAINS "Parse error: nesting too deep (line 1"
     STDIN "${deep_open}1${deep_close}\n(exit 9)\n")
+# Spread over lines, the entry must fail at the guard, not be read on as
+# "still open": a lone "(" on line 1 (incomplete), then the deep line.
+run("REPL: a deeply nested multi-line entry hits the nesting error at once" EXPECT_STATUS 9
+    EXPECT_OUT "Parse error" EXPECT_ERR_CONTAINS "Parse error: nesting too deep"
+    STDIN "(\n${deep_open}\n(exit 9)\n")
 
 if(failures GREATER 0)
     message(FATAL_ERROR "${failures} CLI process test(s) failed")

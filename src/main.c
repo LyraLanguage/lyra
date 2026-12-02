@@ -48,6 +48,7 @@ static bool repl_eval(GC *gc, Closure *global, Value *ast) {
         printf("%s\n", utstring_body(repr(gc, result)));
     }
     panic_pop(&handler);
+    return true;
 }
 
 // The continuation prompt for an entry still open after `length` bytes at

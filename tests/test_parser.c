@@ -452,7 +452,7 @@ START_TEST(test_parse_incomplete_vs_error)
         ck_assert_int_eq(st, PARSE_ERROR);
     }
     // A NUL is an error even inside an open list
-    parse_source_init(&src, BYTES("(a  "));
+    parse_source_init(&src, BYTES("(a \0"));
     ck_assert_int_eq(next_status(&gc, &src), PARSE_ERROR);
 
     ck_assert_int_eq(parse_open_depth("", 0), 0);
