@@ -37,7 +37,7 @@ Phrase each question so it stands alone: the context, the options you see, their
 3. ARCHITECTURE.md is updated if you changed or added something it documents.
 4. Your work is committed on a descriptively named branch and opened as a PR against `main` with `gh pr create`, with `Closes #N` in the body. If `gh` is unavailable or unauthenticated, push the branch if you can, and report the branch name instead. Never commit to or push `main`.
 
-PR description sections: **Summary**, **Judgment calls**, **Concerns** (omit if empty), **Testing**.
+PR description sections: **Summary**, **Judgment calls**, **Concerns** (omit if empty), **Ergonomics** (omit if empty), **Testing**. **Ergonomics** lists anything in Lyra that was awkward to use while you worked: a missing stdlib function you hand-rolled, a name you guessed wrong, an unhelpful error message. Note them; don't fix them unless they're in scope. Repeat them in your final report.
 
 ## Your final report to the coordinator
 
