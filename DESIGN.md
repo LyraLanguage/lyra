@@ -824,6 +824,15 @@ Core functionality should be in stdlib, not external packages:
 - **Math**: trigonometry, statistics, random, matrices, tensors
 - **Text**: string manipulation, Unicode support
 
+### Naming
+
+One rule per kind of name, so that nobody (human or LLM) has to guess:
+
+- **Type and property predicates use `is-`**: `is-int`, `is-nil`, `is-empty`. No `?` suffix.
+- **Relation predicates are plain verb phrases**: `contains`, `starts-with`, `ends-with`. They ask how two values relate, not what one value is, and `is-contains` would read badly. Again no `?`.
+- **Conversions are named after the target type**: `int`, `float`, `string`.
+- **Mutation marker:** undecided until mutation exists: #107.
+
 ## Tooling and Development Experience
 
 **Package Manager (Cargo-inspired):**

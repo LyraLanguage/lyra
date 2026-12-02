@@ -226,35 +226,35 @@ START_TEST(test_find)
 }
 END_TEST
 
-// ---- starts-with? / ends-with? -------------------------------------------------
+// ---- starts-with / ends-with -------------------------------------------------
 
 START_TEST(test_starts_ends_with)
 {
     Interp in; interp_init(&in);
-    ck_assert(run_true(&in, "(starts-with? \"hello\" \"he\")"));
-    ck_assert(run_true(&in, "(starts-with? \"hello\" \"hello\")"));
-    ck_assert(run_true(&in, "(starts-with? \"hello\" \"\")"));
-    ck_assert(run_true(&in, "(starts-with? \"\" \"\")"));
-    ck_assert(!run_true(&in, "(starts-with? \"hello\" \"lo\")"));
-    ck_assert(!run_true(&in, "(starts-with? \"he\" \"hello\")"));
-    ck_assert(!run_true(&in, "(starts-with? \"\" \"a\")"));
-    ck_assert(run_true(&in, "(ends-with? \"hello\" \"lo\")"));
-    ck_assert(run_true(&in, "(ends-with? \"hello\" \"hello\")"));
-    ck_assert(run_true(&in, "(ends-with? \"hello\" \"\")"));
-    ck_assert(run_true(&in, "(ends-with? \"\" \"\")"));
-    ck_assert(!run_true(&in, "(ends-with? \"hello\" \"he\")"));
-    ck_assert(!run_true(&in, "(ends-with? \"lo\" \"hello\")"));
-    ck_assert(!run_true(&in, "(ends-with? \"\" \"a\")"));
+    ck_assert(run_true(&in, "(starts-with \"hello\" \"he\")"));
+    ck_assert(run_true(&in, "(starts-with \"hello\" \"hello\")"));
+    ck_assert(run_true(&in, "(starts-with \"hello\" \"\")"));
+    ck_assert(run_true(&in, "(starts-with \"\" \"\")"));
+    ck_assert(!run_true(&in, "(starts-with \"hello\" \"lo\")"));
+    ck_assert(!run_true(&in, "(starts-with \"he\" \"hello\")"));
+    ck_assert(!run_true(&in, "(starts-with \"\" \"a\")"));
+    ck_assert(run_true(&in, "(ends-with \"hello\" \"lo\")"));
+    ck_assert(run_true(&in, "(ends-with \"hello\" \"hello\")"));
+    ck_assert(run_true(&in, "(ends-with \"hello\" \"\")"));
+    ck_assert(run_true(&in, "(ends-with \"\" \"\")"));
+    ck_assert(!run_true(&in, "(ends-with \"hello\" \"he\")"));
+    ck_assert(!run_true(&in, "(ends-with \"lo\" \"hello\")"));
+    ck_assert(!run_true(&in, "(ends-with \"\" \"a\")"));
     // Multi-byte
-    ck_assert(run_true(&in, "(starts-with? \"\xc3\xa9t\xc3\xa9\" \"\xc3\xa9\")"));
-    ck_assert(run_true(&in, "(ends-with? \"\xc3\xa9t\xc3\xa9\" \"t\xc3\xa9\")"));
+    ck_assert(run_true(&in, "(starts-with \"\xc3\xa9t\xc3\xa9\" \"\xc3\xa9\")"));
+    ck_assert(run_true(&in, "(ends-with \"\xc3\xa9t\xc3\xa9\" \"t\xc3\xa9\")"));
     // Embedded NUL: "a\0b" vs "a\0c"
-    ck_assert(run_true(&in, "(starts-with? (from-bytes '(97 0 98)) (from-bytes '(97 0)))"));
-    ck_assert(!run_true(&in, "(starts-with? (from-bytes '(97 0 98)) (from-bytes '(97 0 99)))"));
-    ck_assert(run_true(&in, "(ends-with? (from-bytes '(97 0 98)) (from-bytes '(0 98)))"));
-    ck_assert(!run_true(&in, "(ends-with? (from-bytes '(97 0 98)) (from-bytes '(0 99)))"));
-    ck_assert_panics(&in, "(starts-with? 1 \"a\")", "starts-with? expects a string, but got 1");
-    ck_assert_panics(&in, "(ends-with? \"a\" 1)", "ends-with? expects a string, but got 1");
+    ck_assert(run_true(&in, "(starts-with (from-bytes '(97 0 98)) (from-bytes '(97 0)))"));
+    ck_assert(!run_true(&in, "(starts-with (from-bytes '(97 0 98)) (from-bytes '(97 0 99)))"));
+    ck_assert(run_true(&in, "(ends-with (from-bytes '(97 0 98)) (from-bytes '(0 98)))"));
+    ck_assert(!run_true(&in, "(ends-with (from-bytes '(97 0 98)) (from-bytes '(0 99)))"));
+    ck_assert_panics(&in, "(starts-with 1 \"a\")", "starts-with expects a string, but got 1");
+    ck_assert_panics(&in, "(ends-with \"a\" 1)", "ends-with expects a string, but got 1");
     interp_free(&in);
 }
 END_TEST

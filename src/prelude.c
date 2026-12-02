@@ -115,7 +115,7 @@ void prelude(GC *gc, Closure *closure) {
     define_intrinsic_function(gc, closure, "get", &intrinsic_get);
     define_intrinsic_function(gc, closure, "assoc", &intrinsic_assoc);
     define_intrinsic_function(gc, closure, "dissoc", &intrinsic_dissoc);
-    define_intrinsic_function(gc, closure, "contains?", &intrinsic_contains);
+    define_intrinsic_function(gc, closure, "contains", &intrinsic_contains);
     define_intrinsic_function(gc, closure, "count", &intrinsic_count);
     define_intrinsic_function(gc, closure, "set-add", &intrinsic_set_add);
     define_intrinsic_function(gc, closure, "set-remove", &intrinsic_set_remove);
@@ -133,8 +133,8 @@ void prelude(GC *gc, Closure *closure) {
     define_intrinsic_function(gc, closure, "byte", &intrinsic_byte);
     define_intrinsic_function(gc, closure, "slice", &intrinsic_slice);
     define_intrinsic_function(gc, closure, "find", &intrinsic_find);
-    define_intrinsic_function(gc, closure, "starts-with?", &intrinsic_starts_with);
-    define_intrinsic_function(gc, closure, "ends-with?", &intrinsic_ends_with);
+    define_intrinsic_function(gc, closure, "starts-with", &intrinsic_starts_with);
+    define_intrinsic_function(gc, closure, "ends-with", &intrinsic_ends_with);
     define_intrinsic_function(gc, closure, "parse-int", &intrinsic_parse_int);
     define_intrinsic_function(gc, closure, "bytes", &intrinsic_bytes);
     define_intrinsic_function(gc, closure, "from-bytes", &intrinsic_from_bytes);
