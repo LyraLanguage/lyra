@@ -161,6 +161,7 @@ static Token lex_string(Lexer* lex) {
 
     if (peek(lex) != '"') {
         // Ran off the end of the input: an unterminated literal is a syntax error.
+        hit_end_of_input = true;
         parse_diag("Unterminated string literal (line %zu)\n", start_line);
         utstring_free(buffer);
         return make_token(TOKEN_ERROR, NULL, start_line, start_col);
