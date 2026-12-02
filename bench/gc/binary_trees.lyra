@@ -1,0 +1,39 @@
+; binary-trees (Computer Language Benchmarks Game), the canonical GC stress
+; test: allocate and walk many short-lived complete binary trees while one
+; long-lived tree stays live. A node is the list (left right); a leaf is
+; (nil nil). Max depth 10 here (the Game uses 21).
+
+(define min-depth 4)
+(define max-depth 10)
+
+(fn make (d)
+  (if (= d 0)
+      (cons nil (cons nil nil))
+      (cons (make (- d 1)) (cons (make (- d 1)) nil))))
+
+(fn check (t)
+  (if (is-nil (car t))
+      1
+      (+ 1 (check (car t)) (check (car (cdr t))))))
+
+(fn pow2 (k) (if (= k 0) 1 (* 2 (pow2 (- k 1)))))
+
+(fn sum-checks (i d acc)
+  (if (= i 0) acc (sum-checks (- i 1) d (+ acc (check (make d))))))
+
+(print (string "stretch tree of depth " (+ max-depth 1) "\t check: "
+               (check (make (+ max-depth 1)))))
+
+(define long-lived (make max-depth))
+
+(fn depths (d)
+  (if (> d max-depth)
+      nil
+      (begin
+        (define iterations (pow2 (+ (- max-depth d) min-depth)))
+        (print (string iterations "\t trees of depth " d "\t check: "
+                       (sum-checks iterations d 0)))
+        (depths (+ d 2)))))
+(depths min-depth)
+
+(print (string "long lived tree of depth " max-depth "\t check: " (check long-lived)))

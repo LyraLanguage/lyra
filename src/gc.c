@@ -15,6 +15,7 @@
 #include "types/champ.h"
 #include "types/boolean.h"
 #include "intrinsics.h"
+#include "gc_stats.h"
 
 #define GC_INITIAL_THRESHOLD 1000
 #define GC_INITIAL_ROOTS 64
@@ -36,6 +37,9 @@ void gc_init(GC *gc) {
     gc->head = NULL;
     gc->num_objects = 0;
     gc->max_objects = GC_INITIAL_THRESHOLD;
+#ifdef LYRA_GC_STATS
+    gc->max_objects = gc_stats_threshold(0, GC_INITIAL_THRESHOLD);
+#endif
     gc->gensym_counter = 0;
     gc->uninterned_counter = 0;
     gc->total_allocs = 0;
@@ -75,6 +79,14 @@ static GCObject *header_of(void *p) {
 // Every allocation comes through here first, so this is the only place a
 // collection starts during evaluation.
 static void gc_maybe_collect(GC *gc) {
+#ifdef LYRA_GC_STATS
+    // Measurement (gc_stats.h): LYRA_GC_PROBE_EVERY replaces the threshold
+    // with fixed-interval collections.
+    if (gc_stats_fixed_interval()) {
+        if (gc->auto_collect && (GC_STRESS || gc_stats_collect_due())) gc_collect(gc, NULL);
+        return;
+    }
+#endif
     if (gc->auto_collect && (GC_STRESS || gc->num_objects >= gc->max_objects)) {
         gc_collect(gc, NULL);
     }
@@ -85,7 +97,15 @@ static void gc_maybe_collect(GC *gc) {
 // its creator has filled it in sees NULL pointers and empty bitmaps, never
 // garbage. Returns the object, which starts right after its header.
 static void *gc_alloc_block_nocollect(GC *gc, size_t size, GCObjectType type) {
+#ifdef LYRA_GC_STATS
+    bool timed = gc_stats_on_alloc(size, type);
+    double t0 = timed ? gc_stats_now() : 0;
     GCObject *obj = malloc(sizeof(GCObject) + size);
+    if (timed) gc_stats_note_malloc(gc_stats_now() - t0);
+    if (obj) obj->epoch = gc_stats_epoch();
+#else
+    GCObject *obj = malloc(sizeof(GCObject) + size);
+#endif
     if (!obj) {
         fputs("lyra: out of memory\n", stderr);
         abort();
@@ -135,6 +155,7 @@ Value *gc_alloc_value(GC *gc, ValueType type, ValueData data) {
     if (value_type_has_pointer(type)) gc_push_root(gc, (void **)&data.as_cons);
     Value *value = gc_alloc_block(gc, sizeof(Value), GC_VALUE);
     gc_root_restore(gc, roots);
+    GC_STATS_VALUE_TYPE(type);
     value->type = type;
     value->data = data;
     return value;
@@ -150,6 +171,7 @@ Value *gc_alloc_cons_value(GC *gc, Value *car, Value *cdr) {
     cons->car = car;
     cons->cdr = cdr;
     Value *value = gc_alloc_block_nocollect(gc, sizeof(Value), GC_VALUE);
+    GC_STATS_VALUE_TYPE(TYPE_CONS);
     value->type = TYPE_CONS;
     value->data.as_cons = cons;
     return value;
@@ -369,21 +391,35 @@ void gc_sweep(GC *gc) {
 void gc_collect(GC *gc, Closure *root_closure) {
     gc->collections++;
 
+#ifdef LYRA_GC_STATS
+    double t0 = gc_stats_now();
+#endif
     // Mark phase: mark all reachable objects from roots
     gc_mark(gc, root_closure);
+#ifdef LYRA_GC_STATS
+    gc_stats_after_mark(gc, gc_stats_now() - t0);
+    double t1 = gc_stats_now();
+#endif
 
     // Sweep phase: free unmarked objects
     gc_sweep(gc);
+#ifdef LYRA_GC_STATS
+    gc_stats_after_sweep(gc_stats_now() - t1);
+#endif
 
     // Adjust threshold for next collection
     gc->max_objects = gc->num_objects * 2;
     if (gc->max_objects < GC_INITIAL_THRESHOLD) {
         gc->max_objects = GC_INITIAL_THRESHOLD;
     }
+#ifdef LYRA_GC_STATS
+    gc->max_objects = gc_stats_threshold(gc->num_objects, gc->max_objects);
+#endif
 }
 
 // Clean up all GC-managed memory
 void gc_free_all(GC *gc) {
+    GC_STATS_REPORT(gc);
     // First pass: release every closure's hash table while all Variables are alive
     release_closure_tables(gc, true);
 

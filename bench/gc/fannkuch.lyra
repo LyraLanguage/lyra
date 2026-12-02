@@ -1,0 +1,39 @@
+; fannkuch-redux (Computer Language Benchmarks Game), list version, n = 7.
+; Unlike the Game's in-place array version, this builds every permutation up
+; front as a list of lists, so it also has a large live set (5,040 lists of 7)
+; while each flip sequence allocates short-lived list copies. Prints the
+; maximum flip count (16 for n = 7). The Game's checksum depends on its exact
+; permutation order, so it is not reproduced.
+
+(define n 7)
+
+(fn range (lo hi) (if (> lo hi) nil (cons lo (range (+ lo 1) hi))))
+
+(fn append (a b) (if (is-nil a) b (cons (car a) (append (cdr a) b))))
+
+(fn remove (x lst)
+  (if (is-nil lst)
+      nil
+      (if (= x (car lst)) (cdr lst) (cons (car lst) (remove x (cdr lst))))))
+
+(fn concat-map (f lst)
+  (if (is-nil lst) nil (append (f (car lst)) (concat-map f (cdr lst)))))
+
+(fn perms (lst)
+  (if (is-nil lst)
+      (cons nil nil)
+      (concat-map (lambda (x) (map (lambda (p) (cons x p)) (perms (remove x lst))))
+                  lst)))
+
+; Reverse the first k elements of lst.
+(fn flip-prefix (k lst acc)
+  (if (= k 0) (append acc lst) (flip-prefix (- k 1) (cdr lst) (cons (car lst) acc))))
+
+(fn count-flips (p flips)
+  (if (= (car p) 1) flips (count-flips (flip-prefix (car p) p nil) (+ flips 1))))
+
+(define all (perms (range 1 n)))
+
+(print (string "Pfannkuchen(" n ") = "
+               (foldl (lambda (best p) (begin (define f (count-flips p 0)) (if (> f best) f best)))
+                      0 all)))
