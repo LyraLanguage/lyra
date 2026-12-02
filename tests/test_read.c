@@ -260,6 +260,57 @@ START_TEST(test_eval_string_nul_bytes)
 }
 END_TEST
 
+// Nesting depth for the "too deep for the stack" tests. One quote level costs
+// the parser only one small frame (well under 100 bytes on Linux), so 100k
+// levels fit in Linux's 8 MiB default stack and parsed fine there. 10M levels
+// need far more stack than any default (or any common `ulimit -s`), and the
+// guard stops parsing after the first few hundred thousand, so the cost is
+// just the 10-20 MB input string.
+#define DEEP_SOURCE 10000000
+
+// `(<head> "((( ... 1 ... )))")`, the string `depth` levels deep, as Lyra
+// source. Caller frees.
+static char *deep_string_call(const char *head, int depth) {
+    size_t head_len = strlen(head);
+    char *buf = malloc(head_len + (size_t)depth * 2 + 16);
+    ck_assert_ptr_nonnull(buf);
+    char *p = buf;
+    *p++ = '(';
+    memcpy(p, head, head_len); p += head_len;
+    *p++ = ' '; *p++ = '"';
+    memset(p, '(', (size_t)depth); p += depth;
+    *p++ = '1';
+    memset(p, ')', (size_t)depth); p += depth;
+    *p++ = '"'; *p++ = ')'; *p = '\0';
+    return buf;
+}
+
+// Source nested deeper than the C stack allows is an ordinary parse failure
+// on every path that parses at run time: `read`/`read-many` give `missing`,
+// `eval-string` panics with its parse-error message.
+START_TEST(test_nesting_too_deep_is_parse_failure)
+{
+    Interp in; interp_init(&in);
+    char *src = deep_string_call("read", DEEP_SOURCE);
+    ck_assert(run(&in, src) == MISSING);
+    free(src);
+
+    src = deep_string_call("read-many", DEEP_SOURCE);
+    ck_assert(run(&in, src) == MISSING);
+    free(src);
+
+    src = deep_string_call("eval-string", DEEP_SOURCE);
+    bool panicked = eval_panics(&in, src);
+    free(src);
+    ck_assert(panicked);
+    ck_assert_str_eq(panic_message(), "eval-string: parse error");
+
+    // The interpreter is still usable afterwards
+    ASSERT_TRUE(&in, "(= (read \"((1))\") '((1)))");
+    interp_free(&in);
+}
+END_TEST
+
 #define NUL_TEST_FILE "lyra_read_nul_test.tmp"
 
 START_TEST(test_load_file_keeps_nul_bytes)
@@ -290,6 +341,7 @@ static Suite *read_suite(void) {
     tcase_add_test(tc, test_read_survives_gc);
     tcase_add_test(tc, test_read_nul_bytes);
     tcase_add_test(tc, test_eval_string_nul_bytes);
+    tcase_add_test(tc, test_nesting_too_deep_is_parse_failure);
     tcase_add_test(tc, test_load_file_keeps_nul_bytes);
     suite_add_tcase(s, tc);
     return s;

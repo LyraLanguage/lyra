@@ -2,6 +2,7 @@
 #include "hash.h"
 #include "types/champ.h"
 #include "types/list.h"
+#include "stack_guard.h"
 #include <assert.h>
 #include <string.h>
 
@@ -32,6 +33,7 @@ static void add_entry_hash(void *ctx, Value *key, Value *value) {
 }
 
 static void hash_into(Hasher *h, Value *v) {
+    stack_guard_check();
     switch (v->type) {
         case TYPE_CONS: {
             hasher_write_u8(h, HASH_TAG_LIST);
@@ -95,6 +97,7 @@ static void check_dict_value(void *ctx, Value *key, Value *value) {
 }
 
 Value *value_unhashable_part(Value *v) {
+    stack_guard_check();
     switch (v->type) {
         case TYPE_INT:
         case TYPE_BOOLEAN:

@@ -264,6 +264,65 @@ static ParseStatus next_status(GC *gc, ParseSource *src) {
     return status;
 }
 
+// `depth` copies of `open`, then `atom`, then `depth` copies of `close`
+// (either may be NUL to omit it). Caller frees.
+static char *nested_source(char open, const char *atom, char close, int depth) {
+    size_t atom_len = strlen(atom);
+    char *buf = malloc((size_t)depth * 2 + atom_len + 1);
+    ck_assert_ptr_nonnull(buf);
+    char *p = buf;
+    if (open) { memset(p, open, (size_t)depth); p += depth; }
+    memcpy(p, atom, atom_len); p += atom_len;
+    if (close) { memset(p, close, (size_t)depth); p += depth; }
+    *p = '\0';
+    return buf;
+}
+
+// Nesting depth for the "too deep for the stack" tests. One quote level costs
+// the parser only one small frame (well under 100 bytes on Linux), so 100k
+// levels fit in Linux's 8 MiB default stack and parsed fine there. 10M levels
+// need far more stack than any default (or any common `ulimit -s`), and the
+// guard stops parsing after the first few hundred thousand, so the cost is
+// just the 10-20 MB input string.
+#define DEEP_SOURCE 10000000
+
+// Nesting deeper than the C stack allows is a parse error (the stack guard,
+// stack_guard.h), not a crash. The parser recurses once per '(' and per
+// quote shorthand, so both are covered.
+START_TEST(test_parse_nesting_too_deep_is_error)
+{
+    GC gc;
+    gc_init(&gc);
+    ParseSource src;
+
+    char *parens = nested_source('(', "1", ')', DEEP_SOURCE);
+    parse_source_init(&src, parens, strlen(parens));
+    ck_assert_int_eq(next_status(&gc, &src), PARSE_ERROR);
+    free(parens);
+
+    char *unclosed = nested_source('(', "", 0, DEEP_SOURCE);
+    parse_source_init(&src, unclosed, strlen(unclosed));
+    ck_assert_int_eq(next_status(&gc, &src), PARSE_ERROR);
+    free(unclosed);
+
+    char *quotes = nested_source('\'', "x", 0, DEEP_SOURCE);
+    parse_source_init(&src, quotes, strlen(quotes));
+    ck_assert_int_eq(next_status(&gc, &src), PARSE_ERROR);
+    free(quotes);
+
+    // Moderate nesting still parses, and so does anything after a failure
+    char *ok = nested_source('(', "1", ')', 200);
+    Value *v = parse(&gc, ok);
+    free(ok);
+    ck_assert_ptr_nonnull(v);
+    int depth = 0;
+    while (v->type == TYPE_CONS) { v = list_head(v); depth++; }
+    ck_assert_int_eq(depth, 200);
+    ck_assert_int_eq(v->data.as_int, 1);
+    gc_free_all(&gc);
+}
+END_TEST
+
 START_TEST(test_parse_nul_outside_string_is_error)
 {
     GC gc;
@@ -469,6 +528,7 @@ Suite *parser_suite(void)
     tcase_add_test(tc_core, test_parse_int_bounds);
     tcase_add_test(tc_core, test_parse_int_out_of_range);
     tcase_add_test(tc_core, test_parse_nul_outside_string_is_error);
+    tcase_add_test(tc_core, test_parse_nesting_too_deep_is_error);
     tcase_add_test(tc_core, test_parse_nul_inside_string_is_a_byte);
     tcase_add_test(tc_core, test_parse_respects_length);
     tcase_add_test(tc_core, test_parse_next_walks_forms);

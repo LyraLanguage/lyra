@@ -6,6 +6,7 @@
 #include "types/list.h"
 #include "types/symbol.h"
 #include "types/champ.h"
+#include "stack_guard.h"
 
 
 static UT_string *repr_internal(Value *val, UT_string *out);
@@ -128,6 +129,7 @@ static void repr_champ_entry(void *ctx, Value *key, Value *value) {
 }
 
 static UT_string *repr_internal(Value *val, UT_string *out) {
+    stack_guard_check();
     switch (val->type) {
         case TYPE_DICT:
         case TYPE_SET:

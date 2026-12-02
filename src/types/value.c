@@ -3,6 +3,7 @@
 #include "list.h"
 #include "symbol.h"
 #include "champ.h"
+#include "../stack_guard.h"
 #include <string.h>
 
 // The one equality: used by `=`, literal patterns and ,expr value patterns
@@ -15,6 +16,7 @@
 //
 // value_hash (value_hash.c) must agree: a == b implies hash(a) == hash(b).
 bool values_equal(Value *a, Value *b) {
+    stack_guard_check();
     // Walk list spines iteratively so long lists don't grow the C stack
     while (a->type == TYPE_CONS && b->type == TYPE_CONS) {
         if (is_nil(a) || is_nil(b)) {
