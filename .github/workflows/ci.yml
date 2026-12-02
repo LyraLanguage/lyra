@@ -61,15 +61,16 @@ jobs:
       # --- CMake (Linux and Windows) ---
       # The first configure bootstraps vcpkg from the submodule and installs
       # the manifest's dependencies. On Windows, CMake picks the newest Visual
-      # Studio generator installed on the runner.
+      # Studio generator installed on the runner. LYRA_HEAVY_TESTS registers
+      # the heavy test tier, which local builds skip by default.
       - name: Configure (CMake)
         if: matrix.build == 'cmake'
         shell: bash
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then
-            cmake -S . -B build -A x64
+            cmake -S . -B build -A x64 -DLYRA_HEAVY_TESTS=ON
           else
-            cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+            cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DLYRA_HEAVY_TESTS=ON
           fi
 
       - name: Build (CMake)
@@ -78,7 +79,11 @@ jobs:
 
       - name: Test (CMake)
         if: matrix.build == 'cmake'
-        run: ctest --test-dir build -C Debug --output-on-failure
+        run: ctest --test-dir build -C Debug --output-on-failure -LE heavy
+
+      - name: Heavy tests (CMake)
+        if: matrix.build == 'cmake'
+        run: ctest --test-dir build -C Debug --output-on-failure -L heavy --no-tests=error
 
       # --- Makefile (Linux) ---
       - name: Install dependencies (Makefile)
@@ -92,3 +97,7 @@ jobs:
       - name: Test (Makefile)
         if: matrix.build == 'make'
         run: make test
+
+      - name: Heavy tests (Makefile)
+        if: matrix.build == 'make'
+        run: make test-heavy

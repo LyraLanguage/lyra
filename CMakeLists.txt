@@ -77,12 +77,26 @@ if(WIN32)
 endif()
 
 enable_testing()
+# Register the heavy test tier too (ctest -L heavy). See README.md "Tests".
+option(LYRA_HEAVY_TESTS "Also register the heavy (slow stress) test tier, label 'heavy'" OFF)
 file(GLOB TEST_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/*.c")
 foreach(TEST_SRC ${TEST_SOURCES})
     get_filename_component(TEST_NAME ${TEST_SRC} NAME_WE)
     add_executable(${TEST_NAME} ${TEST_SRC})
     target_link_libraries(${TEST_NAME} PRIVATE lyra_core ${CHECK_LIBRARY})
     add_test(NAME ${TEST_NAME} COMMAND ${TEST_NAME})
+    # Heavy tier (tests/test_support.h): a test whose source uses
+    # TEST_TIER_HEAVY also gets a `<name>_heavy` entry running its heavy
+    # TCases, labelled `heavy`. Off by default so plain `ctest` stays fast;
+    # CI turns it on and runs both tiers.
+    if(LYRA_HEAVY_TESTS)
+        file(READ ${TEST_SRC} TEST_TEXT)
+        string(FIND "${TEST_TEXT}" "TEST_TIER_HEAVY" HEAVY_POS)
+        if(NOT HEAVY_POS EQUAL -1)
+            add_test(NAME ${TEST_NAME}_heavy COMMAND ${TEST_NAME} --heavy)
+            set_tests_properties(${TEST_NAME}_heavy PROPERTIES LABELS heavy)
+        endif()
+    endif()
 endforeach()
 
 # Process-level CLI tests: run the real lyra executable (see the script).

@@ -16,6 +16,7 @@
 #include "../src/panic.h"
 #include "../src/platform_file.h"
 #include "../src/stack_guard.h"
+#include "test_support.h"
 #include "../src/value_hash.h"
 #include "../src/types/value.h"
 #include <stdbool.h>
@@ -2911,6 +2912,9 @@ static UT_string *gc_test_name(GC *gc, const char *name) {
     return key;
 }
 
+// The long and deep lists below are as long as the C stack is deep (sized
+// from the real stack, test_support.h), so a marker that recursed once per
+// element would overflow it.
 START_TEST(test_gc_long_list)
 {
     GC gc;
@@ -2918,15 +2922,16 @@ START_TEST(test_gc_long_list)
     Closure *closure = make_closure(&gc, NULL);
     GC_ROOT(&gc, closure);
     gc_set_auto_collect(&gc, false);  // the list is built unrooted in C; only explicit collections
+    int n = depth_to_exhaust_stack();
     Value *list = NIL;
-    for (int i = 0; i < 1000000; i++) list = list_append(&gc, make_int(&gc, i), list);
+    for (int i = 0; i < n; i++) list = list_append(&gc, make_int(&gc, i), list);
     UT_string *key = gc_test_name(&gc, "big");
     set_var(&gc, closure, key, list);
 
     gc_collect(&gc, closure);
-    ck_assert_uint_gt(gc.num_objects, 3000000);  // everything survived
-    ck_assert_int_eq(list_length(list), 1000000);
-    ck_assert_int_eq(list_head(list)->data.as_int, 999999);
+    ck_assert_uint_gt(gc.num_objects, 3 * (size_t)n);  // everything survived
+    ck_assert_int_eq(list_length(list), n);
+    ck_assert_int_eq(list_head(list)->data.as_int, n - 1);
 
     // Dropping the only reference frees it all
     del_var(closure, key);
@@ -2944,8 +2949,9 @@ START_TEST(test_gc_deeply_nested_list)
     GC_ROOT(&gc, closure);
     gc_set_auto_collect(&gc, false);  // built unrooted in C; only explicit collections
     // ((( ... (1) ... )))
+    int n = depth_to_exhaust_stack();
     Value *nested = list_append(&gc, make_int(&gc, 1), NIL);
-    for (int i = 0; i < 100000; i++) nested = list_append(&gc, nested, NIL);
+    for (int i = 0; i < n; i++) nested = list_append(&gc, nested, NIL);
     set_var(&gc, closure, gc_test_name(&gc, "deep"), nested);
 
     gc_collect(&gc, closure);
@@ -2955,7 +2961,7 @@ START_TEST(test_gc_deeply_nested_list)
         v = list_head(v);
         depth++;
     }
-    ck_assert_int_eq(depth, 100001);
+    ck_assert_int_eq(depth, n + 1);
     ck_assert_int_eq(v->data.as_int, 1);
     gc_free_all(&gc);
 }
@@ -2983,8 +2989,7 @@ START_TEST(test_stack_overflow_deep_recursion_panics)
 }
 END_TEST
 
-// ((( ... (1) ... ))), `depth` levels deep. Deep enough to exceed any
-// default C stack if one recursive C frame per level went unguarded.
+// ((( ... (1) ... ))), `depth` levels deep.
 static Value *deep_nest(GC *gc, int depth) {
     Value *nested = list_append(gc, make_int(gc, 1), NIL);
     for (int i = 0; i < depth; i++) nested = list_append(gc, nested, NIL);
@@ -3016,8 +3021,11 @@ START_TEST(test_stack_overflow_in_c_recursion_panics)
     GC gc;
     gc_init(&gc);
     gc_set_auto_collect(&gc, false);  // built unrooted in C; nothing collects
-    Value *a = deep_nest(&gc, 1000000);
-    Value *b = deep_nest(&gc, 1000000);
+    // Deep enough to exhaust the real stack at one C frame per level
+    // (test_support.h), so each op panics only if its guard works.
+    int deep = depth_to_exhaust_stack();
+    Value *a = deep_nest(&gc, deep);
+    Value *b = deep_nest(&gc, deep);
 
     DeepOp ops[] = {DEEP_REPR, DEEP_EQUAL, DEEP_HASH, DEEP_HASHABLE};
     for (size_t i = 0; i < sizeof(ops) / sizeof(ops[0]); i++) {
@@ -3044,10 +3052,11 @@ START_TEST(test_gc_sweeps_call_closures)
     gc_collect(&gc, closure);
     size_t baseline = gc.num_objects;
 
-    for (int i = 0; i < 20000; i++) {
+    // 40 collections, each sweeping the dead closures of the calls since the last
+    for (int i = 0; i < 4000; i++) {
         Value *r = eval_string(&gc, closure, "(f 1 2)");
         ck_assert_int_eq(r->data.as_int, 3);
-        if (i % 500 == 0) gc_collect(&gc, closure);
+        if (i % 100 == 0) gc_collect(&gc, closure);
     }
     gc_collect(&gc, closure);
     ck_assert_uint_le(gc.num_objects, baseline + 50);
@@ -3428,20 +3437,63 @@ END_TEST
 // constant C stack. The GC collects during evaluation, so memory stays
 // bounded too (test_tail_loop_bounded_memory checks that).
 //
-// Under LYRA_GC_STRESS every allocation runs a full collection, so the loops
-// shrink to keep the suite's run time sane. They still cover every path,
-// which is what stress mode is for; the stack-depth claims are made by the
-// normal build.
+// The tests run in two TCases with different loop lengths, set by each
+// TCase's fixture:
+//
+// - TailCalls (default tier) gives the stack guard a small budget,
+//   TAIL_STACK_BUDGET below the test's frame, in place of the real end of the
+//   stack. A loop that grew the C stack by even one minimal frame
+//   (TEST_MIN_FRAME_BYTES) per iteration would use up the budget within
+//   TAIL_LOOP_BUDGETED iterations and panic. So these short loops make the
+//   same constant-stack claim as the long ones, cheaply, and on every
+//   platform alike.
+//   test_tail_loop_length_exhausts_stack_as_non_tail checks the budget is
+//   real: a non-tail recursion that deep does panic.
+// - TailCallsHeavy (heavy tier, test_support.h) runs the same tests on the
+//   real stack with loops far longer than any stack could hold: 1,000,000
+//   (the self- and mutually recursive loops), 200,000 (through the Z
+//   combinator) and 20,000 iterations (through each tail position; each
+//   overflowed the 1 MB Windows stack before the trampoline). These also run
+//   many more collections.
+//
+// Under LYRA_GC_STRESS every allocation runs a full collection, so both
+// TCases use short loops on the real stack to keep the run time sane. They
+// still cover every path, which is what stress mode is for; the stack-depth
+// claims are made by the normal build.
 
+#define TAIL_STACK_BUDGET (8 * 1024)
+// Twice the iterations it takes to use up the budget at one minimal frame each
+#define TAIL_LOOP_BUDGETED (2 * TAIL_STACK_BUDGET / TEST_MIN_FRAME_BYTES)
+
+static int tail_loop_long;   // the self- and mutually recursive loops
+static int tail_loop_z;      // the loop through the Z combinator
+static int tail_loop_short;  // loops through each tail position, map/filter
+static uintptr_t saved_stack_guard_limit;
+
+static void tail_fixture_setup(bool heavy) {
+    saved_stack_guard_limit = stack_guard_limit;
 #ifdef LYRA_GC_STRESS
-#define TAIL_LOOP_LONG 3000
-#define TAIL_LOOP_SHORT 300
+    (void)heavy;
+    tail_loop_long = tail_loop_z = 3000;
+    tail_loop_short = 300;
 #else
-#define TAIL_LOOP_LONG 1000000
-#define TAIL_LOOP_SHORT 20000
+    if (heavy) {
+        tail_loop_long = 1000000;
+        tail_loop_z = 200000;
+        tail_loop_short = 20000;
+    } else {
+        tail_loop_long = tail_loop_z = tail_loop_short = TAIL_LOOP_BUDGETED;
+        // The guard trips below stack_guard_limit, so raising the limit to
+        // just under this frame shrinks the stack it allows.
+        char probe;
+        stack_guard_limit = (uintptr_t)&probe - TAIL_STACK_BUDGET;
+    }
 #endif
-#define STRINGIFY_(x) #x
-#define STRINGIFY(x) STRINGIFY_(x)
+}
+
+static void tail_setup_budgeted(void) { tail_fixture_setup(false); }
+static void tail_setup_heavy(void) { tail_fixture_setup(true); }
+static void tail_teardown(void) { stack_guard_limit = saved_stack_guard_limit; }
 
 typedef struct {
     GC gc;
@@ -3504,21 +3556,46 @@ START_TEST(test_tail_loop_bounded_memory)
     assert_loop_memory_bounded(
         "(define count-down (lambda (n acc) "
         "  (if (= n 0) acc (count-down (- n 1) (+ acc 1)))))",
-        "(count-down %d 0)", TAIL_LOOP_LONG);
+        "(count-down %d 0)", tail_loop_long);
     // Through the Z combinator: variadic lambdas, apply and argument lists
     // on every iteration
     assert_loop_memory_bounded(
         "(define count-up (Z (lambda (self) (lambda (i n) (if (= i n) i (self (+ i 1) n))))))",
-        "(count-up 0 %d)", TAIL_LOOP_SHORT * 10);
+        "(count-up 0 %d)", tail_loop_z);
 }
 END_TEST
 
+// The control for every other test here: the same loop as a *non*-tail
+// recursion, tail_loop_long deep, does exhaust the stack the TCase allows.
+// So a tail loop of that length that doesn't panic really runs in constant
+// stack. (Not under LYRA_GC_STRESS, whose short loops fit in the real stack.)
+#ifndef LYRA_GC_STRESS
+START_TEST(test_tail_loop_length_exhausts_stack_as_non_tail)
+{
+    TailInterp in;
+    tail_interp_init(&in);
+    eval_string(&in.gc, in.global,
+        "(define count-down (lambda (n) (if (= n 0) 0 (+ 1 (count-down (- n 1))))))");
+
+    char src[64];
+    snprintf(src, sizeof src, "(count-down %d)", tail_loop_long);
+    Value *result = NULL;
+    bool panicked = eval_panics(&in.gc, in.global, src, &result);
+    ck_assert_msg(panicked, "a %d-deep non-tail recursion fit in the stack", tail_loop_long);
+    ck_assert_str_eq(panic_message(), STACK_OVERFLOW_MESSAGE);
+    gc_free_all(&in.gc);
+}
+END_TEST
+#endif
+
 START_TEST(test_tail_self_recursion)
 {
+    char expected[16];
+    snprintf(expected, sizeof expected, "%d", tail_loop_long);
     assert_tail_loop(
         "(define count-down (lambda (n acc) "
         "  (if (= n 0) acc (count-down (- n 1) (+ acc 1)))))",
-        "(count-down %d 0)", TAIL_LOOP_LONG, STRINGIFY(TAIL_LOOP_LONG));
+        "(count-down %d 0)", tail_loop_long, expected);
 }
 END_TEST
 
@@ -3532,11 +3609,11 @@ START_TEST(test_stack_guard_ignores_tail_loop)
         "(define count-down (lambda (n acc) (if (= n 0) acc (count-down (- n 1) (+ acc 1)))))");
 
     char src[64];
-    snprintf(src, sizeof src, "(count-down %d 0)", TAIL_LOOP_LONG);
+    snprintf(src, sizeof src, "(count-down %d 0)", tail_loop_long);
     Value *result = NULL;
     bool panicked = eval_panics(&in.gc, in.global, src, &result);
     ck_assert_msg(!panicked, "tail loop panicked: %s", panic_message());
-    ck_assert_int_eq(result->data.as_int, TAIL_LOOP_LONG);
+    ck_assert_int_eq(result->data.as_int, tail_loop_long);
     gc_free_all(&in.gc);
 }
 END_TEST
@@ -3551,10 +3628,10 @@ START_TEST(test_tail_mutual_recursion)
         "(define is-odd (lambda (n) (if (= n 0) false (is-even (- n 1)))))");
 
     char src[64];
-    snprintf(src, sizeof src, "(is-even %d)", TAIL_LOOP_LONG);
+    snprintf(src, sizeof src, "(is-even %d)", tail_loop_long);
     ck_assert_ptr_eq(eval_string(&in.gc, in.global, src), TRUE);
     gc_collect(&in.gc, in.global);  // drop the first loop's garbage before the second
-    snprintf(src, sizeof src, "(is-odd %d)", TAIL_LOOP_LONG);
+    snprintf(src, sizeof src, "(is-odd %d)", tail_loop_long);
     ck_assert_ptr_eq(eval_string(&in.gc, in.global, src), FALSE);
     gc_free_all(&in.gc);
 }
@@ -3565,45 +3642,45 @@ START_TEST(test_tail_positions_in_special_forms)
     // Last form of begin (after a non-tail form)
     assert_tail_loop(
         "(define f (lambda (n) (begin (+ n 1) (if (= n 0) 'done (f (- n 1))))))",
-        "(f %d)", TAIL_LOOP_SHORT, "done");
+        "(f %d)", tail_loop_short, "done");
     // Else branch, with the call in the then branch's position swapped
     assert_tail_loop(
         "(define f (lambda (n) (if (> n 0) (f (- n 1)) 'done)))",
-        "(f %d)", TAIL_LOOP_SHORT, "done");
+        "(f %d)", tail_loop_short, "done");
     // Last body form of a lambda with several body forms
     assert_tail_loop(
         "(define f (lambda (n) (define m (- n 1)) (if (< m 0) 'done (f m))))",
-        "(f %d)", TAIL_LOOP_SHORT, "done");
+        "(f %d)", tail_loop_short, "done");
     // let body (let is a prelude macro expanding to a lambda call)
     assert_tail_loop(
         "(define f (lambda (n) (if (= n 0) 'done (let ((m (- n 1))) (+ m 1) (f m)))))",
-        "(f %d)", TAIL_LOOP_SHORT, "done");
+        "(f %d)", tail_loop_short, "done");
     // match clause body
     assert_tail_loop(
         "(define f (lambda (n) (match n (0 'done) (k (+ k 1) (f (- k 1))))))",
-        "(f %d)", TAIL_LOOP_SHORT, "done");
+        "(f %d)", tail_loop_short, "done");
     // apply of a derived function
     assert_tail_loop(
         "(define f (lambda (n) (if (= n 0) 'done (apply f (cons (- n 1) nil)))))",
-        "(f %d)", TAIL_LOOP_SHORT, "done");
+        "(f %d)", tail_loop_short, "done");
     // Last operand of or
     assert_tail_loop(
         "(define f (lambda (n) (or (= n 0) (f (- n 1)))))",
-        "(f %d)", TAIL_LOOP_SHORT, "true");
+        "(f %d)", tail_loop_short, "true");
     // Last operand of and
     assert_tail_loop(
         "(define f (lambda (n) (and (> n 0) (f (- n 1)))))",
-        "(f %d)", TAIL_LOOP_SHORT, "false");
+        "(f %d)", tail_loop_short, "false");
     // The expansion of a user macro is evaluated in the macro call's position
     assert_tail_loop(
         "(begin "
         "  (define-macro unless (lambda (c body) `(if ,c nil ,body))) "
         "  (define f (lambda (n) (unless (= n 0) (f (- n 1))))))",
-        "(f %d)", TAIL_LOOP_SHORT, "()");
+        "(f %d)", tail_loop_short, "()");
     // fn-defined (recursion through the name bound in fn's private frame)
     assert_tail_loop(
         "(fn f (n) (if (= n 0) 'done (f (- n 1))))",
-        "(f %d)", TAIL_LOOP_SHORT, "done");
+        "(f %d)", tail_loop_short, "done");
 }
 END_TEST
 
@@ -3650,20 +3727,20 @@ START_TEST(test_tail_map_filter_long_list)
 {
     TailInterp in;
     tail_interp_init(&in);
-    define_range(&in, "xs", TAIL_LOOP_SHORT);
+    define_range(&in, "xs", tail_loop_short);
 
     Value *mapped = eval_string(&in.gc, in.global, "(map (lambda (x) (* x 2)) xs)");
-    ck_assert_int_eq(list_length(mapped), TAIL_LOOP_SHORT);
+    ck_assert_int_eq(list_length(mapped), tail_loop_short);
     ck_assert_int_eq(list_index(mapped, 0)->data.as_int, 0);
-    ck_assert_int_eq(list_index(mapped, TAIL_LOOP_SHORT - 1)->data.as_int, 2 * (TAIL_LOOP_SHORT - 1));
+    ck_assert_int_eq(list_index(mapped, tail_loop_short - 1)->data.as_int, 2 * (tail_loop_short - 1));
 
     Value *evens = eval_string(&in.gc, in.global,
         "(filter (lambda (x) (= (car (cdr (divmod x 2))) 0)) xs)");
-    ck_assert_int_eq(list_length(evens), TAIL_LOOP_SHORT / 2);
+    ck_assert_int_eq(list_length(evens), tail_loop_short / 2);
     ck_assert_int_eq(list_index(evens, 1)->data.as_int, 2);
 
     Value *sum = eval_string(&in.gc, in.global, "(foldl + 0 xs)");
-    ck_assert_int_eq(sum->data.as_int, (TAIL_LOOP_SHORT / 2) * (TAIL_LOOP_SHORT - 1));
+    ck_assert_int_eq(sum->data.as_int, (tail_loop_short / 2) * (tail_loop_short - 1));
     gc_free_all(&in.gc);
 }
 END_TEST
@@ -4088,19 +4165,34 @@ Suite *eval_suite(void)
     tcase_add_test(tc_core, test_match_nested);
     tcase_add_test(tc_core, test_match_no_side_effects_in_unmatched);
 
+    // Recurses (non-tail) 100 deep, so it can't run under TailCalls' small
+    // stack budget
+    tcase_add_test(tc_core, test_tail_calls_keep_non_tail_semantics);
+
     suite_add_tcase(s, tc_core);
 
-    // Long loops: well past Check's 4 s default timeout in Debug builds
-    TCase *tc_tail = tcase_create("TailCalls");
-    tcase_set_timeout(tc_tail, 600);
-    tcase_add_test(tc_tail, test_tail_loop_bounded_memory);
-    tcase_add_test(tc_tail, test_tail_self_recursion);
-    tcase_add_test(tc_tail, test_tail_mutual_recursion);
-    tcase_add_test(tc_tail, test_tail_positions_in_special_forms);
-    tcase_add_test(tc_tail, test_tail_calls_keep_non_tail_semantics);
-    tcase_add_test(tc_tail, test_tail_map_filter_long_list);
-    tcase_add_test(tc_tail, test_stack_guard_ignores_tail_loop);
-    suite_add_tcase(s, tc_tail);
+    // The same tail-call loops twice: short under a small stack budget, and
+    // long on the real stack in the heavy tier (see "Tail calls" above).
+    // Under GC stress or in the heavy tier they run well past Check's 4 s
+    // default timeout.
+    TCase *tc_tails[2] = {tcase_create("TailCalls"), tcase_create("TailCallsHeavy")};
+    tcase_add_checked_fixture(tc_tails[0], tail_setup_budgeted, tail_teardown);
+    tcase_add_checked_fixture(tc_tails[1], tail_setup_heavy, tail_teardown);
+    tcase_set_tags(tc_tails[1], TEST_TIER_HEAVY);
+    for (int i = 0; i < 2; i++) {
+        TCase *tc_tail = tc_tails[i];
+        tcase_set_timeout(tc_tail, 600);
+        tcase_add_test(tc_tail, test_tail_loop_bounded_memory);
+        tcase_add_test(tc_tail, test_tail_self_recursion);
+        tcase_add_test(tc_tail, test_tail_mutual_recursion);
+        tcase_add_test(tc_tail, test_tail_positions_in_special_forms);
+        tcase_add_test(tc_tail, test_tail_map_filter_long_list);
+        tcase_add_test(tc_tail, test_stack_guard_ignores_tail_loop);
+#ifndef LYRA_GC_STRESS
+        tcase_add_test(tc_tail, test_tail_loop_length_exhausts_stack_as_non_tail);
+#endif
+        suite_add_tcase(s, tc_tail);
+    }
 
     TCase *tc_frames = tcase_create("Frames");
     tcase_add_test(tc_frames, test_frame_parameters);
@@ -4120,17 +4212,11 @@ Suite *eval_suite(void)
     return s;
 }
 
-int main(void)
+// `test_eval` runs the default tier, `test_eval --heavy` the heavy one.
+int main(int argc, char **argv)
 {
-    int number_failed;
-    Suite *s;
-    SRunner *sr;
-
-    s = eval_suite();
-    sr = srunner_create(s);
-
-    srunner_run_all(sr, CK_NORMAL);
-    number_failed = srunner_ntests_failed(sr);
+    SRunner *sr = srunner_create(eval_suite());
+    int number_failed = run_test_tier(sr, argc, argv);
     srunner_free(sr);
 
     return (number_failed == 0) ? EXIT_SUCCESS : EXIT_FAILURE;

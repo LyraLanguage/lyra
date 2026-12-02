@@ -6,6 +6,7 @@
 #include "../src/types/value.h"
 #include "../src/types/list.h"
 #include "../src/gc.h"
+#include "test_support.h"
 
 START_TEST(test_parse_integer)
 {
@@ -278,34 +279,30 @@ static char *nested_source(char open, const char *atom, char close, int depth) {
     return buf;
 }
 
-// Nesting depth for the "too deep for the stack" tests. One quote level costs
-// the parser only one small frame (well under 100 bytes on Linux), so 100k
-// levels fit in Linux's 8 MiB default stack and parsed fine there. 10M levels
-// need far more stack than any default (or any common `ulimit -s`), and the
-// guard stops parsing after the first few hundred thousand, so the cost is
-// just the 10-20 MB input string.
-#define DEEP_SOURCE 10000000
-
 // Nesting deeper than the C stack allows is a parse error (the stack guard,
 // stack_guard.h), not a crash. The parser recurses once per '(' and per
-// quote shorthand, so both are covered.
+// quote shorthand, so both are covered. The depth comes from the real stack
+// (test_support.h). A fixed depth has to clear the biggest stack any
+// platform gives: one quote level costs the parser only a small frame, so
+// 100k levels fit in Linux's 8 MiB stack and parsed fine there.
 START_TEST(test_parse_nesting_too_deep_is_error)
 {
     GC gc;
     gc_init(&gc);
     ParseSource src;
+    int deep = depth_to_exhaust_stack();
 
-    char *parens = nested_source('(', "1", ')', DEEP_SOURCE);
+    char *parens = nested_source('(', "1", ')', deep);
     parse_source_init(&src, parens, strlen(parens));
     ck_assert_int_eq(next_status(&gc, &src), PARSE_ERROR);
     free(parens);
 
-    char *unclosed = nested_source('(', "", 0, DEEP_SOURCE);
+    char *unclosed = nested_source('(', "", 0, deep);
     parse_source_init(&src, unclosed, strlen(unclosed));
     ck_assert_int_eq(next_status(&gc, &src), PARSE_ERROR);
     free(unclosed);
 
-    char *quotes = nested_source('\'', "x", 0, DEEP_SOURCE);
+    char *quotes = nested_source('\'', "x", 0, deep);
     parse_source_init(&src, quotes, strlen(quotes));
     ck_assert_int_eq(next_status(&gc, &src), PARSE_ERROR);
     free(quotes);
