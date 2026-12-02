@@ -38,12 +38,14 @@ static void repl_eval(GC *gc, Closure *global, Value *ast) {
     }
 
     Value *result = eval_s_expr(gc, global, ast);
-    panic_pop(&handler);
+    // Printing stays under the handler: repr of a deeply nested value can
+    // hit the stack guard (stack_guard.h) and panic.
     if (result == NULL) {
         printf("Evaluation error\n");
     } else {
         printf("%s\n", utstring_body(repr(gc, result)));
     }
+    panic_pop(&handler);
 }
 
 void repl(GC *gc, Closure *global) {

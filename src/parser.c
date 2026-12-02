@@ -4,6 +4,7 @@
 #include "types/int.h"
 #include "types/string.h"
 #include "types/symbol.h"
+#include "stack_guard.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -493,6 +494,18 @@ static Value *wrap_form(GC *gc, char *head, Value *expr) {
 
 // Parse a single expression
 static Value* parse_expr(GC *gc, Lexer *lex, Token *current) {
+    // Each nesting level ('(' or a quote shorthand) recurses through here.
+    // The parser can't panic (manual tokens), so it fails like any other
+    // parse error: this level frees its token, and every enclosing level
+    // frees its own on the way out. (An iterative parser would bound nesting
+    // by memory instead; see ARCHITECTURE.md.)
+    if (stack_guard_exhausted()) {
+        parse_diag("Parse error: nesting too deep (line %zu, column %zu)\n",
+                   current->line, current->column);
+        free_token(current);
+        return NULL;
+    }
+
     if (current->type == TOKEN_LPAREN) {
         free_token(current);
         return parse_list(gc, lex);

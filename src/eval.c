@@ -7,6 +7,7 @@
 #include "parser.h"
 #include "panic.h"
 #include "repr.h"
+#include "stack_guard.h"
 
 // Enable debug output with -DDEBUG_QUASIQUOTE
 #ifdef DEBUG_QUASIQUOTE
@@ -55,6 +56,7 @@ Value *eval_args(GC *gc, Closure *closure, Value *args) {
 // Evaluate a quasiquote template
 // Recursively processes the template, evaluating unquote and unquote-splicing forms
 Value *eval_quasiquote(GC *gc, Closure *closure, Value *expr) {
+    stack_guard_check();
     DEBUG_QQ_PRINT("DEBUG QQ: eval_quasiquote called\n");
     // Base case: atoms are returned as-is
     if (expr->type != TYPE_CONS) {
@@ -282,6 +284,10 @@ static void reject_throwaway_read(Value *symbol) {
 }
 
 static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Value *args) {
+    // Once per C frame, before this frame roots anything: tail calls loop
+    // below in the same frame, so only nested (non-tail) evaluation reaches
+    // it again.
+    stack_guard_check();
     // A derived function's call frame when the evaluate step already bound
     // its arguments (bind_arg_exprs); NULL means bind `args` when applying.
     Closure *frame = NULL;

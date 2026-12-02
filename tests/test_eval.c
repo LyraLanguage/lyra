@@ -15,6 +15,9 @@
 #include "../src/repr.h"
 #include "../src/panic.h"
 #include "../src/platform_file.h"
+#include "../src/stack_guard.h"
+#include "../src/value_hash.h"
+#include "../src/types/value.h"
 #include <stdbool.h>
 #include <string.h>
 #include <wchar.h>
@@ -2958,6 +2961,76 @@ START_TEST(test_gc_deeply_nested_list)
 }
 END_TEST
 
+// --- Stack guard: exhausting the C stack is an ordinary panic ---
+
+START_TEST(test_stack_overflow_deep_recursion_panics)
+{
+    GC gc;
+    gc_init(&gc);
+    Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
+    prelude(&gc, closure);
+
+    eval_string(&gc, closure, "(fn deep (n) (if (= n 0) 0 (+ 1 (deep (- n 1)))))");
+    ck_assert_panics(&gc, closure, "(deep 1000000)", STACK_OVERFLOW_MESSAGE);
+
+    // The stack unwound with the panic: evaluation works again afterwards
+    Value *result = NULL;
+    bool panicked = eval_panics(&gc, closure, "(deep 10)", &result);
+    ck_assert(!panicked);
+    ck_assert_int_eq(result->data.as_int, 10);
+    gc_free_all(&gc);
+}
+END_TEST
+
+// ((( ... (1) ... ))), `depth` levels deep. Deep enough to exceed any
+// default C stack if one recursive C frame per level went unguarded.
+static Value *deep_nest(GC *gc, int depth) {
+    Value *nested = list_append(gc, make_int(gc, 1), NIL);
+    for (int i = 0; i < depth; i++) nested = list_append(gc, nested, NIL);
+    return nested;
+}
+
+typedef enum { DEEP_REPR, DEEP_EQUAL, DEEP_HASH, DEEP_HASHABLE } DeepOp;
+
+// Run `op` on deep nests under a panic handler; true if it panicked.
+// (No ck_assert inside the protected region; see eval_panics.)
+static bool deep_op_panics(GC *gc, DeepOp op, Value *a, Value *b) {
+    PanicHandler handler;
+    panic_push(&handler, gc);
+    if (setjmp(handler.env) == 0) {
+        switch (op) {
+            case DEEP_REPR: repr(gc, a); break;
+            case DEEP_EQUAL: values_equal(a, b); break;
+            case DEEP_HASH: value_hash(a); break;
+            case DEEP_HASHABLE: value_unhashable_part(a); break;
+        }
+        panic_pop(&handler);
+        return false;
+    }
+    return true;
+}
+
+START_TEST(test_stack_overflow_in_c_recursion_panics)
+{
+    GC gc;
+    gc_init(&gc);
+    gc_set_auto_collect(&gc, false);  // built unrooted in C; nothing collects
+    Value *a = deep_nest(&gc, 1000000);
+    Value *b = deep_nest(&gc, 1000000);
+
+    DeepOp ops[] = {DEEP_REPR, DEEP_EQUAL, DEEP_HASH, DEEP_HASHABLE};
+    for (size_t i = 0; i < sizeof(ops) / sizeof(ops[0]); i++) {
+        ck_assert_msg(deep_op_panics(&gc, ops[i], a, b), "op %d did not panic", (int)i);
+        ck_assert_str_eq(panic_message(), STACK_OVERFLOW_MESSAGE);
+    }
+
+    // Shallow nests still work
+    ck_assert(!deep_op_panics(&gc, DEEP_EQUAL, deep_nest(&gc, 100), deep_nest(&gc, 100)));
+    gc_free_all(&gc);
+}
+END_TEST
+
 // Every call makes a closure with a variable table; sweeping dead ones must
 // release the table without touching the (possibly already freed) Variables.
 START_TEST(test_gc_sweeps_call_closures)
@@ -3449,6 +3522,25 @@ START_TEST(test_tail_self_recursion)
 }
 END_TEST
 
+// Tail calls reuse run's C frame, so a loop far longer than any stack could
+// hold as nested calls never reaches the stack guard.
+START_TEST(test_stack_guard_ignores_tail_loop)
+{
+    TailInterp in;
+    tail_interp_init(&in);
+    eval_string(&in.gc, in.global,
+        "(define count-down (lambda (n acc) (if (= n 0) acc (count-down (- n 1) (+ acc 1)))))");
+
+    char src[64];
+    snprintf(src, sizeof src, "(count-down %d 0)", TAIL_LOOP_LONG);
+    Value *result = NULL;
+    bool panicked = eval_panics(&in.gc, in.global, src, &result);
+    ck_assert_msg(!panicked, "tail loop panicked: %s", panic_message());
+    ck_assert_int_eq(result->data.as_int, TAIL_LOOP_LONG);
+    gc_free_all(&in.gc);
+}
+END_TEST
+
 START_TEST(test_tail_mutual_recursion)
 {
     TailInterp in;
@@ -3901,6 +3993,8 @@ Suite *eval_suite(void)
     tcase_add_test(tc_core, test_panic_session_survives);
     tcase_add_test(tc_core, test_gc_long_list);
     tcase_add_test(tc_core, test_gc_deeply_nested_list);
+    tcase_add_test(tc_core, test_stack_overflow_deep_recursion_panics);
+    tcase_add_test(tc_core, test_stack_overflow_in_c_recursion_panics);
     tcase_add_test(tc_core, test_gc_sweeps_call_closures);
     tcase_add_test(tc_core, test_gc_shadow_stack_roots);
     tcase_add_test(tc_core, test_gc_panic_restores_root_depth);
@@ -4005,6 +4099,7 @@ Suite *eval_suite(void)
     tcase_add_test(tc_tail, test_tail_positions_in_special_forms);
     tcase_add_test(tc_tail, test_tail_calls_keep_non_tail_semantics);
     tcase_add_test(tc_tail, test_tail_map_filter_long_list);
+    tcase_add_test(tc_tail, test_stack_guard_ignores_tail_loop);
     suite_add_tcase(s, tc_tail);
 
     TCase *tc_frames = tcase_create("Frames");

@@ -130,6 +130,35 @@ run("-c: a quote before ) has no expression" EXPECT_STATUS 1
     EXPECT_ERR_CONTAINS "Syntax error: ' has no expression after it (line 1, column 9)"
     ARGS -c "(list 1 ')")
 
+# ---- stack overflow (#54) ----
+run("deep recursion is a panic, after earlier output" EXPECT_STATUS 1 EXPECT_OUT "before"
+    EXPECT_ERR_CONTAINS "panic: stack overflow: recursion too deep"
+    ARGS -c "(write \"before\") (fn deep (n) (if (= n 0) 0 (+ 1 (deep (- n 1))))) (deep 1000000)")
+# The status proves the session kept going (and kept `deep`) after the panic.
+run("REPL: survives a stack overflow" EXPECT_STATUS 10
+    EXPECT_ERR_CONTAINS "panic: stack overflow: recursion too deep"
+    STDIN "(fn deep (n) (if (= n 0) 0 (+ 1 (deep (- n 1)))))\n(deep 1000000)\n(exit (deep 10))\n")
+# Source nested deeper than the stack allows is a parse error, not a crash.
+string(REPEAT "(" 1000000 deep_open)
+string(REPEAT ")" 1000000 deep_close)
+file(WRITE "${WORK}/deep.lyra" "(write \"a\")\n${deep_open}1${deep_close}\n")
+run("file: nesting too deep is a parse error" EXPECT_STATUS 1 EXPECT_OUT "a"
+    EXPECT_ERR_CONTAINS "Parse error: nesting too deep (line 2" ARGS deep.lyra)
+# A command-line argument is limited to 32767 characters on Windows (and
+# 128 KiB on Linux, so 130000 there), so the -c case is left unclosed: the guard trips long
+# before the parser would reach the end of input.
+if(WIN32)
+    string(REPEAT "(" 30000 deep_arg)
+else()
+    string(REPEAT "(" 130000 deep_arg)
+endif()
+run("-c: nesting too deep is a parse error" EXPECT_STATUS 1
+    EXPECT_ERR_CONTAINS "Parse error: nesting too deep" ARGS -c "${deep_arg}")
+# The status proves the REPL read the next line after the parse failure.
+run("REPL: nesting too deep is a parse error, then the session goes on" EXPECT_STATUS 9
+    EXPECT_OUT "Parse error" EXPECT_ERR_CONTAINS "Parse error: nesting too deep (line 1"
+    STDIN "${deep_open}1${deep_close}\n(exit 9)\n")
+
 if(failures GREATER 0)
     message(FATAL_ERROR "${failures} CLI process test(s) failed")
 endif()
