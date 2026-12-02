@@ -372,6 +372,62 @@ START_TEST(test_parse_next_walks_forms)
 }
 END_TEST
 
+// ---- Unbalanced parens (#101) ----
+// The message texts are checked in cli_process_test.cmake; these check the
+// statuses, and run the diagnostic paths (quiet=false) for memory errors.
+
+START_TEST(test_parse_unbalanced_statuses)
+{
+    GC gc;
+    gc_init(&gc);
+    ParseSource src;
+
+    // An extra ) after a complete form: the form parses, the ) is an error
+    parse_source_init(&src, BYTES("(+ 1 2))"));
+    ck_assert_int_eq(next_status(&gc, &src), PARSE_OK);
+    ck_assert_int_eq(next_status(&gc, &src), PARSE_ERROR);
+    parse_source_init(&src, BYTES(")"));
+    ck_assert_int_eq(next_status(&gc, &src), PARSE_ERROR);
+
+    // A quote prefix with nothing after it, before ) or at the end
+    parse_source_init(&src, BYTES("(a ')"));
+    ck_assert_int_eq(next_status(&gc, &src), PARSE_ERROR);
+    parse_source_init(&src, BYTES("(a `"));
+    ck_assert_int_eq(next_status(&gc, &src), PARSE_ERROR);
+    parse_source_init(&src, BYTES(",@"));
+    ck_assert_int_eq(next_status(&gc, &src), PARSE_ERROR);
+
+    // Column-1 forms inside a form that does close stay valid: the
+    // indentation hint only refines an error, it never makes one
+    Value *v = parse(&gc, "(list\n(a)\n(b))");
+    ck_assert_ptr_nonnull(v);
+    ck_assert_int_eq(list_length(v), 3);
+
+    // The same calls with diagnostics on, through each report path
+    ck_assert_ptr_null(parse(&gc, "(+ 1 2"));
+    ck_assert_ptr_null(parse(&gc, "(f (x)\n  (g x)\n(h)\n"));      // column-1 hint
+    ck_assert_ptr_null(parse(&gc, ")"));
+    ck_assert_ptr_null(parse(&gc, "(a ')"));
+    ck_assert_ptr_null(parse(&gc, "(\"a very long string literal that goes on and on\""));
+    gc_free_all(&gc);
+}
+END_TEST
+
+START_TEST(test_parse_unclosed_deep_nesting)
+{
+    GC gc;
+    gc_init(&gc);
+    // Deeper than the diagnostic's initial stack, so it has to grow
+    char src[201];
+    memset(src, '(', 200);
+    src[200] = '\0';
+    ck_assert_ptr_null(parse(&gc, src));
+    src[199] = 'x';
+    ck_assert_ptr_null(parse(&gc, src));
+    gc_free_all(&gc);
+}
+END_TEST
+
 START_TEST(test_parse_non_ascii_bytes)
 {
     GC gc;
@@ -416,6 +472,8 @@ Suite *parser_suite(void)
     tcase_add_test(tc_core, test_parse_nul_inside_string_is_a_byte);
     tcase_add_test(tc_core, test_parse_respects_length);
     tcase_add_test(tc_core, test_parse_next_walks_forms);
+    tcase_add_test(tc_core, test_parse_unbalanced_statuses);
+    tcase_add_test(tc_core, test_parse_unclosed_deep_nesting);
     tcase_add_test(tc_core, test_parse_non_ascii_bytes);
 
     suite_add_tcase(s, tc_core);
