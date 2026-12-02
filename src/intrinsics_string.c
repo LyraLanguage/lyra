@@ -126,20 +126,20 @@ Value *intrinsic_find(GC *gc, Closure *closure, Value *args) {
 
 Value *intrinsic_starts_with(GC *gc, Closure *closure, Value *args) {
     (void)closure;
-    // (starts-with? s prefix)
-    expect_n_args("starts-with?", args, 2);
-    UT_string *s = expect_str(gc, "starts-with?", list_index(args, 0));
-    UT_string *p = expect_str(gc, "starts-with?", list_index(args, 1));
+    // (starts-with s prefix)
+    expect_n_args("starts-with", args, 2);
+    UT_string *s = expect_str(gc, "starts-with", list_index(args, 0));
+    UT_string *p = expect_str(gc, "starts-with", list_index(args, 1));
     size_t lp = utstring_len(p);
     return lp <= utstring_len(s) && memcmp(utstring_body(s), utstring_body(p), lp) == 0 ? TRUE : FALSE;
 }
 
 Value *intrinsic_ends_with(GC *gc, Closure *closure, Value *args) {
     (void)closure;
-    // (ends-with? s suffix)
-    expect_n_args("ends-with?", args, 2);
-    UT_string *s = expect_str(gc, "ends-with?", list_index(args, 0));
-    UT_string *p = expect_str(gc, "ends-with?", list_index(args, 1));
+    // (ends-with s suffix)
+    expect_n_args("ends-with", args, 2);
+    UT_string *s = expect_str(gc, "ends-with", list_index(args, 0));
+    UT_string *p = expect_str(gc, "ends-with", list_index(args, 1));
     size_t ls = utstring_len(s), lp = utstring_len(p);
     return lp <= ls && memcmp(utstring_body(s) + (ls - lp), utstring_body(p), lp) == 0 ? TRUE : FALSE;
 }

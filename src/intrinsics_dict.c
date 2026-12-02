@@ -173,11 +173,11 @@ Value *intrinsic_dissoc(GC *gc, Closure *closure, Value *args) {
 
 Value *intrinsic_contains(GC *gc, Closure *closure, Value *args) {
     (void)closure;
-    // (contains? dict-or-set key)
-    expect_args("contains?", args, 2);
-    Value *coll = expect_dict_or_set(gc, "contains?", list_index(args, 0));
+    // (contains dict-or-set key)
+    expect_args("contains", args, 2);
+    Value *coll = expect_dict_or_set(gc, "contains", list_index(args, 0));
     Value *key = list_index(args, 1);
-    uint64_t hash = key_hash_for(gc, "contains?", coll, key);
+    uint64_t hash = key_hash_for(gc, "contains", coll, key);
     return champ_lookup(coll->data.as_champ, key, hash) ? TRUE : FALSE;
 }
 

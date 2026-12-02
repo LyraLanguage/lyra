@@ -445,8 +445,8 @@ START_TEST(test_dict_basics)
     ck_assert_str_eq(run_repr(&in, "(get d \"c\")"), "(3)");
     ck_assert_int_eq(run_int(&in, "(count d)"), 3);
     ck_assert_int_eq(run_int(&in, "(count (dict))"), 0);
-    ck_assert(run_true(&in, "(contains? d 'a)"));
-    ck_assert(!run_true(&in, "(contains? d 'z)"));
+    ck_assert(run_true(&in, "(contains d 'a)"));
+    ck_assert(!run_true(&in, "(contains d 'z)"));
     ck_assert(run_true(&in, "(is-dict d)"));
     ck_assert(!run_true(&in, "(is-dict (set))"));
     ck_assert(!run_true(&in, "(is-dict '(a))"));
@@ -476,7 +476,7 @@ START_TEST(test_missing_vs_nil)
     ck_assert(run_true(&in, "(= (get d 'absent) missing)"));
     ck_assert(!run_true(&in, "(= (get d 'present) missing)"));
     ck_assert(run_true(&in, "(is-nil (get d 'present))"));
-    ck_assert(run_true(&in, "(contains? d 'present)"));
+    ck_assert(run_true(&in, "(contains d 'present)"));
     ck_assert_int_eq(run_int(&in, "(get d 'absent 7)"), 7);
     ck_assert(run_true(&in, "(is-nil (get d 'present 7))"));
     // `missing` is an uninterned symbol: not the interned 'missing, not a
@@ -556,8 +556,8 @@ START_TEST(test_unhashable_keys_rejected)
                      "assoc: a dict key must have total equality, but (1 2.5) contains a float, 2.5");
     ck_assert_panics(&in, "(get (dict ('a 1)) 0.5)",
                      "get: a dict key must have total equality, but 0.5 is a float");
-    ck_assert_panics(&in, "(contains? (set 1) 0.5)",
-                     "contains?: a set member must have total equality, but 0.5 is a float");
+    ck_assert_panics(&in, "(contains (set 1) 0.5)",
+                     "contains: a set member must have total equality, but 0.5 is a float");
     ck_assert_panics(&in, "(set-add (set) 0.5)",
                      "set-add: a set member must have total equality, but 0.5 is a float");
     // Functions and macros
@@ -665,8 +665,8 @@ START_TEST(test_set_operations)
     ck_assert(run_true(&in, "(= (set-add a 1) a)"));
     ck_assert(run_true(&in, "(= (set-remove a 1) (set 2 3 4))"));
     ck_assert(run_true(&in, "(= (set-remove a 99) a)"));
-    ck_assert(run_true(&in, "(contains? a 3)"));
-    ck_assert(!run_true(&in, "(contains? a 5)"));
+    ck_assert(run_true(&in, "(contains a 3)"));
+    ck_assert(!run_true(&in, "(contains a 5)"));
     ck_assert(run_true(&in, "(is-set a)"));
     // None of that changed a or b
     ck_assert(run_true(&in, "(= a (set 1 2 3 4))"));
@@ -704,7 +704,7 @@ START_TEST(test_deep_dict_from_lyra)
     for (int i = 0; i < BIG_DICT; i += 7) {
         snprintf(buf, sizeof buf, "(get d '(k %d))", i);
         ck_assert_int_eq(run_int(&in, buf), i * 2);
-        snprintf(buf, sizeof buf, "(contains? s \"m%d\")", i);
+        snprintf(buf, sizeof buf, "(contains s \"m%d\")", i);
         ck_assert(run_true(&in, buf));
     }
     snprintf(buf, sizeof buf, "(= (get d '(k %d)) missing)", BIG_DICT);
