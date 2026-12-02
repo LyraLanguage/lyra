@@ -270,6 +270,122 @@ static Token next_token(Lexer* lex) {
     return lex_symbol(lex);
 }
 
+// ---- Unbalanced-paren diagnostics (#101) ----
+// When a list runs into the end of the input, the useful thing to report is
+// where an unclosed '(' opened, not where the input ended. Finding it takes a
+// second pass over the failing top-level form: report_unclosed re-lexes it
+// from form_start (set by parse_next_impl), tracking open parens. Nothing
+// here runs unless parsing has already failed, so it can't affect valid code.
+
+// Where the top-level form currently being parsed starts (its first token).
+static ParseSource form_start;
+
+typedef struct {
+    size_t pos, line, column;
+} OpenParen;
+
+// Longest head excerpt printed, in bytes.
+#define EXCERPT_MAX 40
+
+// Print the head of the list whose '(' is at `open`: the paren plus up to two
+// atoms that follow it on the same line, e.g. `(fn sum-checks`, or
+// `((lambda` when the head is itself a list.
+static void print_excerpt(const ParseSource *src, OpenParen open) {
+    Lexer lex = *src;
+    lex.pos = open.pos;
+    lex.line = open.line;
+    lex.column = open.column;
+    advance(&lex);  // the '('
+    size_t end = lex.pos;
+    int atoms = 0;
+    while (atoms < 2) {
+        Token tok = next_token(&lex);
+        TokenType type = tok.type;
+        free_token(&tok);
+        if (lex.line != open.line) break;  // stop at a line break
+        if (type == TOKEN_SYMBOL || type == TOKEN_NUMBER || type == TOKEN_STRING) {
+            atoms++;
+        } else if (type != TOKEN_LPAREN || atoms > 0) {
+            break;  // stop at nesting after the head, a ')' or a quote
+        }
+        end = lex.pos;
+    }
+    size_t len = end - open.pos;
+    const char *more = "";
+    if (len > EXCERPT_MAX) {
+        len = EXCERPT_MAX - 3;
+        // Don't cut a UTF-8 sequence in half
+        while (len > 1 && ((unsigned char)src->input[open.pos + len] & 0xC0) == 0x80) len--;
+        more = "...";
+    }
+    fprintf(stderr, "`%.*s%s`", (int)len, src->input + open.pos, more);
+}
+
+// Report a list left open at the end of the input. With an open top-level
+// form, a '(' at column 1 almost always starts a new top-level form, so the
+// innermost list open at that point is probably the one missing its ')'
+// (the indentation heuristic of parinfer and friends). Without one, report
+// the innermost list still open at the end.
+static void report_unclosed(void) {
+    if (!diagnostics_enabled) return;
+    // The form already lexed cleanly up to the end of the input, so the
+    // rescan can't hit a lexer error; silence it all the same.
+    diagnostics_enabled = false;
+
+    Lexer lex = form_start;
+    OpenParen *stack = NULL;   // the lists open at the current token
+    size_t depth = 0, cap = 0;
+    size_t new_form_line = 0;  // nonzero once the heuristic fires
+
+    for (;;) {
+        skip_whitespace(&lex);
+        OpenParen here = {lex.pos, lex.line, lex.column};
+        Token tok = next_token(&lex);
+        TokenType type = tok.type;
+        free_token(&tok);
+        if (type == TOKEN_EOF || type == TOKEN_ERROR) break;
+        if (type == TOKEN_LPAREN) {
+            if (depth > 0 && here.column == 1) {
+                new_form_line = here.line;
+                break;
+            }
+            if (depth == cap) {
+                size_t new_cap = cap ? cap * 2 : 16;
+                OpenParen *grown = realloc(stack, new_cap * sizeof *grown);
+                if (!grown) { depth = 0; break; }  // fall back to the plain message
+                stack = grown;
+                cap = new_cap;
+            }
+            stack[depth++] = here;
+        } else if (type == TOKEN_RPAREN && depth > 0) {
+            depth--;
+        }
+    }
+    diagnostics_enabled = true;
+
+    if (depth == 0) {
+        // Only if the stack couldn't grow: the parse failed with a list open.
+        fprintf(stderr, "Syntax error: unclosed '(' at end of input\n");
+        free(stack);
+        return;
+    }
+    OpenParen culprit = stack[depth - 1];
+    fprintf(stderr, "Syntax error: unclosed '(' (line %zu, column %zu): ", culprit.line, culprit.column);
+    print_excerpt(&form_start, culprit);
+    if (new_form_line != 0) {
+        fprintf(stderr, " is still open at line %zu, which starts a new form at column 1;"
+                " it probably needs a ')' before that line", new_form_line);
+    } else {
+        fprintf(stderr, " is still open at end of input");
+    }
+    if (depth > 1) {
+        // How many ')' are missing, by this count
+        fprintf(stderr, " (%zu lists are unclosed %s)", depth, new_form_line ? "there" : "in all");
+    }
+    fprintf(stderr, "\n");
+    free(stack);
+}
+
 // Forward declarations for parser
 static Value* parse_expr(GC *gc, Lexer* lex, Token* current);
 static Value* parse_list(GC *gc, Lexer* lex);
@@ -314,6 +430,13 @@ static Value* parse_atom(GC *gc, Token* tok) {
         case TOKEN_ERROR:
             break;  // the lexer already reported it
 
+        case TOKEN_RPAREN:
+            // Only reachable at top level: inside a list a ')' ends the list,
+            // and parse_expr catches one right after a quote prefix.
+            parse_diag("Syntax error: unmatched ')' (line %zu, column %zu): there is no open '(' for it to close\n",
+                       tok->line, tok->column);
+            break;
+
         default:
             parse_diag("Unexpected token type in parse_atom\n");
             break;
@@ -339,7 +462,7 @@ static Value* parse_list(GC *gc, Lexer* lex) {
 
         if (tok.type == TOKEN_EOF) {
             free_token(&tok);
-            parse_diag("Unexpected EOF while parsing list\n");
+            report_unclosed();
             gc_root_restore(gc, roots);
             return NULL;
         }
@@ -387,6 +510,14 @@ static Value* parse_expr(GC *gc, Lexer *lex, Token *current) {
     if (wrapper != NULL) {
         // 'x `x ,x ,@x read as (quote x) (quasiquote x) (unquote x) (unquote-splicing x)
         Token next = next_token(lex);
+        if (next.type == TOKEN_RPAREN || next.type == TOKEN_EOF) {
+            // Without this, a ')' here would be reported as unmatched.
+            parse_diag("Syntax error: %s has no expression after it (line %zu, column %zu)\n",
+                       utstring_body(current->value), current->line, current->column);
+            free_token(&next);
+            free_token(current);
+            return NULL;
+        }
         Value *expr = parse_expr(gc, lex, &next);
         free_token(current);
         if (!expr) {
@@ -409,6 +540,8 @@ void parse_source_init(ParseSource *src, const char *data, size_t length) {
 }
 
 static Value *parse_next_impl(GC *gc, ParseSource *src, ParseStatus *status) {
+    skip_whitespace(src);
+    form_start = *src;  // for report_unclosed
     Token tok = next_token(src);
 
     if (tok.type == TOKEN_EOF) {

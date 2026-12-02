@@ -101,6 +101,35 @@ run("write a source file containing a NUL" EXPECT_STATUS 0
 run("file: a NUL in source is a syntax error with its position" EXPECT_STATUS 1 EXPECT_OUT "ab"
     EXPECT_ERR_CONTAINS "Syntax error: NUL byte in source (line 2, column 13)" ARGS nul.lyra)
 
+# ---- unbalanced parens say where to look (#101) ----
+# (Expected texts stop short of the "; it probably needs" part: a ; would
+# split the CMake argument.)
+file(WRITE "${WORK}/swallowed.lyra"
+    "(fn f (x)\n  (let (y 1)\n    (+ x y))\n\n(fn g (x)\n  (* x 2))\n\n(g 3)\n")
+run("file: a dropped ) is located by the next column-1 form" EXPECT_STATUS 1
+    EXPECT_ERR_CONTAINS "Syntax error: unclosed '(' (line 1, column 1): `(fn f` is still open at line 5, which starts a new form at column 1"
+    ARGS swallowed.lyra)
+file(WRITE "${WORK}/swallowed2.lyra" "(fn f (x)\n  (let (y 1)\n    (+ x y)\n(fn g (x) x)\n")
+run("file: the innermost open list is named, with the count" EXPECT_STATUS 1
+    EXPECT_ERR_CONTAINS "(2 lists are unclosed there)" ARGS swallowed2.lyra)
+file(WRITE "${WORK}/unclosed.lyra" "(write \"a\")\n(fn sum-checks (xs)\n  (if (empty? xs)\n      0\n      (+ (car xs) (sum-checks (cdr xs)))\n")
+run("file: an unclosed ( at EOF names the innermost open list" EXPECT_STATUS 1 EXPECT_OUT "a"
+    EXPECT_ERR_CONTAINS "Syntax error: unclosed '(' (line 3, column 3): `(if` is still open at end of input (2 lists are unclosed in all)"
+    ARGS unclosed.lyra)
+file(WRITE "${WORK}/unclosed-string.lyra" "(list \"a\n(b\" 1\n")
+run("file: a column-1 ( inside a string is not a new form" EXPECT_STATUS 1
+    EXPECT_ERR_CONTAINS "Syntax error: unclosed '(' (line 1, column 1): `(list` is still open at end of input"
+    ARGS unclosed-string.lyra)
+run("-c: an unclosed ( names its opener" EXPECT_STATUS 1
+    EXPECT_ERR_CONTAINS "Syntax error: unclosed '(' (line 1, column 9): `(+ 3` is still open at end of input"
+    ARGS -c "(+ 1 2) (+ 3")
+run("-c: an extra ) is reported where it is" EXPECT_STATUS 1
+    EXPECT_ERR_CONTAINS "Syntax error: unmatched ')' (line 1, column 8): there is no open '(' for it to close"
+    ARGS -c "(+ 1 2))")
+run("-c: a quote before ) has no expression" EXPECT_STATUS 1
+    EXPECT_ERR_CONTAINS "Syntax error: ' has no expression after it (line 1, column 9)"
+    ARGS -c "(list 1 ')")
+
 if(failures GREATER 0)
     message(FATAL_ERROR "${failures} CLI process test(s) failed")
 endif()
