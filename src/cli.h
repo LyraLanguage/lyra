@@ -4,11 +4,14 @@
 //
 //     lyra [options] [--] [file [args...]]
 //     lyra [options] -c CODE [args...]
+//     lyra doc NAME | --all | --markdown DIR
 //
 // Interpreter flags come before the file; the first non-flag argument is the
 // file and everything after it (or after `-c CODE`) belongs to the program,
 // so `lyra build.lyra -c x` runs build.lyra with arguments "-c" and "x". An
 // optional `--` ends interpreter flags, for a file whose name starts with '-'.
+// `doc` as the first argument is the documentation subcommand (doc.h), so a
+// script named `doc` has to be run as `lyra -- doc`.
 
 typedef enum {
     CLI_REPL,
@@ -16,7 +19,14 @@ typedef enum {
     CLI_COMMAND,
     CLI_HELP,
     CLI_ERROR,
+    CLI_DOC,
 } CliMode;
+
+typedef enum {
+    CLI_DOC_NAME,      // lyra doc NAME
+    CLI_DOC_ALL,       // lyra doc --all
+    CLI_DOC_MARKDOWN,  // lyra doc --markdown DIR
+} CliDocAction;
 
 typedef struct {
     CliMode mode;
@@ -32,6 +42,9 @@ typedef struct {
     // argument (may be NULL).
     const char *error;
     const char *error_arg;
+    // CLI_DOC: what to show, and its argument (the name, or the directory).
+    CliDocAction doc_action;
+    const char *doc_arg;
 } CliOptions;
 
 // Split argv (argv[0] is the interpreter). Never fails except through

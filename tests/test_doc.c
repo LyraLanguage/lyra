@@ -1,0 +1,530 @@
+// Tests for built-in documentation (src/doc.h, src/doc_builtins.c): the
+// builtin table's completeness and consistency, lookup, the terminal output
+// of `lyra doc` and `(doc name)`, and the Markdown reference. Whether the
+// committed docs/reference/ is up to date is checked by cli_process_test.
+#include <check.h>
+#include <stdlib.h>
+#include <stdio.h>
+#include <string.h>
+#include <stdbool.h>
+#include "../src/doc.h"
+#include "../src/eval.h"
+#include "../src/parser.h"
+#include "../src/prelude.h"
+#include "../src/closure.h"
+#include "../src/gc.h"
+#include "../src/intrinsics.h"
+#include "../src/panic.h"
+#include "../src/types/value.h"
+#include "../src/types/list.h"
+#ifdef _WIN32
+#include <direct.h>
+#else
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
+typedef struct Interp {
+    GC gc;
+    Closure *global;
+} Interp;
+
+static void interp_init(Interp *in) {
+    gc_init(&in->gc);
+    in->global = make_closure(&in->gc, NULL);
+    GC_ROOT(&in->gc, in->global);
+    prelude(&in->gc, in->global);
+}
+
+static void interp_free(Interp *in) {
+    gc_free_all(&in->gc);
+}
+
+static Value *run(Interp *in, const char *src) {
+    Value *parsed = parse(&in->gc, src);
+    ck_assert_msg(parsed != NULL, "parse failed: %s", src);
+    Value *result = eval_s_expr(&in->gc, in->global, parsed);
+    ck_assert_msg(result != NULL, "evaluation failed: %s", src);
+    return result;
+}
+
+static bool eval_panics(Interp *in, const char *src) {
+    Value *parsed = parse(&in->gc, src);
+    ck_assert_msg(parsed != NULL, "parse failed: %s", src);
+    PanicHandler handler;
+    panic_push(&handler, &in->gc);
+    if (setjmp(handler.env) == 0) {
+        eval_s_expr(&in->gc, in->global, parsed);
+        panic_pop(&handler);
+        return false;
+    }
+    return true;
+}
+
+#define ck_assert_panics(in, src, expected)                                    \
+    do {                                                                       \
+        bool panicked_ = eval_panics((in), (src));                             \
+        ck_assert_msg(panicked_, "expected a panic from: %s", (src));          \
+        ck_assert_str_eq(panic_message(), (expected));                         \
+    } while (0)
+
+// Everything written to a temporary FILE, as a malloc'd string.
+static char *slurp(FILE *f) {
+    fflush(f);
+    long size = ftell(f);
+    rewind(f);
+    char *buf = malloc((size_t)size + 1);
+    size_t n = fread(buf, 1, (size_t)size, f);
+    buf[n] = '\0';
+    return buf;
+}
+
+// What `(doc ...)` source prints.
+static char *doc_output(Interp *in, const char *src) {
+    FILE *f = tmpfile();
+    ck_assert_ptr_nonnull(f);
+    intrinsic_set_print_stream(f);
+    Value *result = run(in, src);
+    intrinsic_set_print_stream(NULL);
+    ck_assert_msg(is_nil(result), "doc should return nil");
+    char *text = slurp(f);
+    fclose(f);
+    return text;
+}
+
+static void assert_contains(const char *text, const char *needle) {
+    ck_assert_msg(strstr(text, needle) != NULL, "expected [%s] in:\n%s", needle, text);
+}
+
+static void make_dir(const char *path) {
+#ifdef _WIN32
+    _mkdir(path);
+#else
+    mkdir(path, 0777);
+#endif
+}
+
+static void remove_dir(const char *path) {
+#ifdef _WIN32
+    _rmdir(path);
+#else
+    rmdir(path);
+#endif
+}
+
+static char *read_page(const char *dir, const char *file) {
+    char path[256];
+    snprintf(path, sizeof path, "%s/%s", dir, file);
+    FILE *f = fopen(path, "rb");
+    ck_assert_msg(f != NULL, "%s was not written", path);
+    fseek(f, 0, SEEK_END);
+    char *text = slurp(f);
+    fclose(f);
+    return text;
+}
+
+// ---- The table ---------------------------------------------------------------
+
+static bool is_global_binding(Closure *global, const char *name, UT_string **key_out) {
+    for (size_t i = 0; i < global->count; i++) {
+        if (strcmp(utstring_body(global->slots[i].key), name) == 0) {
+            if (key_out) *key_out = global->slots[i].key;
+            return true;
+        }
+    }
+    for (Variable *v = global->defs; v != NULL; v = v->hh.next) {
+        if (strcmp(utstring_body(v->key), name) == 0) {
+            if (key_out) *key_out = v->key;
+            return true;
+        }
+    }
+    return false;
+}
+
+// Every global the prelude defines has an entry: adding a built-in without
+// documenting it fails here.
+START_TEST(test_every_global_is_documented)
+{
+    Interp in; interp_init(&in);
+    for (Variable *v = in.global->defs; v != NULL; v = v->hh.next) {
+        ck_assert_msg(doc_builtin(utstring_body(v->key)) != NULL,
+                      "`%s` has no entry in src/doc_builtins.c", utstring_body(v->key));
+    }
+    for (size_t i = 0; i < in.global->count; i++) {
+        ck_assert_msg(doc_builtin(utstring_body(in.global->slots[i].key)) != NULL,
+                      "`%s` has no entry in src/doc_builtins.c", utstring_body(in.global->slots[i].key));
+    }
+    interp_free(&in);
+}
+END_TEST
+
+// Each entry's kind matches its binding, signatures are present exactly for
+// intrinsics and the evaluator's forms, and the text follows the format.
+START_TEST(test_table_entries_are_consistent)
+{
+    Interp in; interp_init(&in);
+    for (size_t i = 0; i < builtin_doc_count; i++) {
+        const BuiltinDoc *e = &builtin_docs[i];
+        ck_assert_msg(doc_builtin(e->name) == e, "`%s` has two entries", e->name);
+
+        bool group_found = false;
+        for (size_t g = 0; g < doc_group_count; g++) {
+            if (strcmp(doc_groups[g].id, e->group) == 0) group_found = true;
+        }
+        ck_assert_msg(group_found, "`%s` names unknown group %s", e->name, e->group);
+
+        DocEntry entry;
+        ck_assert_msg(doc_lookup(in.global, e->name, &entry), "`%s` not found", e->name);
+        ck_assert_msg(entry.kind == e->kind, "`%s` is a %s but documented as a %s", e->name,
+                      doc_kind_name(entry.kind), doc_kind_name(e->kind));
+        ck_assert_msg(entry.doc != NULL && strcmp(entry.doc, e->doc) == 0, "`%s` lost its doc", e->name);
+        ck_assert_msg(entry.group != NULL && strcmp(entry.group, e->group) == 0, "`%s` group", e->name);
+
+        bool bound = is_global_binding(in.global, e->name, NULL);
+        Value *value = NULL;
+        if (bound) {
+            UT_string *key;
+            is_global_binding(in.global, e->name, &key);
+            value = get_var(in.global, key);
+        }
+        bool intrinsic = value != NULL &&
+            ((value->type == TYPE_FUNCTION && value->data.as_function->type == INTRINSIC_FUNCTION) ||
+             (value->type == TYPE_MACRO && value->data.as_macro->type == INTRINSIC_MACRO));
+        bool derived = value != NULL && (value->type == TYPE_FUNCTION || value->type == TYPE_MACRO) && !intrinsic;
+        if (!bound) {
+            ck_assert_msg(e->kind == DOC_SPECIAL_FORM, "unbound `%s` must be a special form", e->name);
+        }
+        if (intrinsic || !bound) {
+            ck_assert_msg(e->signature != NULL, "`%s` needs a signature", e->name);
+        } else {
+            ck_assert_msg(e->signature == NULL, "`%s` is %s: its parameter list is read from it", e->name,
+                          derived ? "written in Lyra" : "a value");
+        }
+        if (entry.kind == DOC_VALUE) {
+            ck_assert_ptr_null(entry.signature);
+        } else {
+            // Every form starts "(name" and ends ")".
+            ck_assert_ptr_nonnull(entry.signature);
+            const char *p = entry.signature;
+            size_t name_len = strlen(e->name);
+            for (;;) {
+                const char *nl = strchr(p, '\n');
+                size_t len = nl ? (size_t)(nl - p) : strlen(p);
+                ck_assert_msg(len > name_len && p[0] == '(' && strncmp(p + 1, e->name, name_len) == 0 &&
+                              (p[name_len + 1] == ' ' || p[name_len + 1] == ')') && p[len - 1] == ')',
+                              "`%s` has a malformed signature line: %.*s", e->name, (int)len, p);
+                if (!nl) break;
+                p = nl + 1;
+            }
+        }
+
+        // One summary line (short enough for --all), then a blank line before any detail.
+        const char *nl = strchr(e->doc, '\n');
+        size_t summary = nl ? (size_t)(nl - e->doc) : strlen(e->doc);
+        ck_assert_msg(summary > 0 && summary <= 120, "`%s` summary is %zu chars", e->name, summary);
+        ck_assert_msg(e->doc[summary - 1] == '.', "`%s` summary should end with a period", e->name);
+        if (nl) {
+            ck_assert_msg(nl[1] == '\n' && nl[2] != '\0', "`%s`: blank line, then detail", e->name);
+        }
+        doc_entry_free(&entry);
+    }
+    interp_free(&in);
+}
+END_TEST
+
+START_TEST(test_anchors_are_unique)
+{
+    char a[128], b[128];
+    for (size_t i = 0; i < builtin_doc_count; i++) {
+        doc_anchor(builtin_docs[i].name, a, sizeof a);
+        ck_assert_msg(a[0] != '\0', "`%s` has an empty anchor", builtin_docs[i].name);
+        for (size_t j = i + 1; j < builtin_doc_count; j++) {
+            doc_anchor(builtin_docs[j].name, b, sizeof b);
+            ck_assert_msg(strcmp(a, b) != 0, "`%s` and `%s` share anchor %s", builtin_docs[i].name,
+                          builtin_docs[j].name, a);
+        }
+    }
+    doc_anchor("<=", a, sizeof a);
+    ck_assert_str_eq(a, "lt-eq");
+    doc_anchor("-", a, sizeof a);
+    ck_assert_str_eq(a, "minus");
+    doc_anchor("*module-exports*", a, sizeof a);
+    ck_assert_str_eq(a, "star-module-exports-star");
+    doc_anchor("expand-macro-1", a, sizeof a);
+    ck_assert_str_eq(a, "expand-macro-1");
+}
+END_TEST
+
+// ---- Lookup ------------------------------------------------------------------
+
+START_TEST(test_lookup_kinds_and_signatures)
+{
+    Interp in; interp_init(&in);
+    DocEntry e;
+
+    ck_assert(doc_lookup(in.global, "foldl", &e));  // Lyra definition
+    ck_assert_int_eq(e.kind, DOC_FUNCTION);
+    ck_assert_str_eq(e.signature, "(foldl f acc lst)");
+    doc_entry_free(&e);
+
+    ck_assert(doc_lookup(in.global, "let", &e));  // Lyra macro, *rest as written
+    ck_assert_int_eq(e.kind, DOC_MACRO);
+    ck_assert_str_eq(e.signature, "(let bindings *body)");
+    doc_entry_free(&e);
+
+    ck_assert(doc_lookup(in.global, "get", &e));  // intrinsic, two forms
+    ck_assert_int_eq(e.kind, DOC_FUNCTION);
+    ck_assert_str_eq(e.signature, "(get d key)\n(get d key default)");
+    doc_entry_free(&e);
+
+    ck_assert(doc_lookup(in.global, "if", &e));
+    ck_assert_int_eq(e.kind, DOC_SPECIAL_FORM);
+    doc_entry_free(&e);
+
+    ck_assert(doc_lookup(in.global, "quote", &e));  // evaluator form, not bound
+    ck_assert_int_eq(e.kind, DOC_SPECIAL_FORM);
+    ck_assert_str_eq(e.signature, "(quote form)");
+    doc_entry_free(&e);
+
+    ck_assert(doc_lookup(in.global, "nil", &e));
+    ck_assert_int_eq(e.kind, DOC_VALUE);
+    ck_assert_ptr_null(e.signature);
+    ck_assert_ptr_nonnull(e.doc);
+    doc_entry_free(&e);
+
+    ck_assert(!doc_lookup(in.global, "no-such-name", &e));
+    interp_free(&in);
+}
+END_TEST
+
+START_TEST(test_lookup_user_definitions)
+{
+    Interp in; interp_init(&in);
+    run(&in, "(fn f (a (b c) *r) a)");
+    run(&in, "(define-macro m (lambda (*_) nil))");
+    run(&in, "(define g (lambda () 1))");
+    run(&in, "(define x 5)");
+    DocEntry e;
+
+    ck_assert(doc_lookup(in.global, "f", &e));  // destructuring and *rest as written
+    ck_assert_int_eq(e.kind, DOC_FUNCTION);
+    ck_assert_str_eq(e.signature, "(f a (b c) *r)");
+    ck_assert_ptr_null(e.doc);
+    ck_assert_ptr_null(e.group);
+    doc_entry_free(&e);
+
+    ck_assert(doc_lookup(in.global, "m", &e));
+    ck_assert_int_eq(e.kind, DOC_MACRO);
+    ck_assert_str_eq(e.signature, "(m *_)");
+    doc_entry_free(&e);
+
+    ck_assert(doc_lookup(in.global, "g", &e));
+    ck_assert_str_eq(e.signature, "(g)");
+    doc_entry_free(&e);
+
+    ck_assert(doc_lookup(in.global, "x", &e));
+    ck_assert_int_eq(e.kind, DOC_VALUE);
+    ck_assert_ptr_null(e.doc);
+    doc_entry_free(&e);
+
+    // Docs belong to the value: a second name for a built-in shares them.
+    run(&in, "(define first car)");
+    ck_assert(doc_lookup(in.global, "first", &e));
+    ck_assert_str_eq(e.signature, "(car lst)");
+    assert_contains(e.doc, "first element");
+    doc_entry_free(&e);
+
+    // Redefining a built-in name replaces its docs with the new value's (none).
+    run(&in, "(define map (lambda (x) x))");
+    ck_assert(doc_lookup(in.global, "map", &e));
+    ck_assert_str_eq(e.signature, "(map x)");
+    ck_assert_ptr_null(e.doc);
+    doc_entry_free(&e);
+    interp_free(&in);
+}
+END_TEST
+
+// doc_set is the hook for attaching docstrings at definition time (#98 part 2).
+START_TEST(test_doc_set)
+{
+    Interp in; interp_init(&in);
+    run(&in, "(define sq (lambda (x) (* x x)))");
+    Value *fn = run(&in, "sq");
+    Value *text = run(&in, "\"Square x.\"");
+    ck_assert(doc_set(fn, text));
+    ck_assert(!doc_set(run(&in, "5"), text));
+    gc_collect(&in.gc, in.global);  // the doc string is reachable through the function
+    DocEntry e;
+    ck_assert(doc_lookup(in.global, "sq", &e));
+    ck_assert_str_eq(e.doc, "Square x.");
+    doc_entry_free(&e);
+    interp_free(&in);
+}
+END_TEST
+
+// The docs attached at startup survive collections.
+START_TEST(test_docs_survive_gc)
+{
+    Interp in; interp_init(&in);
+    for (int i = 0; i < 3; i++) gc_collect(&in.gc, in.global);
+    run(&in, "(foldl (lambda (acc x) (cons (string x) acc)) nil '(1 2 3 4 5 6 7 8 9))");
+    gc_collect(&in.gc, in.global);
+    DocEntry e;
+    ck_assert(doc_lookup(in.global, "car", &e));
+    ck_assert_str_eq(e.signature, "(car lst)");
+    assert_contains(e.doc, "first element");
+    doc_entry_free(&e);
+    interp_free(&in);
+}
+END_TEST
+
+// ---- Output ------------------------------------------------------------------
+
+START_TEST(test_doc_form)
+{
+    Interp in; interp_init(&in);
+    char *out = doc_output(&in, "(doc foldl)");
+    ck_assert_msg(strncmp(out, "foldl: function\n  (foldl f acc lst)\n\nReduce", 43) == 0, "got:\n%s", out);
+    free(out);
+
+    out = doc_output(&in, "(doc 'foldl)");  // a quoted name works too
+    assert_contains(out, "(foldl f acc lst)");
+    free(out);
+
+    out = doc_output(&in, "(doc get)");
+    assert_contains(out, "get: function\n  (get d key)\n  (get d key default)\n\n");
+    free(out);
+
+    out = doc_output(&in, "(doc contains?)");
+    assert_contains(out, "doc: nothing named `contains?`");
+    assert_contains(out, "Did you mean: contains");
+    free(out);
+
+    // Local bindings are visible
+    out = doc_output(&in, "((lambda (local) (doc local)) 1)");
+    assert_contains(out, "local: value");
+    free(out);
+
+    ck_assert_panics(&in, "(doc)", "doc expects one name, as in (doc foldl), but got 0 arguments");
+    ck_assert_panics(&in, "(doc 5)", "doc expects a name, as in (doc foldl), but got 5");
+    interp_free(&in);
+}
+END_TEST
+
+START_TEST(test_wrapping)
+{
+    Interp in; interp_init(&in);
+    char *out = doc_output(&in, "(doc lambda)");
+    for (char *line = out; *line;) {
+        char *nl = strchr(line, '\n');
+        size_t len = nl ? (size_t)(nl - line) : strlen(line);
+        ck_assert_msg(len <= 80, "line longer than 80: %.*s", (int)len, line);
+        if (!nl) break;
+        line = nl + 1;
+    }
+    // A list item's continuation is indented under its text
+    assert_contains(out, "\n- `*name` as the last parameter");
+    assert_contains(out, "\n  ");
+    free(out);
+    interp_free(&in);
+}
+END_TEST
+
+START_TEST(test_print_all)
+{
+    Interp in; interp_init(&in);
+    run(&in, "(define zz-user 1)");
+    FILE *f = tmpfile();
+    doc_print_all(f, in.global);
+    char *out = slurp(f);
+    fclose(f);
+    char line[256];
+    assert_contains(out, "Lists\n");
+    snprintf(line, sizeof line, "  %-18s %-14s%s", "foldl", "function", "(foldl f acc lst)  Reduce `lst` from the left");
+    assert_contains(out, line);
+    assert_contains(out, "(get d key) | (get d key default)");
+    snprintf(line, sizeof line, "  %-18s %-14s%s", "quote", "special form", "(quote form)  Return");
+    assert_contains(out, line);
+    snprintf(line, sizeof line, "  %-18s %-14s%s", "nil", "value", "The empty list");
+    assert_contains(out, line);
+    snprintf(line, sizeof line, "Other\n  %-18s %-14s%s\n", "zz-user", "value", "(no documentation)");
+    assert_contains(out, line);
+    // Every table entry appears
+    for (size_t i = 0; i < builtin_doc_count; i++) {
+        char needle[64];
+        snprintf(needle, sizeof needle, "\n  %-18s ", builtin_docs[i].name);
+        assert_contains(out, needle);
+    }
+    free(out);
+    interp_free(&in);
+}
+END_TEST
+
+START_TEST(test_markdown_links)
+{
+    Interp in; interp_init(&in);
+    // Written into a fresh directory under the test's working directory.
+    const char *dir = "test_doc_markdown";
+    make_dir(dir);
+    ck_assert(doc_write_markdown(in.global, dir));
+
+    char *page = read_page(dir, "lists.md");
+    assert_contains(page, "<a id=\"foldl\"></a>\n\n## `foldl`\n\n*function*\n\n```lisp\n(foldl f acc lst)\n```\n");
+    // Same-page links use a fragment, other pages the file
+    assert_contains(page, "[`foldl`](#foldl)");  // from foldr's text
+    assert_contains(page, "[`nil`](#nil)");
+    assert_contains(page, "[`false`](logic.md#false)");
+    assert_contains(page, "[Reference index](index.md)");
+    // Parameter names that aren't bindings stay plain
+    assert_contains(page, "Reduce `lst` from the left");
+    free(page);
+
+    page = read_page(dir, "logic.md");
+    // An entry doesn't link to itself
+    assert_contains(page, "of the text `true` gives");
+    free(page);
+
+    page = read_page(dir, "index.md");
+    assert_contains(page, "| [`<=`](comparison.md#lt-eq) | function |");
+    assert_contains(page, "- [Lists](lists.md): ");
+    free(page);
+
+    for (size_t g = 0; g < doc_group_count; g++) {
+        char file[128];
+        snprintf(file, sizeof file, "%s/%s.md", dir, doc_groups[g].id);
+        remove(file);
+    }
+    char index[128];
+    snprintf(index, sizeof index, "%s/index.md", dir);
+    remove(index);
+    remove_dir(dir);
+    interp_free(&in);
+}
+END_TEST
+
+Suite *doc_suite(void) {
+    Suite *s = suite_create("Doc");
+    TCase *tc = tcase_create("Core");
+    tcase_set_timeout(tc, 300);
+    tcase_add_test(tc, test_every_global_is_documented);
+    tcase_add_test(tc, test_table_entries_are_consistent);
+    tcase_add_test(tc, test_anchors_are_unique);
+    tcase_add_test(tc, test_lookup_kinds_and_signatures);
+    tcase_add_test(tc, test_lookup_user_definitions);
+    tcase_add_test(tc, test_doc_set);
+    tcase_add_test(tc, test_docs_survive_gc);
+    tcase_add_test(tc, test_doc_form);
+    tcase_add_test(tc, test_wrapping);
+    tcase_add_test(tc, test_print_all);
+    tcase_add_test(tc, test_markdown_links);
+    suite_add_tcase(s, tc);
+    return s;
+}
+
+int main(void) {
+    SRunner *sr = srunner_create(doc_suite());
+    srunner_run_all(sr, CK_NORMAL);
+    int number_failed = srunner_ntests_failed(sr);
+    srunner_free(sr);
+    return number_failed == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+}

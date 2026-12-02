@@ -6,6 +6,7 @@
 #include "types/macro.h"
 #include "types/function.h"
 #include "eval.h"
+#include "doc.h"
 
 void define_intrinsic_value(GC *gc, Closure *closure, char *key, Value *value) {
     size_t roots = gc_root_depth(gc);
@@ -85,6 +86,7 @@ void prelude(GC *gc, Closure *closure) {
     define_intrinsic_function(gc, closure, "command-line-args", &intrinsic_command_line_args);
     define_intrinsic_function(gc, closure, "exit", &intrinsic_exit);
     define_intrinsic_function(gc, closure, "get-var", &intrinsic_get_var);  // Just reads
+    define_intrinsic_macro(gc, closure, "doc", &intrinsic_doc);  // Prints documentation (doc.h)
 
     // Type predicates
     define_intrinsic_function(gc, closure, "is-cons", &intrinsic_is_cons);
@@ -261,6 +263,9 @@ void prelude(GC *gc, Closure *closure) {
         "                   (find-mod *module-exports*)))) "
         "            symbols))))"
     );
+
+    // Last: copy the builtin docs (doc_builtins.c) onto everything above.
+    doc_attach_builtins(gc, closure);
 
     gc_root_restore(gc, roots);
 }

@@ -1,0 +1,580 @@
+// The documentation of every name the prelude defines, plus the special forms
+// the evaluator handles itself. See doc.h for the text format: a one-line
+// summary, a blank line, then detail.
+//
+// When you add or change a built-in, update its entry here (test_doc fails if
+// a global binding has no entry) and regenerate the reference with
+//     lyra doc --markdown docs/reference
+// (the cli_process_test checks it is up to date).
+//
+// `signature` is the parameter list as a user would write it, one form per
+// line when there are optional arguments, using Lyra's own `*rest` notation
+// for "any number". Lyra definitions (fn, let, foldl, ...) leave it NULL:
+// their parameter list is read from the function itself.
+//
+// Part 2 of #98 moves the docs of prelude definitions written in Lyra into
+// `#| ... |#` comments in front of their definitions.
+#include "doc.h"
+
+const DocGroup doc_groups[] = {
+    {"definitions", "Definitions and control flow",
+     "Making functions and macros, binding names, and choosing what to evaluate."},
+    {"quoting", "Quoting and templates",
+     "Code as data: `quote`, and `quasiquote` templates with `unquote` holes."},
+    {"logic", "Booleans and logic",
+     "Truth values and the short-circuiting `and`, `or` and `not`. Only `false` and `nil` are falsy; "
+     "everything else, including `0` and `\"\"`, is truthy."},
+    {"arithmetic", "Arithmetic",
+     "Integer and float arithmetic. Operands must all be ints or all floats: there is no implicit "
+     "conversion, so use `float` or `int` to convert."},
+    {"comparison", "Equality and comparison",
+     "`=` compares any two values; `<`, `<=`, `>` and `>=` order two numbers of the same type or two "
+     "strings."},
+    {"conversion", "Conversion",
+     "Turning one type into another. Conversions are named after the type they produce."},
+    {"predicates", "Type predicates",
+     "Asking what type a value is. Each takes one value and returns `true` or `false`."},
+    {"lists", "Lists",
+     "Immutable linked lists, and the functions that build, take apart and walk them. `nil` (`()`) is "
+     "the empty list."},
+    {"functions", "Calling functions", "Calling a function on a computed list of arguments, and recursion helpers."},
+    {"dicts", "Dicts and sets",
+     "Persistent (immutable) hash maps and sets: every operation returns a new value and leaves its "
+     "arguments unchanged. Keys and members must have total equality, so floats, functions and macros "
+     "(also nested inside a list) are rejected."},
+    {"strings", "Strings",
+     "UTF-8 text addressed by byte offset. There is no character type: a byte is an int 0-255. "
+     "Failures that aren't type errors return `missing` instead of panicking. See also `count`, "
+     "`string`, `repr` and `<`."},
+    {"meta", "Symbols, macros and evaluation",
+     "Fresh symbols for hygienic macros, macro expansion, reading and evaluating code at run time, "
+     "and looking documentation up."},
+    {"io", "Input and output", "Printing to stdout, and reading and writing whole files."},
+    {"process", "Errors and the process",
+     "Stopping with a panic, exiting, and the program's command-line arguments."},
+    {"modules", "Modules",
+     "Multi-file modules: `module` declares exports, `import` loads a module's directory and binds the "
+     "names asked for."},
+};
+const size_t doc_group_count = sizeof doc_groups / sizeof doc_groups[0];
+
+const BuiltinDoc builtin_docs[] = {
+    // ---- Definitions and control flow ----------------------------------------
+    {"lambda", "definitions", DOC_SPECIAL_FORM, "(lambda params *body)",
+     "Make an anonymous function.\n"
+     "\n"
+     "`params` is a list of parameter names; calling the function binds them to the arguments, then "
+     "evaluates the body forms in order and returns the last one's value (`nil` for an empty body). "
+     "The function closes over the scope it was made in. Example: `((lambda (x y) (+ x y)) 1 2)` is `3`.\n"
+     "\n"
+     "- `*name` as the last parameter collects any remaining arguments into a list: "
+     "`(lambda (first *rest) rest)`. It must come last.\n"
+     "- A parameter may be a list pattern, which destructures the argument: `(lambda ((a b) c) ...)` "
+     "takes a two-element list and a third value. Patterns may nest and end in `*rest`.\n"
+     "- `_` takes an argument and binds nothing; it may repeat, and `*_` ignores any trailing "
+     "arguments. Reading `_` panics.\n"
+     "- A parameter list may not bind the same name twice (panics when the `lambda` form is "
+     "evaluated).\n"
+     "\n"
+     "Calling a function with the wrong number of arguments panics. The last body form is in tail "
+     "position: Lyra guarantees proper tail calls, so a recursive call there doesn't grow the stack."},
+    {"fn", "definitions", DOC_MACRO, NULL,
+     "Define a named function that can call itself.\n"
+     "\n"
+     "`(fn name params body)` expands to `(define name ((lambda () (define name (lambda params body)) name)))`. The function "
+     "refers to itself through a private binding fixed at definition, so redefining `name` later "
+     "doesn't redirect its recursive calls. Takes exactly one body form; wrap several in `begin`. "
+     "Example: `(fn factorial (n) (if (= n 0) 1 (* n (factorial (- n 1)))))`."},
+    {"define", "definitions", DOC_SPECIAL_FORM, "(define name value)",
+     "Bind `name` to the value of `value` in the current scope, and return that value.\n"
+     "\n"
+     "Rebinding an existing name in the same scope replaces it. Inside a function body, `define` makes a "
+     "local binding; inside `begin` it affects the enclosing scope. Defining `_` panics. Use `fn` to "
+     "define a recursive function."},
+    {"define-macro", "definitions", DOC_SPECIAL_FORM, "(define-macro name transformer)",
+     "Define a macro: a function from a call's unevaluated arguments to the code that runs instead.\n"
+     "\n"
+     "`transformer` is usually a `lambda`; it receives the arguments as data and returns a form. "
+     "That expansion is evaluated in the caller's scope, in the macro call's own position. "
+     "`transformer` must evaluate to a function written in Lyra (a C intrinsic panics). Returns the "
+     "macro. Symbols a template introduces should come from `gensym` so they can't capture the "
+     "caller's names. Example: after `(define-macro swap (lambda (a b) (cons b (cons a nil))))`, "
+     "`(swap 1 -)` expands to `(- 1)` and gives `-1`. Macros usually build their expansion with a "
+     "`quasiquote` template."},
+    {"let", "definitions", DOC_MACRO, NULL,
+     "Bind local names, then evaluate a body: `(let ((x 1) (y 2)) (+ x y))` is `3`.\n"
+     "\n"
+     "Expands to `((lambda (x y) body...) 1 2)`, so every value is evaluated in the outer scope (a "
+     "value can't refer to an earlier binding in the same `let`). The body may hold several forms; the "
+     "last one's value is the result, and it is in tail position."},
+    {"if", "definitions", DOC_SPECIAL_FORM, "(if test then)\n(if test then else)",
+     "Evaluate `then` if `test` is truthy, otherwise `else`.\n"
+     "\n"
+     "Only `false` and `nil` are falsy. With no `else`, a falsy `test` gives `nil`. Both branches are in "
+     "tail position. Any other number of arguments panics."},
+    {"begin", "definitions", DOC_SPECIAL_FORM, "(begin *forms)",
+     "Evaluate forms in order and return the last one's value (`nil` if there are none).\n"
+     "\n"
+     "Unlike a `lambda` body, `begin` makes no new scope, so a `define` inside it binds in the "
+     "surrounding scope. That makes it the way for a macro to expand into several definitions. The "
+     "last form is in tail position."},
+    {"match", "definitions", DOC_SPECIAL_FORM, "(match expr *clauses)",
+     "Evaluate `expr` once, then run the first clause whose pattern matches it.\n"
+     "\n"
+     "Each clause is `(pattern body...)`. The matching clause's pattern variables are bound in a new "
+     "scope, its body forms are evaluated, and the last one's value is the result (in tail position). "
+     "If no clause matches, `match` panics. Patterns:\n"
+     "\n"
+     "- a literal (number, string, `true`, `'sym`) matches an equal value\n"
+     "- a symbol matches anything and binds it; `_` matches anything and binds nothing\n"
+     "- a list of patterns matches a list of the same length, element by element; a final `*rest` "
+     "collects the remaining elements\n"
+     "- `,expr` evaluates `expr` in the surrounding scope and matches a value `=` to it, without binding "
+     "(use this for uninterned symbols from `unique`); `,@` panics\n"
+     "\n"
+     "A pattern may not bind a name twice. Example: `(match '(add 1 2) (('add a b) (+ a b)) (_ 0))` is "
+     "`3`."},
+
+    // ---- Quoting and templates ------------------------------------------------
+    {"quote", "quoting", DOC_SPECIAL_FORM, "(quote form)",
+     "Return `form` itself, unevaluated. `'form` is shorthand.\n"
+     "\n"
+     "`'(1 2 3)` is a list of three ints and `'x` is the symbol `x`. Handled by the evaluator itself, so "
+     "`quote` is not a bound name."},
+    {"quasiquote", "quoting", DOC_SPECIAL_FORM, "(quasiquote template)",
+     "Build a structure from a template, filling in holes. A backquote before a form is shorthand.\n"
+     "\n"
+     "Inside the template, `,expr` (`unquote`) is replaced by the value of `expr`, and `,@expr` "
+     "(`unquote-splicing`) splices the elements of the list `expr` into the surrounding list. "
+     "Everything else is taken as written. Example: if `xs` is `(x y)`, the template "
+     "`(a ,(+ 1 2) ,@xs)` gives `(a 3 x y)`. The usual way for a macro to build its expansion. "
+     "Handled by the evaluator itself, so `quasiquote` is not a bound name."},
+    {"unquote", "quoting", DOC_SPECIAL_FORM, "(unquote expr)",
+     "In a `quasiquote` template, a hole filled with the value of `expr`. `,expr` is shorthand.\n"
+     "\n"
+     "In a `match` pattern, `,expr` is a value pattern instead. Anywhere else it is not defined, and "
+     "calling it panics."},
+    {"unquote-splicing", "quoting", DOC_SPECIAL_FORM, "(unquote-splicing expr)",
+     "In a `quasiquote` template, splice the elements of the list `expr` into the surrounding list. "
+     "`,@expr` is shorthand.\n"
+     "\n"
+     "Panics if `expr` isn't a list, or if it isn't directly inside a list in the template. Not allowed "
+     "in `match` patterns."},
+
+    // ---- Booleans and logic ---------------------------------------------------
+    {"true", "logic", DOC_VALUE, NULL,
+     "The boolean true.\n"
+     "\n"
+     "A variable bound to the boolean, not literal syntax: `read` of the text `true` gives the symbol."},
+    {"false", "logic", DOC_VALUE, NULL,
+     "The boolean false. With `nil`, one of the only two falsy values.\n"
+     "\n"
+     "A variable bound to the boolean, not literal syntax: `read` of the text `false` gives the symbol."},
+    {"and", "logic", DOC_SPECIAL_FORM, "(and *operands)",
+     "Evaluate operands left to right and return the first falsy one's value, else the last one's.\n"
+     "\n"
+     "Stops at the first falsy operand. Returns operand values, not booleans: `(and 1 2)` is `2` and "
+     "`(and 1 nil 2)` is `nil`. `(and)` is `true`. The last operand is in tail position."},
+    {"or", "logic", DOC_SPECIAL_FORM, "(or *operands)",
+     "Evaluate operands left to right and return the first truthy one's value, else the last one's.\n"
+     "\n"
+     "Stops at the first truthy operand. Returns operand values, not booleans: `(or false 3)` is `3` and "
+     "`(or false nil)` is `nil`. `(or)` is `false`. The last operand is in tail position."},
+    {"not", "logic", DOC_SPECIAL_FORM, "(not x)",
+     "`true` if `x` is falsy (`false` or `nil`), otherwise `false`.\n"
+     "\n"
+     "`(not 0)` is `false`, since `0` is truthy. Exactly one argument."},
+
+    // ---- Arithmetic -----------------------------------------------------------
+    {"+", "arithmetic", DOC_FUNCTION, "(+ *numbers)",
+     "Sum of the numbers. `(+)` is `0`.\n"
+     "\n"
+     "All operands must be ints or all floats; mixing them panics. Int arithmetic wraps around on "
+     "overflow (two's complement)."},
+    {"-", "arithmetic", DOC_FUNCTION, "(- x)\n(- x *numbers)",
+     "Subtract the rest of the numbers from `x`, or negate `x` if it is alone.\n"
+     "\n"
+     "`(- 10 3 2)` is `5` and `(- 5)` is `-5`. All operands must be ints or all floats. Int arithmetic "
+     "wraps around on overflow. `(-)` panics."},
+    {"*", "arithmetic", DOC_FUNCTION, "(* *numbers)",
+     "Product of the numbers. `(*)` is `1`.\n"
+     "\n"
+     "All operands must be ints or all floats; mixing them panics. Int arithmetic wraps around on "
+     "overflow."},
+    {"/", "arithmetic", DOC_FUNCTION, "(/ x)\n(/ x *numbers)",
+     "Divide `x` by the rest of the numbers, always giving a float; alone, the reciprocal `1/x`.\n"
+     "\n"
+     "Ints are converted to float first, as in Python 3: `(/ 7 2)` is `3.5` and `(/ 4)` is `0.25`. "
+     "Floats are 32-bit, so ints above 2^24 lose precision. Mixing an int and a float panics, as does "
+     "division by zero and `(/)`. For integer division use `divmod`."},
+    {"divmod", "arithmetic", DOC_FUNCTION, "(divmod a b)",
+     "Integer quotient and remainder of `a` by `b`, as the list `(quotient remainder)`.\n"
+     "\n"
+     "Floors, like Python's `divmod`: the quotient rounds toward negative infinity and the remainder "
+     "takes the divisor's sign. `(divmod 17 5)` is `(3 2)`, `(divmod -7 2)` is `(-4 1)`. Division by "
+     "zero panics."},
+
+    // ---- Equality and comparison ----------------------------------------------
+    {"=", "comparison", DOC_FUNCTION, "(= a b)",
+     "`true` if `a` and `b` are equal.\n"
+     "\n"
+     "Values of different types are never equal: `(= 1 1.0)` is `false`. Numbers, strings and "
+     "booleans compare by value, interned symbols by name, uninterned symbols (`gensym`, `unique`) by "
+     "identity. Lists compare structurally, dicts and sets by contents (regardless of insertion order). "
+     "A function or macro equals only itself. Exactly two arguments. `match` uses the same equality."},
+    {"<", "comparison", DOC_FUNCTION, "(< a b)",
+     "`true` if `a` is less than `b`.\n"
+     "\n"
+     "Takes two ints, two floats, or two strings (compared bytewise, not by locale). Mixing types "
+     "panics. Exactly two arguments."},
+    {"<=", "comparison", DOC_FUNCTION, "(<= a b)",
+     "`true` if `a` is less than or equal to `b`.\n"
+     "\n"
+     "Takes two ints, two floats, or two strings (compared bytewise). Mixing types panics."},
+    {">", "comparison", DOC_FUNCTION, "(> a b)",
+     "`true` if `a` is greater than `b`.\n"
+     "\n"
+     "Takes two ints, two floats, or two strings (compared bytewise). Mixing types panics."},
+    {">=", "comparison", DOC_FUNCTION, "(>= a b)",
+     "`true` if `a` is greater than or equal to `b`.\n"
+     "\n"
+     "Takes two ints, two floats, or two strings (compared bytewise). Mixing types panics."},
+
+    // ---- Conversion -----------------------------------------------------------
+    {"int", "conversion", DOC_FUNCTION, "(int x)",
+     "Convert a number to an int, truncating a float toward zero.\n"
+     "\n"
+     "`(int 2.7)` is `2` and `(int -2.7)` is `-2`. Ints pass through. NaN, infinity and out-of-range "
+     "floats panic, as does a non-number. To parse a string, use `parse-int`. Same as `truncate`."},
+    {"truncate", "conversion", DOC_FUNCTION, "(truncate x)",
+     "Convert a number to an int, rounding toward zero. Same as `int`."},
+    {"floor", "conversion", DOC_FUNCTION, "(floor x)",
+     "Convert a number to an int, rounding toward negative infinity.\n"
+     "\n"
+     "`(floor -1.5)` is `-2`. Ints pass through; NaN, infinity and out-of-range floats panic."},
+    {"ceiling", "conversion", DOC_FUNCTION, "(ceiling x)",
+     "Convert a number to an int, rounding toward positive infinity.\n"
+     "\n"
+     "`(ceiling 1.2)` is `2`. Ints pass through; NaN, infinity and out-of-range floats panic."},
+    {"round", "conversion", DOC_FUNCTION, "(round x)",
+     "Convert a number to the nearest int, ties away from zero.\n"
+     "\n"
+     "`(round 2.5)` is `3` and `(round -2.5)` is `-3`. Ints pass through; NaN, infinity and "
+     "out-of-range floats panic."},
+    {"float", "conversion", DOC_FUNCTION, "(float x)",
+     "Convert a number to a float.\n"
+     "\n"
+     "Floats pass through. Floats are 32-bit, so ints beyond +-2^24 round to the nearest float: "
+     "`(float 16777217)` is `16777216.0`. A non-number panics."},
+    {"string", "conversion", DOC_FUNCTION, "(string *values)",
+     "Convert each value to a string and concatenate the results.\n"
+     "\n"
+     "`(string \"n=\" 42 \" sym=\" 'x)` is `\"n=42 sym=x\"`, and `(string)` is `\"\"`. A string stays as "
+     "is, a symbol becomes its name, an int prints in decimal and a float with six decimals "
+     "(`(string 1.5)` is `\"1.500000\"`). Any other type (lists, booleans, dicts, ...) panics, naming the "
+     "argument; use `repr` for those. To join many strings, `join` is linear where repeated `string` "
+     "is quadratic."},
+    {"repr", "conversion", DOC_FUNCTION, "(repr x)",
+     "The text form of any value, as the REPL prints it; the inverse of `read`.\n"
+     "\n"
+     "`(repr \"a\")` is `\"\\\"a\\\"\"`, while `(string \"a\")` is `\"a\"`. `(read (repr x))` equals `x` for "
+     "ints, floats, strings, symbols and lists. Floats print the shortest text that reads back "
+     "exactly (`0.1`, `3.0`). Uninterned symbols print as `#:name`, dicts and sets in constructor form "
+     "`(dict ('a 1))`, and functions and macros as `#<function>`, `#<macro>`, `#<intrinsic>` or "
+     "`#<intrinsic-macro>`, which don't read back. Exactly one argument."},
+    {"symbol", "conversion", DOC_FUNCTION, "(symbol name)",
+     "The interned symbol named by the string `name`; a symbol passes through.\n"
+     "\n"
+     "`(symbol \"foo\")` is `'foo`. Any characters are allowed except NUL, which panics, as does any "
+     "other type. For a fresh symbol no one else can recreate, use `unique` or `gensym`."},
+
+    // ---- Type predicates ------------------------------------------------------
+    {"is-cons", "predicates", DOC_FUNCTION, "(is-cons x)",
+     "`true` if `x` is a list, including the empty list `nil`."},
+    {"is-nil", "predicates", DOC_FUNCTION, "(is-nil x)", "`true` if `x` is the empty list `nil`."},
+    {"is-int", "predicates", DOC_FUNCTION, "(is-int x)", "`true` if `x` is an int."},
+    {"is-float", "predicates", DOC_FUNCTION, "(is-float x)", "`true` if `x` is a float."},
+    {"is-boolean", "predicates", DOC_FUNCTION, "(is-boolean x)",
+     "`true` if `x` is `true` or `false`. `nil` is not a boolean."},
+    {"is-string", "predicates", DOC_FUNCTION, "(is-string x)", "`true` if `x` is a string."},
+    {"is-symbol", "predicates", DOC_FUNCTION, "(is-symbol x)",
+     "`true` if `x` is a symbol, interned or not (`missing` is a symbol too)."},
+    {"is-function", "predicates", DOC_FUNCTION, "(is-function x)",
+     "`true` if `x` is a function, written in Lyra or built in. Macros and special forms are not "
+     "functions."},
+    {"is-macro", "predicates", DOC_FUNCTION, "(is-macro x)",
+     "`true` if `x` is a macro or a special form: `(is-macro let)` and `(is-macro if)` are both `true`."},
+    {"is-dict", "predicates", DOC_FUNCTION, "(is-dict x)", "`true` if `x` is a dict."},
+    {"is-set", "predicates", DOC_FUNCTION, "(is-set x)", "`true` if `x` is a set."},
+
+    // ---- Lists ----------------------------------------------------------------
+    {"nil", "lists", DOC_VALUE, NULL,
+     "The empty list, `()`. With `false`, one of the only two falsy values.\n"
+     "\n"
+     "`nil` and `'()` are the same value. Note that inside a quoted list, `nil` is just the symbol: "
+     "`'(nil)` holds a symbol, not an empty list."},
+    {"car", "lists", DOC_FUNCTION, "(car lst)",
+     "The first element of `lst`, or `nil` if `lst` is empty.\n"
+     "\n"
+     "`(car '(1 2 3))` is `1`. A non-list panics."},
+    {"cdr", "lists", DOC_FUNCTION, "(cdr lst)",
+     "Everything after the first element of `lst`, or `nil` if `lst` is empty.\n"
+     "\n"
+     "`(cdr '(1 2 3))` is `(2 3)`. A non-list panics."},
+    {"cons", "lists", DOC_FUNCTION, "(cons x lst)",
+     "A new list with `x` in front of the list `lst`.\n"
+     "\n"
+     "`(cons 1 '(2 3))` is `(1 2 3)`. `lst` must be a list: there are no improper (dotted) lists, so "
+     "`(cons 1 2)` panics."},
+    {"count", "lists", DOC_FUNCTION, "(count coll)",
+     "The number of items in a list, entries in a dict or set, or bytes in a string.\n"
+     "\n"
+     "Strings count bytes, not characters: a character outside ASCII takes 2 to 4 bytes. Anything else "
+     "panics."},
+    {"reverse", "lists", DOC_FUNCTION, NULL,
+     "A list of the elements of `lst` in reverse order.\n"
+     "\n"
+     "`(reverse '(1 2 3))` is `(3 2 1)`."},
+    {"map", "lists", DOC_FUNCTION, NULL,
+     "A list of `(f item)` for each item of `lst`, in order.\n"
+     "\n"
+     "`(map (lambda (x) (* x 2)) '(1 2 3))` is `(2 4 6)`. Takes exactly one list."},
+    {"filter", "lists", DOC_FUNCTION, NULL,
+     "The items of `lst` for which `(f item)` is truthy, in order.\n"
+     "\n"
+     "`(filter (lambda (x) (> x 1)) '(1 2 3))` is `(2 3)`."},
+    {"foldl", "lists", DOC_FUNCTION, NULL,
+     "Reduce `lst` from the left: `(f (f (f acc x1) x2) x3)`.\n"
+     "\n"
+     "`f` takes the accumulator first, then an item. `(foldl + 0 '(1 2 3))` is `6`, and "
+     "`(foldl - 0 '(1 2))` is `-3`. Runs in constant stack space (tail recursive)."},
+    {"foldr", "lists", DOC_FUNCTION, NULL,
+     "Reduce `lst` from the right: `(f x1 (f x2 (f x3 acc)))`.\n"
+     "\n"
+     "`f` takes an item first, then the accumulator; note the argument order `(foldr f lst acc)` "
+     "differs from `foldl`. `(foldr cons '(1 2 3) nil)` is `(1 2 3)`. Not tail recursive: a very long "
+     "list can overflow the stack (which panics)."},
+
+    // ---- Calling functions ----------------------------------------------------
+    {"apply", "functions", DOC_FUNCTION, "(apply f args)",
+     "Call `f` with the elements of the list `args` as its arguments.\n"
+     "\n"
+     "`(apply + '(1 2 3))` is `6`. `f` may also be a macro or special form, which receives the elements "
+     "unevaluated. The call is in tail position. A non-callable `f` panics."},
+    {"Z", "functions", DOC_FUNCTION, NULL,
+     "The Z combinator: recursion without naming a function.\n"
+     "\n"
+     "`(Z (lambda (self) (lambda (n) ...)))` returns a function in which `self` refers to that function "
+     "itself. Mostly of historical interest: `fn` is the usual way to define a recursive function, and "
+     "is much faster."},
+
+    // ---- Dicts and sets -------------------------------------------------------
+    {"dict", "dicts", DOC_SPECIAL_FORM, "(dict *pairs)",
+     "A dict built from `(key value)` pairs, both parts evaluated: `(dict ('a 1) ('b (+ 1 1)))`.\n"
+     "\n"
+     "A repeated key keeps its last value. `(dict)` is the empty dict. Anything other than a "
+     "two-element list panics, as does a key without total equality (a float, function or macro)."},
+    {"set", "dicts", DOC_FUNCTION, "(set *members)",
+     "A set of the given members: `(set 'a 'b 'c)`. Duplicates collapse.\n"
+     "\n"
+     "`(set)` is the empty set. A member without total equality (a float, function or macro) panics."},
+    {"get", "dicts", DOC_FUNCTION, "(get d key)\n(get d key default)",
+     "The value stored under `key` in dict `d`, or `missing` (or `default`, if given) when absent.\n"
+     "\n"
+     "`missing` is distinct from a stored `nil`. Dicts only: use `contains` to test set membership."},
+    {"assoc", "dicts", DOC_FUNCTION, "(assoc d key value)",
+     "A copy of dict `d` with `key` bound to `value` (added or replaced)."},
+    {"dissoc", "dicts", DOC_FUNCTION, "(dissoc d key)",
+     "A copy of dict `d` without `key`; `d` itself if `key` is absent."},
+    {"contains", "dicts", DOC_FUNCTION, "(contains coll x)",
+     "`true` if `x` is a key of the dict `coll`, or a member of the set `coll`."},
+    {"set-add", "dicts", DOC_FUNCTION, "(set-add s x)", "A copy of set `s` with `x` added."},
+    {"set-remove", "dicts", DOC_FUNCTION, "(set-remove s x)",
+     "A copy of set `s` without `x`; unchanged if `x` is absent."},
+    {"union", "dicts", DOC_FUNCTION, "(union s *sets)",
+     "The set of members in any of the sets.\n"
+     "\n"
+     "At least one set; `(union)` panics."},
+    {"intersection", "dicts", DOC_FUNCTION, "(intersection s *sets)",
+     "The set of members in every one of the sets.\n"
+     "\n"
+     "At least one set; `(intersection)` panics."},
+    {"difference", "dicts", DOC_FUNCTION, "(difference s *sets)",
+     "The members of `s` that are in none of the other sets.\n"
+     "\n"
+     "`(difference a b c)` keeps the members of `a` in neither `b` nor `c`."},
+    {"keys", "dicts", DOC_FUNCTION, "(keys d)",
+     "A list of the keys of dict `d`, in no particular order."},
+    {"values", "dicts", DOC_FUNCTION, "(values d)",
+     "A list of the values of dict `d`, in no particular order."},
+    {"entries", "dicts", DOC_FUNCTION, "(entries d)",
+     "A list of the `(key value)` pairs of dict `d`, in no particular order."},
+    {"members", "dicts", DOC_FUNCTION, "(members s)",
+     "A list of the members of set `s`, in no particular order."},
+    {"missing", "dicts", DOC_VALUE, NULL,
+     "The value `get` returns for an absent key, and string functions return on failure.\n"
+     "\n"
+     "Test for it with `(= x missing)`. It is an uninterned symbol (it prints as `#:missing`), so no "
+     "other value equals it, and it is distinct from a stored `nil`."},
+
+    // ---- Strings --------------------------------------------------------------
+    {"byte", "strings", DOC_FUNCTION, "(byte s i)",
+     "The byte at offset `i` of string `s`, as an int 0-255, or `missing` if `i` is out of range."},
+    {"slice", "strings", DOC_FUNCTION, "(slice s start end)",
+     "The bytes of `s` from offset `start` up to (not including) `end`, as a string.\n"
+     "\n"
+     "Returns `missing` unless `0 <= start <= end <= (count s)`, or if `start` or `end` would split a "
+     "multi-byte UTF-8 character. `(slice \"abc\" 1 2)` is `\"b\"`."},
+    {"find", "strings", DOC_FUNCTION, "(find s sub)\n(find s sub start)",
+     "The byte offset of the first occurrence of `sub` in `s` (at or after `start`), or `missing`.\n"
+     "\n"
+     "`(find \"abc\" \"c\")` is `2`. An empty `sub` matches at `start`. A `start` outside "
+     "`[0, (count s)]` or inside a multi-byte character gives `missing`."},
+    {"starts-with", "strings", DOC_FUNCTION, "(starts-with s prefix)",
+     "`true` if string `s` begins with `prefix`. Every string starts with `\"\"`."},
+    {"ends-with", "strings", DOC_FUNCTION, "(ends-with s suffix)",
+     "`true` if string `s` ends with `suffix`. Every string ends with `\"\"`."},
+    {"parse-int", "strings", DOC_FUNCTION, "(parse-int s)",
+     "The int written in string `s`, or `missing` if it isn't one.\n"
+     "\n"
+     "The whole string must be an optional sign and decimal digits: no whitespace or trailing text. "
+     "Values outside the int range give `missing`. `(parse-int \"-42\")` is `-42`."},
+    {"bytes", "strings", DOC_FUNCTION, "(bytes s)",
+     "The bytes of string `s` as a list of ints 0-255. `(bytes \"ab\")` is `(97 98)`."},
+    {"from-bytes", "strings", DOC_FUNCTION, "(from-bytes lst)",
+     "The string made of the bytes in `lst`, a list of ints 0-255.\n"
+     "\n"
+     "`(from-bytes '(97 98))` is `\"ab\"`. An element that isn't an int in 0-255 panics."},
+    {"join", "strings", DOC_FUNCTION, "(join strings separator)",
+     "Concatenate a list of strings with `separator` between them.\n"
+     "\n"
+     "`(join '(\"a\" \"b\") \", \")` is `\"a, b\"`. Builds the result in one pass, so it is linear in "
+     "the output size. A non-string element panics."},
+
+    // ---- Symbols, macros and evaluation ---------------------------------------
+    {"gensym", "meta", DOC_FUNCTION, "(gensym)",
+     "A fresh uninterned symbol, for names a macro introduces.\n"
+     "\n"
+     "Prints as `#:G__0`, `#:G__1`, ..., but its identity makes it unique, not its name: typing "
+     "`'G__0` gives a different symbol. Use it in macro templates for any binding the caller didn't "
+     "supply, so it can't capture or collide with the caller's names."},
+    {"unique", "meta", DOC_FUNCTION, "(unique)\n(unique name)",
+     "A fresh uninterned symbol equal only to itself, with an optional print name.\n"
+     "\n"
+     "`name` may be a symbol or a string and only affects printing: `(unique 'not-found)` prints as "
+     "`#:not-found`, and `(= (unique 'x) (unique 'x))` is `false`. Meant for values such as error "
+     "identities that no other code can recreate. Match one with a value pattern: "
+     "`(match e (,not-found ...))`."},
+    {"expand-macro-1", "meta", DOC_FUNCTION, "(expand-macro-1 form)",
+     "Expand the macro call `form` one step, without evaluating it.\n"
+     "\n"
+     "`(expand-macro-1 '(let ((x 1)) x))` is `((lambda (x) x) 1)`. Only macros written in Lyra "
+     "expand: special forms, function calls and atoms come back unchanged. `form` is an ordinary "
+     "argument, so quote it."},
+    {"expand-macro", "meta", DOC_FUNCTION, "(expand-macro form)",
+     "Expand `form` repeatedly at its head until the head is no longer a macro.\n"
+     "\n"
+     "Subforms are not expanded. Like `expand-macro-1`, special forms, calls and atoms come back "
+     "unchanged."},
+    {"get-var", "meta", DOC_FUNCTION, "(get-var sym)",
+     "The value bound to the symbol `sym` in the current scope, or `nil` if it is unbound.\n"
+     "\n"
+     "`(get-var 'car)` is the `car` function. Reading `_` panics."},
+    {"eval-string", "meta", DOC_FUNCTION, "(eval-string code)",
+     "Parse and evaluate every form in the string `code`, returning the last value (`nil` if none).\n"
+     "\n"
+     "Evaluates in the caller's scope, so definitions are visible afterwards. A syntax error panics."},
+    {"read", "meta", DOC_FUNCTION, "(read text)",
+     "Parse the first form in string `text` into data, without evaluating it.\n"
+     "\n"
+     "`(read \"(1 'x)\")` is `(1 (quote x))`. Trailing text is ignored. An empty string, or a syntax "
+     "error, gives `missing`. The inverse of `repr`."},
+    {"read-many", "meta", DOC_FUNCTION, "(read-many text)",
+     "Parse every form in string `text` into a list of data, without evaluating them.\n"
+     "\n"
+     "`(read-many \"1 (a b)\")` is `(1 (a b))`, and an empty string gives `()`. A syntax error anywhere "
+     "gives `missing`."},
+    {"doc", "meta", DOC_SPECIAL_FORM, "(doc name)",
+     "Print the documentation of `name`: its kind, parameter list and description.\n"
+     "\n"
+     "`name` is not evaluated: write `(doc foldl)` (`(doc 'foldl)` works too). Works for any binding, "
+     "including your own definitions, which show their parameter list. Returns `nil`. From a "
+     "terminal, `lyra doc NAME` does the same, and `lyra doc --all` lists every built-in name."},
+
+    // ---- Input and output -----------------------------------------------------
+    {"print", "io", DOC_FUNCTION, "(print *strings)",
+     "Write the strings to stdout, then a newline. Returns `nil`.\n"
+     "\n"
+     "Arguments must be strings; anything else panics before writing (convert with `string` or "
+     "`repr`). `(print \"a\" \"b\")` writes `ab`. Output is flushed after every call."},
+    {"write", "io", DOC_FUNCTION, "(write *strings)",
+     "Write the strings to stdout with no newline. Returns `nil`.\n"
+     "\n"
+     "Like `print` otherwise: arguments must be strings, and output is flushed after every call."},
+    {"read-file", "io", DOC_FUNCTION, "(read-file path)",
+     "The whole contents of the file at `path` as a string, or `nil` if it can't be read.\n"
+     "\n"
+     "Bytes are read exactly (binary mode, no newline translation). Paths are UTF-8; a NUL in the path "
+     "panics. Provisional: expected to be replaced by a streaming API."},
+    {"write-file", "io", DOC_FUNCTION, "(write-file path text)",
+     "Write the string `text` to the file at `path`, creating or truncating it.\n"
+     "\n"
+     "Returns `true`, or `nil` if the file couldn't be opened or fully written (nothing is printed). "
+     "Bytes are written exactly (binary mode). Provisional, like `read-file`."},
+    {"load-file", "io", DOC_FUNCTION, "(load-file path)",
+     "The contents of the file at `path` as a string, for `eval-string`.\n"
+     "\n"
+     "On failure it prints a message to stdout and returns `nil`; prefer `read-file`, which prints "
+     "nothing. Used by `import`."},
+    {"list-directory", "io", DOC_FUNCTION, "(list-directory path)",
+     "A list of the names of the entries in the directory `path`.\n"
+     "\n"
+     "Excludes `.` and `..`. Order depends on the operating system. On failure it prints a message to "
+     "stdout and returns `nil`."},
+
+    // ---- Errors and the process -----------------------------------------------
+    {"panic", "process", DOC_FUNCTION, "(panic *message-parts)",
+     "Stop evaluation with an error message: `(panic \"bad value: \" (repr x))`.\n"
+     "\n"
+     "The arguments must be strings and are concatenated. A panic can't be caught from Lyra code: a "
+     "script exits with status 1 and the message on stderr, and the REPL returns to its prompt."},
+    {"panic-with-status", "process", DOC_FUNCTION, "(panic-with-status status *message-parts)",
+     "Like `panic`, but a script exits with `status` (an int 1-255) instead of 1.\n"
+     "\n"
+     "An invalid status is itself an ordinary panic. In the REPL it behaves exactly like `panic`."},
+    {"exit", "process", DOC_FUNCTION, "(exit)\n(exit code)",
+     "End the process with exit status `code` (default 0), after flushing output.\n"
+     "\n"
+     "Remaining forms are not evaluated and no final value is printed. In the REPL it ends the "
+     "session. A non-int code panics."},
+    {"command-line-args", "process", DOC_FUNCTION, "(command-line-args)",
+     "A fresh list of strings: the script path, then the program's arguments.\n"
+     "\n"
+     "`lyra build.lyra a b` gives `(\"build.lyra\" \"a\" \"b\")`, `lyra -c CODE x` gives `(\"-c\" \"x\")`, "
+     "and the REPL gives `(\"\")`."},
+
+    // ---- Modules --------------------------------------------------------------
+    {"module", "modules", DOC_SPECIAL_FORM, "(module name (export *symbols) *body)",
+     "Declare part of module `name`: evaluate the body, then register the exported names.\n"
+     "\n"
+     "The body is evaluated in the current scope. Each exported symbol must be defined by then, or "
+     "`module` panics. Several files may declare the same module; their exports merge. Returns the "
+     "last body form's value. Example: `(module math (export square) (define square (lambda (x) (* x x))))`."},
+    {"import", "modules", DOC_MACRO, NULL,
+     "Load the module `module-name` and bind the listed `symbols` in the current scope.\n"
+     "\n"
+     "`(import math (square cube))` evaluates every file in the directory `math/` (relative to the "
+     "working directory) the first time, then defines `square` and `cube` from the module's exports. "
+     "A module is loaded once; `/` in the name reaches nested directories. A name the module doesn't "
+     "export is bound to `nil`."},
+    {"*module-exports*", "modules", DOC_VALUE, NULL,
+     "Internal: the registry of module exports that `module` fills and `import` reads.\n"
+     "\n"
+     "A list of `(module-name exports)` entries, where `exports` is a list of `(symbol value)` pairs."},
+    {"load-files", "modules", DOC_FUNCTION, NULL,
+     "Internal helper of `import`: evaluate each file named in `files-list`, relative to the "
+     "directory `module-str`."},
+    {"load-module-dir", "modules", DOC_FUNCTION, NULL,
+     "Internal helper of `import`: evaluate every file in the directory `module-str`."},
+};
+const size_t builtin_doc_count = sizeof builtin_docs / sizeof builtin_docs[0];
