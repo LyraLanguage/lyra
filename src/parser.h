@@ -23,7 +23,7 @@ typedef enum TokenType {
 // Token structure
 typedef struct {
     TokenType type;
-    UT_string *value;       // Owned string (must be freed)
+    UT_string *value;       // Owned string (must be freed); NULL for punctuation
     size_t line;
     size_t column;
 } Token;

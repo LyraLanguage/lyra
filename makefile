@@ -31,8 +31,10 @@ OBJS = $(SRCS:$(SRC_DIR)/%.c=$(BUILD_DIR)/%.o)
 TEST_SRCS = $(wildcard $(TEST_DIR)/*.c)
 TEST_BINS = $(TEST_SRCS:$(TEST_DIR)/%.c=$(BUILD_DIR)/%)
 LIB_OBJS = $(filter-out $(BUILD_DIR)/main.o, $(OBJS))
+# Test binaries with a heavy tier (tests/test_support.h): `make test-heavy`
+HEAVY_TEST_BINS = $(patsubst $(TEST_DIR)/%.c,$(BUILD_DIR)/%,$(shell grep -l TEST_TIER_HEAVY $(TEST_SRCS)))
 
-.PHONY: all clean install test bench
+.PHONY: all clean install test test-heavy bench
 
 all: $(TARGET)
 
@@ -57,7 +59,14 @@ test: $(TEST_BINS) $(TARGET)
 	@echo "Running CLI process tests..."
 	cmake -DLYRA=$(CURDIR)/$(TARGET) -DWORK=$(CURDIR)/$(BUILD_DIR)/cli_process_test -P $(TEST_DIR)/cli_process_test.cmake
 
-$(BUILD_DIR)/test_%: $(TEST_DIR)/test_%.c $(LIB_OBJS) | $(BUILD_DIR)
+# Heavy tier: slow stress tests, skipped by `make test` (CI runs both)
+test-heavy: $(HEAVY_TEST_BINS)
+	@for test in $(HEAVY_TEST_BINS); do \
+		echo "Running $$test --heavy..."; \
+		$$test --heavy || exit 1; \
+	done
+
+$(BUILD_DIR)/test_%: $(TEST_DIR)/test_%.c $(TEST_DIR)/test_support.h $(LIB_OBJS) | $(BUILD_DIR)
 	$(CC) $(CFLAGS) $< $(LIB_OBJS) -o $@ $(LDFLAGS) -lcheck -pthread -lm
 
 # Allocation/time benchmark (bench/): `make bench && bench/run.sh build/lyra_bench`

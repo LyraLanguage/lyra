@@ -50,6 +50,18 @@ static void free_token(Token* tok) {
     }
 }
 
+// Append `len` bytes to a token buffer. utstring_bincpy/utstring_printf grow
+// the buffer by exactly the bytes needed, so building a token one byte at a
+// time reallocs once per byte. That is quadratic wherever realloc copies (the
+// MSVC Debug heap does; glibc mostly grows in place), and a multi-megabyte
+// string literal took tens of seconds on Windows. Doubling keeps it linear.
+static void buffer_append(UT_string *buf, const char *bytes, size_t len) {
+    if (buf->n - buf->i < len + 1) {
+        utstring_reserve(buf, buf->n + len + 1);
+    }
+    utstring_bincpy(buf, bytes, len);
+}
+
 // What peek returns past the end of the input. Distinct from every byte, so
 // a NUL (0) is never mistaken for the end.
 #define LEX_EOF (-1)
@@ -75,6 +87,12 @@ static char advance(Lexer* lex) {
         lex->column++;
     }
     return c;
+}
+
+// Advance one byte and append it to `buf`. Only called when peek(lex) != LEX_EOF.
+static void advance_into(Lexer *lex, UT_string *buf) {
+    char c = advance(lex);
+    buffer_append(buf, &c, 1);
 }
 
 // Skip whitespace and comments. A NUL ends a comment early, so that
@@ -112,12 +130,12 @@ static Token lex_string(Lexer* lex) {
             // Handle escape sequences
             char next = advance(lex);
             switch (next) {
-                case 'n': utstring_printf(buffer, "\n"); break;
-                case 't': utstring_printf(buffer, "\t"); break;
-                case 'r': utstring_printf(buffer, "\r"); break;
-                case '\\': utstring_printf(buffer, "\\"); break;
-                case '"': utstring_printf(buffer, "\""); break;
-                case '0': utstring_bincpy(buffer, "", 1); break;  // one NUL byte (the "" literal's terminator)
+                case 'n': buffer_append(buffer, "\n", 1); break;
+                case 't': buffer_append(buffer, "\t", 1); break;
+                case 'r': buffer_append(buffer, "\r", 1); break;
+                case '\\': buffer_append(buffer, "\\", 1); break;
+                case '"': buffer_append(buffer, "\"", 1); break;
+                case '0': buffer_append(buffer, "", 1); break;  // one NUL byte (the "" literal's terminator)
                 default:
                     // Unknown escapes are errors, so a meaning can be added
                     // later without breaking existing programs.
@@ -132,7 +150,7 @@ static Token lex_string(Lexer* lex) {
                     return make_token(TOKEN_ERROR, NULL, start_line, start_col);
             }
         } else {
-            utstring_bincpy(buffer, &c, 1);  // not "%c", which would drop a NUL
+            buffer_append(buffer, &c, 1);  // not "%c", which would drop a NUL
         }
     }
 
@@ -162,11 +180,11 @@ static Token lex_number(Lexer* lex) {
 
     // Handle negative numbers
     if (peek(lex) == '-') {
-        utstring_printf(buffer, "%c", advance(lex));
+        advance_into(lex, buffer);
     }
 
     while (is_digit_at(lex, 0) || peek(lex) == '.') {
-        utstring_printf(buffer, "%c", advance(lex));
+        advance_into(lex, buffer);
     }
 
     return make_token(TOKEN_NUMBER, buffer, start_line, start_col);
@@ -185,7 +203,7 @@ static Token lex_symbol(Lexer* lex) {
     // contain NUL (see symbol.h).
     while (peek(lex) != LEX_EOF && peek(lex) != '\0' && !isspace(peek(lex)) &&
            peek(lex) != '(' && peek(lex) != ')' && peek(lex) != '"') {
-        utstring_printf(buffer, "%c", advance(lex));
+        advance_into(lex, buffer);
     }
 
     return make_token(TOKEN_SYMBOL, buffer, start_line, start_col);
@@ -210,20 +228,17 @@ static Token next_token(Lexer* lex) {
         return make_token(TOKEN_ERROR, NULL, line, col);
     }
 
+    // Punctuation tokens carry no text (value NULL): their type says it all,
+    // and skipping the allocation matters, since every parse (the prelude's,
+    // on every interpreter start) makes one token per paren.
     if (c == '(') {
         advance(lex);
-        UT_string *data;
-        utstring_new(data);
-        utstring_printf(data, "(");
-        return make_token(TOKEN_LPAREN, data, line, col);
+        return make_token(TOKEN_LPAREN, NULL, line, col);
     }
 
     if (c == ')') {
         advance(lex);
-        UT_string *data;
-        utstring_new(data);
-        utstring_printf(data, ")");
-        return make_token(TOKEN_RPAREN, data, line, col);
+        return make_token(TOKEN_RPAREN, NULL, line, col);
     }
 
     if (c == '"') {
@@ -237,34 +252,21 @@ static Token next_token(Lexer* lex) {
 
     if (c == '\'') {
         advance(lex);
-        UT_string *data;
-        utstring_new(data);
-        utstring_printf(data, "'");
-        return make_token(TOKEN_QUOTE, data, line, col);
+        return make_token(TOKEN_QUOTE, NULL, line, col);
     }
 
     if (c == '`') {
         advance(lex);
-        UT_string *data;
-        utstring_new(data);
-        utstring_printf(data, "`");
-        return make_token(TOKEN_QUASIQUOTE_BACKTICK, data, line, col);
+        return make_token(TOKEN_QUASIQUOTE_BACKTICK, NULL, line, col);
     }
 
     if (c == ',') {
         advance(lex);
-        int token_type = TOKEN_UNQUOTE_COMMA;
-        UT_string *data;
-        utstring_new(data);
-        utstring_printf(data, ",");
-
         if (peek(lex) == '@') {
             advance(lex);
-            token_type = TOKEN_UNQUOTE_SPLICING_COMMA_AT;
-            utstring_printf(data, "@");
+            return make_token(TOKEN_UNQUOTE_SPLICING_COMMA_AT, NULL, line, col);
         }
-
-        return make_token(token_type, data, line, col);
+        return make_token(TOKEN_UNQUOTE_COMMA, NULL, line, col);
     }
 
     // Otherwise it's a symbol
@@ -512,11 +514,12 @@ static Value* parse_expr(GC *gc, Lexer *lex, Token *current) {
     }
 
     char *wrapper = NULL;
+    const char *shorthand = NULL;
     switch (current->type) {
-        case TOKEN_QUOTE: wrapper = "quote"; break;
-        case TOKEN_QUASIQUOTE_BACKTICK: wrapper = "quasiquote"; break;
-        case TOKEN_UNQUOTE_COMMA: wrapper = "unquote"; break;
-        case TOKEN_UNQUOTE_SPLICING_COMMA_AT: wrapper = "unquote-splicing"; break;
+        case TOKEN_QUOTE: wrapper = "quote"; shorthand = "'"; break;
+        case TOKEN_QUASIQUOTE_BACKTICK: wrapper = "quasiquote"; shorthand = "`"; break;
+        case TOKEN_UNQUOTE_COMMA: wrapper = "unquote"; shorthand = ","; break;
+        case TOKEN_UNQUOTE_SPLICING_COMMA_AT: wrapper = "unquote-splicing"; shorthand = ",@"; break;
         default: break;
     }
 
@@ -526,7 +529,7 @@ static Value* parse_expr(GC *gc, Lexer *lex, Token *current) {
         if (next.type == TOKEN_RPAREN || next.type == TOKEN_EOF) {
             // Without this, a ')' here would be reported as unmatched.
             parse_diag("Syntax error: %s has no expression after it (line %zu, column %zu)\n",
-                       utstring_body(current->value), current->line, current->column);
+                       shorthand, current->line, current->column);
             free_token(&next);
             free_token(current);
             return NULL;

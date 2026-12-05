@@ -15,6 +15,7 @@
 #include "../src/types/value.h"
 #include "../src/types/list.h"
 #include "../src/types/string.h"
+#include "test_support.h"
 
 typedef struct Interp {
     GC gc;
@@ -260,14 +261,6 @@ START_TEST(test_eval_string_nul_bytes)
 }
 END_TEST
 
-// Nesting depth for the "too deep for the stack" tests. One quote level costs
-// the parser only one small frame (well under 100 bytes on Linux), so 100k
-// levels fit in Linux's 8 MiB default stack and parsed fine there. 10M levels
-// need far more stack than any default (or any common `ulimit -s`), and the
-// guard stops parsing after the first few hundred thousand, so the cost is
-// just the 10-20 MB input string.
-#define DEEP_SOURCE 10000000
-
 // `(<head> "((( ... 1 ... )))")`, the string `depth` levels deep, as Lyra
 // source. Caller frees.
 static char *deep_string_call(const char *head, int depth) {
@@ -287,19 +280,21 @@ static char *deep_string_call(const char *head, int depth) {
 
 // Source nested deeper than the C stack allows is an ordinary parse failure
 // on every path that parses at run time: `read`/`read-many` give `missing`,
-// `eval-string` panics with its parse-error message.
+// `eval-string` panics with its parse-error message. The depth comes from the
+// real stack (test_support.h), as in test_parser.c.
 START_TEST(test_nesting_too_deep_is_parse_failure)
 {
     Interp in; interp_init(&in);
-    char *src = deep_string_call("read", DEEP_SOURCE);
+    int deep = depth_to_exhaust_stack();
+    char *src = deep_string_call("read", deep);
     ck_assert(run(&in, src) == MISSING);
     free(src);
 
-    src = deep_string_call("read-many", DEEP_SOURCE);
+    src = deep_string_call("read-many", deep);
     ck_assert(run(&in, src) == MISSING);
     free(src);
 
-    src = deep_string_call("eval-string", DEEP_SOURCE);
+    src = deep_string_call("eval-string", deep);
     bool panicked = eval_panics(&in, src);
     free(src);
     ck_assert(panicked);

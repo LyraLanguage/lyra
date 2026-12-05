@@ -25,7 +25,8 @@ Prerequisites: `gcc`, `make`, `automake`, `autoconf`, `cmake`, `libtool`.
 make install   # bootstraps vcpkg and installs dependencies
 make           # build ./lyra
 make run       # run the REPL
-make test      # run the test suite
+make test      # run the test suite (default tier)
+make test-heavy  # run the heavy tier (slow stress tests)
 ```
 
 ### Windows (MSVC + CMake)
@@ -48,6 +49,23 @@ ctest --test-dir build -C Debug --output-on-failure   # run the test suite
 
 CMake also works on Linux/macOS (`-G "Unix Makefiles"` or `Ninja`) if you'd rather not use the Makefile.
 
+### Tests
+
+The tests come in two tiers:
+
+- **Default**: everything `make test` and plain `ctest` run. It is meant to stay fast (a few seconds in a Debug build), so run it as often as you like.
+- **Heavy**: stress tests that are too slow to run on every change, such as tail-call loops of a million iterations. CI runs them on every pull request.
+
+To run the heavy tier with CMake, configure with `-DLYRA_HEAVY_TESTS=ON` (which adds a `<test>_heavy` entry, labelled `heavy`, for each test binary that has a heavy tier), then:
+
+```shell
+ctest --test-dir build -C Debug -L heavy    # heavy tier only
+ctest --test-dir build -C Debug -LE heavy   # default tier only
+ctest --test-dir build -C Debug             # both
+```
+
+With the Makefile, `make test-heavy` runs the heavy tier. A test binary can also be run directly: `test_eval` runs its default tier and `test_eval --heavy` its heavy tier.
+
 ### Continuous integration
 
-GitHub Actions (`.github/workflows/ci.yml`) builds Lyra and runs the full test suite on every pull request and every push to `main`, on Linux (both CMake and the Makefile) and on Windows (CMake + MSVC). See [ARCHITECTURE.md](ARCHITECTURE.md#continuous-integration) for details.
+GitHub Actions (`.github/workflows/ci.yml`) builds Lyra and runs both test tiers on every pull request and every push to `main`, on Linux (both CMake and the Makefile) and on Windows (CMake + MSVC). See [ARCHITECTURE.md](ARCHITECTURE.md#continuous-integration) for details.

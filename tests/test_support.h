@@ -1,0 +1,55 @@
+// Helpers shared by the Check test binaries. Header-only (every test file is
+// its own executable), so everything here is static.
+#pragma once
+
+#include <check.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#include "../src/platform_stack.h"
+
+// --- Sizing "deeper than the stack" tests from the real stack ---
+//
+// Every nested C call takes at least 16 bytes of stack on each supported
+// target (x86-64 keeps 16-byte alignment and pushes a return address, Win64
+// adds 32 bytes of shadow space, AArch64 saves a 16-byte frame record). So
+// recursing once per level to a depth of (stack left) / 16 is certain to
+// exhaust the stack, and a test that nests that deep proves the stack guard
+// trips on whatever stack the platform gives the test (1 MiB on Windows,
+// 8 MiB or `ulimit -s` on Linux) without building a fixed, oversized input
+// for the platform with the biggest one.
+#define TEST_MIN_FRAME_BYTES 16
+
+// Cap for an absurdly large stack (`ulimit -s unlimited` on Linux makes
+// glibc report a huge region). The tests then still nest this deep, which
+// is what they did before they were sized from the stack.
+#define TEST_MAX_DEPTH 10000000
+
+// A nesting depth that exhausts the C stack from the caller's frame.
+static int depth_to_exhaust_stack(void) {
+    char probe;
+    uintptr_t low = platform_stack_low_limit();
+    ck_assert_msg(low != 0, "stack bounds unknown on this platform; the stack guard is off");
+    uintptr_t depth = ((uintptr_t)&probe - low) / TEST_MIN_FRAME_BYTES + 1;
+    return depth > TEST_MAX_DEPTH ? TEST_MAX_DEPTH : (int)depth;
+}
+
+// --- Test tiers ---
+//
+// The default tier is everything run by plain `ctest` / `make test` and must
+// stay fast. A TCase tagged TEST_TIER_HEAVY is a stress test: run only when
+// the binary is given --heavy (ctest registers it as `<binary>_heavy`, with
+// label `heavy`, when configured with -DLYRA_HEAVY_TESTS=ON; `make
+// test-heavy`). The build systems look for the string TEST_TIER_HEAVY in a
+// test's source to decide whether it has a heavy tier.
+#define TEST_TIER_HEAVY "heavy"
+
+// Run `sr` for the tier chosen by argv, and return the number of failures.
+static int run_test_tier(SRunner *sr, int argc, char **argv) {
+    int heavy = argc > 1 && strcmp(argv[1], "--heavy") == 0;
+    srunner_run_tagged(sr, NULL, NULL,
+                       heavy ? TEST_TIER_HEAVY : NULL,
+                       heavy ? NULL : TEST_TIER_HEAVY,
+                       CK_NORMAL);
+    return srunner_ntests_failed(sr);
+}
