@@ -320,6 +320,16 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
                 RUN_RETURN(expr);
             }
 
+            // A derived-macro call evaluated before: carry on with its
+            // memoized expansion, in its place (#120). Checked before the head
+            // is looked up, so a call site stays expanded even if its head is
+            // later rebound, to a new macro or to anything else.
+            Value *memo = expr->data.as_cons->expansion;
+            if (memo != NULL) {
+                expr = memo;
+                continue;
+            }
+
             Value *head = list_head(expr);
             Value *value;
             if (head->type == TYPE_SYMBOL) {
@@ -367,7 +377,27 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
                 }
                 args = frame != NULL ? NULL : eval_args(gc, closure, list_tail(expr));
             } else if (value->type == TYPE_MACRO) {
-                callable = value->data.as_macro;
+                Callable *macro = value->data.as_macro;
+                // A macro is compile-time syntax, used by name (#120); one
+                // reached by evaluating a head expression is a run-time value.
+                if (head->type != TYPE_SYMBOL) {
+                    panic_macro_as_value("", macro);
+                }
+                if (macro->type == DERIVED_MACRO) {
+                    // Expand this call site once and memoize the expansion
+                    // on it (Cons.expansion, value.h), then evaluate the
+                    // expansion in the CALLER's closure, in the macro call's
+                    // own (tail) position. expand_derived_macro roots the
+                    // macro's parts; `expr` is rooted above.
+                    Value *expansion = expand_derived_macro(gc, macro->data.as_derived, list_tail(expr));
+                    if (expansion == NULL) {
+                        RUN_RETURN(NULL);
+                    }
+                    expr->data.as_cons->expansion = expansion;
+                    expr = expansion;
+                    continue;
+                }
+                callable = macro;  // a special form: applied to its unevaluated arguments
                 args = list_tail(expr);
             } else {
                 lyra_panic("not callable: %s", utstring_body(repr(gc, value)));
@@ -393,16 +423,10 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
                 result = eval_body_tail(gc, closure, derived->definition);
                 break;
             }
-            case DERIVED_MACRO: {
-                // The expansion is evaluated in the CALLER's closure, in the
-                // macro call's own position.
-                Value *expansion = expand_derived_macro(gc, target->data.as_derived, args);
-                if (expansion == NULL) {
-                    RUN_RETURN(NULL);
-                }
-                result = eval_tail(closure, expansion);
-                break;
-            }
+            case DERIVED_MACRO:
+                // Derived macros are expanded in the evaluate step above, and
+                // `apply` and `call` refuse macros, so this is never reached.
+                lyra_panic("internal error: a derived macro reached the apply step");
             case INTRINSIC_FUNCTION:
             case INTRINSIC_MACRO:
                 result = target->data.as_intrinsic(gc, closure, args);
@@ -430,6 +454,9 @@ Value *eval_s_expr(GC *gc, Closure *closure, Value *expr) {
 }
 
 Value *call(GC *gc, Closure *closure, Callable *callable, Value *args) {
+    if (callable->type == DERIVED_MACRO || callable->type == INTRINSIC_MACRO) {
+        panic_macro_as_value("", callable);  // compile-time only (#120)
+    }
     return run(gc, closure, NULL, callable, args);
 }
 

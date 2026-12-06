@@ -274,6 +274,7 @@ Value *intrinsic_define_macro(GC *gc, Closure *closure, Value *args) {
     if (!macro_value) {
         lyra_panic("define-macro requires a function");
     }
+    macro_value->data.as_macro->name = name;  // for messages (value.h)
 
     set_var(gc, closure, name, macro_value);
 
@@ -659,7 +660,9 @@ Value *intrinsic_apply(GC *gc, Closure *closure, Value *args) {
     if (fn->type == TYPE_FUNCTION) {
         return apply_tail(closure, fn->data.as_function, arg_list);
     } else if (fn->type == TYPE_MACRO) {
-        return apply_tail(closure, fn->data.as_macro, arg_list);
+        // Macros are compile-time only (#120): there's nothing to apply at
+        // run time.
+        panic_macro_as_value("apply: ", fn->data.as_macro);
     }
 
     lyra_panic("apply: not callable: %s", utstring_body(repr(gc, fn)));

@@ -3,6 +3,7 @@
 #include "types/value.h"
 
 #include "closure.h"
+#include "panic.h"
 
 // Apply `callable` to `arguments` (already evaluated for a function,
 // unevaluated for a macro) and return the result. Defined in eval.c, as the
@@ -39,3 +40,9 @@ Value *macroexpand_1(GC *gc, Closure *closure, Value *form, bool *expanded);
 // Repeatedly apply macroexpand_1 at the head until the form is no longer a
 // derived-macro call. Subforms are not expanded.
 Value *macroexpand(GC *gc, Closure *closure, Value *form, bool *expanded);
+
+// Macros (and special forms) are compile-time only (#120): one is used by
+// writing its name at the head of a call, never applied at run time. Panics
+// for an attempt to apply `macro` anyway (`apply` on one, or a call whose head
+// expression evaluated to one); `prefix` starts the message, e.g. "apply: ".
+LYRA_NORETURN void panic_macro_as_value(const char *prefix, Callable *macro);

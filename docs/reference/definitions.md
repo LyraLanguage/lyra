@@ -69,6 +69,8 @@ Define a macro: a function from a call's unevaluated arguments to the code that 
 
 `transformer` is usually a [`lambda`](#lambda); it receives the arguments as data and returns a form. That expansion is evaluated in the caller's scope, in the macro call's own position. `transformer` must evaluate to a function written in Lyra (a C intrinsic panics). Returns the macro. Symbols a template introduces should come from [`gensym`](meta.md#gensym) so they can't capture the caller's names. Example: after `(define-macro swap (lambda (a b) (cons b (cons a nil))))`, `(swap 1 -)` expands to `(- 1)` and gives `-1`. Macros usually build their expansion with a [`quasiquote`](quoting.md#quasiquote) template.
 
+Macros are compile-time only. Each call site is expanded once, the first time it is evaluated, and the expansion is kept: evaluating the site again (in a loop, or on each call of the function it is in) reuses it without running `transformer` again. So redefining a macro, at the REPL or anywhere else, affects only code expanded afterwards: a function whose body has already run keeps the old expansion. A macro can't be applied at run time: [`apply`](functions.md#apply) on one, or calling one obtained as a value, panics. Call it by name.
+
 <a id="let"></a>
 
 ## `let`

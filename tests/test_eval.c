@@ -3746,9 +3746,8 @@ START_TEST(test_tail_calls_keep_non_tail_semantics)
     ck_assert_ptr_eq(eval_string(&in.gc, in.global, "((lambda ()))"), NIL);
     ck_assert_ptr_eq(eval_string(&in.gc, in.global, "(or)"), FALSE);
     ck_assert_ptr_eq(eval_string(&in.gc, in.global, "(or false nil)"), NIL);
-    // apply of an intrinsic, and of a macro
+    // apply of an intrinsic (apply of a macro panics: test_macro_apply_panics)
     ck_assert_int_eq(eval_string(&in.gc, in.global, "(apply + '(1 2 3))")->data.as_int, 6);
-    ck_assert_int_eq(eval_string(&in.gc, in.global, "(apply if '(false 1 2))")->data.as_int, 2);
     gc_free_all(&in.gc);
 }
 END_TEST
@@ -4082,6 +4081,224 @@ START_TEST(test_frame_c_api)
 }
 END_TEST
 
+// ---- Macros are compile-time only: one expansion per call site (#120) ----
+
+// A fresh interpreter for the macro tests below.
+typedef struct MacroInterp {
+    GC gc;
+    Closure *global;
+} MacroInterp;
+
+static void macro_interp_init(MacroInterp *in) {
+    gc_init(&in->gc);
+    in->global = make_closure(&in->gc, NULL);
+    GC_ROOT(&in->gc, in->global);
+    prelude(&in->gc, in->global);
+}
+
+#define MACRO_RUN(in, src) eval_string(&(in)->gc, (in)->global, (src))
+#define MACRO_REPR(in, src) eval_repr(&(in)->gc, (in)->global, (src))
+
+START_TEST(test_macro_redefinition_keeps_expanded_code)
+{
+    MacroInterp in;
+    macro_interp_init(&in);
+    // The example from #120
+    MACRO_RUN(&in, "(define-macro twice (lambda (x) `(* 2 ,x)))");
+    MACRO_RUN(&in, "(fn usetwice () (twice 3))");
+    ck_assert_str_eq(MACRO_REPR(&in, "(usetwice)"), "6");
+    MACRO_RUN(&in, "(define-macro twice (lambda (x) `(* 3 ,x)))");
+    ck_assert_str_eq(MACRO_REPR(&in, "(usetwice)"), "6");
+    // Code expanded afterwards sees the new definition
+    ck_assert_str_eq(MACRO_REPR(&in, "(twice 3)"), "9");
+    MACRO_RUN(&in, "(fn usetwice2 () (twice 3))");
+    ck_assert_str_eq(MACRO_REPR(&in, "(usetwice2)"), "9");
+    // Rebinding the name to a function doesn't reach expanded code either
+    MACRO_RUN(&in, "(define twice (lambda (x) 'function))");
+    ck_assert_str_eq(MACRO_REPR(&in, "(usetwice)"), "6");
+    ck_assert_str_eq(MACRO_REPR(&in, "(usetwice2)"), "9");
+    ck_assert_str_eq(MACRO_REPR(&in, "(twice 3)"), "function");
+    // ...and the memo survives a collection
+    gc_collect(&in.gc, in.global);
+    ck_assert_str_eq(MACRO_REPR(&in, "(usetwice)"), "6");
+    gc_free_all(&in.gc);
+}
+END_TEST
+
+// The macro body runs once per call site, however often the site is evaluated:
+// count expansions by how far the gensym counter moved.
+START_TEST(test_macro_expands_each_call_site_once)
+{
+    MacroInterp in;
+    macro_interp_init(&in);
+    MACRO_RUN(&in,
+        "(define-macro my-let1 (lambda (x body) "
+        "  (define t (gensym)) "
+        "  `(let ((,t ,x)) (+ ,t ,body))))");
+    MACRO_RUN(&in, "(fn f (n) (my-let1 n 1))");
+    ck_assert_str_eq(MACRO_REPR(&in, "(map f '(1 2 3 4 5))"), "(2 3 4 5 6)");
+    // One expansion: the macro made G__0, so the next gensym is G__1
+    ck_assert_str_eq(MACRO_REPR(&in, "(gensym)"), "#:G__1");
+    // A second call site is a second expansion
+    MACRO_RUN(&in, "(fn g (n) (my-let1 n 2))");
+    ck_assert_str_eq(MACRO_REPR(&in, "(map g '(1 2 3))"), "(3 4 5)");
+    ck_assert_str_eq(MACRO_REPR(&in, "(gensym)"), "#:G__3");
+    gc_free_all(&in.gc);
+}
+END_TEST
+
+START_TEST(test_macro_apply_panics)
+{
+    MacroInterp in;
+    macro_interp_init(&in);
+    MACRO_RUN(&in, "(define-macro twice (lambda (x) `(* 2 ,x)))");
+    ck_assert_panics(&in.gc, in.global, "(apply twice '(3))",
+        "apply: `twice` is a macro, which can only be called by name: "
+        "macros are expanded at compile time, not applied at run time");
+    // The example from #120, and the other ways to get a macro as a value
+    ck_assert_panics(&in.gc, in.global, "(apply (get-var 'let) '(((a 1)) a))",
+        "apply: `let` is a macro, which can only be called by name: "
+        "macros are expanded at compile time, not applied at run time");
+    ck_assert_panics(&in.gc, in.global, "(apply if '(false 1 2))",
+        "apply: `if` is a special form, which can only be called by name: "
+        "macros are expanded at compile time, not applied at run time");
+    ck_assert_panics(&in.gc, in.global, "((get-var 'let) ((a 1)) a)",
+        "`let` is a macro, which can only be called by name: "
+        "macros are expanded at compile time, not applied at run time");
+    ck_assert_panics(&in.gc, in.global, "((if true twice twice) 3)",
+        "`twice` is a macro, which can only be called by name: "
+        "macros are expanded at compile time, not applied at run time");
+    // The name is the one define-macro bound, wherever the value travels
+    MACRO_RUN(&in, "(define alias (get-var 'twice))");
+    ck_assert_panics(&in.gc, in.global, "(apply alias '(3))",
+        "apply: `twice` is a macro, which can only be called by name: "
+        "macros are expanded at compile time, not applied at run time");
+    // Still usable by name afterwards
+    ck_assert_str_eq(MACRO_REPR(&in, "(twice 4)"), "8");
+    gc_free_all(&in.gc);
+}
+END_TEST
+
+// Memoizing never changes data: a quoted list shaped like a macro call, a
+// macro argument that is both quoted and evaluated in the expansion, and data
+// handed to expand-macro or %eval all read as before.
+START_TEST(test_macro_memo_leaves_data_alone)
+{
+    MacroInterp in;
+    macro_interp_init(&in);
+    MACRO_RUN(&in, "(define-macro twice (lambda (x) `(* 2 ,x)))");
+
+    // `',e` and `,e` are the same cons in the expansion
+    MACRO_RUN(&in, "(define-macro show (lambda (e) `(cons ',e (cons ,e nil))))");
+    MACRO_RUN(&in, "(fn f () (show (twice 3)))");
+    ck_assert_str_eq(MACRO_REPR(&in, "(f)"), "((twice 3) 6)");
+    ck_assert_str_eq(MACRO_REPR(&in, "(f)"), "((twice 3) 6)");
+    ck_assert(eval_bool(&in.gc, in.global, "(= (car (f)) '(twice 3))"));
+
+    // Quoted data is never expanded, and expand-macro always expands afresh
+    MACRO_RUN(&in, "(define q '(twice 3))");
+    ck_assert_str_eq(MACRO_REPR(&in, "q"), "(twice 3)");
+    ck_assert_str_eq(MACRO_REPR(&in, "(expand-macro q)"), "(* 2 3)");
+    MACRO_RUN(&in, "(define-macro twice (lambda (x) `(* 3 ,x)))");
+    ck_assert_str_eq(MACRO_REPR(&in, "(expand-macro q)"), "(* 3 3)");
+    ck_assert_str_eq(MACRO_REPR(&in, "(expand-macro-once q)"), "(* 3 3)");
+    ck_assert_str_eq(MACRO_REPR(&in, "q"), "(twice 3)");
+    ck_assert_str_eq(MACRO_REPR(&in, "(f)"), "((twice 3) 6)");
+
+    // %eval evaluates a copy: the caller's list never carries a memo into a
+    // later %eval, so each %eval expands with the context's current macro
+    MACRO_RUN(&in, "(define e (%make-eval-env))");
+    MACRO_RUN(&in, "(%eval '(define-macro m (lambda () 1)) e)");
+    MACRO_RUN(&in, "(define form '(m))");
+    ck_assert_str_eq(MACRO_REPR(&in, "(%eval form e)"), "1");
+    MACRO_RUN(&in, "(%eval '(define-macro m (lambda () 2)) e)");
+    ck_assert_str_eq(MACRO_REPR(&in, "(%eval form e)"), "2");
+    ck_assert_str_eq(MACRO_REPR(&in, "form"), "(m)");
+    // A function defined through %eval is still expanded once
+    MACRO_RUN(&in, "(%eval '(fn usem () (m)) e)");
+    ck_assert_str_eq(MACRO_REPR(&in, "(%eval '(usem) e)"), "2");
+    MACRO_RUN(&in, "(%eval '(define-macro m (lambda () 3)) e)");
+    ck_assert_str_eq(MACRO_REPR(&in, "(%eval '(usem) e)"), "2");
+    gc_free_all(&in.gc);
+}
+END_TEST
+
+// gensym hygiene holds when one expansion is evaluated many times, including
+// in nested frames of a recursion that each bind the same gensym.
+START_TEST(test_macro_memo_keeps_hygiene)
+{
+    MacroInterp in;
+    macro_interp_init(&in);
+    MACRO_RUN(&in,
+        "(define-macro my-or (lambda (a b) "
+        "  (define t (gensym)) "
+        "  `(let ((,t ,a)) (if ,t ,t ,b))))");
+    // The user's own G__0 and t show through
+    MACRO_RUN(&in, "(define G__0 'user)");
+    MACRO_RUN(&in, "(define t 'user-t)");
+    MACRO_RUN(&in, "(fn pick (x) (my-or x (cons G__0 (cons t nil))))");
+    ck_assert_str_eq(MACRO_REPR(&in, "(pick false)"), "(user user-t)");
+    ck_assert_str_eq(MACRO_REPR(&in, "(pick 5)"), "5");
+    ck_assert_str_eq(MACRO_REPR(&in, "(pick nil)"), "(user user-t)");
+    // Each recursive frame binds the gensym afresh
+    MACRO_RUN(&in,
+        "(define-macro with-n (lambda (v body) "
+        "  (define t (gensym)) "
+        "  `(let ((,t ,v)) (cons ,t ,body))))");
+    MACRO_RUN(&in, "(fn count-down (n) (if (= n 0) nil (with-n n (count-down (- n 1)))))");
+    ck_assert_str_eq(MACRO_REPR(&in, "(count-down 4)"), "(4 3 2 1)");
+    ck_assert_str_eq(MACRO_REPR(&in, "(count-down 2)"), "(2 1)");
+    gc_free_all(&in.gc);
+}
+END_TEST
+
+// A macro whose expansion uses another macro: each call site in the chain is
+// memoized, so redefining the inner macro doesn't reach expanded code.
+START_TEST(test_macro_memo_nested)
+{
+    MacroInterp in;
+    macro_interp_init(&in);
+    MACRO_RUN(&in, "(define-macro inc (lambda (x) `(+ ,x 1)))");
+    MACRO_RUN(&in, "(define-macro inc-via (lambda (x) `(inc ,x)))");
+    MACRO_RUN(&in, "(define-macro inc2 (lambda (x) `(inc (inc ,x))))");
+    MACRO_RUN(&in, "(fn f (n) (+ (inc-via n) (inc2 n)))");
+    ck_assert_str_eq(MACRO_REPR(&in, "(f 10)"), "23");
+    MACRO_RUN(&in, "(define-macro inc (lambda (x) `(+ ,x 100)))");
+    ck_assert_str_eq(MACRO_REPR(&in, "(f 10)"), "23");
+    // New call sites expand through the new inner macro
+    ck_assert_str_eq(MACRO_REPR(&in, "(inc-via 10)"), "110");
+    ck_assert_str_eq(MACRO_REPR(&in, "(inc2 10)"), "210");
+    // A macro call as another macro call's argument
+    MACRO_RUN(&in, "(fn g (n) (inc-via (inc n)))");
+    ck_assert_str_eq(MACRO_REPR(&in, "(g 1)"), "201");
+    ck_assert_str_eq(MACRO_REPR(&in, "(g 2)"), "202");
+    gc_free_all(&in.gc);
+}
+END_TEST
+
+// A macro that expands to a call of itself on fewer arguments.
+START_TEST(test_macro_memo_recursive)
+{
+    MacroInterp in;
+    macro_interp_init(&in);
+    MACRO_RUN(&in,
+        "(define-macro my-and (lambda (*xs) "
+        "  (if (is-nil xs) true "
+        "    (if (is-nil (cdr xs)) (car xs) "
+        "      `(if ,(car xs) (my-and ,@(cdr xs)) false)))))");
+    MACRO_RUN(&in, "(fn all3 (a b c) (my-and a b c))");
+    ck_assert_str_eq(MACRO_REPR(&in, "(all3 1 2 3)"), "3");
+    ck_assert_str_eq(MACRO_REPR(&in, "(all3 1 false 3)"), "false");
+    ck_assert_str_eq(MACRO_REPR(&in, "(all3 nil 2 3)"), "false");
+    ck_assert_str_eq(MACRO_REPR(&in, "(my-and)"), "true");
+    // One expansion per level, and each level's call site memoized: a
+    // loop through a recursive expansion in tail position stays correct
+    MACRO_RUN(&in, "(fn loop (n) (my-and true true (if (= n 0) 'done (loop (- n 1)))))");
+    ck_assert_str_eq(MACRO_REPR(&in, "(loop 1000)"), "done");
+    gc_free_all(&in.gc);
+}
+END_TEST
+
 Suite *eval_suite(void)
 {
     Suite *s;
@@ -4215,6 +4432,13 @@ Suite *eval_suite(void)
     // Recurses (non-tail) 100 deep, so it can't run under TailCalls' small
     // stack budget
     tcase_add_test(tc_core, test_tail_calls_keep_non_tail_semantics);
+    tcase_add_test(tc_core, test_macro_redefinition_keeps_expanded_code);
+    tcase_add_test(tc_core, test_macro_expands_each_call_site_once);
+    tcase_add_test(tc_core, test_macro_apply_panics);
+    tcase_add_test(tc_core, test_macro_memo_leaves_data_alone);
+    tcase_add_test(tc_core, test_macro_memo_keeps_hygiene);
+    tcase_add_test(tc_core, test_macro_memo_nested);
+    tcase_add_test(tc_core, test_macro_memo_recursive);
 
     suite_add_tcase(s, tc_core);
 

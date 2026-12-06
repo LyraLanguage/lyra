@@ -16,6 +16,15 @@
 // `call` itself lives in eval.c: applying a callable is part of the
 // evaluator's tail-call loop (see "Proper tail calls" there).
 
+void panic_macro_as_value(const char *prefix, Callable *macro) {
+    const char *kind = macro->type == INTRINSIC_MACRO ? "special form" : "macro";
+    // utstring_body stops at an uninterned name's NUL: the print name
+    const char *name = macro->name != NULL ? utstring_body(macro->name) : "?";
+    lyra_panic("%s`%s` is a %s, which can only be called by name: "
+               "macros are expanded at compile time, not applied at run time",
+               prefix, name, kind);
+}
+
 bool is_throwaway_param(Value *param) {
     if (param->type != TYPE_SYMBOL && param->type != TYPE_VARIADIC_MARKER) {
         return false;
