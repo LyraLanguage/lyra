@@ -188,8 +188,8 @@ START_TEST(test_eval_gensym_hygiene)
     run(&in, "(%eval `(define ,g1 7) e)");
     ASSERT_TRUE(&in, "(= (%eval g1 e) 7)");
     ASSERT_TRUE(&in, "(is-nil (%eval `(get-var ',(symbol (string g1))) e))");
-    // Expansion inside the context also works through expand-macro-1
-    ASSERT_TRUE(&in, "(= (car (%eval '(expand-macro-1 '(my-or 1 2)) e)) 'let)");
+    // Expansion inside the context also works through expand-macro-once
+    ASSERT_TRUE(&in, "(= (car (%eval '(expand-macro-once '(my-or 1 2)) e)) 'let)");
     interp_free(&in);
 }
 END_TEST
