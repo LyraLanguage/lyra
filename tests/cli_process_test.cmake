@@ -203,8 +203,9 @@ run("file: nesting too deep is a parse error" EXPECT_STATUS 1 EXPECT_OUT "a"
 # (128 KiB on Linux, so 130000 there), so the -c case is left unclosed: the
 # guard trips long before the parser would reach the end of input. On Windows
 # 30000 levels exhaust the stack only in builds with large frames (Debug), so
-# probe with the same depth in a file first and skip the -c case, loudly, when
-# the build can't exhaust the stack that cheaply.
+# probe with the same depth in a file first and skip the -c case (the skip shows under
+# ctest -V) when the parser instead reaches the end of input and reports the
+# unclosed parens; any other outcome fails.
 set(deep_arg_works TRUE)
 if(WIN32)
     string(REPEAT "(" 30000 deep_arg)
@@ -214,6 +215,11 @@ if(WIN32)
     string(FIND "${probe_err}" "Parse error: nesting too deep" probe_pos)
     if(probe_pos EQUAL -1)
         set(deep_arg_works FALSE)
+        string(FIND "${probe_err}" "Syntax error: unclosed '('" unclosed_pos)
+        if(unclosed_pos EQUAL -1)
+            message("FAIL: -c nesting probe: neither a nesting nor an unclosed-paren error [${probe_err}]")
+            math(EXPR failures "${failures} + 1")
+        endif()
     endif()
 else()
     string(REPEAT "(" 130000 deep_arg)
