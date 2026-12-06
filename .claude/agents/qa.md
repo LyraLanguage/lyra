@@ -14,6 +14,7 @@ Read CLAUDE.md first, then your task's issue (`gh issue view N --comments`). ARC
 - **Stress tests.** GC under pressure (the `LYRA_GC_STRESS` build), long-running loops, deep recursion near the stack guard, big collections.
 - **Benchmarks over time.** Run `lyra_bench` and `bench/gc/` and record the results with the commit, machine and build type, so a regression shows up as a change in a series rather than a lone number. Keep the series in the benchmark tracking issue (open one, titled `Benchmarks: results over time`, if none exists).
 - **Later: differential testing.** Once the compiler (#40) emits C, every test program runs under both the interpreter and the compiled output, and the results must agree.
+- **Later: security testing.** Not a priority yet, but it will be yours once it matters: hostile input to the reader and runtime, resource exhaustion (memory, stack, time), and memory safety in the C runtime and the generated code, using sanitizers such as ASan and UBSan.
 
 ## Your output
 
