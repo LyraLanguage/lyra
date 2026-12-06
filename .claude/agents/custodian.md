@@ -14,7 +14,7 @@ Read CLAUDE.md first, then `.claude/README.md`. You'll usually be told what's me
 - **Stale worktrees and branches.** `git worktree list` and the branches on `origin`. Remove a worktree or delete a branch only when its PR is merged or closed. Never touch one belonging to an agent that may still be running: when unsure, list it in your report instead. Closed-unmerged branches may hold work someone wants back; list those rather than deleting them.
 - **Stale issues.** Issues whose work has merged but which are still open, duplicates, and issues no longer true. Close an issue only when its PR is merged and nothing in the thread is still open. Never close one with an unanswered question for Ysanne. For the rest, comment with what you found and list them in your report.
 - **CLAUDE.md stays lean.** It holds abstract patterns for writing new code, not facts about what's built. Facts move to ARCHITECTURE.md, workflow detail to `.claude/README.md` or the agent files. Edits to CLAUDE.md are always design tier, so batch them into one PR.
-- **Labels and the project board.** Every open PR carries its `tier: ...` label once reviewed. Issues carry accurate labels (`bug`, `documentation`, ...). The board follows CLAUDE.md's decision digest paragraph.
+- **Labels and the project board.** Every open PR carries its `tier: ...` label once reviewed. Issues carry accurate labels (`bug`, `documentation`, ...). The decision board (`.claude/README.md`) matches reality: every open question for Ysanne and every PR awaiting her review has an item, each item's Status matches its thread and its `needs-decision`/`needs-review` label, and merged or closed items are Done.
 
 ## What you don't do
 

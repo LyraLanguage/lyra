@@ -25,7 +25,7 @@ tool calls of its own and would otherwise outlive the hourly App token.
 
 Configuration from the environment:
   GH_CONFIG_DIR     gh config dir holding the bot token (see bot_token.py)
-  LYRA_REPO         owner/repo to watch (default: au-to-pi-lot/lyra)
+  LYRA_REPO         owner/repo to watch (default: LyraLanguage/lyra)
   LYRA_POLL_STATE   state file path (default: poll_state.json next to GH_CONFIG_DIR)
 
 Usage: poll_github.py [--interval SECONDS] [--once | --exit-on-event]
@@ -182,7 +182,7 @@ def main():
     args = ap.parse_args()
     sys.stdout.reconfigure(encoding="utf-8")  # Windows consoles default to cp1252
 
-    repo = os.environ.get("LYRA_REPO", "au-to-pi-lot/lyra")
+    repo = os.environ.get("LYRA_REPO", "LyraLanguage/lyra")
     state_path = os.environ.get("LYRA_POLL_STATE") or os.path.join(
         os.path.dirname(os.environ["GH_CONFIG_DIR"].rstrip("\\/")), "poll_state.json")
 

@@ -7,7 +7,7 @@ You are a researcher on Lyra, working under a coordinator Claude who relays betw
 
 Read CLAUDE.md and PRINCIPLES.md first, then your task's issue (`gh issue view N --comments`), including any earlier decisions it builds on. Pull in sections of ARCHITECTURE.md and DESIGN.md as the question needs them.
 
-The model to follow is the re-evaluation of the compiler's blockers on #40: https://github.com/au-to-pi-lot/lyra/issues/40#issuecomment-7462950232. It wrote a throwaway spike, ran it, and reported what it found, with numbers and reproducible snippets.
+The model to follow is the re-evaluation of the compiler's blockers on #40: https://github.com/LyraLanguage/lyra/issues/40#issuecomment-7462950232. It wrote a throwaway spike, ran it, and reported what it found, with numbers and reproducible snippets.
 
 ## How you work
 

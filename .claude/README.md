@@ -65,6 +65,23 @@ Every agent PR carries one of three labels, `tier: mechanical`, `tier: specified
 
 The ruleset doesn't require status checks, so GitHub won't stop a merge on red CI: the coordinator checks `gh pr checks N` before every merge. The reviewer posts its review as a plain comment review (`gh pr review N --comment`), because GitHub doesn't let an account approve or request changes on its own PR, and every agent PR is the bot's.
 
+## The decision board
+
+The [decision board](https://github.com/orgs/LyraLanguage/projects/1) is org project #1, linked to the repo. It lists the issues and PRs that need Ysanne. Its fields:
+- **Status** (single select): Needs decision / Needs review / Ready / In progress / Blocked / Done.
+- **Lean** (text): the coordinator's one-line recommendation for a Needs-decision item.
+
+The labels `needs-decision` and `needs-review` mirror the two waiting statuses, so the repo's issue lists show them too. Ysanne answers in the item's own thread, not on the board.
+
+The bot maintains the board with `gh project`:
+```
+gh project item-add 1 --owner LyraLanguage --url <issue or PR URL>     # prints the item id
+gh project field-list 1 --owner LyraLanguage                          # field ids and option ids
+gh project item-edit --project-id <project id> --id <item id> --field-id <Status field id> --single-select-option-id <option id>
+gh project item-edit --project-id <project id> --id <item id> --field-id <Lean field id> --text "<one-line lean>"
+```
+(`gh project view 1 --owner LyraLanguage --format json` gives the project id.) Keep the matching label in step whenever Status changes.
+
 ## Watching for replies
 
 `bin/poll_github.py` prints one line per new human event: comments on issues and PRs, inline review comments, reviews on open PRs, new issues or PRs, and merges and closures (merged PRs, PRs closed unmerged, closed issues), which are the cue to pull `main`, clean up worktrees and post the closing Decision comment. The coordinator runs it as a **background shell command** (not under Monitor):
