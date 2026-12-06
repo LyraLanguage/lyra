@@ -22,8 +22,33 @@ static CliOptions run_file(CliOptions o, int argc, char **argv, int file_index) 
     return o;
 }
 
+// lyra doc NAME | --all | --markdown DIR (argv[1] is "doc").
+static CliOptions parse_doc(CliOptions o, int argc, char **argv) {
+    o.mode = CLI_DOC;
+    if (argc == 3 && strcmp(argv[2], "--all") == 0) {
+        o.doc_action = CLI_DOC_ALL;
+    } else if (argc == 4 && strcmp(argv[2], "--markdown") == 0) {
+        o.doc_action = CLI_DOC_MARKDOWN;
+        o.doc_arg = argv[3];
+    } else if (argc == 3 && strcmp(argv[2], "--markdown") != 0) {
+        // Any other single argument is a name, even one starting with '-' (`-`).
+        o.doc_action = CLI_DOC_NAME;
+        o.doc_arg = argv[2];
+    } else {
+        o.mode = CLI_ERROR;
+        o.error = "usage: lyra doc NAME | lyra doc --all | lyra doc --markdown DIR";
+    }
+    return o;
+}
+
 CliOptions cli_parse(int argc, char **argv) {
-    CliOptions o = {CLI_REPL, NULL, NULL, 0, NULL, NULL};
+    CliOptions o = {CLI_REPL, NULL, NULL, 0, NULL, NULL, CLI_DOC_NAME, NULL};
+
+    if (argc >= 2 && strcmp(argv[1], "doc") == 0) {
+        o = parse_doc(o, argc, argv);
+        set_program_args(&o, "", argc, argv, argc);
+        return o;
+    }
 
     for (int i = 1; i < argc; i++) {
         const char *arg = argv[i];

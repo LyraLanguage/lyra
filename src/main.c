@@ -16,6 +16,7 @@
 #include "program_args.h"
 #include "platform_args.h"
 #include "platform_file.h"
+#include "doc.h"
 
 #ifdef _WIN32
 #include <io.h>
@@ -276,6 +277,7 @@ void run_file(GC *gc, Closure *global, const char *filename) {
 void print_help(const char *program_name) {
     printf("Usage: %s [options] [--] [file [args...]]\n", program_name);
     printf("       %s [options] -c CODE [args...]\n", program_name);
+    printf("       %s doc NAME | --all | --markdown DIR\n", program_name);
     printf("\n");
     printf("Options (before the file):\n");
     printf("  -c CODE    Execute CODE and exit\n");
@@ -285,10 +287,32 @@ void print_help(const char *program_name) {
     printf("Everything after FILE (or after -c CODE) is passed to the program;\n");
     printf("a program reads it with (command-line-args).\n");
     printf("\n");
+    printf("Documentation:\n");
+    printf("  doc NAME            Show NAME's kind, parameter list and description\n");
+    printf("  doc --all           List every built-in name with a one-line summary\n");
+    printf("  doc --markdown DIR  Write the Markdown reference into DIR (must exist)\n");
+    printf("In the REPL, (doc name) shows the same as doc NAME.\n");
+    printf("\n");
     printf("If no file or code is given:\n");
     printf("  %s         Start interactive REPL\n", program_name);
     printf("  %s FILE    Execute FILE and exit\n", program_name);
     printf("\n");
+}
+
+// lyra doc ...: returns the process exit status.
+static int run_doc(Closure *global, const CliOptions *cli) {
+    switch (cli->doc_action) {
+        case CLI_DOC_ALL:
+            doc_print_all(stdout, global);
+            return 0;
+        case CLI_DOC_MARKDOWN:
+            return doc_write_markdown(global, cli->doc_arg) ? 0 : 1;
+        case CLI_DOC_NAME:
+            if (doc_print(stdout, global, cli->doc_arg)) return 0;
+            doc_print_not_found(stderr, global, cli->doc_arg);
+            return 1;
+    }
+    return 1;
 }
 
 void run_command(GC *gc, Closure *global, const char *code) {
@@ -323,7 +347,10 @@ int main(int argc, char **argv) {
     GC_ROOT(&gc, global);  // for the whole run
     prelude(&gc, global);
 
-    if (cli.mode == CLI_COMMAND) {
+    int status = 0;
+    if (cli.mode == CLI_DOC) {
+        status = run_doc(global, &cli);
+    } else if (cli.mode == CLI_COMMAND) {
         // Command mode: lyra -c "code" [args...]
         run_command(&gc, global, cli.source);
     } else if (cli.mode == CLI_FILE) {
@@ -338,5 +365,5 @@ int main(int argc, char **argv) {
     gc_free_all(&gc);
     cli_free(&cli);
 
-    return 0;
+    return status;
 }

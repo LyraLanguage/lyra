@@ -155,6 +155,15 @@ struct Derived {
 /// @brief Discriminated union over CallableType.
 struct Callable {
     CallableType type;
+    /// @brief Documentation (doc.h): a TYPE_STRING whose first line is a
+    /// one-line summary, or NULL if undocumented. Not part of the callable's
+    /// identity: `=` still compares callables by pointer.
+    Value *doc;
+    /// @brief Intrinsics only: the parameter list(s) as a user would write
+    /// them, one form per line (`get` has "(get d key)" and "(get d key
+    /// default)"), as a TYPE_STRING; NULL if unknown. A derived callable's parameter
+    /// list is rendered from `data.as_derived.params` instead.
+    Value *signature;
     union {
         Intrinsic as_intrinsic;
         Derived as_derived;

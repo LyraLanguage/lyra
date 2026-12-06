@@ -59,6 +59,7 @@ Value *intrinsic_eval_string(GC *gc, Closure *closure, Value *args);
 Value *intrinsic_print(GC *gc, Closure *closure, Value *args);
 Value *intrinsic_write(GC *gc, Closure *closure, Value *args);
 void intrinsic_set_print_stream(FILE *stream);  // NULL restores stdout (used by tests)
+FILE *intrinsic_print_stream(void);  // where print/write (and doc) write
 
 // Panics (see panic.h)
 Value *intrinsic_panic(GC *gc, Closure *closure, Value *args);

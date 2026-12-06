@@ -124,6 +124,63 @@ START_TEST(test_lone_dash_is_a_file) {
 }
 END_TEST
 
+// `doc` as the first argument is the documentation subcommand.
+START_TEST(test_doc_subcommand) {
+    {
+        PARSE(o, "doc", "foldl");
+        ck_assert_int_eq(o.mode, CLI_DOC);
+        ck_assert_int_eq(o.doc_action, CLI_DOC_NAME);
+        ck_assert_str_eq(o.doc_arg, "foldl");
+        cli_free(&o);
+    }
+    {
+        PARSE(o, "doc", "-");  // a name may start with a dash
+        ck_assert_int_eq(o.doc_action, CLI_DOC_NAME);
+        ck_assert_str_eq(o.doc_arg, "-");
+        cli_free(&o);
+    }
+    {
+        PARSE(o, "doc", "--all");
+        ck_assert_int_eq(o.mode, CLI_DOC);
+        ck_assert_int_eq(o.doc_action, CLI_DOC_ALL);
+        cli_free(&o);
+    }
+    {
+        PARSE(o, "doc", "--markdown", "out");
+        ck_assert_int_eq(o.doc_action, CLI_DOC_MARKDOWN);
+        ck_assert_str_eq(o.doc_arg, "out");
+        cli_free(&o);
+    }
+    {
+        PARSE(o, "doc");
+        ck_assert_int_eq(o.mode, CLI_ERROR);
+        cli_free(&o);
+    }
+    {
+        PARSE(o, "doc", "a", "b");
+        ck_assert_int_eq(o.mode, CLI_ERROR);
+        cli_free(&o);
+    }
+    {
+        PARSE(o, "doc", "--markdown");
+        ck_assert_int_eq(o.mode, CLI_ERROR);
+        cli_free(&o);
+    }
+    {
+        // Only as the first argument: after `--`, or after a script, it's ordinary.
+        PARSE(o, "--", "doc");
+        ck_assert_int_eq(o.mode, CLI_FILE);
+        ck_assert_str_eq(o.source, "doc");
+        cli_free(&o);
+    }
+    {
+        PARSE(o, "x.lyra", "doc");
+        ck_assert_int_eq(o.mode, CLI_FILE);
+        cli_free(&o);
+    }
+}
+END_TEST
+
 // ---- (command-line-args) and (exit) ------------------------------------
 
 static const char *eval_repr(GC *gc, Closure *closure, const char *input) {
@@ -204,6 +261,7 @@ int main(void) {
     tcase_add_test(tc, test_command_mode_without_args);
     tcase_add_test(tc, test_help_and_errors);
     tcase_add_test(tc, test_lone_dash_is_a_file);
+    tcase_add_test(tc, test_doc_subcommand);
     tcase_add_test(tc, test_command_line_args_default_and_set);
     tcase_add_test(tc, test_exit_and_args_bad_arguments);
     suite_add_tcase(s, tc);

@@ -965,6 +965,10 @@ void intrinsic_set_print_stream(FILE *stream) {
     print_stream = stream;
 }
 
+FILE *intrinsic_print_stream(void) {
+    return print_stream ? print_stream : stdout;
+}
+
 // Shared by print/write: concatenates string args (no separator) to the output stream,
 // optionally followed by a newline. All args are validated before anything is written.
 // A future file-handle variant of write can peel a handle off the front of args here.

@@ -208,6 +208,58 @@ run("REPL: a deeply nested multi-line entry hits the nesting error at once" EXPE
     EXPECT_OUT "Parse error" EXPECT_ERR_CONTAINS "Parse error: nesting too deep"
     STDIN "(\n${deep_open}\n(exit 9)\n")
 
+# ---- lyra doc ----
+run("doc NAME shows kind and parameter list" EXPECT_STATUS 0
+    ARGS doc foldl)
+execute_process(COMMAND "${LYRA}" doc foldl OUTPUT_VARIABLE doc_out)
+string(FIND "${doc_out}" "foldl: function\n  (foldl f acc lst)\n" pos)
+if(pos EQUAL -1)
+    message("FAIL: doc foldl output [${doc_out}]")
+    math(EXPR failures "${failures} + 1")
+endif()
+run("doc of an unknown name fails with suggestions" EXPECT_STATUS 1 EXPECT_OUT ""
+    EXPECT_ERR_CONTAINS "Did you mean: contains" ARGS doc contains?)
+run("doc with no name is a usage error" EXPECT_STATUS 1
+    EXPECT_ERR_CONTAINS "usage: lyra doc NAME" ARGS doc)
+run("doc --all lists everything" EXPECT_STATUS 0 ARGS doc --all)
+run("(doc name) in the REPL" EXPECT_STATUS 0 STDIN "(doc car)\n"
+    ARGS)
+file(WRITE "${WORK}/doc" "(+ 1 2)\n")
+run("a script named doc runs after --" EXPECT_STATUS 0 EXPECT_OUT "3" ARGS -- doc)
+
+# The committed reference (docs/reference/) must match what the docs in
+# src/doc_builtins.c generate. If this fails, regenerate it:
+#     lyra doc --markdown docs/reference
+set(reference "${CMAKE_CURRENT_LIST_DIR}/../docs/reference")
+file(REMOVE_RECURSE "${WORK}/reference")
+file(MAKE_DIRECTORY "${WORK}/reference")
+run("doc --markdown writes the reference" EXPECT_STATUS 0 ARGS doc --markdown reference)
+file(GLOB generated RELATIVE "${WORK}/reference" "${WORK}/reference/*")
+file(GLOB committed RELATIVE "${reference}" "${reference}/*")
+list(SORT generated)
+list(SORT committed)
+if(NOT generated STREQUAL committed)
+    message("FAIL: docs/reference has [${committed}] but lyra generates [${generated}]; "
+            "regenerate with: lyra doc --markdown docs/reference")
+    math(EXPR failures "${failures} + 1")
+else()
+    set(stale "")
+    foreach(f ${generated})
+        execute_process(COMMAND ${CMAKE_COMMAND} -E compare_files --ignore-eol
+                        "${WORK}/reference/${f}" "${reference}/${f}" RESULT_VARIABLE differs)
+        if(NOT differs EQUAL 0)
+            list(APPEND stale "${f}")
+        endif()
+    endforeach()
+    if(stale)
+        message("FAIL: docs/reference is out of date (${stale}); "
+                "regenerate with: lyra doc --markdown docs/reference")
+        math(EXPR failures "${failures} + 1")
+    else()
+        message("ok: docs/reference is up to date")
+    endif()
+endif()
+
 if(failures GREATER 0)
     message(FATAL_ERROR "${failures} CLI process test(s) failed")
 endif()
