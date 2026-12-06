@@ -182,6 +182,14 @@ run("deep recursion is a panic, after earlier output" EXPECT_STATUS 1 EXPECT_OUT
 run("REPL: survives a stack overflow" EXPECT_STATUS 10
     EXPECT_ERR_CONTAINS "panic: stack overflow: recursion too deep"
     STDIN "(fn deep (n) (if (= n 0) 0 (+ 1 (deep (- n 1)))))\n(deep 1000000)\n(exit (deep 10))\n")
+# The executable has an 8 MiB stack on every platform (#119: the Windows default
+# is 1 MiB, where foldr over 10000 elements and 800-deep non-tail nesting
+# panicked). The first is 10000 elements through foldr; the second recurses 3000
+# non-tail calls deep, both fine on Linux's 8 MiB.
+run("stack: foldr over 10000 elements" EXPECT_STATUS 0 EXPECT_OUT "50005000()"
+    ARGS -c "(fn build (n acc) (if (= n 0) acc (build (- n 1) (cons n acc)))) (write (repr (foldr + (build 10000 nil) 0)))")
+run("stack: 3000 deep non-tail recursion" EXPECT_STATUS 0 EXPECT_OUT "3000()"
+    ARGS -c "(fn deep (n) (if (= n 0) 0 (+ 1 (deep (- n 1))))) (write (repr (deep 3000)))")
 # Source nested deeper than the stack allows is a parse error, not a crash.
 string(REPEAT "(" 1000000 deep_open)
 string(REPEAT ")" 1000000 deep_close)

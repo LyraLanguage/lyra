@@ -15,8 +15,8 @@
 // adds 32 bytes of shadow space, AArch64 saves a 16-byte frame record). So
 // recursing once per level to a depth of (stack left) / 16 is certain to
 // exhaust the stack, and a test that nests that deep proves the stack guard
-// trips on whatever stack the platform gives the test (1 MiB on Windows,
-// 8 MiB or `ulimit -s` on Linux) without building a fixed, oversized input
+// trips on whatever stack the platform gives the test (1 MiB for Windows test
+// binaries, 8 MiB or `ulimit -s` on Linux) without building a fixed, oversized input
 // for the platform with the biggest one.
 #define TEST_MIN_FRAME_BYTES 16
 
