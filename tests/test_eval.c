@@ -4215,23 +4215,72 @@ START_TEST(test_macro_via_higher_order_function_panics)
     ck_assert_str_eq(MACRO_REPR(&in, "(foldl + 0 '(1 2 3))"), "6");
     ck_assert_str_eq(MACRO_REPR(&in, "(let ((a 1) (b 2)) (+ a b))"), "3");
 
-    // The known gap: a macro named like the prelude's parameter `f` passes
-    // the own-name check inside map/filter/foldl. It isn't caught, but it is
-    // expanded afresh rather than memoized, because the head resolves in
-    // map's parameter frame, not where define-macro bound it. So map and
-    // let keep working (review round 2 of PR #129).
+    // A macro named like the prelude's parameter `f` passes the own-name
+    // check inside map/filter/foldl/foldr, but the head resolves to a
+    // parameter binding, so it panics too, and nothing is memoized on the
+    // prelude's `(f item)` (review rounds 2 and 3 of PR #129)
+    const char *f_msg = "`f` is a macro, which can only be called by name: "
+                        "macros are expanded at compile time, not applied at run time";
     MACRO_RUN(&in, "(define-macro f (lambda (x) `(* 2 ,x)))");
-    ck_assert_str_eq(MACRO_REPR(&in, "(map f '(1 2 3))"), "(2 4 6)");
+    ck_assert_panics(&in.gc, in.global, "(map f '(1 2 3))", f_msg);
+    ck_assert_panics(&in.gc, in.global, "(filter f '(1 2 3))", f_msg);
+    ck_assert_panics(&in.gc, in.global, "(foldl f 0 '(1 2 3))", f_msg);
+    ck_assert_panics(&in.gc, in.global, "(foldr f '(1 2 3) 0)", f_msg);
+    // ...and a same-named `let` binding (let binds through lambda parameters)
+    ck_assert_panics(&in.gc, in.global, "(let ((f f)) (f 3))", f_msg);
+    ck_assert_panics(&in.gc, in.global, "((lambda (twice) (twice 3)) twice)", twice_msg);
     ck_assert_str_eq(MACRO_REPR(&in, "(map (lambda (x) (+ x 100)) '(1 2 3))"), "(101 102 103)");
     ck_assert_str_eq(MACRO_REPR(&in, "(filter (lambda (x) (> x 1)) '(1 2 3))"), "(2 3)");
     ck_assert_str_eq(MACRO_REPR(&in, "(foldl (lambda (acc x) (+ acc x)) 0 '(1 2 3))"), "6");
+    ck_assert_str_eq(MACRO_REPR(&in, "(foldr (lambda (x acc) (cons x acc)) '(1 2 3) nil)"), "(1 2 3)");
     ck_assert_str_eq(MACRO_REPR(&in, "(let ((a 1) (b 2)) (+ a b))"), "3");
-    // ...while a call by its own name in its home scope is still memoized
+    // A call by its own name is still memoized, and a `let` that rebinds the
+    // name to a function shadows the macro as usual
     MACRO_RUN(&in, "(fn usef () (f 3))");
     ck_assert_str_eq(MACRO_REPR(&in, "(usef)"), "6");
     MACRO_RUN(&in, "(define-macro f (lambda (x) `(* 3 ,x)))");
     ck_assert_str_eq(MACRO_REPR(&in, "(usef)"), "6");
+    ck_assert_str_eq(MACRO_REPR(&in, "(let ((f (lambda (x) (+ x 1)))) (f 3))"), "4");
     gc_free_all(&in.gc);
+}
+END_TEST
+
+// An imported macro is bound by `define` in the importer's scope under its
+// own name, so it is called normally and memoized like any other (#120).
+#define MACRO_IMPORT_DIR "lyra_macro_import_mod"
+START_TEST(test_imported_macro_is_memoized)
+{
+#ifdef _WIN32
+    _mkdir(MACRO_IMPORT_DIR);
+#else
+    mkdir(MACRO_IMPORT_DIR, 0755);
+#endif
+    FILE *file = fopen(MACRO_IMPORT_DIR "/m.lyra", "wb");
+    ck_assert_ptr_nonnull(file);
+    fputs("(module lyra_macro_import_mod (export dbl) "
+          "(define-macro dbl (lambda (x) (gensym) `(* 2 ,x))))\n", file);
+    fclose(file);
+
+    MacroInterp in;
+    macro_interp_init(&in);
+    MACRO_RUN(&in, "(import lyra_macro_import_mod (dbl))");
+    MACRO_RUN(&in, "(fn g (n) (dbl n))");
+    ck_assert_str_eq(MACRO_REPR(&in, "(map g '(1 2 3 4))"), "(2 4 6 8)");
+    // One expansion for g's call site: the transformer made one gensym
+    ck_assert_str_eq(MACRO_REPR(&in, "(gensym)"), "#:G__1");
+    ck_assert_str_eq(MACRO_REPR(&in, "(dbl 5)"), "10");
+    // Redefining it doesn't reach g
+    MACRO_RUN(&in, "(define-macro dbl (lambda (x) `(* 3 ,x)))");
+    ck_assert_str_eq(MACRO_REPR(&in, "(g 5)"), "10");
+    ck_assert_str_eq(MACRO_REPR(&in, "(dbl 5)"), "15");
+    gc_free_all(&in.gc);
+
+    remove(MACRO_IMPORT_DIR "/m.lyra");
+#ifdef _WIN32
+    _rmdir(MACRO_IMPORT_DIR);
+#else
+    rmdir(MACRO_IMPORT_DIR);
+#endif
 }
 END_TEST
 
@@ -4519,6 +4568,7 @@ Suite *eval_suite(void)
     tcase_add_test(tc_core, test_macro_apply_panics);
     tcase_add_test(tc_core, test_macro_via_higher_order_function_panics);
     tcase_add_test(tc_core, test_call_refuses_macros);
+    tcase_add_test(tc_core, test_imported_macro_is_memoized);
     tcase_add_test(tc_core, test_macro_memo_leaves_data_alone);
     tcase_add_test(tc_core, test_macro_memo_keeps_hygiene);
     tcase_add_test(tc_core, test_macro_memo_nested);

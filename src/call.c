@@ -106,7 +106,7 @@ void assign_args(GC *gc, Closure *closure, Value *params, Value *args) {
         } else if (param->type == TYPE_VARIADIC_MARKER) {
             // Variadic assignment: takes whatever is left (possibly nothing)
             if (!is_throwaway_param(param)) {
-                set_var(gc, closure, param->data.as_symbol, args_iter);
+                set_param(gc, closure, param->data.as_symbol, args_iter);
             }
             params = NIL;
             args_iter = NIL;
@@ -115,7 +115,7 @@ void assign_args(GC *gc, Closure *closure, Value *params, Value *args) {
             // Assumed that param->type == TYPE_SYMBOL
             // Regular assignment (a `_` throwaway binds nothing)
             if (!is_throwaway_param(param)) {
-                set_var(gc, closure, param->data.as_symbol, list_head(args_iter));
+                set_param(gc, closure, param->data.as_symbol, list_head(args_iter));
             }
         }
 

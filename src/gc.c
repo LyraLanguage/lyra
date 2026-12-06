@@ -322,7 +322,6 @@ static void gc_trace(GC *gc, void *obj, GCObjectType type) {
             push_value(gc, callable->doc);
             push_value(gc, callable->signature);
             push_object(gc, callable->name);
-            push_object(gc, callable->home);
             if (callable->type == DERIVED_FUNCTION || callable->type == DERIVED_MACRO) {
                 Derived *derived = &callable->data.as_derived;
                 push_object(gc, derived->closure);

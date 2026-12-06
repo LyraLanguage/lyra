@@ -275,7 +275,6 @@ Value *intrinsic_define_macro(GC *gc, Closure *closure, Value *args) {
         lyra_panic("define-macro requires a function");
     }
     macro_value->data.as_macro->name = name;  // for messages (value.h)
-    macro_value->data.as_macro->home = closure;  // where call sites may be memoized (value.h)
 
     set_var(gc, closure, name, macro_value);
 
@@ -1727,13 +1726,13 @@ static void pattern_bind_vars(GC *gc, Closure *closure, Value *pattern, Value *v
             // Variadic pattern - bind to remaining list
             if (!symbol_is(pattern, "*_")) {
                 // Bind under the name without the *
-                set_var(gc, closure, symbol_key_suffix(gc, pattern->data.as_symbol, 1), value);
+                set_param(gc, closure, symbol_key_suffix(gc, pattern->data.as_symbol, 1), value);
             }
             // else *_ is a wildcard variadic - don't bind
             return;
         }
         // Regular symbol - bind variable
-        set_var(gc, closure, pattern->data.as_symbol, value);
+        set_param(gc, closure, pattern->data.as_symbol, value);
         return;
     }
 
@@ -1763,7 +1762,7 @@ static void pattern_bind_vars(GC *gc, Closure *closure, Value *pattern, Value *v
             if (sym[0] == '*') {
                 // Bind variadic to rest of list
                 if (!symbol_is(pattern_head, "*_")) {
-                    set_var(gc, closure, symbol_key_suffix(gc, pattern_head->data.as_symbol, 1), value);
+                    set_param(gc, closure, symbol_key_suffix(gc, pattern_head->data.as_symbol, 1), value);
                 }
                 return;  // Variadic is last, no more to bind
             }

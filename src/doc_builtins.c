@@ -107,10 +107,11 @@ const BuiltinDoc builtin_docs[] = {
      "it is in) reuses it without running `transformer` again. So redefining a macro, at the REPL or "
      "anywhere else, affects only code expanded afterwards: a function whose body has already run keeps "
      "the old expansion. A macro can't be applied at run time: call it by its own name. `apply` on a "
-     "macro panics, and so does calling one through any other name, such as an alias, a parameter, or "
-     "the function argument of `map`: `(map twice xs)` panics. Not yet caught: a variable that happens "
-     "to have the macro's own name, such as passing a macro named `f` to `map`, whose parameter is "
-     "`f`. That call still expands, afresh each time, and is unsupported."},
+     "macro panics, and so does calling one through a function parameter, a `let` binding or a `match` "
+     "variable, whatever its name (`(map twice xs)` panics), or through a `define` under another name "
+     "(an alias). An imported macro is called by its own name and works like any other. Not yet caught: "
+     "a local `define` that gives a macro value the macro's own name, e.g. `(define f m)` inside a "
+     "function, for a macro named `f`."},
     {"let", "definitions", DOC_MACRO, NULL,
      "Bind local names, then evaluate a body: `(let ((x 1) (y 2)) (+ x y))` is `3`.\n"
      "\n"

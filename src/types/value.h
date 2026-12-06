@@ -108,6 +108,9 @@ struct Variable {
     UT_string *key;
     /// @brief The variable's value
     Value *value;
+    /// @brief Bound at run time by a parameter or `match` pattern
+    /// (set_param), not by `define` (closure.h)
+    bool is_param;
     /// @brief Mandatory struct member for uthash items
     UT_hash_handle hh;
 };
@@ -116,6 +119,7 @@ struct Variable {
 typedef struct Binding {
     UT_string *key;
     Value *value;
+    bool is_param;  // as Variable.is_param
 } Binding;
 
 /// @struct Closure
@@ -178,12 +182,6 @@ struct Callable {
     /// run time; NULL for functions. A symbol key (symbol.h), so
     /// utstring_body gives the print name.
     UT_string *name;
-    /// @brief Derived macros only: the closure `define-macro` bound `name`
-    /// in. A call site is memoized only when its head resolves to a binding
-    /// in this frame (#120), so a same-named parameter (say `f` in the
-    /// prelude's `map`, handed a macro named `f`) never leaves a memo on
-    /// shared code. NULL otherwise.
-    Closure *home;
     union {
         Intrinsic as_intrinsic;
         Derived as_derived;
