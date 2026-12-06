@@ -321,7 +321,7 @@ Available built-in functions and special forms defined in [src/prelude.c](src/pr
   - `(symbol 'foo)` → `'foo` (identity)
 
 **Type Predicates**:
-- `is-cons` - Check if value is a list, including the empty list: `(is-cons '(1 2 3))` → `true`, `(is-cons nil)` → `true`
+- `is-cons` - Check if value is a list, including the empty list: `(is-cons '(1 2 3))` → `true`, `(is-cons nil)` → `true` (naming tracked in #128)
 - `is-nil` - Check if value is the empty list: `(is-nil nil)` → `true`
 - `is-int` - Check if value is an integer: `(is-int 42)` → `true`
 - `is-float` - Check if value is a float: `(is-float 3.14)` → `true`
@@ -329,7 +329,7 @@ Available built-in functions and special forms defined in [src/prelude.c](src/pr
 - `is-string` - Check if value is a string: `(is-string "foo")` → `true`
 - `is-symbol` - Check if value is a symbol: `(is-symbol 'foo)` → `true`
 - `is-function` - Check if value is a function: `(is-function +)` → `true`
-- `is-macro` - Check if value is a macro or a special form: `(is-macro let)` and `(is-macro if)` are both `true`
+- `is-macro` - Check if value is a macro or a special form: `(is-macro let)` and `(is-macro if)` are both `true` (see #128)
 
 **Macro Utilities**:
 - `gensym` - Generate a fresh **uninterned** symbol: `(gensym)` → `#:G__0`, then `#:G__1`, ...
@@ -427,7 +427,7 @@ Available built-in functions and special forms defined in [src/prelude.c](src/pr
   - Track loading via `*module-loaded-<name>*` marker variables
   - **Implementation**: Fully derived macro (not an intrinsic!)
   - Uses `begin`, `string`, `symbol`, `get-var` and `map`; the loading is done by the prelude helpers `load-module-dir` and `load-files`, which call `list-directory`, `load-file` and `%eval-string`
-- `match` - Pattern matching (intrinsic macro, `intrinsic_match` in [src/intrinsics.c](src/intrinsics.c))
+- `match` - Pattern matching (intrinsic special form, `intrinsic_match` in [src/intrinsics.c](src/intrinsics.c))
   - Syntax: `(match expr (pattern1 body...) (pattern2 body...) ...)`: each clause is a pattern followed by its body forms, and the last body form is in tail position
   - Supports: literal values, quoted symbols, variable binding, list patterns, variadic patterns (`*args`), value patterns (`,expr`)
   - **Value patterns** `,expr` (read as `(unquote expr)`), mirroring quasiquote: `expr` is evaluated and the pattern matches a value equal to the result. Equality is exactly `=` (shared with literal patterns), so uninterned symbols match only themselves and lists match structurally. Value patterns bind nothing and may be nested anywhere in a list pattern: `((,tag x) x)`
@@ -493,7 +493,7 @@ The module system supports **multi-file modules** with explicit exports! Multipl
 
 **Importing a module**:
 ```lisp
-; Loads all .lyra files in math/ directory
+; Loads every file in the math/ directory
 (import math (square double cube half))
 
 (square 5)   ; → 25
@@ -695,7 +695,7 @@ The Lyra interpreter supports multiple modes:
     - Empty list, first-match-wins semantics
     - Realistic compiler example (`compile-expr`)
 
-**Note**: The module system is tested manually via CLI; the only automated coverage is `import` inside an evaluation context (`test_eval_env.c`).
+**Note**: The module system is mostly tested manually via CLI. Automated coverage is partial: `import` inside an evaluation context (`test_eval_env.c`), and `load-module-dir` plus module registration and the `_` export panics (`test_eval.c`).
 
 - Frame tests (`test_eval.c`, TCase `Frames`): `fn`'s self-reference (early-bound, identical to the outer binding, local when used in a body, independent of `Z`); parameters in slots (destructuring, variadics, shadowing), defines in a body spilling into the hash table, `begin`/`%eval-string`/`get-var`/`match` against frames, captured frames surviving a collection, arity panics still evaluating every argument first, and the C-level `set_var`/`get_var`/`del_var` on a slot frame
 
