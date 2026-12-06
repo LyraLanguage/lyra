@@ -19,5 +19,9 @@ void set_var(GC *gc, Closure *closure, UT_string *key, Value *value);
 // Look `key` up in `closure`, then its parents. NULL if unbound.
 Value *get_var(Closure *closure, UT_string *key);
 
+// get_var, also reporting in `*frame` the closure the binding was found in
+// (NULL if unbound).
+Value *get_var_frame(Closure *closure, UT_string *key, Closure **frame);
+
 // Remove `closure`'s own binding of `key`, if any.
 void del_var(Closure *closure, UT_string *key);

@@ -108,8 +108,9 @@ const BuiltinDoc builtin_docs[] = {
      "anywhere else, affects only code expanded afterwards: a function whose body has already run keeps "
      "the old expansion. A macro can't be applied at run time: call it by its own name. `apply` on a "
      "macro panics, and so does calling one through any other name, such as an alias, a parameter, or "
-     "the function argument of `map`: `(map twice xs)` panics. Not yet caught: a parameter that happens "
-     "to have the macro's own name."},
+     "the function argument of `map`: `(map twice xs)` panics. Not yet caught: a variable that happens "
+     "to have the macro's own name, such as passing a macro named `f` to `map`, whose parameter is "
+     "`f`. That call still expands, afresh each time, and is unsupported."},
     {"let", "definitions", DOC_MACRO, NULL,
      "Bind local names, then evaluate a body: `(let ((x 1) (y 2)) (+ x y))` is `3`.\n"
      "\n"

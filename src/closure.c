@@ -74,18 +74,26 @@ void set_var(GC *gc, Closure *closure, UT_string *key, Value *value) {
     HASH_ADD_KEYPTR(hh, closure->defs, utstring_body(key), utstring_len(key), def);
 }
 
-Value *get_var(Closure *closure, UT_string *key) {
+Value *get_var_frame(Closure *closure, UT_string *key, Closure **frame) {
     for (; closure != NULL; closure = closure->parent) {
         Binding *slot = find_slot(closure, key);
         if (slot != NULL) {
+            *frame = closure;
             return slot->value;
         }
         Variable *def = find_def(closure, key);
         if (def != NULL) {
+            *frame = closure;
             return def->value;
         }
     }
+    *frame = NULL;
     return NULL;
+}
+
+Value *get_var(Closure *closure, UT_string *key) {
+    Closure *frame;
+    return get_var_frame(closure, key, &frame);
 }
 
 void del_var(Closure *closure, UT_string *key) {

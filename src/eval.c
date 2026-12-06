@@ -342,6 +342,7 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
 
             Value *head = list_head(expr);
             Value *value;
+            Closure *binding_frame = NULL;  // where a symbol head's binding was found
             if (head->type == TYPE_SYMBOL) {
                 // Special form: quote
                 if (symbol_is(head, "quote")) {
@@ -364,7 +365,7 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
 
                 // Normal function/macro lookup
                 reject_throwaway_read(head);
-                value = get_var(closure, head->data.as_symbol);
+                value = get_var_frame(closure, head->data.as_symbol, &binding_frame);
                 if (value == NULL) {
                     lyra_panic("undefined variable used as function/macro: `%s`",
                                utstring_body(head->data.as_symbol));
@@ -392,23 +393,30 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
                 // (#120). One reached by evaluating a head expression, or
                 // through any other name (a parameter, an alias, `f` inside
                 // `map`), is a run-time value: panic before expanding, so no
-                // memo lands on code that other calls share. (A parameter
-                // that happens to share the macro's name isn't caught; full
-                // detection waits for static scope, #121.)
+                // memo lands on code that other calls share. (A variable
+                // that happens to share the macro's name passes this check;
+                // full detection waits for static scope, #121.)
                 if (head->type != TYPE_SYMBOL || !is_macro_own_name(macro, head)) {
                     panic_macro_as_value("", macro);
                 }
                 if (macro->type == DERIVED_MACRO) {
-                    // Expand this call site once and memoize the expansion
-                    // on it (Cons.expansion, value.h), then evaluate the
-                    // expansion in the CALLER's closure, in the macro call's
-                    // own (tail) position. expand_derived_macro roots the
-                    // macro's parts; `expr` is rooted above.
+                    // Expand the call, then evaluate the expansion in the
+                    // CALLER's closure, in the macro call's own (tail)
+                    // position. Memoize it on the call site (Cons.expansion,
+                    // value.h) only if the head resolved to the binding
+                    // define-macro made, in the macro's home frame: a
+                    // same-named variable (e.g. `map`'s parameter `f` holding
+                    // a macro named `f`) expands afresh each time instead, so
+                    // shared code never keeps one caller's expansion. The
+                    // comparison happens before expanding allocates.
+                    bool memoize = binding_frame != NULL && binding_frame == macro->home;
                     Value *expansion = expand_derived_macro(gc, macro->data.as_derived, list_tail(expr));
                     if (expansion == NULL) {
                         RUN_RETURN(NULL);
                     }
-                    expr->data.as_cons->expansion = expansion;
+                    if (memoize) {
+                        expr->data.as_cons->expansion = expansion;
+                    }
                     expr = expansion;
                     continue;
                 }

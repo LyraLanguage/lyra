@@ -178,6 +178,12 @@ struct Callable {
     /// run time; NULL for functions. A symbol key (symbol.h), so
     /// utstring_body gives the print name.
     UT_string *name;
+    /// @brief Derived macros only: the closure `define-macro` bound `name`
+    /// in. A call site is memoized only when its head resolves to a binding
+    /// in this frame (#120), so a same-named parameter (say `f` in the
+    /// prelude's `map`, handed a macro named `f`) never leaves a memo on
+    /// shared code. NULL otherwise.
+    Closure *home;
     union {
         Intrinsic as_intrinsic;
         Derived as_derived;

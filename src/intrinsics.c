@@ -275,6 +275,7 @@ Value *intrinsic_define_macro(GC *gc, Closure *closure, Value *args) {
         lyra_panic("define-macro requires a function");
     }
     macro_value->data.as_macro->name = name;  // for messages (value.h)
+    macro_value->data.as_macro->home = closure;  // where call sites may be memoized (value.h)
 
     set_var(gc, closure, name, macro_value);
 

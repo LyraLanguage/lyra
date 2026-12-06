@@ -4214,6 +4214,23 @@ START_TEST(test_macro_via_higher_order_function_panics)
     ck_assert_str_eq(MACRO_REPR(&in, "(filter (lambda (x) (> x 1)) '(1 2 3))"), "(2 3)");
     ck_assert_str_eq(MACRO_REPR(&in, "(foldl + 0 '(1 2 3))"), "6");
     ck_assert_str_eq(MACRO_REPR(&in, "(let ((a 1) (b 2)) (+ a b))"), "3");
+
+    // The known gap: a macro named like the prelude's parameter `f` passes
+    // the own-name check inside map/filter/foldl. It isn't caught, but it is
+    // expanded afresh rather than memoized, because the head resolves in
+    // map's parameter frame, not where define-macro bound it. So map and
+    // let keep working (review round 2 of PR #129).
+    MACRO_RUN(&in, "(define-macro f (lambda (x) `(* 2 ,x)))");
+    ck_assert_str_eq(MACRO_REPR(&in, "(map f '(1 2 3))"), "(2 4 6)");
+    ck_assert_str_eq(MACRO_REPR(&in, "(map (lambda (x) (+ x 100)) '(1 2 3))"), "(101 102 103)");
+    ck_assert_str_eq(MACRO_REPR(&in, "(filter (lambda (x) (> x 1)) '(1 2 3))"), "(2 3)");
+    ck_assert_str_eq(MACRO_REPR(&in, "(foldl (lambda (acc x) (+ acc x)) 0 '(1 2 3))"), "6");
+    ck_assert_str_eq(MACRO_REPR(&in, "(let ((a 1) (b 2)) (+ a b))"), "3");
+    // ...while a call by its own name in its home scope is still memoized
+    MACRO_RUN(&in, "(fn usef () (f 3))");
+    ck_assert_str_eq(MACRO_REPR(&in, "(usef)"), "6");
+    MACRO_RUN(&in, "(define-macro f (lambda (x) `(* 3 ,x)))");
+    ck_assert_str_eq(MACRO_REPR(&in, "(usef)"), "6");
     gc_free_all(&in.gc);
 }
 END_TEST
@@ -4224,6 +4241,7 @@ START_TEST(test_call_refuses_macros)
     MacroInterp in;
     macro_interp_init(&in);
     Value *twice = MACRO_RUN(&in, "(define-macro twice (lambda (x) `(* 2 ,x)))");
+    GC_ROOT(&in.gc, twice);
     ck_assert_int_eq(twice->type, TYPE_MACRO);
     Value *args = parse(&in.gc, "(3)");
     GC_ROOT(&in.gc, args);
