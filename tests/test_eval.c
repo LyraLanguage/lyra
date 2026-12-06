@@ -800,6 +800,34 @@ START_TEST(test_foldr)
 }
 END_TEST
 
+START_TEST(test_list_function)
+{
+    GC gc;
+    gc_init(&gc);
+    Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
+    prelude(&gc, closure);
+
+    Value *result = eval_string(&gc, closure, "(list 1 (+ 1 1) 3)");
+    ck_assert_int_eq(list_length(result), 3);
+    ck_assert_int_eq(list_index(result, 1)->data.as_int, 2);
+    ck_assert_int_eq(list_index(result, 2)->data.as_int, 3);
+
+    result = eval_string(&gc, closure, "(list)");
+    ck_assert(is_nil(result));
+
+    // (apply list xs) must not hand back xs itself
+    eval_string(&gc, closure, "(define xs (quote (1 2 3)))");
+    Value *xs = eval_string(&gc, closure, "xs");
+    result = eval_string(&gc, closure, "(apply list xs)");
+    ck_assert_ptr_ne(result, xs);
+    ck_assert_int_eq(list_length(result), 3);
+    ck_assert_int_eq(list_index(result, 2)->data.as_int, 3);
+
+    gc_free_all(&gc);
+}
+END_TEST
+
 START_TEST(test_foldl_vs_foldr)
 {
     GC gc;
@@ -2309,7 +2337,7 @@ START_TEST(test_panic_programmer_errors)
     ck_assert_panics(&gc, closure, "(lambda (*xs y) xs)", "variadic parameter *xs must be the last parameter");
     ck_assert_panics(&gc, closure, "(lambda (1) 1)", "invalid parameter: 1");
     ck_assert_panics(&gc, closure, "(match 3 (1 'one) (2 'two))", "match: no pattern matched 3");
-    ck_assert_panics(&gc, closure, "`(a ,@(list))", "undefined variable used as function/macro: `list`");
+    ck_assert_panics(&gc, closure, "`(a ,@(no-such-fn))", "undefined variable used as function/macro: `no-such-fn`");
 
     // %eval-string: parse errors panic, and panics inside the evaluated code propagate
     ck_assert_panics(&gc, closure, "(%eval-string \"(+ 1\")", "%eval-string: parse error");
@@ -4114,6 +4142,7 @@ Suite *eval_suite(void)
     tcase_add_test(tc_core, test_eval_apply);
     tcase_add_test(tc_core, test_foldl);
     tcase_add_test(tc_core, test_foldr);
+    tcase_add_test(tc_core, test_list_function);
     tcase_add_test(tc_core, test_foldl_vs_foldr);
     tcase_add_test(tc_core, test_reverse);
     tcase_add_test(tc_core, test_map);

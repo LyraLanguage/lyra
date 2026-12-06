@@ -68,6 +68,7 @@ void prelude(GC *gc, Closure *closure) {
     define_intrinsic_function(gc, closure, "car", &intrinsic_car);
     define_intrinsic_function(gc, closure, "cdr", &intrinsic_cdr);
     define_intrinsic_function(gc, closure, "cons", &intrinsic_cons);
+    define_intrinsic_function(gc, closure, "list", &intrinsic_list);
 
     define_intrinsic_function(gc, closure, "apply", &intrinsic_apply);
 

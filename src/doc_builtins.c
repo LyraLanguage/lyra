@@ -326,6 +326,11 @@ const BuiltinDoc builtin_docs[] = {
      "\n"
      "`(cons 1 '(2 3))` is `(1 2 3)`. `lst` must be a list: there are no improper (dotted) lists, so "
      "`(cons 1 2)` panics."},
+    {"list", "lists", DOC_FUNCTION, "(list x ...)",
+     "A new list of the evaluated arguments, in order.\n"
+     "\n"
+     "`(list 1 (+ 1 1) 3)` is `(1 2 3)`; `(list)` is `nil`. The result never shares structure with "
+     "anything you hold."},
     {"count", "lists", DOC_FUNCTION, "(count coll)",
      "The number of items in a list, entries in a dict or set, or bytes in a string.\n"
      "\n"

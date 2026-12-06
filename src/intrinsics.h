@@ -32,6 +32,7 @@ Value *intrinsic_gt_eq(GC *gc, Closure *closure, Value *args);
 Value *intrinsic_car(GC *gc, Closure *closure, Value *args);
 Value *intrinsic_cdr(GC *gc, Closure *closure, Value *args);
 Value *intrinsic_cons(GC *gc, Closure *closure, Value *args);
+Value *intrinsic_list(GC *gc, Closure *closure, Value *args);
 Value *intrinsic_apply(GC *gc, Closure *closure, Value *args);
 
 // Symbol generation

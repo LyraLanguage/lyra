@@ -275,6 +275,8 @@ Available built-in functions and special forms defined in [src/prelude.c](src/pr
 - `car` - Get first element: `(car '(1 2 3))` → `1`
 - `cdr` - Get rest of list: `(cdr '(1 2 3))` → `(2 3)`
 - `cons` - Prepend element: `(cons 1 '(2 3))` → `(1 2 3)`
+- `list` - Fresh list of its arguments: `(list 1 (+ 1 1))` → `(1 2)`, `(list)` → `nil`
+  - Intrinsic; copies its argument list so `(apply list xs)` never aliases `xs`
 - `apply` - Call function with list as args: `(apply + '(1 2 3))` → `6`
 
 **Dicts and Sets** (persistent: every operation returns a new value and leaves its arguments unchanged; see "Dicts and sets" under Value Types; [src/intrinsics_dict.c](src/intrinsics_dict.c)):
