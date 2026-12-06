@@ -117,7 +117,7 @@ Value *value_unhashable_part(Value *v) {
             champ_foreach(v->data.as_champ, check_dict_value, &acc);
             return acc.found;
         }
-        default:  // TYPE_FLOAT, TYPE_FUNCTION, TYPE_MACRO, TYPE_VARIADIC_MARKER
+        default:  // TYPE_FLOAT, TYPE_FUNCTION, TYPE_MACRO, TYPE_VARIADIC_MARKER, TYPE_EVAL_ENV
             return v;
     }
 }

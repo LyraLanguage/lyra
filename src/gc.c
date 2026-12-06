@@ -141,6 +141,7 @@ static bool value_type_has_pointer(ValueType type) {
         case TYPE_MACRO:
         case TYPE_DICT:
         case TYPE_SET:
+        case TYPE_EVAL_ENV:
             return true;
         default:
             return false;
@@ -277,6 +278,9 @@ static void gc_trace(GC *gc, void *obj, GCObjectType type) {
                 case TYPE_DICT:
                 case TYPE_SET:
                     push_champ(gc, value->data.as_champ);
+                    break;
+                case TYPE_EVAL_ENV:  // keeps the context's whole environment alive
+                    push_object(gc, value->data.as_eval_env);
                     break;
                 default:
                     break;

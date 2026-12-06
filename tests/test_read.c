@@ -156,7 +156,7 @@ START_TEST(test_unterminated_string_is_syntax_error)
 {
     Interp in; interp_init(&in);
     // Every parsing path rejects it: parse/parse_next (REPL, -c, files),
-    // eval-string, and read.
+    // %eval-string, and read.
     ck_assert_ptr_null(parse(&in.gc, "\"abc"));
     ck_assert_ptr_null(parse(&in.gc, "(f \"abc)"));
     ck_assert_ptr_null(parse(&in.gc, "\"abc\\"));
@@ -168,8 +168,8 @@ START_TEST(test_unterminated_string_is_syntax_error)
     ck_assert_ptr_null(parse_next(&in.gc, &src, &status, false));
     ck_assert_int_eq(status, PARSE_INCOMPLETE);  // more text could close the literal
     ck_assert_ptr_nonnull(parse(&in.gc, "\"abc\""));
-    ck_assert(eval_panics(&in, "(eval-string \"\\\"abc\")"));
-    ck_assert(eval_panics(&in, "(eval-string \"1 \\\"abc\")"));
+    ck_assert(eval_panics(&in, "(%eval-string \"\\\"abc\")"));
+    ck_assert(eval_panics(&in, "(%eval-string \"1 \\\"abc\")"));
     ASSERT_MISSING(&in, "(read \"\\\"abc\")");
     interp_free(&in);
 }
@@ -231,7 +231,7 @@ START_TEST(test_read_survives_gc)
 END_TEST
 
 // The Lyra sources below use the \0 escape, so the *string* handed to read /
-// eval-string contains a raw NUL byte (#75).
+// %eval-string contains a raw NUL byte (#75).
 START_TEST(test_read_nul_bytes)
 {
     Interp in; interp_init(&in);
@@ -251,12 +251,12 @@ END_TEST
 START_TEST(test_eval_string_nul_bytes)
 {
     Interp in; interp_init(&in);
-    ck_assert(eval_panics(&in, "(eval-string \"\\0\")"));
-    ck_assert(eval_panics(&in, "(eval-string \"1 \\0 2\")"));
-    ASSERT_TRUE(&in, "(= (eval-string \"\\\"x\\0y\\\"\") \"x\\0y\")");
+    ck_assert(eval_panics(&in, "(%eval-string \"\\0\")"));
+    ck_assert(eval_panics(&in, "(%eval-string \"1 \\0 2\")"));
+    ASSERT_TRUE(&in, "(= (%eval-string \"\\\"x\\0y\\\"\") \"x\\0y\")");
     // A trailing comment after the last form is fine (it used to be a parse error)
-    ASSERT_TRUE(&in, "(= (eval-string \"(+ 1 2) ; done\") 3)");
-    ASSERT_TRUE(&in, "(= (eval-string \"; only a comment\") nil)");
+    ASSERT_TRUE(&in, "(= (%eval-string \"(+ 1 2) ; done\") 3)");
+    ASSERT_TRUE(&in, "(= (%eval-string \"; only a comment\") nil)");
     interp_free(&in);
 }
 END_TEST
@@ -280,7 +280,7 @@ static char *deep_string_call(const char *head, int depth) {
 
 // Source nested deeper than the C stack allows is an ordinary parse failure
 // on every path that parses at run time: `read`/`read-many` give `missing`,
-// `eval-string` panics with its parse-error message. The depth comes from the
+// `%eval-string` panics with its parse-error message. The depth comes from the
 // real stack (test_support.h), as in test_parser.c.
 START_TEST(test_nesting_too_deep_is_parse_failure)
 {
@@ -294,11 +294,11 @@ START_TEST(test_nesting_too_deep_is_parse_failure)
     ck_assert(run(&in, src) == MISSING);
     free(src);
 
-    src = deep_string_call("eval-string", deep);
+    src = deep_string_call("%eval-string", deep);
     bool panicked = eval_panics(&in, src);
     free(src);
     ck_assert(panicked);
-    ck_assert_str_eq(panic_message(), "eval-string: parse error");
+    ck_assert_str_eq(panic_message(), "%eval-string: parse error");
 
     // The interpreter is still usable afterwards
     ASSERT_TRUE(&in, "(= (read \"((1))\") '((1)))");
@@ -314,7 +314,7 @@ START_TEST(test_load_file_keeps_nul_bytes)
     // load-file feeds the module loader; it used to truncate at a NUL
     run(&in, "(write-file \"" NUL_TEST_FILE "\" \"(+ 1 2)\\0(+ 3 4)\")");
     ASSERT_TRUE(&in, "(= (count (load-file \"" NUL_TEST_FILE "\")) 15)");
-    ck_assert(eval_panics(&in, "(eval-string (load-file \"" NUL_TEST_FILE "\"))"));
+    ck_assert(eval_panics(&in, "(%eval-string (load-file \"" NUL_TEST_FILE "\"))"));
     remove(NUL_TEST_FILE);
     interp_free(&in);
 }

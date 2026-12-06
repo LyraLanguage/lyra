@@ -504,9 +504,9 @@ START_TEST(test_repr_read_roundtrip)
     }
     // `read` doesn't evaluate, so dicts and sets (printed in constructor form)
     // come back as the constructor call; evaluating it rebuilds an equal value.
-    ck_assert(run_true(&in, "(= (eval-string (repr (dict ('a 1) ('b '(2 3))))) (dict ('a 1) ('b '(2 3))))"));
-    ck_assert(run_true(&in, "(= (eval-string (repr (set 'a 2 \"s\"))) (set 'a 2 \"s\"))"));
-    ck_assert(run_true(&in, "(= (eval-string (repr (dict))) (dict))"));
+    ck_assert(run_true(&in, "(= (%eval-string (repr (dict ('a 1) ('b '(2 3))))) (dict ('a 1) ('b '(2 3))))"));
+    ck_assert(run_true(&in, "(= (%eval-string (repr (set 'a 2 \"s\"))) (set 'a 2 \"s\"))"));
+    ck_assert(run_true(&in, "(= (%eval-string (repr (dict))) (dict))"));
     interp_free(&in);
 }
 END_TEST
@@ -550,7 +550,7 @@ START_TEST(test_repr_read_roundtrip_limits)
     // `true`/`false` are variables, not literals: `read` gives the symbol, and
     // evaluating it gives the boolean back.
     ck_assert(!roundtrips(&in, "true"));
-    ck_assert(run_true(&in, "(= (eval-string (repr true)) true)"));
+    ck_assert(run_true(&in, "(= (%eval-string (repr true)) true)"));
     interp_free(&in);
 }
 END_TEST

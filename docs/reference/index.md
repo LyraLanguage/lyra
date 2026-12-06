@@ -59,7 +59,6 @@ Every built-in name: special forms, functions, macros and values. From a termina
 | [`doc`](meta.md#doc) | special form | Print the documentation of `name`: its kind, parameter list and description. |
 | [`ends-with`](strings.md#ends-with) | function | [`true`](logic.md#true) if string `s` ends with `suffix`. Every string ends with `""`. |
 | [`entries`](dicts.md#entries) | function | A list of the `(key value)` pairs of dict `d`, in no particular order. |
-| [`eval-string`](meta.md#eval-string) | function | Parse and evaluate every form in the string `code`, returning the last value ([`nil`](lists.md#nil) if none). |
 | [`exit`](process.md#exit) | function | End the process with exit status `code` (default 0), after flushing output. |
 | [`expand-macro`](meta.md#expand-macro) | function | Expand `form` repeatedly at its head until the head is no longer a macro. |
 | [`expand-macro-1`](meta.md#expand-macro-1) | function | Expand the macro call `form` one step, without evaluating it. |
@@ -95,7 +94,7 @@ Every built-in name: special forms, functions, macros and values. From a termina
 | [`lambda`](definitions.md#lambda) | special form | Make an anonymous function. |
 | [`let`](definitions.md#let) | macro | Bind local names, then evaluate a body: `(let ((x 1) (y 2)) (+ x y))` is `3`. |
 | [`list-directory`](io.md#list-directory) | function | A list of the names of the entries in the directory `path`. |
-| [`load-file`](io.md#load-file) | function | The contents of the file at `path` as a string, for [`eval-string`](meta.md#eval-string). |
+| [`load-file`](io.md#load-file) | function | The contents of the file at `path` as a string. |
 | [`load-files`](modules.md#load-files) | function | Internal helper of [`import`](modules.md#import): evaluate each file named in `files-list`, relative to the directory `module-str`. |
 | [`load-module-dir`](modules.md#load-module-dir) | function | Internal helper of [`import`](modules.md#import): evaluate every file in the directory `module-str`. |
 | [`map`](lists.md#map) | function | A list of `(f item)` for each item of `lst`, in order. |

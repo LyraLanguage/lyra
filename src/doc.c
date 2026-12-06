@@ -24,6 +24,10 @@ const char *doc_kind_name(DocKind kind) {
     return "?";
 }
 
+bool doc_is_internal(const char *name) {
+    return name[0] == '%';
+}
+
 const BuiltinDoc *doc_builtin(const char *name) {
     for (size_t i = 0; i < builtin_doc_count; i++) {
         if (strcmp(builtin_docs[i].name, name) == 0) return &builtin_docs[i];
@@ -248,16 +252,18 @@ static Closure *root_of(Closure *closure) {
     return closure;
 }
 
-// Every documentable name: the global bindings, then the table's unbound
-// special forms. Sorted.
+// Every documentable name: the global bindings except internal ones, then
+// the table's unbound special forms. Sorted.
 static NameList all_names(Closure *closure) {
     Closure *global = root_of(closure);
     NameList list = {0};
     for (size_t i = 0; i < global->count; i++) {
         UT_string *key = global->slots[i].key;
+        if (doc_is_internal(utstring_body(key))) continue;
         names_add(&list, utstring_body(key), utstring_len(key));
     }
     for (Variable *v = global->defs; v != NULL; v = v->hh.next) {
+        if (doc_is_internal(utstring_body(v->key))) continue;
         names_add(&list, utstring_body(v->key), utstring_len(v->key));
     }
     for (size_t i = 0; i < builtin_doc_count; i++) {
@@ -499,6 +505,7 @@ void doc_anchor(const char *name, char *buf, size_t size) {
 static const char *group_of_name(Closure *global, const char *name) {
     const BuiltinDoc *builtin = doc_builtin(name);
     if (builtin != NULL) return builtin->group;
+    if (doc_is_internal(name)) return NULL;  // no page to link to
     return lookup_var(global, name) != NULL ? OTHER_GROUP.id : NULL;
 }
 

@@ -2311,10 +2311,10 @@ START_TEST(test_panic_programmer_errors)
     ck_assert_panics(&gc, closure, "(match 3 (1 'one) (2 'two))", "match: no pattern matched 3");
     ck_assert_panics(&gc, closure, "`(a ,@(list))", "undefined variable used as function/macro: `list`");
 
-    // eval-string: parse errors panic, and panics inside the evaluated code propagate
-    ck_assert_panics(&gc, closure, "(eval-string \"(+ 1\")", "eval-string: parse error");
-    ck_assert_panics(&gc, closure, "(eval-string \"(panic \\\"inner\\\")\")", "inner");
-    ck_assert_panics(&gc, closure, "(eval-string 1)", "eval-string requires a string argument");
+    // %eval-string: parse errors panic, and panics inside the evaluated code propagate
+    ck_assert_panics(&gc, closure, "(%eval-string \"(+ 1\")", "%eval-string: parse error");
+    ck_assert_panics(&gc, closure, "(%eval-string \"(panic \\\"inner\\\")\")", "inner");
+    ck_assert_panics(&gc, closure, "(%eval-string 1)", "%eval-string requires a string argument");
 
     gc_free_all(&gc);
 }
@@ -3856,7 +3856,7 @@ START_TEST(test_throwaway_cannot_be_read)
                         "module cannot export `_`: it is a throwaway and cannot be read");
     assert_frame_panics("(module m (export x _) (define x 1))",
                         "module cannot export `_`: it is a throwaway and cannot be read");
-    assert_frame_panics("(eval-string \"_\")", "`_` is a throwaway and cannot be read");
+    assert_frame_panics("(%eval-string \"_\")", "`_` is a throwaway and cannot be read");
     assert_frame_eval("(begin (define x 1) (get-var 'x))", "1");
     // The name is rejected before the value is evaluated (no side effects)
     assert_frame_eval("(begin (define n 0) (if false (define _ (define n 1)) 0) n)", "0");
@@ -3921,10 +3921,10 @@ START_TEST(test_frame_define_in_body)
     assert_frame_eval("((lambda () (define b 2) b))", "2");
     // A closure sees a later define in the frame it captured
     assert_frame_eval("((lambda () (define f (lambda () y)) (define y 9) (f)))", "9");
-    // `begin` and `eval-string` define into the calling frame
+    // `begin` and `%eval-string` define into the calling frame
     assert_frame_eval("((lambda (x) (begin (define y 2)) (+ x y)) 1)", "3");
-    assert_frame_eval("((lambda (x) (eval-string \"(define y 10)\") (+ x y)) 1)", "11");
-    assert_frame_eval("((lambda (x) (eval-string \"(define x 10)\") x) 1)", "10");
+    assert_frame_eval("((lambda (x) (%eval-string \"(define y 10)\") (+ x y)) 1)", "11");
+    assert_frame_eval("((lambda (x) (%eval-string \"(define x 10)\") x) 1)", "10");
     // `get-var` sees parameters and body defines alike
     assert_frame_eval("((lambda (p) (define q 2) `(,(get-var 'p) ,(get-var 'q))) 1)", "(1 2)");
     // `match` clause frames, including a define in the clause body
@@ -3933,7 +3933,7 @@ START_TEST(test_frame_define_in_body)
     // None of these leak into the global scope
     TailInterp in;
     tail_interp_init(&in);
-    eval_string(&in.gc, in.global, "((lambda (a) (define b 2) (eval-string \"(define c 3)\")) 1)");
+    eval_string(&in.gc, in.global, "((lambda (a) (define b 2) (%eval-string \"(define c 3)\")) 1)");
     ck_assert_str_eq(eval_repr(&in.gc, in.global, "`(,(get-var 'a) ,(get-var 'b) ,(get-var 'c))"),
                      "(() () ())");
     gc_free_all(&in.gc);

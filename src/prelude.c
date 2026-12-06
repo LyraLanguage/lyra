@@ -76,7 +76,10 @@ void prelude(GC *gc, Closure *closure) {
     define_intrinsic_function(gc, closure, "expand-macro-1", &intrinsic_expand_macro_1);
     define_intrinsic_function(gc, closure, "expand-macro", &intrinsic_expand_macro);
     define_intrinsic_function(gc, closure, "load-file", &intrinsic_load_file);  // File I/O
-    define_intrinsic_function(gc, closure, "eval-string", &intrinsic_eval_string);  // Dynamic evaluation
+    // Internal (`%`, DESIGN.md "Naming"): compiler and module-system support
+    define_intrinsic_function(gc, closure, "%eval-string", &intrinsic_eval_string);  // the module loader's
+    define_intrinsic_function(gc, closure, "%make-eval-env", &intrinsic_make_eval_env);
+    define_intrinsic_function(gc, closure, "%eval", &intrinsic_eval);
     define_intrinsic_function(gc, closure, "read", &intrinsic_read);  // Parse one form from a string
     define_intrinsic_function(gc, closure, "read-many", &intrinsic_read_many);  // Parse all forms
     define_intrinsic_function(gc, closure, "print", &intrinsic_print);  // Writes to stdout, with newline
@@ -217,7 +220,7 @@ void prelude(GC *gc, Closure *closure) {
         "    nil "
         "    (begin "
         "      (define file (car files-list)) "
-        "      (eval-string (load-file (string module-str \"/\" file))) "
+        "      (%eval-string (load-file (string module-str \"/\" file))) "
         "      (load-files module-str (cdr files-list)))))"
     );
 

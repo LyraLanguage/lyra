@@ -832,6 +832,7 @@ One rule per kind of name, so that nobody (human or LLM) has to guess:
 - **Relation predicates are plain verb phrases**: `contains`, `starts-with`, `ends-with`. They ask how two values relate, not what one value is, and `is-contains` would read badly. Again no `?`.
 - **Conversions are named after the target type**: `int`, `float`, `string`.
 - **Mutation marker:** undecided until mutation exists: #107.
+- **Internal names start with `%`**: `%eval`, `%make-eval-env`, `%eval-string`. They are implementation plumbing (compiler and module-system support), hidden from the user: left out of the user-facing reference and `lyra doc --all`. For now this is a naming convention only; whether the reader enforces it is #85's call. Once modules are compile-time, such names may move into an unexported module instead (#46).
 
 ## Tooling and Development Experience
 
