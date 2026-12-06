@@ -24,7 +24,21 @@ Read CLAUDE.md first, then your task's issue (`gh issue view N --comments`). ARC
 
 Follow `implementer.md` for working on GitHub (comment headers like `**qa · #N**`, the CMake setup in a worktree, the definition of done and the PR description format, including **Proposed tier**).
 
-Don't add a test dependency (a fuzzing framework, a Python package) without asking first. PRINCIPLES.md explains why. Hand-rolled generators in C or Lyra are usually enough.
+## Tools for checking the executable
+
+These are tools you may run while hunting. None of them is a commitment. Adding one to CI, or making it a dependency of the build or tests, needs Ysanne's OK first (PRINCIPLES.md P15). Hand-rolled generators in C or Lyra are usually enough for tests that land.
+
+| Tool | What for | Where |
+|---|---|---|
+| Valgrind memcheck, massif | leaks, invalid reads and writes, heap profiles | Linux. Needs installing (`apt-get install valgrind`), including on CI's `ubuntu-latest` |
+| ASan, UBSan, LSan | memory errors, undefined behaviour, leaks | gcc/clang with `-fsanitize=...` on Linux; MSVC `/fsanitize=address` on Windows (ASan only) |
+| Dr. Memory, Application Verifier | memory errors and heap checks on Windows | Windows. Application Verifier ships with the Windows SDK; Dr. Memory needs installing |
+| libFuzzer, AFL++ | coverage-guided fuzzing of the reader | clang (libFuzzer is `-fsanitize=fuzzer`); AFL++ needs installing |
+| clang-tidy, cppcheck, MSVC `/analyze` | static analysis of the C runtime | clang-tidy and `/analyze` come with the toolchains; cppcheck needs installing |
+| gcov, llvm-cov | which code the tests reach | gcc/clang toolchains |
+| `lyra_bench`, `LYRA_GC_*` env vars, `bench/gc/` | time, allocation and heap measurement | Built by both build systems. See ARCHITECTURE.md's Benchmarks section and the GC measurement notes |
+
+Check what's installed before relying on a tool, and say in your report which platform and build you ran it on.
 
 ## Your final report to the coordinator
 
