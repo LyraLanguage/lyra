@@ -58,6 +58,20 @@ A new list with `x` in front of the list `lst`.
 
 `(cons 1 '(2 3))` is `(1 2 3)`. `lst` must be a list: there are no improper (dotted) lists, so `(cons 1 2)` panics.
 
+<a id="list"></a>
+
+## `list`
+
+*function*
+
+```lisp
+(list x ...)
+```
+
+A new list of the evaluated arguments, in order.
+
+`(list 1 (+ 1 1) 3)` is `(1 2 3)`; `(list)` is [`nil`](#nil). The result never shares structure with anything you hold.
+
 <a id="count"></a>
 
 ## `count`

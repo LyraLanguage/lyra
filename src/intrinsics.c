@@ -642,6 +642,12 @@ Value *intrinsic_cons(GC *gc, Closure *closure, Value *args) {
     return list_append(gc, elem, list);
 }
 
+Value *intrinsic_list(GC *gc, Closure *closure, Value *args) {
+    (void)closure;
+    // (list x ...): always a fresh copy, since `(apply list xs)` passes xs itself as args
+    return list_copy(gc, args);
+}
+
 Value *intrinsic_apply(GC *gc, Closure *closure, Value *args) {
     // (apply fn arg-list)
     expect_arity("apply", args, 2);

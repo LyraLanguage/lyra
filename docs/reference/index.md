@@ -93,6 +93,7 @@ Every built-in name: special forms, functions, macros and values. From a termina
 | [`keys`](dicts.md#keys) | function | A list of the keys of dict `d`, in no particular order. |
 | [`lambda`](definitions.md#lambda) | special form | Make an anonymous function. |
 | [`let`](definitions.md#let) | macro | Bind local names, then evaluate a body: `(let ((x 1) (y 2)) (+ x y))` is `3`. |
+| [`list`](lists.md#list) | function | A new list of the evaluated arguments, in order. |
 | [`list-directory`](io.md#list-directory) | function | A list of the names of the entries in the directory `path`. |
 | [`load-file`](io.md#load-file) | function | The contents of the file at `path` as a string. |
 | [`load-files`](modules.md#load-files) | function | Internal helper of [`import`](modules.md#import): evaluate each file named in `files-list`, relative to the directory `module-str`. |
