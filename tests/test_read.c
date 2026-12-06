@@ -166,7 +166,7 @@ START_TEST(test_unterminated_string_is_syntax_error)
     parse_source_init(&src, "1 \"abc", 6);
     ck_assert_ptr_nonnull(parse_next(&in.gc, &src, &status, false));
     ck_assert_ptr_null(parse_next(&in.gc, &src, &status, false));
-    ck_assert_int_eq(status, PARSE_ERROR);
+    ck_assert_int_eq(status, PARSE_INCOMPLETE);  // more text could close the literal
     ck_assert_ptr_nonnull(parse(&in.gc, "\"abc\""));
     ck_assert(eval_panics(&in, "(eval-string \"\\\"abc\")"));
     ck_assert(eval_panics(&in, "(eval-string \"1 \\\"abc\")"));

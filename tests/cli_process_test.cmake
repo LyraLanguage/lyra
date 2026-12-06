@@ -86,6 +86,50 @@ run("REPL: command-line-args is the empty string" EXPECT_STATUS 0 EXPECT_OUT "(\
     STDIN "(command-line-args)\n")
 run("REPL: exit ends the session with its status" EXPECT_STATUS 5 STDIN "(exit 5)\n(write \"unreachable\")\n")
 
+# ---- REPL multi-line input (#105) ----
+# Piped stdin; replxx prints no prompts when stdin is not a terminal, so the
+# continuation prompt itself and Ctrl-C (a TTY-only keypress) are not
+# reachable here.
+run("REPL: a form across several lines evaluates once" EXPECT_STATUS 0 EXPECT_OUT "3"
+    STDIN "(+ 1
+   2
+)
+")
+run("REPL: indented body lines and blank lines inside a form" EXPECT_STATUS 0 EXPECT_OUT "#<function>
+6"
+    STDIN "(fn f (x)
+
+    (* x 2))
+(f 3)
+")
+run("REPL: an open form after complete ones evaluates all its forms once complete" EXPECT_STATUS 0 EXPECT_OUT "a()
+b()"
+    STDIN "(write \"a\") (write \"b\"
+)
+")
+run("REPL: a multi-line string literal" EXPECT_STATUS 0 EXPECT_OUT "\"a\\nb\""
+    STDIN "\"a
+b\"
+")
+run("REPL: a stray ) is reported at once" EXPECT_STATUS 0 EXPECT_OUT "Parse error
+3"
+    EXPECT_ERR_CONTAINS "Syntax error: unmatched ')'" STDIN ")
+(+ 1 2)
+")
+run("REPL: an error inside an open entry is reported without waiting" EXPECT_STATUS 0
+    EXPECT_ERR_CONTAINS "Unknown escape sequence" STDIN "(quote 1
+\"\\q\"
+")
+run("REPL: end of input mid-entry reports the unclosed form" EXPECT_STATUS 0 EXPECT_OUT "Parse error"
+    EXPECT_ERR_CONTAINS "Syntax error: unclosed '(' (line 1, column 1): `(+ 1` is still open" STDIN "(+ 1
+2
+")
+run("REPL: an unfinished entry is a parse error, not evaluated" EXPECT_STATUS 0 EXPECT_OUT "x()
+Parse error"
+    STDIN "(write \"x\")
+(list
+")
+
 # Non-ASCII arguments reach the program as UTF-8 (count is in bytes).
 file(WRITE "${WORK}/utf8.lyra" "(count (car (cdr (command-line-args))))\n")
 run("file args are UTF-8" EXPECT_STATUS 0 EXPECT_OUT "6" ARGS utf8.lyra "héllo")
@@ -158,6 +202,11 @@ run("-c: nesting too deep is a parse error" EXPECT_STATUS 1
 run("REPL: nesting too deep is a parse error, then the session goes on" EXPECT_STATUS 9
     EXPECT_OUT "Parse error" EXPECT_ERR_CONTAINS "Parse error: nesting too deep (line 1"
     STDIN "${deep_open}1${deep_close}\n(exit 9)\n")
+# Spread over lines, the entry must fail at the guard, not be read on as
+# "still open": a lone "(" on line 1 (incomplete), then the deep line.
+run("REPL: a deeply nested multi-line entry hits the nesting error at once" EXPECT_STATUS 9
+    EXPECT_OUT "Parse error" EXPECT_ERR_CONTAINS "Parse error: nesting too deep"
+    STDIN "(\n${deep_open}\n(exit 9)\n")
 
 if(failures GREATER 0)
     message(FATAL_ERROR "${failures} CLI process test(s) failed")

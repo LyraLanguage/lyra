@@ -25,6 +25,11 @@
 // can replace this with a diagnostic record filled in at the failure site.
 static bool diagnostics_enabled = true;
 
+// Set when the current parse failed only because the input ended early (an
+// open list, an unterminated string, a quote with nothing after it); reset by
+// each parse_next_impl. It becomes PARSE_INCOMPLETE.
+static bool hit_end_of_input = false;
+
 static void parse_diag(const char *fmt, ...) {
     if (!diagnostics_enabled) return;
     va_list ap;
@@ -156,6 +161,7 @@ static Token lex_string(Lexer* lex) {
 
     if (peek(lex) != '"') {
         // Ran off the end of the input: an unterminated literal is a syntax error.
+        hit_end_of_input = true;
         parse_diag("Unterminated string literal (line %zu)\n", start_line);
         utstring_free(buffer);
         return make_token(TOKEN_ERROR, NULL, start_line, start_col);
@@ -465,6 +471,7 @@ static Value* parse_list(GC *gc, Lexer* lex) {
 
         if (tok.type == TOKEN_EOF) {
             free_token(&tok);
+            hit_end_of_input = true;
             report_unclosed();
             gc_root_restore(gc, roots);
             return NULL;
@@ -527,6 +534,7 @@ static Value* parse_expr(GC *gc, Lexer *lex, Token *current) {
         // 'x `x ,x ,@x read as (quote x) (quasiquote x) (unquote x) (unquote-splicing x)
         Token next = next_token(lex);
         if (next.type == TOKEN_RPAREN || next.type == TOKEN_EOF) {
+            if (next.type == TOKEN_EOF) hit_end_of_input = true;
             // Without this, a ')' here would be reported as unmatched.
             parse_diag("Syntax error: %s has no expression after it (line %zu, column %zu)\n",
                        shorthand, current->line, current->column);
@@ -556,6 +564,7 @@ void parse_source_init(ParseSource *src, const char *data, size_t length) {
 }
 
 static Value *parse_next_impl(GC *gc, ParseSource *src, ParseStatus *status) {
+    hit_end_of_input = false;
     skip_whitespace(src);
     form_start = *src;  // for report_unclosed
     Token tok = next_token(src);
@@ -567,7 +576,7 @@ static Value *parse_next_impl(GC *gc, ParseSource *src, ParseStatus *status) {
     }
 
     Value *result = parse_expr(gc, src, &tok);
-    if (status) *status = result ? PARSE_OK : PARSE_ERROR;
+    if (status) *status = result ? PARSE_OK : hit_end_of_input ? PARSE_INCOMPLETE : PARSE_ERROR;
     return result;
 }
 
@@ -587,4 +596,25 @@ Value *parse_bytes(GC *gc, const char *data, size_t length) {
 
 Value *parse(GC *gc, const char *input) {
     return parse_bytes(gc, input, strlen(input));
+}
+
+size_t parse_open_depth(const char *data, size_t length) {
+    bool saved = diagnostics_enabled;
+    diagnostics_enabled = false;
+    ParseSource src;
+    parse_source_init(&src, data, length);
+    size_t depth = 0;
+    for (;;) {
+        Token tok = next_token(&src);
+        TokenType type = tok.type;
+        free_token(&tok);
+        if (type == TOKEN_EOF || type == TOKEN_ERROR) break;
+        if (type == TOKEN_LPAREN) {
+            depth++;
+        } else if (type == TOKEN_RPAREN && depth > 0) {
+            depth--;
+        }
+    }
+    diagnostics_enabled = saved;
+    return depth;
 }

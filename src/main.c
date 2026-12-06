@@ -2,6 +2,7 @@
 #include "main.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <errno.h>
 #include <string.h>
 #include <replxx.h>
 #include "eval.h"
@@ -24,17 +25,18 @@
 #include <unistd.h>
 #endif
 
-// Evaluate one REPL expression and print its result. A panic abandons the
+// Evaluate one REPL expression and print its result; false if it panicked.
+// A panic abandons the
 // expression and returns to the prompt. The session survives: definitions
 // made before the panic are kept, and the caller's next gc_collect sweeps
 // whatever the aborted evaluation allocated. (setjmp lives in this small
 // function so its frame holds no locals that change after setjmp.)
-static void repl_eval(GC *gc, Closure *global, Value *ast) {
+static bool repl_eval(GC *gc, Closure *global, Value *ast) {
     PanicHandler handler;
     panic_push(&handler, gc);
     if (setjmp(handler.env) != 0) {
         panic_report();
-        return;
+        return false;
     }
 
     Value *result = eval_s_expr(gc, global, ast);
@@ -46,6 +48,65 @@ static void repl_eval(GC *gc, Closure *global, Value *ast) {
         printf("%s\n", utstring_body(repr(gc, result)));
     }
     panic_pop(&handler);
+    return true;
+}
+
+// The continuation prompt for an entry still open after `length` bytes at
+// `text`: "..." then two spaces per open list, so the cursor starts where a
+// body would be indented. Written into `buf` (size `cap`).
+static void continuation_prompt(char *buf, size_t cap, const char *text, size_t length) {
+    size_t indent = 2 * parse_open_depth(text, length);
+    if (indent > 40) indent = 40;  // don't push the cursor off a narrow terminal
+    snprintf(buf, cap, "... %*s", (int)indent, "");
+}
+
+// What an entry's text amounts to once the user stops typing lines.
+typedef enum EntryState {
+    ENTRY_BLANK,       // only whitespace and comments: nothing to evaluate
+    ENTRY_INCOMPLETE,  // ends inside a form: read another line
+    ENTRY_INVALID,     // has a syntax error that more text can't fix
+    ENTRY_READY        // every form is complete
+} EntryState;
+
+// Classify the entry without evaluating it (parse errors stay quiet here;
+// the caller re-parses to print one). The forms parsed here are garbage for
+// the next collection.
+static EntryState classify_entry(GC *gc, const char *text, size_t length) {
+    ParseSource src;
+    parse_source_init(&src, text, length);
+    bool any = false;
+    for (;;) {
+        ParseStatus status;
+        parse_next(gc, &src, &status, true);
+        if (status == PARSE_EOF) return any ? ENTRY_READY : ENTRY_BLANK;
+        if (status == PARSE_INCOMPLETE) return ENTRY_INCOMPLETE;
+        if (status == PARSE_ERROR) return ENTRY_INVALID;
+        any = true;
+    }
+}
+
+// Re-parse the entry loudly so the parser prints what is wrong with it.
+static void report_entry_error(GC *gc, const char *text, size_t length) {
+    ParseSource src;
+    parse_source_init(&src, text, length);
+    ParseStatus status;
+    do {
+        parse_next(gc, &src, &status, false);
+    } while (status == PARSE_OK);
+    printf("Parse error\n");
+}
+
+// Evaluate every form of a complete entry, printing each result. A panic
+// abandons the rest of the entry, as it would in a file.
+static void eval_entry(GC *gc, Closure *global, const char *text, size_t length) {
+    ParseSource src;
+    parse_source_init(&src, text, length);
+    for (;;) {
+        ParseStatus status;
+        Value *ast = parse_next(gc, &src, &status, false);
+        if (status != PARSE_OK) return;
+        if (!repl_eval(gc, global, ast)) return;
+    }
 }
 
 void repl(GC *gc, Closure *global) {
@@ -58,27 +119,65 @@ void repl(GC *gc, Closure *global) {
         printf("Welcome to Lyra REPL. Press Ctrl+D to exit.\n");
     }
 
-    const char *line;
-    while ((line = replxx_input(replxx, "> ")) != NULL) {
-        // Skip empty lines
-        if (line[0] == '\0') continue;
+    // The entry being typed: lines joined with '\n'. Nothing is evaluated
+    // until the whole entry balances (#105).
+    UT_string *entry;
+    utstring_new(entry);
 
-        // Add to history
-        replxx_history_add(replxx, line);
-
-        // replxx hands back a C string; a terminal line can't carry a NUL
-        Value *ast = parse(gc, line);
-        if (ast == NULL) {
-            printf("Parse error\n");
-            continue;
+    for (;;) {
+        char continuation[64];
+        const char *prompt = "> ";
+        if (utstring_len(entry) > 0) {
+            continuation_prompt(continuation, sizeof continuation, utstring_body(entry), utstring_len(entry));
+            prompt = continuation;
         }
 
-        repl_eval(gc, global, ast);
+        // Ctrl-C makes replxx_input return NULL with errno EAGAIN; Ctrl-D and
+        // end of input return NULL with errno untouched.
+        errno = 0;
+        const char *line = replxx_input(replxx, prompt);
+        if (line == NULL) {
+            if (errno == EAGAIN) {
+                utstring_clear(entry);  // abandon the entry, stay in the REPL
+                printf("\n");
+                continue;
+            }
+            // End of input mid-entry: the open form is a parse error, as at
+            // the end of a file.
+            if (utstring_len(entry) > 0) {
+                report_entry_error(gc, utstring_body(entry), utstring_len(entry));
+            }
+            break;
+        }
 
-        // Run garbage collection after each REPL expression
+        // Skip empty lines; a blank line inside an entry is kept (it may sit
+        // inside a string)
+        if (line[0] == '\0' && utstring_len(entry) == 0) continue;
+
+        // replxx hands back a C string; a terminal line can't carry a NUL
+        if (utstring_len(entry) > 0) utstring_printf(entry, "\n");
+        utstring_printf(entry, "%s", line);
+        const char *text = utstring_body(entry);
+        size_t length = utstring_len(entry);
+
+        EntryState state = classify_entry(gc, text, length);
+        if (state == ENTRY_INCOMPLETE) continue;
+
+        // The entry is finished one way or another. History keeps it whole;
+        // an abandoned or unfinished entry never gets here, so it isn't kept.
+        if (state != ENTRY_BLANK) replxx_history_add(replxx, text);
+        if (state == ENTRY_INVALID) {
+            report_entry_error(gc, text, length);
+        } else if (state == ENTRY_READY) {
+            eval_entry(gc, global, text, length);
+        }
+        utstring_clear(entry);
+
+        // Run garbage collection after each REPL entry
         gc_collect(gc, global);
     }
 
+    utstring_free(entry);
     printf("\n");
     replxx_end(replxx);
 }
@@ -103,7 +202,7 @@ static void eval_source(GC *gc, Closure *global, const char *source, size_t leng
         if (status == PARSE_EOF) {
             break;  // only whitespace/comments left
         }
-        if (status == PARSE_ERROR) {
+        if (status != PARSE_OK) {
             if (context) {
                 fprintf(stderr, "Parse error in file '%s'\n", context);
             } else {

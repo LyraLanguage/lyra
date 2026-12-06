@@ -432,6 +432,35 @@ END_TEST
 // The message texts are checked in cli_process_test.cmake; these check the
 // statuses, and run the diagnostic paths (quiet=false) for memory errors.
 
+// PARSE_INCOMPLETE is "more text could finish this"; the REPL waits on it
+// and reports every PARSE_ERROR at once (#105).
+START_TEST(test_parse_incomplete_vs_error)
+{
+    GC gc;
+    gc_init(&gc);
+    ParseSource src;
+    const char *incomplete[] = {"(", "(a (b", "(a \"str", "'", "(a '", "\"abc\\"};
+    for (size_t i = 0; i < sizeof incomplete / sizeof *incomplete; i++) {
+        parse_source_init(&src, incomplete[i], strlen(incomplete[i]));
+        ck_assert_int_eq(next_status(&gc, &src), PARSE_INCOMPLETE);
+    }
+    const char *errors[] = {")", "(a))", "(a \"\\q\")", "(a ')", "99999999999"};
+    for (size_t i = 0; i < sizeof errors / sizeof *errors; i++) {
+        parse_source_init(&src, errors[i], strlen(errors[i]));
+        ParseStatus st;
+        do { st = next_status(&gc, &src); } while (st == PARSE_OK);
+        ck_assert_int_eq(st, PARSE_ERROR);
+    }
+    // A NUL is an error even inside an open list
+    parse_source_init(&src, BYTES("(a \0"));
+    ck_assert_int_eq(next_status(&gc, &src), PARSE_ERROR);
+
+    ck_assert_int_eq(parse_open_depth("", 0), 0);
+    ck_assert_int_eq(parse_open_depth(BYTES("(a (b) ; (((\n \"(\" (c")), 2);
+    ck_assert_int_eq(parse_open_depth(BYTES("(a))")), 0);
+}
+END_TEST
+
 START_TEST(test_parse_unbalanced_statuses)
 {
     GC gc;
@@ -449,9 +478,9 @@ START_TEST(test_parse_unbalanced_statuses)
     parse_source_init(&src, BYTES("(a ')"));
     ck_assert_int_eq(next_status(&gc, &src), PARSE_ERROR);
     parse_source_init(&src, BYTES("(a `"));
-    ck_assert_int_eq(next_status(&gc, &src), PARSE_ERROR);
+    ck_assert_int_eq(next_status(&gc, &src), PARSE_INCOMPLETE);
     parse_source_init(&src, BYTES(",@"));
-    ck_assert_int_eq(next_status(&gc, &src), PARSE_ERROR);
+    ck_assert_int_eq(next_status(&gc, &src), PARSE_INCOMPLETE);
 
     // Column-1 forms inside a form that does close stay valid: the
     // indentation hint only refines an error, it never makes one
@@ -529,6 +558,7 @@ Suite *parser_suite(void)
     tcase_add_test(tc_core, test_parse_nul_inside_string_is_a_byte);
     tcase_add_test(tc_core, test_parse_respects_length);
     tcase_add_test(tc_core, test_parse_next_walks_forms);
+    tcase_add_test(tc_core, test_parse_incomplete_vs_error);
     tcase_add_test(tc_core, test_parse_unbalanced_statuses);
     tcase_add_test(tc_core, test_parse_unclosed_deep_nesting);
     tcase_add_test(tc_core, test_parse_non_ascii_bytes);
