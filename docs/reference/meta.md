@@ -35,19 +35,19 @@ A fresh uninterned symbol equal only to itself, with an optional print name.
 
 `name` may be a symbol or a string and only affects printing: `(unique 'not-found)` prints as `#:not-found`, and `(= (unique 'x) (unique 'x))` is [`false`](logic.md#false). Meant for values such as error identities that no other code can recreate. Match one with a value pattern: `(match e (,not-found ...))`.
 
-<a id="expand-macro-1"></a>
+<a id="expand-macro-once"></a>
 
-## `expand-macro-1`
+## `expand-macro-once`
 
 *function*
 
 ```lisp
-(expand-macro-1 form)
+(expand-macro-once form)
 ```
 
 Expand the macro call `form` one step, without evaluating it.
 
-`(expand-macro-1 '(let ((x 1)) x))` is `((lambda (x) x) 1)`. Only macros written in Lyra expand: special forms, function calls and atoms come back unchanged. `form` is an ordinary argument, so quote it.
+`(expand-macro-once '(let ((x 1)) x))` is `((lambda (x) x) 1)`. Only macros written in Lyra expand: special forms, function calls and atoms come back unchanged. `form` is an ordinary argument, so quote it.
 
 <a id="expand-macro"></a>
 
@@ -61,7 +61,7 @@ Expand the macro call `form` one step, without evaluating it.
 
 Expand `form` repeatedly at its head until the head is no longer a macro.
 
-Subforms are not expanded. Like [`expand-macro-1`](#expand-macro-1), special forms, calls and atoms come back unchanged.
+Only the head is ever expanded: subforms are never touched, so a macro call nested inside the result stays unexpanded. Like [`expand-macro-once`](#expand-macro-once), special forms, calls and atoms come back unchanged.
 
 <a id="get-var"></a>
 

@@ -339,8 +339,8 @@ Available built-in functions and special forms defined in [src/prelude.c](src/pr
   - Match one held in a variable with a value pattern: `(match e (,file-not-found ...) ...)`. Writing `'file-not-found` in a pattern gives the interned symbol, which won't match
 - `get-var` - Get value of variable by symbol: `(get-var 'x)` → value of x
   - Used internally by module system
-- `expand-macro-1` - Expand a quoted form **one step** without evaluating it: `(expand-macro-1 '(let ((x 1)) x))` → `((lambda (x) x) 1)`
-- `expand-macro` - Expand repeatedly **at the head** until the head is no longer a macro (subforms are not expanded): `(expand-macro '(fn id (x) x))` → `(define id ((lambda () (define id (lambda (x) x)) id)))`
+- `expand-macro-once` - Expand a quoted form **one step** without evaluating it: `(expand-macro-once '(let ((x 1)) x))` → `((lambda (x) x) 1)`
+- `expand-macro` - Expand repeatedly **at the head** until the head is no longer a macro. It only ever looks at the head of the form and never descends into or expands subforms: `(expand-macro '(fn id (x) x))` → `(define id ((lambda () (define id (lambda (x) x)) id)))`
   - Both are ordinary functions, so the form must be quoted (it may also be computed); the head is resolved in the caller's scope, but the macro body runs in its definition-site scope
   - Only derived (user/prelude) macros expand. Special forms (`if`, `lambda`, `define`, ...), function calls, unbound heads and atoms come back unchanged
   - No `expand-macro-all`: a tree walker (e.g. a compiler written in Lyra) is expected to call these itself
@@ -602,7 +602,7 @@ The Lyra interpreter supports multiple modes:
 ### Code Patterns
 - **Macro expansion**: Macros receive unevaluated arguments, run the macro body (the transformer) in a fresh child of the closure **captured where the macro was defined** (lexical scope; params are bound there, and expansion-time `define`s stay there), then evaluate the resulting expansion in the **caller's** closure ([src/call.c](src/call.c) `expand_derived_macro`; the expansion is then evaluated in the macro call's tail position by `run` in [src/eval.c](src/eval.c))
   - Expansion and evaluation are separate steps: `expand_derived_macro` produces the expansion only, and `call_derived_macro` = expand + `eval_s_expr`
-  - `macroexpand_1` / `macroexpand` ([src/call.h](src/call.h)) are the C-level "expand without evaluating" helpers behind the `expand-macro-1` / `expand-macro` intrinsics: they resolve the head symbol in the given closure like `eval_s_expr` does, expand only **derived** macros (special forms / intrinsic macros, functions, unbound or non-symbol heads, and atoms come back unchanged, by pointer), and never descend into subforms. `macroexpand` repeats at the head until the form stops being a derived-macro call
+  - `macroexpand_1` / `macroexpand` ([src/call.h](src/call.h)) are the C-level "expand without evaluating" helpers behind the `expand-macro-once` / `expand-macro` intrinsics: they resolve the head symbol in the given closure like `eval_s_expr` does, expand only **derived** macros (special forms / intrinsic macros, functions, unbound or non-symbol heads, and atoms come back unchanged, by pointer), and never descend into subforms. `macroexpand` repeats at the head until the form stops being a derived-macro call
 - **Function application**: Functions receive evaluated arguments and execute in a new closure derived from their definition environment
 - **`begin` special form**: Critical for macros - evaluates expressions sequentially in the **current** closure without creating a new scope
   - This allows `define` in macro expansions to affect the caller's scope

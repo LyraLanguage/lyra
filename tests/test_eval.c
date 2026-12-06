@@ -1127,7 +1127,7 @@ START_TEST(test_macroexpand_resolves_in_caller_closure)
 }
 END_TEST
 
-// --- expand-macro / expand-macro-1 intrinsics (Lyra-level) ---
+// --- expand-macro / expand-macro-once intrinsics (Lyra-level) ---
 
 static const char *eval_repr(GC *gc, Closure *closure, const char *src) {
     Value *result = eval_string(gc, closure, src);
@@ -1182,7 +1182,7 @@ START_TEST(test_macro_expansion_define_affects_caller)
 }
 END_TEST
 
-START_TEST(test_expand_macro_1_body_is_lexically_scoped)
+START_TEST(test_expand_macro_once_body_is_lexically_scoped)
 {
     GC gc;
     gc_init(&gc);
@@ -1193,14 +1193,14 @@ START_TEST(test_expand_macro_1_body_is_lexically_scoped)
     eval_string(&gc, closure, "(define helper (lambda (x) `(from-definition ,x)))");
     eval_string(&gc, closure, "(define-macro m (lambda (x) (helper x)))");
     ck_assert_str_eq(
-        eval_repr(&gc, closure, "((lambda (helper) (expand-macro-1 '(m 1))) (lambda (x) 'from-caller))"),
+        eval_repr(&gc, closure, "((lambda (helper) (expand-macro-once '(m 1))) (lambda (x) 'from-caller))"),
         "(from-definition 1)");
 
     gc_free_all(&gc);
 }
 END_TEST
 
-START_TEST(test_expand_macro_1_intrinsic)
+START_TEST(test_expand_macro_1_name_removed)
 {
     GC gc;
     gc_init(&gc);
@@ -1208,16 +1208,33 @@ START_TEST(test_expand_macro_1_intrinsic)
     GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
-    ck_assert_str_eq(eval_repr(&gc, closure, "(expand-macro-1 '(let ((x 1) (y 2)) (+ x y)))"),
+    ck_assert_panics(&gc, closure, "(expand-macro-1 '(let ((x 1)) x))",
+                     "undefined variable used as function/macro: `expand-macro-1`");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(expand-macro-once '(let ((x 1)) x))"),
+                     "((lambda (x) x) 1)");
+
+    gc_free_all(&gc);
+}
+END_TEST
+
+START_TEST(test_expand_macro_once_intrinsic)
+{
+    GC gc;
+    gc_init(&gc);
+    Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
+    prelude(&gc, closure);
+
+    ck_assert_str_eq(eval_repr(&gc, closure, "(expand-macro-once '(let ((x 1) (y 2)) (+ x y)))"),
                      "((lambda (x y) (+ x y)) 1 2)");
 
     eval_string(&gc, closure, "(define-macro inc (lambda (x) `(+ ,x 1)))");
     eval_string(&gc, closure, "(define-macro inc-via (lambda (x) `(inc ,x)))");
-    ck_assert_str_eq(eval_repr(&gc, closure, "(expand-macro-1 '(inc-via 5))"), "(inc 5)");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(expand-macro-once '(inc-via 5))"), "(inc 5)");
     // Composes: it's a function, so its result can be fed back in
-    ck_assert_str_eq(eval_repr(&gc, closure, "(expand-macro-1 (expand-macro-1 '(inc-via 5)))"), "(+ 5 1)");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(expand-macro-once (expand-macro-once '(inc-via 5)))"), "(+ 5 1)");
     // ...and the form can be computed rather than literal
-    ck_assert_str_eq(eval_repr(&gc, closure, "(expand-macro-1 (cons 'inc '(7)))"), "(+ 7 1)");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(expand-macro-once (cons 'inc '(7)))"), "(+ 7 1)");
 
     gc_free_all(&gc);
 }
@@ -1256,11 +1273,11 @@ START_TEST(test_expand_macro_non_macro_unchanged)
     prelude(&gc, closure);
 
     ck_assert_str_eq(eval_repr(&gc, closure, "(expand-macro '(if true 1 2))"), "(if true 1 2)");
-    ck_assert_str_eq(eval_repr(&gc, closure, "(expand-macro-1 '(lambda (x) x))"), "(lambda (x) x)");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(expand-macro-once '(lambda (x) x))"), "(lambda (x) x)");
     ck_assert_str_eq(eval_repr(&gc, closure, "(expand-macro '(+ 1 2))"), "(+ 1 2)");
     ck_assert_str_eq(eval_repr(&gc, closure, "(expand-macro '(nope 1))"), "(nope 1)");
     ck_assert_str_eq(eval_repr(&gc, closure, "(expand-macro 42)"), "42");
-    ck_assert_str_eq(eval_repr(&gc, closure, "(expand-macro-1 'foo)"), "foo");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(expand-macro-once 'foo)"), "foo");
 
     gc_free_all(&gc);
 }
@@ -1280,7 +1297,7 @@ START_TEST(test_expand_macro_shows_gensym)
         "  `(let ((,tmp-sym ,x)) (+ ,tmp-sym ,tmp-sym))))");
 
     // The hygiene machinery is visible in the expansion
-    ck_assert_str_eq(eval_repr(&gc, closure, "(expand-macro-1 '(safe-double 21))"),
+    ck_assert_str_eq(eval_repr(&gc, closure, "(expand-macro-once '(safe-double 21))"),
                      "(let ((#:G__0 21)) (+ #:G__0 #:G__0))");
     // ...and expanding really ran the body: the gensym counter moved
     ck_assert_str_eq(eval_repr(&gc, closure, "(gensym)"), "#:G__1");
@@ -2302,8 +2319,8 @@ START_TEST(test_panic_programmer_errors)
     ck_assert_panics(&gc, closure, "(symbol 42)", "symbol: cannot convert 42 to a symbol");
     ck_assert_panics(&gc, closure, "(string '(1))", "string: cannot convert (1) to a string");
     ck_assert_panics(&gc, closure, "(string \"a\" '(1) \"b\")", "string: cannot convert (1) to a string (argument 2)");
-    ck_assert_panics(&gc, closure, "(expand-macro-1)",
-                     "expand-macro-1 requires exactly one argument (a quoted form)");
+    ck_assert_panics(&gc, closure, "(expand-macro-once)",
+                     "expand-macro-once requires exactly one argument (a quoted form)");
     ck_assert_panics(&gc, closure, "(load-file 42)", "load-file requires a string filename");
     ck_assert_panics(&gc, closure, "(define-macro m 5)", "define-macro requires a function");
     ck_assert_panics(&gc, closure, "(lambda (*xs y) xs)", "variadic parameter *xs must be the last parameter");
@@ -4135,8 +4152,9 @@ Suite *eval_suite(void)
     tcase_add_test(tc_core, test_macroexpand_resolves_in_caller_closure);
     tcase_add_test(tc_core, test_macro_body_is_lexically_scoped);
     tcase_add_test(tc_core, test_macro_expansion_define_affects_caller);
-    tcase_add_test(tc_core, test_expand_macro_1_body_is_lexically_scoped);
-    tcase_add_test(tc_core, test_expand_macro_1_intrinsic);
+    tcase_add_test(tc_core, test_expand_macro_once_body_is_lexically_scoped);
+    tcase_add_test(tc_core, test_expand_macro_once_intrinsic);
+    tcase_add_test(tc_core, test_expand_macro_1_name_removed);
     tcase_add_test(tc_core, test_expand_macro_intrinsic);
     tcase_add_test(tc_core, test_expand_macro_non_macro_unchanged);
     tcase_add_test(tc_core, test_expand_macro_shows_gensym);

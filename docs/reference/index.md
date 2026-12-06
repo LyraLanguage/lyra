@@ -61,7 +61,7 @@ Every built-in name: special forms, functions, macros and values. From a termina
 | [`entries`](dicts.md#entries) | function | A list of the `(key value)` pairs of dict `d`, in no particular order. |
 | [`exit`](process.md#exit) | function | End the process with exit status `code` (default 0), after flushing output. |
 | [`expand-macro`](meta.md#expand-macro) | function | Expand `form` repeatedly at its head until the head is no longer a macro. |
-| [`expand-macro-1`](meta.md#expand-macro-1) | function | Expand the macro call `form` one step, without evaluating it. |
+| [`expand-macro-once`](meta.md#expand-macro-once) | function | Expand the macro call `form` one step, without evaluating it. |
 | [`false`](logic.md#false) | value | The boolean false. With [`nil`](lists.md#nil), one of the only two falsy values. |
 | [`filter`](lists.md#filter) | function | The items of `lst` for which `(f item)` is truthy, in order. |
 | [`find`](strings.md#find) | function | The byte offset of the first occurrence of `sub` in `s` (at or after `start`), or [`missing`](dicts.md#missing). |

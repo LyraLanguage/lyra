@@ -696,12 +696,12 @@ Value *intrinsic_unique(GC *gc, Closure *closure, Value *args) {
     return make_uninterned_symbol(gc, utstring_body(name->data.as_string));
 }
 
-// (expand-macro-1 form) / (expand-macro form): expand without evaluating.
+// (expand-macro-once form) / (expand-macro form): expand without evaluating.
 // The macro head is resolved in the caller's closure. Non-macro forms,
 // including special forms, come back unchanged.
-Value *intrinsic_expand_macro_1(GC *gc, Closure *closure, Value *args) {
+Value *intrinsic_expand_macro_once(GC *gc, Closure *closure, Value *args) {
     if (list_length(args) != 1) {
-        lyra_panic("expand-macro-1 requires exactly one argument (a quoted form)");
+        lyra_panic("expand-macro-once requires exactly one argument (a quoted form)");
     }
     return macroexpand_1(gc, closure, list_head(args), NULL);
 }
