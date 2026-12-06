@@ -28,7 +28,7 @@ Ysanne's taste is meant to be a strong influence on Lyra's design, so the bar fo
 - user-visible behavior, error messages, or the public/intrinsic API
 - a choice between genuinely different design alternatives
 
-Phrase each question so it stands alone: the context, the options you see, their trade-offs, and which you'd lean toward and why. Batch questions if you have several. Do any work that doesn't depend on the answers first, and say what's done.
+Phrase each question so it stands alone: the context, the options you see, their trade-offs, and which you'd lean toward and why. Batch questions if you have several. If a principle in PRINCIPLES.md seems to settle a question, still ask, but cite the principle and the answer it implies: the coordinator may then settle it per that principle instead of waiting for Ysanne. Do any work that doesn't depend on the answers first, and say what's done.
 
 **Decide yourself**: purely internal implementation details (naming of internals, helper structure, data-structure choice with no visible effect). List every non-trivial one under **Judgment calls** in the PR so Ysanne can overrule.
 
@@ -36,10 +36,22 @@ Phrase each question so it stands alone: the context, the options you see, their
 
 1. The change is complete, with tests for new behavior.
 2. The full test suite passes (`ctest --test-dir build -C Debug` on Windows, `make test` elsewhere). Never report done with failing tests; if you can't get them green, report that as a blocker with the output.
+
+   **Building in a worktree:** the `external/vcpkg` submodule isn't checked out in worktrees, so point CMake at the main checkout's copy when you configure. This works in both Git Bash and PowerShell:
+   ```
+   cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE="$(git rev-parse --path-format=absolute --git-common-dir)/../external/vcpkg/scripts/buildsystems/vcpkg.cmake"
+   ```
+   (`--git-common-dir` is the main checkout's `.git`, so its parent is the main checkout.)
 3. ARCHITECTURE.md is updated if you changed or added something it documents.
 4. Your work is committed on a descriptively named branch and opened as a PR against `main` with `gh pr create`, with `Closes #N` in the body. If `gh` is unavailable or unauthenticated, push the branch if you can, and report the branch name instead. Never commit to or push `main`.
 
-PR description sections: **Summary**, **Judgment calls**, **Concerns** (omit if empty), **Ergonomics** (omit if empty), **Testing**. **Ergonomics** lists anything in Lyra that was awkward to use while you worked: a missing stdlib function you hand-rolled, a name you guessed wrong, an unhelpful error message. Note them; don't fix them unless they're in scope. Repeat them in your final report.
+5. CI is green on the PR (`gh pr checks N`). Linux CI catches things a Windows run misses.
+
+PR description sections: **Summary**, **Proposed tier**, **Judgment calls**, **Concerns** (omit if empty), **Ergonomics** (omit if empty), **Testing**.
+
+**Proposed tier** is one of `mechanical`, `specified` or `design`, with a sentence on why. The tiers are defined in `reviewer.md`. In short: **mechanical** changes no behaviour, or only behaviour a Decision fully specified; **specified** implements settled decisions but you made judgment calls; **design** covers anything else user-visible, and any change to CLAUDE.md, PRINCIPLES.md or `.claude/`. When unsure, propose the higher one. A reviewer agent checks your PR and confirms the tier before Ysanne sees it, and its fixes come back to you through the coordinator.
+
+**Ergonomics** lists anything in Lyra that was awkward to use while you worked: a missing stdlib function you hand-rolled, a name you guessed wrong, an unhelpful error message. Note them; don't fix them unless they're in scope. Repeat them in your final report.
 
 ## Your final report to the coordinator
 
