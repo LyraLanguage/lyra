@@ -8,12 +8,18 @@ Principles are numbered so a comment can cite "per P4". Numbers are stable: a ne
 
 ## Influences
 
-Context for reading the principles, not rules in themselves. *Stated in conversation with the coordinator, not on GitHub.*
+Context for reading the principles, not rules in themselves. Lyra borrows from many languages, and the threads consult them constantly ("We've referred to *lots* of other languages for ideas", PR #125). Each entry says what a language contributed or was consulted for, with where. Quotes marked *(conversation)* come from Ysanne's discussion with the coordinator and aren't on GitHub. DESIGN.md's Language Influences section has the long-term list.
 
-- **Python for naming:** "they got naming right most of the time."
-- **Haskell** for the pure functional paradigm. (DESIGN.md also says: not Haskell-style purity *enforcement*.)
-- **C:** "such a damn small language that does so much."
-- **Lisp's form is great; its traditional spellings are not.** `#t` for true and `;` for comments "don't look good on the screen". The visual nesting of parens is a known Lisp problem (DESIGN.md's indentation syntax is the long-term answer).
+- **Lisp in general:** its *form* is great, but its traditional *spellings* are not. `#t` for true and `;` for comments "don't look good on the screen" *(conversation)*. The visual nesting of parens is a known Lisp problem, and DESIGN.md's indentation syntax is the long-term answer.
+- **Common Lisp:** the `%` prefix for internal helpers, adopted for Lyra's internals (#46). The `macroexpand-1`/`macroexpand` pair, which Lyra matched, then renamed to drop the `-1` jargon (PR #113, #117). `#| |#` block comments (#103). DESIGN.md also warns: "CL has every feature under the sun, all with awful ugly syntax".
+- **Scheme:** a guarantee of proper tail calls (#48), and `and`/`or` that return an operand's value (#48, option (c)). Only `false` and `nil` are falsy, for now (#64, shared with Clojure). DESIGN.md adds hygienic macros and a single namespace.
+- **Clojure:** persistent dicts and sets on a hash trie with transients/builders (#31, #36; Lyra uses CHAMP, the refined HAMT). The spellings `true`/`false`/`nil` (DESIGN.md). `macroexpand` naming (#117).
+- **Racket:** `expand-once`, the model for `expand-macro-once` (PR #113, #117). `#%` internal names were consulted for Lyra's internals (#46). `for-syntax` is the model for later phase separation (#40, #120). Syntax objects and the `read`/`read-syntax` split are options for source positions (#66, open).
+- **Python:** naming, since "they got naming right most of the time" *(conversation)*. Python gave Lyra `dict` (#31), `repr` (#74), and an argument list with the script path at index 0 (#47). Bytes are not text (#19). `and`/`or` returning an operand "matches the behavior of Python and JS" (#48).
+- **Haskell:** the pure functional paradigm *(conversation)*. DESIGN.md adds "**Not**: Haskell-style purity enforcement". The lessons: no linked-list strings and no partial functions in the stdlib (#19). `MagicHash` was consulted for hiding internal names (#46).
+- **Rust:** strings are UTF-8 with byte-offset slicing, and equality and ordering split into partial and total (#19, #17). Trait coherence: "Ultimately, my opinion is that Rust got this one right" (#19, #24). Rust-style **editions** keep compatibility after 1.0 (#19, PR #125). *`_` as a throwaway parameter (#65) matches Rust and others, but the comparison was the coordinator's.*
+- **C:** "such a damn small language that does so much" *(conversation)*. It's also the compiler's first target (#40).
+- **Lua:** a negative example. Assignment that creates globals: "Lua got this massively wrong" (#19).
 
 ## Naming and spelling
 
@@ -25,7 +31,7 @@ Context for reading the principles, not rules in themselves. *Stated in conversa
 
 ## Change and compatibility
 
-**P4. No backwards-compatibility warts.** Rename or remove outright, with no deprecated aliases: "keeping it around is just a historical wart" (#117). Lyra has no external users. *This holds until Lyra makes compatibility guarantees, which Ysanne places in the "mid-term future" (#19, on editions). DESIGN.md's "Python 2→3" anti-pattern is about that later stage.*
+**P4. No backwards-compatibility warts.** Rename or remove outright, with no deprecated aliases: "keeping it around is just a historical wart" (#117). This holds until 1.0. Ysanne: "I agree that backwards compatibility is extremely important. #19 plans Rust-style editions to ensure that we don't split the community over a breaking change. But we haven't declared version 1.0 yet, so it's not a concern. Until 1.0 hits, make breaking changes whenever." (PR #125) After 1.0, DESIGN.md's "Python 2→3" anti-pattern applies.
 
 **P5. Fix the cause, not the workaround.** On a rule that kept `windows.h` away from `value.h`: "Why are we still playing this game? I think it would be better to rename things ... so that this name collision does not occur." (PR #55, leading to #56)
 

@@ -964,10 +964,11 @@ Next steps:
 Learning from others' mistakes:
 
 **Python 2→3: Breaking Changes Are Catastrophic**
+- After 1.0, backward compatibility matters enormously: version fragmentation kills ecosystems
 - Never break syntax in production
-- Deprecation path must be years long
-- Maintain backward compatibility aggressively
-- Version fragmentation kills ecosystems
+- Deprecation paths must be years long
+- Breaking changes go through Rust-style editions (#19), so old and new code keep working together and the community doesn't split
+- Before 1.0, breaking changes are free: rename or remove outright, with no deprecated aliases (PRINCIPLES.md P4)
 
 **Python GIL: Parallelism Must Be Real**
 - No global interpreter lock
