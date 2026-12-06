@@ -74,7 +74,7 @@ void prelude(GC *gc, Closure *closure) {
 
     define_intrinsic_function(gc, closure, "gensym", &intrinsic_gensym);  // Fresh identity each call
     define_intrinsic_function(gc, closure, "unique", &intrinsic_unique);  // Fresh identity each call
-    define_intrinsic_function(gc, closure, "expand-macro-1", &intrinsic_expand_macro_1);
+    define_intrinsic_function(gc, closure, "expand-macro-once", &intrinsic_expand_macro_once);
     define_intrinsic_function(gc, closure, "expand-macro", &intrinsic_expand_macro);
     define_intrinsic_function(gc, closure, "load-file", &intrinsic_load_file);  // File I/O
     // Internal (`%`, DESIGN.md "Naming"): compiler and module-system support

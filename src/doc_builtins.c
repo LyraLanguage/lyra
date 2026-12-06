@@ -470,16 +470,16 @@ const BuiltinDoc builtin_docs[] = {
      "`#:not-found`, and `(= (unique 'x) (unique 'x))` is `false`. Meant for values such as error "
      "identities that no other code can recreate. Match one with a value pattern: "
      "`(match e (,not-found ...))`."},
-    {"expand-macro-1", "meta", DOC_FUNCTION, "(expand-macro-1 form)",
+    {"expand-macro-once", "meta", DOC_FUNCTION, "(expand-macro-once form)",
      "Expand the macro call `form` one step, without evaluating it.\n"
      "\n"
-     "`(expand-macro-1 '(let ((x 1)) x))` is `((lambda (x) x) 1)`. Only macros written in Lyra "
+     "`(expand-macro-once '(let ((x 1)) x))` is `((lambda (x) x) 1)`. Only macros written in Lyra "
      "expand: special forms, function calls and atoms come back unchanged. `form` is an ordinary "
      "argument, so quote it."},
     {"expand-macro", "meta", DOC_FUNCTION, "(expand-macro form)",
      "Expand `form` repeatedly at its head until the head is no longer a macro.\n"
      "\n"
-     "Subforms are not expanded. Like `expand-macro-1`, special forms, calls and atoms come back "
+     "Only the head is ever expanded: subforms are never touched, so a macro call nested inside the result stays unexpanded. Like `expand-macro-once`, special forms, calls and atoms come back "
      "unchanged."},
     {"get-var", "meta", DOC_FUNCTION, "(get-var sym)",
      "The value bound to the symbol `sym` in the current scope, or `nil` if it is unbound.\n"
