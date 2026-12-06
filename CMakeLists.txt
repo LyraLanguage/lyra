@@ -60,6 +60,15 @@ target_link_libraries(lyra PRIVATE lyra_core replxx::replxx)
 # doesn't declare a dependency on the C++ standard library. Linking with the
 # C++ driver pulls that in (libstdc++/libc++ on Linux/macOS; a no-op on MSVC).
 set_target_properties(lyra PROPERTIES LINKER_LANGUAGE CXX)
+if(MSVC)
+    # MSVC executables default to a 1 MiB main-thread stack, Linux to 8 MiB.
+    # Match Linux so ordinary non-tail recursion (foldr over 10k elements, ...)
+    # works on both. Only the CLI gets it: the unit tests size their deep inputs
+    # from the real stack (depth_to_exhaust_stack), so an 8x stack would make
+    # them ~8x slower for no extra coverage. The stack guard reads the real size
+    # at run time (src/platform_stack.c); cli_process_test covers it on this exe.
+    target_link_options(lyra PRIVATE /STACK:8388608)
+endif()
 
 if(WIN32)
     # BCryptGenRandom, for the per-process hash key (src/platform_random.c)
