@@ -826,7 +826,7 @@ Value *intrinsic_load_file(GC *gc, Closure *closure, Value *args) {
     fclose(file);
 
     // Create a GC-managed string with every byte read: a NUL in the file is
-    // kept (eval-string then reports it as a syntax error), not a truncation.
+    // kept (%eval-string then reports it as a syntax error), not a truncation.
     UT_string *contents = gc_alloc_string(gc);
     utstring_bincpy(contents, buffer, read_size);
     free(buffer);
@@ -918,14 +918,14 @@ Value *intrinsic_write_file(GC *gc, Closure *closure, Value *args) {
 }
 
 Value *intrinsic_eval_string(GC *gc, Closure *closure, Value *args) {
-    // (eval-string "code")
+    // (%eval-string "code"): internal, the module loader's (DESIGN.md "Naming")
     if (list_length(args) < 1) {
-        lyra_panic("eval-string requires a string argument");
+        lyra_panic("%%eval-string requires a string argument");
     }
 
     Value *code_val = list_index(args, 0);
     if (code_val->type != TYPE_STRING) {
-        lyra_panic("eval-string requires a string argument");
+        lyra_panic("%%eval-string requires a string argument");
     }
 
     // The source points into the string's buffer, which `args` (rooted by the
@@ -946,7 +946,7 @@ Value *intrinsic_eval_string(GC *gc, Closure *closure, Value *args) {
         if (status != PARSE_OK) {
             // parse_next has returned (and freed its tokens) by now, so
             // panicking here can't leak parser memory.
-            lyra_panic("eval-string: parse error");
+            lyra_panic("%%eval-string: parse error");
         }
         result = eval_s_expr(gc, closure, ast);
         if (result == NULL) {

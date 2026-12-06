@@ -480,10 +480,6 @@ const BuiltinDoc builtin_docs[] = {
      "The value bound to the symbol `sym` in the current scope, or `nil` if it is unbound.\n"
      "\n"
      "`(get-var 'car)` is the `car` function. Reading `_` panics."},
-    {"eval-string", "meta", DOC_FUNCTION, "(eval-string code)",
-     "Parse and evaluate every form in the string `code`, returning the last value (`nil` if none).\n"
-     "\n"
-     "Evaluates in the caller's scope, so definitions are visible afterwards. A syntax error panics."},
     {"read", "meta", DOC_FUNCTION, "(read text)",
      "Parse the first form in string `text` into data, without evaluating it.\n"
      "\n"
@@ -522,7 +518,7 @@ const BuiltinDoc builtin_docs[] = {
      "Returns `true`, or `nil` if the file couldn't be opened or fully written (nothing is printed). "
      "Bytes are written exactly (binary mode). Provisional, like `read-file`."},
     {"load-file", "io", DOC_FUNCTION, "(load-file path)",
-     "The contents of the file at `path` as a string, for `eval-string`.\n"
+     "The contents of the file at `path` as a string.\n"
      "\n"
      "On failure it prints a message to stdout and returns `nil`; prefer `read-file`, which prints "
      "nothing. Used by `import`."},

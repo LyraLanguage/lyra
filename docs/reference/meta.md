@@ -77,20 +77,6 @@ The value bound to the symbol `sym` in the current scope, or [`nil`](lists.md#ni
 
 `(get-var 'car)` is the [`car`](lists.md#car) function. Reading `_` panics.
 
-<a id="eval-string"></a>
-
-## `eval-string`
-
-*function*
-
-```lisp
-(eval-string code)
-```
-
-Parse and evaluate every form in the string `code`, returning the last value ([`nil`](lists.md#nil) if none).
-
-Evaluates in the caller's scope, so definitions are visible afterwards. A syntax error panics.
-
 <a id="read"></a>
 
 ## `read`

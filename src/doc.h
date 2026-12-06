@@ -62,6 +62,12 @@ extern const size_t builtin_doc_count;
 // The table entry for `name`, or NULL.
 const BuiltinDoc *doc_builtin(const char *name);
 
+// Whether `name` is internal: it starts with `%` (DESIGN.md "Naming"), like
+// `%eval`. Internal names are hidden from the user: they have no table entry
+// and are left out of `lyra doc --all`, the Markdown reference and "did you
+// mean" suggestions. `lyra doc %eval` still finds the binding itself.
+bool doc_is_internal(const char *name);
+
 // Copy the table's docs onto the callables bound in `global` (end of prelude).
 void doc_attach_builtins(GC *gc, Closure *global);
 

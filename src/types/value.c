@@ -12,7 +12,8 @@
 // Atoms: numbers by value, strings by contents, interned symbols by name,
 // uninterned symbols by identity (symbol_eq). Lists compare element by
 // element, recursively. Dicts and sets compare by contents, regardless of
-// insertion order. Functions and macros are equal only to themselves.
+// insertion order. Functions, macros and evaluation
+// contexts are equal only to themselves.
 //
 // value_hash (value_hash.c) must agree: a == b implies hash(a) == hash(b).
 bool values_equal(Value *a, Value *b) {
@@ -51,7 +52,7 @@ bool values_equal(Value *a, Value *b) {
         case TYPE_SET:
             return champ_equal(a->data.as_champ, b->data.as_champ);
         default:
-            // Functions, macros: identity
+            // Functions, macros, evaluation contexts: identity
             return a == b;
     }
 }

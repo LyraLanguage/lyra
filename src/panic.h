@@ -34,7 +34,7 @@
 //
 // The parser never panics: it reports errors by returning NULL, so its
 // manually managed tokens can't leak through a longjmp. Callers that turn a
-// parse failure into a panic (eval-string) do so after parse() has returned.
+// parse failure into a panic (%eval-string) do so after parse() has returned.
 
 #include <setjmp.h>
 #include <stddef.h>

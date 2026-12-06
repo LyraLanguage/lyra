@@ -59,6 +59,7 @@ static const char *kind_name(Value *v) {
         case TYPE_FLOAT: return "a float";
         case TYPE_FUNCTION: return "a function";
         case TYPE_MACRO: return "a macro";
+        case TYPE_EVAL_ENV: return "an evaluation context";
         default: return "a value without total equality";
     }
 }

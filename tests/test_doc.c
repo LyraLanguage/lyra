@@ -142,18 +142,79 @@ static bool is_global_binding(Closure *global, const char *name, UT_string **key
 }
 
 // Every global the prelude defines has an entry: adding a built-in without
-// documenting it fails here.
+// documenting it fails here. Internal `%` names are the exception: they must
+// not have one (they're hidden from the user; ARCHITECTURE.md documents them).
+static void check_documented(const char *name) {
+    if (doc_is_internal(name)) {
+        ck_assert_msg(doc_builtin(name) == NULL, "internal `%s` has an entry in src/doc_builtins.c", name);
+    } else {
+        ck_assert_msg(doc_builtin(name) != NULL, "`%s` has no entry in src/doc_builtins.c", name);
+    }
+}
+
 START_TEST(test_every_global_is_documented)
 {
     Interp in; interp_init(&in);
     for (Variable *v = in.global->defs; v != NULL; v = v->hh.next) {
-        ck_assert_msg(doc_builtin(utstring_body(v->key)) != NULL,
-                      "`%s` has no entry in src/doc_builtins.c", utstring_body(v->key));
+        check_documented(utstring_body(v->key));
     }
     for (size_t i = 0; i < in.global->count; i++) {
-        ck_assert_msg(doc_builtin(utstring_body(in.global->slots[i].key)) != NULL,
-                      "`%s` has no entry in src/doc_builtins.c", utstring_body(in.global->slots[i].key));
+        check_documented(utstring_body(in.global->slots[i].key));
     }
+    interp_free(&in);
+}
+END_TEST
+
+// Internal names (`%eval`, `%make-eval-env`, `%eval-string`) are hidden: not
+// in --all, the Markdown reference or suggestions, but a direct lookup works.
+START_TEST(test_internal_names_hidden)
+{
+    Interp in; interp_init(&in);
+    ck_assert(doc_is_internal("%eval"));
+    ck_assert(!doc_is_internal("eval"));
+
+    FILE *f = tmpfile();
+    doc_print_all(f, in.global);
+    char *out = slurp(f);
+    fclose(f);
+    ck_assert_msg(strchr(out, '%') == NULL, "--all shows an internal name");
+    free(out);
+
+    out = doc_output(&in, "(doc eval)");
+    assert_contains(out, "doc: nothing named `eval`");
+    ck_assert_msg(strchr(out, '%') == NULL, "an internal name was suggested:\n%s", out);
+    free(out);
+
+    DocEntry e;
+    ck_assert(doc_lookup(in.global, "%eval", &e));
+    ck_assert_int_eq(e.kind, DOC_FUNCTION);
+    ck_assert_ptr_null(e.group);
+    doc_entry_free(&e);
+
+    const char *dir = "test_doc_internal";
+    make_dir(dir);
+    ck_assert(doc_write_markdown(in.global, dir));
+    char *pages[64];
+    size_t n = 0;
+    pages[n++] = read_page(dir, "index.md");
+    for (size_t g = 0; g < doc_group_count && n < 64; g++) {
+        char file[128];
+        snprintf(file, sizeof file, "%s.md", doc_groups[g].id);
+        pages[n++] = read_page(dir, file);
+    }
+    for (size_t i = 0; i < n; i++) {
+        ck_assert_msg(strstr(pages[i], "`%") == NULL, "the reference mentions an internal name");
+        free(pages[i]);
+    }
+    for (size_t g = 0; g < doc_group_count; g++) {
+        char file[128];
+        snprintf(file, sizeof file, "%s/%s.md", dir, doc_groups[g].id);
+        remove(file);
+    }
+    char index[128];
+    snprintf(index, sizeof index, "%s/index.md", dir);
+    remove(index);
+    remove_dir(dir);
     interp_free(&in);
 }
 END_TEST
@@ -507,6 +568,7 @@ Suite *doc_suite(void) {
     TCase *tc = tcase_create("Core");
     tcase_set_timeout(tc, 300);
     tcase_add_test(tc, test_every_global_is_documented);
+    tcase_add_test(tc, test_internal_names_hidden);
     tcase_add_test(tc, test_table_entries_are_consistent);
     tcase_add_test(tc, test_anchors_are_unique);
     tcase_add_test(tc, test_lookup_kinds_and_signatures);

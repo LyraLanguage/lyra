@@ -72,7 +72,7 @@ Returns [`true`](logic.md#true), or [`nil`](lists.md#nil) if the file couldn't b
 (load-file path)
 ```
 
-The contents of the file at `path` as a string, for [`eval-string`](meta.md#eval-string).
+The contents of the file at `path` as a string.
 
 On failure it prints a message to stdout and returns [`nil`](lists.md#nil); prefer [`read-file`](#read-file), which prints nothing. Used by [`import`](modules.md#import).
 

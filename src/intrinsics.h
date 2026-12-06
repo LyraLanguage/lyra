@@ -53,7 +53,7 @@ Value *intrinsic_is_nil(GC * gc, Closure *closure, Value *args);
 
 // File I/O
 Value *intrinsic_load_file(GC *gc, Closure *closure, Value *args);
-Value *intrinsic_eval_string(GC *gc, Closure *closure, Value *args);
+Value *intrinsic_eval_string(GC *gc, Closure *closure, Value *args);  // %eval-string
 
 // Output
 Value *intrinsic_print(GC *gc, Closure *closure, Value *args);
@@ -99,6 +99,10 @@ Value *intrinsic_match(GC *gc, Closure *closure, Value *args);
 // Reader (intrinsics_read.c): the parser as data-returning functions
 Value *intrinsic_read(GC *gc, Closure *closure, Value *args);
 Value *intrinsic_read_many(GC *gc, Closure *closure, Value *args);
+
+// Evaluation contexts (intrinsics_eval.c): `%make-eval-env`, `%eval`
+Value *intrinsic_make_eval_env(GC *gc, Closure *closure, Value *args);
+Value *intrinsic_eval(GC *gc, Closure *closure, Value *args);
 
 // Dicts and sets (intrinsics_dict.c)
 extern Value *MISSING;  // the `missing` symbol: what `get` returns for an absent key

@@ -168,6 +168,9 @@ static UT_string *repr_internal(Value *val, UT_string *out) {
         case TYPE_VARIADIC_MARKER:
             utstring_printf(out, "*%s", utstring_body(val->data.as_symbol));
             break;
+        case TYPE_EVAL_ENV:  // opaque, like a function
+            utstring_printf(out, "#<eval-env>");
+            break;
         default:
             break;
     }

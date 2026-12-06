@@ -25,7 +25,8 @@ typedef enum ValueType {
     TYPE_MACRO,
     TYPE_DICT,  // persistent hash map (types/champ.h)
     TYPE_SET,   // persistent hash set (types/champ.h)
-    TYPE_VARIADIC_MARKER  // Internal marker for variadic parameters (*name)
+    TYPE_VARIADIC_MARKER,  // Internal marker for variadic parameters (*name)
+    TYPE_EVAL_ENV  // opaque evaluation context for %eval (intrinsics_eval.c)
 } ValueType;
 
 typedef enum CallableType{
@@ -181,6 +182,7 @@ typedef union ValueData {
     Callable *as_function;
     Callable *as_macro;
     ChampNode *as_champ;  // TYPE_DICT and TYPE_SET: the trie's root node
+    Closure *as_eval_env;  // TYPE_EVAL_ENV: the context's own root closure
 } ValueData;
 
 /// @brief 
