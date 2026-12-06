@@ -4173,8 +4173,72 @@ START_TEST(test_macro_apply_panics)
     ck_assert_panics(&in.gc, in.global, "(apply alias '(3))",
         "apply: `twice` is a macro, which can only be called by name: "
         "macros are expanded at compile time, not applied at run time");
+    // Calling it through any name but its own panics too: an alias...
+    ck_assert_panics(&in.gc, in.global, "(alias 3)",
+        "`twice` is a macro, which can only be called by name: "
+        "macros are expanded at compile time, not applied at run time");
+    MACRO_RUN(&in, "(define t twice)");
+    ck_assert_panics(&in.gc, in.global, "(t 3)",
+        "`twice` is a macro, which can only be called by name: "
+        "macros are expanded at compile time, not applied at run time");
+    // ...a parameter, and a special form through an alias
+    ck_assert_panics(&in.gc, in.global, "((lambda (m) (m 3)) twice)",
+        "`twice` is a macro, which can only be called by name: "
+        "macros are expanded at compile time, not applied at run time");
+    ck_assert_panics(&in.gc, in.global, "((lambda (m) (m true 1 2)) if)",
+        "`if` is a special form, which can only be called by name: "
+        "macros are expanded at compile time, not applied at run time");
     // Still usable by name afterwards
     ck_assert_str_eq(MACRO_REPR(&in, "(twice 4)"), "8");
+    gc_free_all(&in.gc);
+}
+END_TEST
+
+// Passing a macro to a prelude higher-order function panics, and leaves that
+// function (and `let`, whose transformer calls `map`) working: nothing is
+// memoized on the prelude's shared `(f item)` call (review of PR #129).
+START_TEST(test_macro_via_higher_order_function_panics)
+{
+    const char *twice_msg = "`twice` is a macro, which can only be called by name: "
+                            "macros are expanded at compile time, not applied at run time";
+    MacroInterp in;
+    macro_interp_init(&in);
+    MACRO_RUN(&in, "(define-macro twice (lambda (x) `(* 2 ,x)))");
+    ck_assert_panics(&in.gc, in.global, "(map twice '(1 2 3))", twice_msg);
+    ck_assert_panics(&in.gc, in.global, "(filter twice '(1 2 3))", twice_msg);
+    ck_assert_panics(&in.gc, in.global, "(foldl twice 0 '(1 2 3))", twice_msg);
+    ck_assert_panics(&in.gc, in.global, "(map not '(true false))",
+        "`not` is a special form, which can only be called by name: "
+        "macros are expanded at compile time, not applied at run time");
+    ck_assert_str_eq(MACRO_REPR(&in, "(map (lambda (x) (+ x 100)) '(1 2 3))"), "(101 102 103)");
+    ck_assert_str_eq(MACRO_REPR(&in, "(filter (lambda (x) (> x 1)) '(1 2 3))"), "(2 3)");
+    ck_assert_str_eq(MACRO_REPR(&in, "(foldl + 0 '(1 2 3))"), "6");
+    ck_assert_str_eq(MACRO_REPR(&in, "(let ((a 1) (b 2)) (+ a b))"), "3");
+    gc_free_all(&in.gc);
+}
+END_TEST
+
+// The C entry point call() refuses macros the same way apply does.
+START_TEST(test_call_refuses_macros)
+{
+    MacroInterp in;
+    macro_interp_init(&in);
+    Value *twice = MACRO_RUN(&in, "(define-macro twice (lambda (x) `(* 2 ,x)))");
+    ck_assert_int_eq(twice->type, TYPE_MACRO);
+    Value *args = parse(&in.gc, "(3)");
+    GC_ROOT(&in.gc, args);
+    volatile bool panicked = true;
+    PanicHandler handler;
+    panic_push(&handler, &in.gc);
+    if (setjmp(handler.env) == 0) {
+        call(&in.gc, in.global, twice->data.as_macro, args);
+        panic_pop(&handler);
+        panicked = false;
+    }
+    ck_assert(panicked);
+    ck_assert_str_eq(panic_message(),
+        "`twice` is a macro, which can only be called by name: "
+        "macros are expanded at compile time, not applied at run time");
     gc_free_all(&in.gc);
 }
 END_TEST
@@ -4435,6 +4499,8 @@ Suite *eval_suite(void)
     tcase_add_test(tc_core, test_macro_redefinition_keeps_expanded_code);
     tcase_add_test(tc_core, test_macro_expands_each_call_site_once);
     tcase_add_test(tc_core, test_macro_apply_panics);
+    tcase_add_test(tc_core, test_macro_via_higher_order_function_panics);
+    tcase_add_test(tc_core, test_call_refuses_macros);
     tcase_add_test(tc_core, test_macro_memo_leaves_data_alone);
     tcase_add_test(tc_core, test_macro_memo_keeps_hygiene);
     tcase_add_test(tc_core, test_macro_memo_nested);

@@ -4,6 +4,7 @@
 #include "types/list.h"
 #include "types/symbol.h"
 #include <stdio.h>
+#include <string.h>
 #include "parser.h"
 #include "panic.h"
 #include "repr.h"
@@ -283,6 +284,15 @@ static void reject_throwaway_read(Value *symbol) {
     }
 }
 
+// Whether `symbol` is the name `macro` was defined under (Callable.name).
+// Compared by key, so an uninterned name matches only itself (symbol.h).
+static bool is_macro_own_name(Callable *macro, Value *symbol) {
+    UT_string *name = macro->name;
+    UT_string *key = symbol->data.as_symbol;
+    return name != NULL && utstring_len(name) == utstring_len(key) &&
+           memcmp(utstring_body(name), utstring_body(key), utstring_len(key)) == 0;
+}
+
 static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Value *args) {
     // Once per C frame, before this frame roots anything: tail calls loop
     // below in the same frame, so only nested (non-tail) evaluation reaches
@@ -378,9 +388,14 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
                 args = frame != NULL ? NULL : eval_args(gc, closure, list_tail(expr));
             } else if (value->type == TYPE_MACRO) {
                 Callable *macro = value->data.as_macro;
-                // A macro is compile-time syntax, used by name (#120); one
-                // reached by evaluating a head expression is a run-time value.
-                if (head->type != TYPE_SYMBOL) {
+                // A macro is compile-time syntax, used by its own name
+                // (#120). One reached by evaluating a head expression, or
+                // through any other name (a parameter, an alias, `f` inside
+                // `map`), is a run-time value: panic before expanding, so no
+                // memo lands on code that other calls share. (A parameter
+                // that happens to share the macro's name isn't caught; full
+                // detection waits for static scope, #121.)
+                if (head->type != TYPE_SYMBOL || !is_macro_own_name(macro, head)) {
                     panic_macro_as_value("", macro);
                 }
                 if (macro->type == DERIVED_MACRO) {
