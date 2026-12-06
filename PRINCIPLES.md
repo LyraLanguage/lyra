@@ -8,7 +8,7 @@ Principles are numbered so a comment can cite "per P4". Numbers are stable: a ne
 
 ## Influences
 
-Context for reading the principles, not rules in themselves. Lyra borrows from many languages, and the threads consult them constantly ("We've referred to *lots* of other languages for ideas", PR #125). Each entry says what a language contributed or was consulted for, with where. Quotes marked *(conversation)* come from Ysanne's discussion with the coordinator and aren't on GitHub. DESIGN.md's Language Influences section has the long-term list.
+Context for reading the principles, not rules in themselves, and **not an exhaustive list**: Lyra draws on many languages ("We've referred to *lots* of other languages for ideas", PR #125). DESIGN.md's **Language Influences** and **Anti-Patterns to Avoid** sections are the main list (including Ruby, APL, C# and others not repeated here). This section adds what the threads consulted each language for, with where. Quotes marked *(conversation)* come from Ysanne's discussion with the coordinator and aren't on GitHub.
 
 - **Lisp in general:** its *form* is great, but its traditional *spellings* are not. `#t` for true and `;` for comments "don't look good on the screen" *(conversation)*. The visual nesting of parens is a known Lisp problem, and DESIGN.md's indentation syntax is the long-term answer.
 - **Common Lisp:** the `%` prefix for internal helpers, adopted for Lyra's internals (#46). The `macroexpand-1`/`macroexpand` pair, which Lyra matched, then renamed to drop the `-1` jargon (PR #113, #117). `#| |#` block comments (#103). DESIGN.md also warns: "CL has every feature under the sun, all with awful ugly syntax".
@@ -19,7 +19,11 @@ Context for reading the principles, not rules in themselves. Lyra borrows from m
 - **Haskell:** the pure functional paradigm *(conversation)*. DESIGN.md adds "**Not**: Haskell-style purity enforcement". The lessons: no linked-list strings and no partial functions in the stdlib (#19). `MagicHash` was consulted for hiding internal names (#46).
 - **Rust:** strings are UTF-8 with byte-offset slicing, and equality and ordering split into partial and total (#19, #17). Trait coherence: "Ultimately, my opinion is that Rust got this one right" (#19, #24). Rust-style **editions** keep compatibility after 1.0 (#19, PR #125). *`_` as a throwaway parameter (#65) matches Rust and others, but the comparison was the coordinator's.*
 - **C:** "such a damn small language that does so much" *(conversation)*. It's also the compiler's first target (#40).
-- **Lua:** a negative example. Assignment that creates globals: "Lua got this massively wrong" (#19).
+- **Go:** green threads in the style of goroutines, with structured concurrency to avoid Go's leaked goroutines (DESIGN.md Concurrency and Anti-Patterns, #18). The `lyra` command dispatches to subtools, as `go` does (DESIGN.md Tooling).
+- **JavaScript/TypeScript:** mostly lessons in what not to do: inconsistent stdlib naming, and types bolted on afterwards (DESIGN.md). Its `and`/`or` behaviour backed #48.
+- **Erlang, Elixir:** consulted on `match` semantics (#65, where repeated pattern names became an error rather than Erlang-style equality) and truthiness (#64).
+- **Zig, Nim:** also among the languages Ysanne names as references (PR #125). No thread has drawn on them yet.
+- **Lua:** simplicity, performance and clean C interop (DESIGN.md), and also a negative example. Assignment that creates globals: "Lua got this massively wrong" (#19).
 
 ## Naming and spelling
 
