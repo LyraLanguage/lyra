@@ -89,8 +89,9 @@ START_TEST(test_read_does_not_evaluate)
 END_TEST
 
 // Evaluates `expr`, prints the result with repr, reads that text back through
-// the `read` intrinsic and checks the two values are equal. (`repr` is a C
-// function, not yet a Lyra one, so the round trip is driven from C.)
+// the `read` intrinsic and checks the two values are equal. (`repr` is
+// also a Lyra intrinsic; the round trip is driven from C so the test can hold
+// the original value.)
 static void assert_roundtrip(Interp *in, const char *expr) {
     // GC stress mode collects on every allocation, so root what we hold.
     size_t roots = gc_root_depth(&in->gc);

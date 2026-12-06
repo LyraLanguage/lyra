@@ -37,7 +37,7 @@ CFLAGS = -Wall -Wextra -std=c11 -g -DDEBUG_MACRO -DDEBUG_QUASIQUOTE
 - `find_path(UTHASH_INCLUDE_DIR ...)` is required in `CMakeLists.txt` because uthash's vcpkg port is header-only and ships no CMake config.
 - `check`'s vcpkg CMake config exports `Check::check` (static) or `Check::checkShared` (shared) - not lowercase `check::check`. `CMakeLists.txt` uses the generator-expression form the port itself recommends: `$<IF:$<TARGET_EXISTS:Check::check>,Check::check,Check::checkShared>`.
 - `replxx::replxx`'s exported target links `Threads::Threads`, so `find_package(Threads REQUIRED)` must run before `find_package(replxx CONFIG REQUIRED)`.
-- Verified working: `cmake -S . -B build -G "Visual Studio 17 2022" -A x64 && cmake --build build --config Debug` - all 90 tests pass via `ctest`, and the CLI/REPL/module-import/match all work correctly.
+- Verified working: `cmake -S . -B build -G "Visual Studio 17 2022" -A x64 && cmake --build build --config Debug` - all tests pass via `ctest`, and the CLI/REPL/module-import/match all work correctly.
 
 ### Continuous integration
 `.github/workflows/ci.yml` runs on every pull request, on pushes to `main`, and on manual dispatch. One matrix job per build path, `fail-fast: false` so one platform's failure doesn't hide another's:
@@ -133,7 +133,7 @@ Lyra's error model (DESIGN.md "Error Handling"): **panic** for programmer errors
   - **Not guarded**: recursion bounded by source or structure size rather than data depth (`assign_args`/`process_params` over parameter patterns, `match` pattern helpers, CHAMP trie walks, `get_var`'s scope chain). Any **new** C recursion over Lyra data needs a `stack_guard_check()`
   - **The parser** recurses once per nesting level (`(` or a quote shorthand) but can't panic (see "Parser memory" below). So `parse_expr` asks `stack_guard_exhausted()` instead, which is the same limit without the panic. When the stack is exhausted it prints `Parse error: nesting too deep (line L, column C)` and returns `NULL`. It says `Parse error`, not `Syntax error` like the NUL-byte message, because deep nesting is valid syntax that hits a parser limit (Ysanne, PR #55), freeing its token; each enclosing level frees its own on the way out. Callers then report it like any parse error: `Parse error` in `-c`/file mode (exit 1) and the REPL (which goes on to the next line), the `%eval-string: parse error` panic, `missing` from `read`/`read-many`. **Future work:** an iterative parser with an explicit stack would bound nesting by memory rather than C stack (Ysanne expects this eventually, #54)
   - **Stack size** (#119): MSVC executables get a 1 MiB main-thread stack by default and Linux 8 MiB, so ordinary non-tail recursion (`foldr` over 10,000 elements, an 800-deep recursive tree walk) worked on Linux and panicked on Windows. `CMakeLists.txt` links the `lyra` executable with `/STACK:8388608` on MSVC to match. The guard needs no change: it reads the real bounds at run time (`GetCurrentThreadStackLimits`), so its limit simply sits 128 KiB above a bigger stack. The test binaries and `lyra_bench` deliberately keep 1 MiB: deep tests size their inputs from the real stack (`depth_to_exhaust_stack()`), so an 8 MiB stack made `test_eval` about 2.5x slower for no extra coverage, and the guard logic is stack-size independent. `cli_process_test` covers the real executable (overflow panics, `foldr` over 10,000 elements, 3,000-deep recursion). Linux and the Makefile are unchanged (`ulimit -s` still governs)
-  - Debug MSVC builds use roughly 0.5 KiB of stack per Lyra-level non-tail call (the unit-test binaries keep the 1 MiB MSVC default, so `(deep n)` from the tests overflows at about n = 1900 there; the `lyra` executable has 8 MiB, see below). Tail calls never reach the guard: a tail loop runs under it however long (`test_stack_guard_ignores_tail_loop`: 4096 iterations under an 8 KiB stack budget in the default test tier, 1M on the real stack in the heavy tier; see Testing)
+  - Debug MSVC builds use roughly 0.5 KiB of stack per Lyra-level non-tail call (the unit-test binaries keep the 1 MiB MSVC default, so `(deep n)` from the tests overflows at about n = 1900 there; the `lyra` executable has 8 MiB, see above). Tail calls never reach the guard: a tail loop runs under it however long (`test_stack_guard_ignores_tail_loop`: 4096 iterations under an 8 KiB stack budget in the default test tier, 1M on the real stack in the heavy tier; see Testing)
 - **What doesn't (yet)**: I/O failures (`load-file` can't open a file, `list-directory` can't open a directory) still print and return `nil`; they're marked `// TODO: result` and will become err results. `read-file`/`write-file` fail the same way but silently (`nil`), by design of that provisional API. `get-var` on an unbound symbol returns `nil` by design (the module system uses it as a "defined?" check).
 - **Bad arguments** (message style `<name> expects ..., but got <repr>`): wrong arity almost everywhere (`car`, `cons`, `=`, `<`, `divmod`, `apply`, the `is-*` predicates, `if`, `define`, `quote`, ...); non-numbers to `+ - * / < <= > >=`; mixed int/float operands to `+ - * / < <= > >=` (`+ cannot combine 1 and 2.5: mixed int and float`); `int`/`truncate`/`floor`/`ceiling`/`round`/`float` of a non-number, and float to int conversions of NaN/infinity/out-of-range floats; `(-)` and `(/)` with no arguments; non-lists to `car`/`cdr`/`cons`/`apply`; non-integers to `divmod`; `division by zero` from `/` and `divmod`; calling a derived function or macro with the wrong number of arguments (`wrong number of arguments: expected 2, but got 1`, or `expected at least N` with a variadic) and destructuring a non-list
 - **Deliberately not panics**: `(car nil)`/`(cdr nil)` are `nil`; `=` across different types (including `(= 1 1.0)`) is `false`. `()` evaluates to `nil` (self-evaluating, so `(())` panics with `not callable: ()`). There is no implicit int/float conversion anywhere; use `int`/`float`
@@ -206,7 +206,7 @@ Split like Rust's `Hash`/`Hasher`: [src/value_hash.c](src/value_hash.c) decides 
   - Backtick `` ` `` creates a template, comma `,` evaluates within template
   - Comma-at `,@` splices a list into the surrounding list
   - Example: `` `(define ,name (lambda ,params ,body))``
-  - Works from files; **don't use in REPL** (EditLine waits for closing backtick)
+  - Works in the REPL and in files (the REPL line editor is replxx, which has no special handling of backticks)
 
 - **Macros are compile-time only; each call site is expanded once** (#120, decided by Ysanne on #40 so the interpreter matches what the self-hosted compiler does)
   - The first time `run` (eval.c) evaluates a call whose head symbol is bound to a derived macro, it expands the call and stores the expansion in that call's cons, in a hidden `expansion` field of `Cons` (value.h). Every later evaluation of the same cons finds the field set and carries on with the expansion, without looking the head up again or running the transformer. The check comes before the head lookup, so a call site stays expanded even if its head is later rebound, to another macro or to a function
@@ -333,14 +333,15 @@ Available built-in functions and special forms defined in [src/prelude.c](src/pr
   - `(symbol 'foo)` → `'foo` (identity)
 
 **Type Predicates**:
-- `is-cons` - Check if value is a cons cell/list: `(is-cons '(1 2 3))` → `true`
+- `is-cons` - Check if value is a list, including the empty list: `(is-cons '(1 2 3))` → `true`, `(is-cons nil)` → `true` (naming tracked in #128)
+- `is-nil` - Check if value is the empty list: `(is-nil nil)` → `true`
 - `is-int` - Check if value is an integer: `(is-int 42)` → `true`
 - `is-float` - Check if value is a float: `(is-float 3.14)` → `true`
 - `is-boolean` - Check if value is a boolean: `(is-boolean true)` → `true`
 - `is-string` - Check if value is a string: `(is-string "foo")` → `true`
 - `is-symbol` - Check if value is a symbol: `(is-symbol 'foo)` → `true`
 - `is-function` - Check if value is a function: `(is-function +)` → `true`
-- `is-macro` - Check if value is a macro: `(is-macro lambda)` → `true`
+- `is-macro` - Check if value is a macro or a special form: `(is-macro let)` and `(is-macro if)` are both `true` (see #128)
 
 **Macro Utilities**:
 - `gensym` - Generate a fresh **uninterned** symbol: `(gensym)` → `#:G__0`, then `#:G__1`, ...
@@ -381,7 +382,7 @@ Available built-in functions and special forms defined in [src/prelude.c](src/pr
   - The whole string is read, by its length: a raw NUL byte inside a string literal is part of the string (`(read "\"a\0b\"")` → `"a\0b"`), and one anywhere else is a syntax error (`missing`), never the end of the input (#75).
   - GC: the source string and each form built are rooted while later forms are parsed.
   - `%eval-string` still has its own loop rather than being `(%eval (read-many s) ...)`: it evaluates in the *caller's* scope (which the module loader relies on), and `%eval` only evaluates into a context.
-  - `repr` is not exposed to Lyra code yet (only the C function), so the `read`/`repr` round trip is tested from C.
+  - `repr` is an intrinsic too (see below), but the `read`/`repr` round-trip tests in `tests/test_read.c` still drive `repr` from its C function.
   - Evaluates in **current closure** - definitions affect caller's scope
 
 **Output**:
@@ -410,7 +411,7 @@ Available built-in functions and special forms defined in [src/prelude.c](src/pr
 - `foldl` - Left fold over list: `(foldl + 0 '(1 2 3))` → `6`
   - Signature: `(foldl f acc lst)`
   - Reduces list from left using accumulator
-  - Tail-recursive (can be TCO-optimized)
+  - Tail-recursive, so it runs in constant C stack (see Tail Calls)
   - Processes as: `(f (f (f acc x1) x2) x3)` (left-associative)
 - `foldr` - Right fold over list: `(foldr cons '(1 2 3) '())` → `(1 2 3)`
   - Signature: `(foldr f lst acc)`
@@ -423,7 +424,7 @@ Available built-in functions and special forms defined in [src/prelude.c](src/pr
 - `map` - Apply function to each element: `(map (lambda (x) (* x 2)) '(1 2 3))` → `(2 4 6)`
   - Signature: `(map f lst)`
   - Implemented using `foldl` and `reverse` to preserve order
-- `filter` - Keep elements that satisfy predicate: `(filter even? '(1 2 3 4))` → `(2 4)`
+- `filter` - Keep elements that satisfy predicate: `(filter (lambda (x) (< x 3)) '(1 2 3 4))` → `(1 2)`
   - Signature: `(filter pred lst)`
   - Implemented using `foldl` and `reverse` to preserve order
 
@@ -434,13 +435,13 @@ Available built-in functions and special forms defined in [src/prelude.c](src/pr
   - Uses `map` to extract variable names and values from bindings
 - `import` - Module system: `(import module-name (symbol1 symbol2 ...))`
   - Example: `(import math (square add-twice))`
-  - Loads `"module-name.lyra"` if not already loaded
-  - Makes all symbols from module available in current scope
+  - Loads every file in the `module-name/` directory (via `list-directory`) if not already loaded
+  - Defines only the listed symbols in the current scope
   - Track loading via `*module-loaded-<name>*` marker variables
   - **Implementation**: Fully derived macro (not an intrinsic!)
-  - Uses `begin`, `string`, `symbol`, `%eval-string`, and `load-file`
-- `match` - Pattern matching (intrinsic special form, [src/intrinsics.c:1069](src/intrinsics.c#L1069))
-  - Syntax: `(match expr ((pattern1) body1) ((pattern2) body2) ...)`
+  - Uses `begin`, `string`, `symbol`, `get-var` and `map`; the loading is done by the prelude helpers `load-module-dir` and `load-files`, which call `list-directory`, `load-file` and `%eval-string`
+- `match` - Pattern matching (intrinsic special form, `intrinsic_match` in [src/intrinsics.c](src/intrinsics.c))
+  - Syntax: `(match expr (pattern1 body...) (pattern2 body...) ...)`: each clause is a pattern followed by its body forms, and the last body form is in tail position
   - Supports: literal values, quoted symbols, variable binding, list patterns, variadic patterns (`*args`), value patterns (`,expr`)
   - **Value patterns** `,expr` (read as `(unquote expr)`), mirroring quasiquote: `expr` is evaluated and the pattern matches a value equal to the result. Equality is exactly `=` (shared with literal patterns), so uninterned symbols match only themselves and lists match structurally. Value patterns bind nothing and may be nested anywhere in a list pattern: `((,tag x) x)`
     - `expr` is evaluated in the scope *around* the `match`, never seeing bindings from the pattern it sits in: in `((x ,x) ...)` the `,x` is the outer `x`. Evaluation happens while matching, so only for clauses that are actually tried, and possibly more than once if it appears in several clauses
@@ -482,8 +483,8 @@ Compiler-support primitives (#46), in [src/intrinsics_eval.c](src/intrinsics_eva
 The module system supports **multi-file modules** with explicit exports! Multiple files can contribute to the same module, enabling mutual recursion across files (like C# partial classes).
 
 **Architecture**:
-- `module` is an **intrinsic special form** in [src/intrinsics.c](src/intrinsics.c#L622)
-- `import` is a **derived macro** in [src/prelude.c](src/prelude.c#L149) (written in Lisp!)
+- `module` is an **intrinsic special form** in [src/intrinsics.c](src/intrinsics.c) (`intrinsic_module`)
+- `import` is a **derived macro** in [src/prelude.c](src/prelude.c) (written in Lisp!)
 - Global registry `*module-exports*` stores exports: `((module-name ((sym1 . val1) ...)) ...)`
 - `module` intrinsic walks to root closure to ensure registry is always global
 
@@ -506,7 +507,7 @@ The module system supports **multi-file modules** with explicit exports! Multipl
 
 **Importing a module**:
 ```lisp
-; Loads all .lyra files in math/ directory
+; Loads every file in the math/ directory
 (import math (square double cube half))
 
 (square 5)   ; → 25
@@ -523,7 +524,7 @@ The module system supports **multi-file modules** with explicit exports! Multipl
    - Multiple files declaring same module **merge** their exports (later files don't overwrite)
 
 2. **Import**: `(import module-name (sym1 sym2 ...))`
-   - Calls `list-directory` to find all `.lyra` files in `module-name/` directory
+   - Calls `list-directory` to list every file in the `module-name/` directory
    - Loads each file with `%eval-string (load-file ...)` (which calls `module` to register exports)
    - Looks up requested symbols from `*module-exports*` registry
    - Defines each imported symbol in caller's scope
@@ -533,7 +534,7 @@ The module system supports **multi-file modules** with explicit exports! Multipl
 - **Root closure access**: `module` intrinsic walks parent chain to find root closure, ensuring `*module-exports*` is always global (even when called from nested closures)
 - **Export merging**: When a module is declared multiple times, exports are merged (new exports added, existing kept unless redefined)
 - **Selective imports**: Only requested symbols are imported into caller's scope
-- **Directory scanning**: `list-directory` intrinsic uses `platform_list_directory()` (see Windows/MSVC support above) to find module files
+- **Directory scanning**: every file in the directory is loaded (there is no `.lyra` filter). The `list-directory` intrinsic uses `platform_list_directory()` (see Windows/MSVC support above) to find module files
 - **Load helpers**: `load-files` recursively loads all files from a list (defined with `fn`)
 
 **Features**:
@@ -672,13 +673,13 @@ The Lyra interpreter supports multiple modes:
 - Never build a gensym'd name as text (`string`/`symbol`/`%eval-string`). That yields an interned symbol and throws away the hygiene. No prelude macro does this. `import`'s `*module-loaded-...*` markers are deliberately interned, because every `import` of a module must find the same marker
 
 ## Testing
-- **Test Coverage**: 230 tests across 7 suites, all passing ✅ (including 15 `match` pattern-matching tests)
-  - `test_eval.c`: 145 tests covering evaluation, special forms, macros (including per-call-site expansion, #120), recursion, folds, list functions, gensym, match patterns, print/write, panics, and the stack guard (deep Lyra recursion, and `repr`/`values_equal`/`value_hash`/`value_unhashable_part` on a nest as deep as the stack (see "Test tiers and speed" below), all panic with the overflow message and leave the interpreter usable; a 1M-iteration tail loop does not)
+- **Test Coverage**: 299 tests across 10 test files, all passing ✅ (including 18 `match` pattern-matching tests), plus the `cli_process_test` ctest
+  - `test_eval.c`: 146 tests covering evaluation, special forms, macros (including per-call-site expansion, #120), recursion, folds, list functions, gensym, match patterns, print/write, panics, and the stack guard (deep Lyra recursion, and `repr`/`values_equal`/`value_hash`/`value_unhashable_part` on a nest as deep as the stack (see "Test tiers and speed" below), all panic with the overflow message and leave the interpreter usable; a 1M-iteration tail loop does not)
   - `test_list.c`: 25 tests covering list operations
-  - `test_parser.c`: 26 tests covering lexing and parsing (including integer literal bounds, and nesting too deep for the stack: parens, closed or not, and quotes nested as deep as the stack are a `PARSE_ERROR`; see "Test tiers and speed" below), and length-carrying input: NUL outside a string literal is an error (in lists, after `'`, after a symbol, in comments), NUL inside a literal is a byte, only `length` bytes are read, `parse_next` walks forms with positions carried across them, non-ASCII bytes, unbalanced parens (statuses for a stray `)` and a dangling quote prefix, column-1 forms inside a closed form stay valid, every diagnostic path run with output on, including nesting deeper than the rescan's initial stack)
+  - `test_parser.c`: 27 tests covering lexing and parsing (including integer literal bounds, and nesting too deep for the stack: parens, closed or not, and quotes nested as deep as the stack are a `PARSE_ERROR`; see "Test tiers and speed" below), and length-carrying input: NUL outside a string literal is an error (in lists, after `'`, after a symbol, in comments), NUL inside a literal is a byte, only `length` bytes are read, `parse_next` walks forms with positions carried across them, non-ASCII bytes, unbalanced parens (statuses for a stray `)` and a dangling quote prefix, column-1 forms inside a closed form stay valid, every diagnostic path run with output on, including nesting deeper than the rescan's initial stack)
   - `test_eval_env.c`: 11 tests for evaluation contexts (`%make-eval-env`/`%eval`): basics and `repr`, the prelude visible, persistence across calls, isolation both ways and between contexts, shadowing prelude names, gensym hygiene, argument errors and panics inside a context, tail position (under a small stack budget, with a non-tail control), GC survival, `import` inside a context, and the `%eval-string` rename
   - `test_read.c`: 14 tests for `read`/`read-many`: atoms and lists, no evaluation, round trips with `repr` (strings with NUL escapes, quote forms), comments, failures returning `missing`, unterminated strings rejected on every parse path, multi-form strings, `#:` syntax, argument errors, GC, and raw NUL bytes in `read`/`read-many`/`%eval-string`/`load-file` input (plus `%eval-string` with a trailing comment), and nesting as deep as the stack as a parse failure in `read`, `read-many` and `%eval-string`
-  - `test_string.c`: 21 tests for the string intrinsics: `count`, `byte`, `slice` (including UTF-8 boundary rejection), `find`, `starts-with`/`ends-with`, `parse-int` bounds, `bytes`/`from-bytes` round trips and errors, `join`, bytewise ordering, and NUL handling in equality, hashing, `string`, `write`, `repr`/reader round trip, `symbol`, `unique`, file paths, `panic` messages and GC
+  - `test_string.c`: 28 tests for the string intrinsics: `count`, `byte`, `slice` (including UTF-8 boundary rejection), `find`, `starts-with`/`ends-with`, `parse-int` bounds, `bytes`/`from-bytes` round trips and errors, `join`, bytewise ordering, and NUL handling in equality, hashing, `string`, `write`, `repr`/reader round trip, `symbol`, `unique`, file paths, `panic` messages and GC
   - `test_dict.c`: 23 tests for dicts, sets and hashing: SipHash-1-3 reference vectors and streaming, equal-values-hash-equal, trie persistence, random insert/remove workloads checked against an array and `champ_validate` (normal hash, all-colliding hash, few-bucket hash, deep-path hashes), canonical equality across insertion orders, `missing` vs `nil`, unhashable keys, printing round trips, set algebra, 3000-key dicts, and GC survival (including collision nodes)
   - `test_doc.c`: 12 tests for documentation lookup: every global binding has a table entry and each entry is consistent with its binding (kind, signature presence and shape, summary format), unique anchors, lookup of intrinsics, Lyra definitions, evaluator forms, values and user definitions (destructuring and `*rest` as written, docs shared by a second name, replaced by a redefinition), `doc_set` and GC survival, `(doc ...)` output, quoting and panics, 80-column wrapping, `--all` lines, Markdown pages and links, and internal `%` names hidden from `--all`, suggestions and the reference
   - GC tests include a collection over a list as long as the stack is deep, and a list nested that deep (`test_eval.c`), which overflowed the recursive marker (at fixed sizes of 1M and 100k)
@@ -701,14 +702,14 @@ The Lyra interpreter supports multiple modes:
   - Macros (define-macro, fn, quasiquote/unquote)
   - Recursion (Z combinator, fn macro, fn's early-bound self-reference)
   - Macro hygiene (gensym usage)
-  - **Pattern matching (match macro)** - 15 tests covering:
+  - **Pattern matching (match macro)** - 18 tests covering:
     - Literal int/symbol matching, variable binding
     - Fixed and variadic list patterns (`*args`)
     - Nested patterns, guard conditions
     - Empty list, first-match-wins semantics
     - Realistic compiler example (`compile-expr`)
 
-**Note**: The module system is tested manually via CLI but not yet in the test suites.
+**Note**: The module system is mostly tested manually via CLI. Automated coverage is partial: `import` inside an evaluation context (`test_eval_env.c`), and `load-module-dir` plus module registration and the `_` export panics (`test_eval.c`).
 
 - Frame tests (`test_eval.c`, TCase `Frames`): `fn`'s self-reference (early-bound, identical to the outer binding, local when used in a body, independent of `Z`); parameters in slots (destructuring, variadics, shadowing), defines in a body spilling into the hash table, `begin`/`%eval-string`/`get-var`/`match` against frames, captured frames surviving a collection, arity panics still evaluating every argument first, and the C-level `set_var`/`get_var`/`del_var` on a slot frame
 
