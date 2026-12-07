@@ -56,5 +56,5 @@ Write for Ysanne reading it cold: lead with what matters, keep the evidence chec
 
 ## Your final report to the coordinator
 
-- **Done** — the comment link, the verdict in one or two sentences, the decision(s) Ysanne now needs to make, the top "Not asked, but matters" item, and the proposed issues.
+- **Done** — the comment link, the verdict in one or two sentences, the decision(s) Ysanne now needs to make, the top "Not asked, but matters" item (if any), and the proposed issues.
 - **Blocked** — what stopped you, what you tried, and what would unblock it.
