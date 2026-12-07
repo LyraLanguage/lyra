@@ -236,6 +236,29 @@ void prelude(GC *gc, Closure *closure) {
         "    (load-files module-str files)))"
     );
 
+    // Internal: look up an exported symbol in the module registry.
+    // Hoisted out of import's expansion so import adds no helper names to the
+    // importer's scope (#144). Registry entries are (module-name exports...),
+    // exports being (symbol value) pairs.
+    eval(gc, closure,
+        "(define %find-export "
+        "  (lambda (sym exports) "
+        "    (if (is-nil exports) "
+        "      nil "
+        "      (if (= (car (car exports)) sym) "
+        "        (car (cdr (car exports))) "
+        "        (%find-export sym (cdr exports))))))"
+    );
+    eval(gc, closure,
+        "(define %module-lookup "
+        "  (lambda (module-name sym registry) "
+        "    (if (is-nil registry) "
+        "      nil "
+        "      (if (= (car (car registry)) module-name) "
+        "        (%find-export sym (car (cdr (car registry)))) "
+        "        (%module-lookup module-name sym (cdr registry))))))"
+    );
+
     // Import macro: (import module-name (sym1 sym2 ...))
     // Supports multi-file modules (math/*.lyra) with (module ...) declarations
     // The macro expands to code that loads the module and imports requested symbols
@@ -251,23 +274,7 @@ void prelude(GC *gc, Closure *closure) {
         "         (define ,marker-name true)) "
         "       nil) "
         "     ,@(map (lambda (sym) "
-        "              `(define ,sym "
-        "                 (begin "
-        "                   (define find-export "
-        "                     (lambda (exports) "
-        "                       (if (is-nil exports) "
-        "                         nil "
-        "                         (if (= (car (car exports)) ',sym) "
-        "                           (car (cdr (car exports))) "
-        "                           (find-export (cdr exports)))))) "
-        "                   (define find-mod "
-        "                     (lambda (registry) "
-        "                       (if (is-nil registry) "
-        "                         nil "
-        "                         (if (= (car (car registry)) ',module-name) "
-        "                           (find-export (car (cdr (car registry)))) "
-        "                           (find-mod (cdr registry)))))) "
-        "                   (find-mod *module-exports*)))) "
+        "              `(define ,sym (%module-lookup ',module-name ',sym *module-exports*))) "
         "            symbols))))"
     );
 

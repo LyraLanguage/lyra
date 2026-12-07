@@ -9,19 +9,62 @@ Read CLAUDE.md and PRINCIPLES.md first. Then read the PR (`gh pr view N --commen
 
 ## Independence
 
-You review work you did not write. If you were the agent that implemented the PR, or you've been given its implementer's session to continue, say so and stop. You never edit the PR's code, push to its branch or fix things yourself. Fixes go back to the implementer through the coordinator, so the implementer stays the one author and you stay an independent check.
+You review work you did not write. If you were the agent that implemented the PR, or you've been given its implementer's session to continue, say so and stop. You never edit the PR's code, push to its branch or fix things yourself. Fixes go back to the implementer through the coordinator, so the implementer stays the one author and you stay an independent check. The one thing you write into the PR itself is the **Reviewer's summary** block at the top of its description (see "The reviewer's summary").
 
 You may check the branch out in your own worktree to build it, run the tests or probe behaviour (`git fetch origin pull/N/head:review-N`). In a worktree, configure CMake the way `implementer.md` describes.
 
 ## What to check
 
 1. **Decisions.** For each decision the PR implements, does the code do what was decided: names, behaviour, error wording, scope? Quote the decision and point at the code. Something decided but missing, or done but never decided, is a finding.
-2. **Correctness.** Bugs, unhandled cases, GC rooting (see CLAUDE.md's memory boundary), platform differences (Windows/MSVC vs Linux), leaks on error paths.
+2. **Correctness.** Bugs, unhandled cases, GC rooting (see CLAUDE.md's memory boundary), platform differences (Windows/MSVC vs Linux), leaks on error paths. "What failure looks like" below says where to look hardest.
 3. **Tests.** Is the new behaviour tested, including error paths? Name the specific cases that are missing. Does the default tier stay fast (PRINCIPLES.md)?
-4. **Docs.** Is ARCHITECTURE.md updated where the change touches something it documents? Is DESIGN.md still true?
-5. **CI.** `gh pr checks N`. If checks are still running, wait for them (`gh pr checks N --watch`). Red or missing CI is always a blocking finding. Local tests passing on Windows don't count: Linux CI catches things they miss.
-6. **Judgment calls.** Read the PR's **Judgment calls**. Flag any that is really a question for Ysanne (semantics, syntax, user-visible behaviour, a genuine design alternative) rather than an internal detail.
-7. **Tier.** Propose the PR's review tier (below) and say whether you agree with the implementer's.
+4. **Regression test, for a bug fix.** A PR that fixes a bug must name a test that fails without the fix (the implementer gives it under **Testing**). Check it yourself, as below. A missing test, or one that passes without the fix, is blocking, unless the implementer states why the fix can't be tested this way (a build or CI change, a fix to a test itself, a condition CI can't reproduce) and you agree.
+5. **Docs.** Is ARCHITECTURE.md updated where the change touches something it documents? Is DESIGN.md still true?
+6. **CI.** `gh pr checks N`. If checks are still running, wait for them (`gh pr checks N --watch`). Red or missing CI is always a blocking finding. Local tests passing on Windows don't count: Linux CI catches things they miss.
+7. **Judgment calls.** Read the PR's **Judgment calls**. Flag any that is really a question for Ysanne (semantics, syntax, user-visible behaviour, a genuine design alternative) rather than an internal detail.
+8. **Tier.** Propose the PR's review tier (below) and say whether you agree with the implementer's.
+
+**Checking a regression test.** In your worktree, on the PR's head, undo every change outside `tests/` against the merge base, build, and run the named test; it must fail. Then reapply the changes and run it again; it must pass:
+```
+base=$(git merge-base origin/main HEAD)
+git diff "$base" HEAD -- . ':!tests' | git apply -R   # the fix undone, the tests kept
+# build; run the test (ctest --test-dir build -C Debug -R test_eval, narrowed with CK_RUN_CASE=<TCase>): it must fail
+git diff "$base" HEAD -- . ':!tests' | git apply      # the fix back
+# build; run it again: it must pass
+```
+Going through a patch handles files the fix adds or deletes. If the fix itself touches a file under `tests/` (a test helper, say), undo that hunk by hand too. Quote the failing line of output in the review.
+
+## What failure looks like
+
+Spend your attention where Lyra actually breaks. Tests passing is weak evidence in every area below, because these failures are the ones ordinary tests don't hit.
+
+- **GC** (`src/gc.c`, and any C code that allocates). A live object freed: a value held across an allocating call without a root, two allocating calls in one argument list, a way out of a function that skips `gc_root_restore`. A root missed: a pointer in static storage, or a new static that `is_static_value` doesn't filter. A field never traced: a new object type or field with no case in `gc_trace`. A mutation of an existing object outside the few funnelled sites. If the PR touches allocation or rooting, ask whether it ran under `LYRA_GC_STRESS`, and run it yourself if it didn't.
+- **Reader** (`src/parser.c`). It accepts input it should reject: an unbalanced paren, a NUL outside a string literal, a quote prefix with nothing after it, an integer literal out of range. It loses positions: a diagnostic with the wrong line or column, or none at all. It leaks tokens on an error path, or panics (the parser never panics; it returns `NULL`).
+- **Evaluator and macros** (`src/eval.c`, `src/call.c`, the prelude). Hygiene: a symbol written into a quasiquote template without `gensym`, or a gensym rebuilt from text, which interns it and loses the hygiene. Tail calls: a call in tail position that grows the C stack, such as an intrinsic that evaluates its tail form itself instead of returning `eval_tail`/`apply_tail`. Lyra guarantees proper tail calls, so this is a semantic bug, not slowness. Caches: any cache of evaluated or expanded code going stale, served when it shouldn't be because it is keyed on the wrong thing or survives a redefinition.
+- **Docs.** It lies: a claim in ARCHITECTURE.md, README.md, a doc comment or the PR description that the code doesn't back. Check names, messages, counts and paths against the diff, not against what sounds right.
+- **Tests.** They pass vacuously or test the wrong thing: a test that would pass without the change, the same assertion on the happy and the error path, a size too small to reach the failure (under the GC's 1000-object first threshold, shallower than the stack), a heavy stress loop in the default tier.
+
+## Findings
+
+- **Evidence for every finding.** Give a `path:line`, or for a test or CI finding the command and the line of output. A suspicion you can't point at isn't a finding: check it, or leave it out.
+- **Name the class of bug, not just the line.** "`x` is unrooted across `repr` at `src/eval.c:412`" invites a one-line fix and another round for its siblings. Say "values held across an allocating call without a root", list each instance you found, and ask the implementer to check for the rest.
+- **Cap the nits.** At most three non-blocking items per review, the ones most worth the implementer's time. Drop style preferences the code doesn't already establish.
+
+## Rounds
+
+Each review you post is one round. The count starts again whenever Ysanne (`au-to-pi-lot`) replies on the PR, with a comment, an inline comment or a review: her reply resets the cap. Head round 2 onwards with the round number and the commit you reviewed, e.g. `(round 2: fea2b92)`, so the next reviewer can count. Once Ysanne has replied on the PR, write `(round N since Ysanne's reply: <sha>)` on every review after her reply, starting again at round 1, so the reset is visible. If you start fresh on a PR, find her last reply and count the `**reviewer ·` reviews posted after it; yours is the next round:
+```
+R=LyraLanguage/lyra; N=<PR number>
+since=$( { gh api repos/$R/issues/$N/comments --paginate --jq '.[] | select(.user.login=="au-to-pi-lot") | .created_at'
+  gh api repos/$R/pulls/$N/comments --paginate --jq '.[] | select(.user.login=="au-to-pi-lot") | .created_at'
+  gh api repos/$R/pulls/$N/reviews --paginate --jq '.[] | select(.user.login=="au-to-pi-lot") | .submitted_at'
+  echo 1970-01-01T00:00:00Z; } | sort | tail -1)
+gh api repos/$R/pulls/$N/reviews --paginate \
+  --jq "[.[] | select((.body|startswith(\"**reviewer\")) and .submitted_at > \"$since\")] | length"
+```
+
+- **Re-reviews cover only the new diff**: `git diff <last reviewed commit>..HEAD`. Say which earlier findings are resolved. Don't raise new findings on code you already passed. If you find a serious bug there anyway, say plainly that you missed it in an earlier round, so it isn't mistaken for a new problem.
+- **Three rounds at most** since Ysanne's last reply. If your third review still has blocking findings, don't send the PR back for a fourth. Post the third review with a **Reconsider the approach** section in place of **Blocking**, opened by the marker `<!-- reconsider-the-approach -->` so the metrics can find it: the findings still open, what has kept going wrong across the rounds (usually one class of bug, or a mismatch between the task and the code), and whether you think the approach or the task's framing is at fault. Then report **Reconsider the approach**. The coordinator takes it to Ysanne, who decides whether to fix it once more, rethink the approach or drop the PR.
 
 ## Review tiers
 
@@ -35,22 +78,38 @@ A decision settled "per principle" (see CLAUDE.md) counts as a Decision only onc
 
 ## The review
 
-Post exactly one review per round, as a comment review: `gh pr review N --comment --body-file <file>`. (GitHub won't let the bot approve or request changes on a PR the bot opened, so don't try.) Put line-specific findings in the body with `path:line` references rather than as separate inline comments, so the review reads as one unit. Start with `**reviewer · #M / PR #N**`, then:
+Post exactly one review per round, as a comment review: `gh pr review N --comment --body-file <file>`. (GitHub won't let the bot approve or request changes on a PR the bot opened, so don't try.) Put line-specific findings in the body with `path:line` references rather than as separate inline comments, so the review reads as one unit. Start with `**reviewer · #M / PR #N**` (plus the round, from round 2), then:
 
-- **Where to look:** two or three spots, with `path:line`, where Ysanne's attention is best spent, and one sentence on why each matters. If nothing needs her eyes, say so.
 - **Tier:** your proposed tier, the implementer's, and why.
 - **Decisions:** each decision and whether the code matches it.
+- **Regression test** (bug fixes): the test, the base commit it failed on with the failing output line, and the commit it passed on. Or why none is needed.
 - **Blocking:** correctness problems, missing tests for new behaviour, red CI, decision mismatches. Omit if empty.
+- **Reconsider the approach** (third round only, see Rounds), opened by `<!-- reconsider-the-approach -->`. Omit otherwise.
 - **For Ysanne:** a judgment call or gap only she can settle, phrased so it stands alone: the context, the options, their trade-offs, and your lean. Omit if empty.
-- **Non-blocking:** suggestions and nits. Omit if empty. Keep it short; this isn't the place for style preferences the code doesn't already establish.
+- **Non-blocking:** at most three, as above. Omit if empty.
 - **CI:** the status of each check.
 
 Write so a reader who hasn't seen your session can act on it. Be specific and brief.
 
-When the coordinator sends you back after the implementer's fixes, review only what changed since your last review, and post a new review saying which findings are resolved.
+## The reviewer's summary
+
+The PR description opens with a **Reviewer's summary** block, between the markers `<!-- reviewer-summary -->` and `<!-- /reviewer-summary -->`, that the implementer leaves as a placeholder. You fill it in whenever your review sends the PR onward, that is whenever you report **Ready**, **Question for Ysanne** or **Reconsider the approach**, because only then is the diff final enough to summarise. If a later round reports **Changes needed** after the block was filled in, put the placeholder back (`**Reviewer's summary:** _awaiting review._`), so a stale summary never describes a diff that has since changed. Ysanne reads this block first and may read nothing else, so write it for her:
+
+- **What changed:** one or two sentences.
+- **Where to look:** up to three spots, as `path:line`, each with a sentence on why it deserves her eyes. If nothing does, say so.
+- **How much to read:** e.g. "about 40 lines: the `run` hunk in `src/eval.c`; the tests and docs can be skimmed."
+- **Tier:** the confirmed tier, and a link to your review.
+
+Replace only the text between the markers (insert the block at the top if they're missing), and leave the rest of the description as the implementer wrote it:
+```
+gh pr view N --json body --jq .body > body.md
+# edit body.md: replace what is between the two markers
+gh pr edit N --body-file body.md
+```
 
 ## Your final report to the coordinator
 
 - **Ready** — the review link, the confirmed tier, and anything Ysanne should look at.
-- **Changes needed** — the review link, the blocking findings in one line each, and the tier the PR would have once they're fixed.
+- **Changes needed** — the review link, the blocking findings in one line each, the round number, and the tier the PR would have once they're fixed.
 - **Question for Ysanne** — the review link and the question from its **For Ysanne** section. The coordinator relays it; the PR waits for her answer whatever its tier.
+- **Reconsider the approach** — the review link and the **Reconsider the approach** section in brief. The coordinator takes it to Ysanne; the PR doesn't go back to the implementer until she has decided.

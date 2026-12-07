@@ -196,16 +196,41 @@ string(REPEAT ")" 1000000 deep_close)
 file(WRITE "${WORK}/deep.lyra" "(write \"a\")\n${deep_open}1${deep_close}\n")
 run("file: nesting too deep is a parse error" EXPECT_STATUS 1 EXPECT_OUT "a"
     EXPECT_ERR_CONTAINS "Parse error: nesting too deep (line 2" ARGS deep.lyra)
-# A command-line argument is limited to 32767 characters on Windows (and
-# 128 KiB on Linux, so 130000 there), so the -c case is left unclosed: the guard trips long
-# before the parser would reach the end of input.
+# The 1000000-level cases above don't depend on the stack size: that many
+# levels need more than 8 MiB even for the smallest frames (Release builds
+# included, which is where 30000 levels stopped being enough, #131).
+# A command-line argument, though, is limited to 32767 characters on Windows
+# (128 KiB on Linux, so 130000 there), so the -c case is left unclosed: the
+# guard trips long before the parser would reach the end of input. On Windows
+# 30000 levels exhaust the stack only in builds with large frames (Debug), so
+# probe with the same depth in a file first and skip the -c case (the skip shows under
+# ctest -V) when the parser instead reaches the end of input and reports the
+# unclosed parens; any other outcome fails.
+set(deep_arg_works TRUE)
 if(WIN32)
     string(REPEAT "(" 30000 deep_arg)
+    file(WRITE "${WORK}/deep-arg.lyra" "${deep_arg}")
+    execute_process(COMMAND "${LYRA}" deep-arg.lyra WORKING_DIRECTORY "${WORK}"
+                    ERROR_VARIABLE probe_err OUTPUT_QUIET)
+    string(FIND "${probe_err}" "Parse error: nesting too deep" probe_pos)
+    if(probe_pos EQUAL -1)
+        set(deep_arg_works FALSE)
+        string(FIND "${probe_err}" "Syntax error: unclosed '('" unclosed_pos)
+        if(unclosed_pos EQUAL -1)
+            message("FAIL: -c nesting probe: neither a nesting nor an unclosed-paren error [${probe_err}]")
+            math(EXPR failures "${failures} + 1")
+        endif()
+    endif()
 else()
     string(REPEAT "(" 130000 deep_arg)
 endif()
-run("-c: nesting too deep is a parse error" EXPECT_STATUS 1
-    EXPECT_ERR_CONTAINS "Parse error: nesting too deep" ARGS -c "${deep_arg}")
+if(deep_arg_works)
+    run("-c: nesting too deep is a parse error" EXPECT_STATUS 1
+        EXPECT_ERR_CONTAINS "Parse error: nesting too deep" ARGS -c "${deep_arg}")
+else()
+    message("skip: -c: nesting too deep is a parse error (a 32767-character argument does not "
+            "exhaust the stack in this build; the file and REPL cases cover the guard)")
+endif()
 # The status proves the REPL read the next line after the parse failure.
 run("REPL: nesting too deep is a parse error, then the session goes on" EXPECT_STATUS 9
     EXPECT_OUT "Parse error" EXPECT_ERR_CONTAINS "Parse error: nesting too deep (line 1"
