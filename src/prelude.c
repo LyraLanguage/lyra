@@ -48,7 +48,7 @@ void prelude(GC *gc, Closure *closure) {
     // Boolean operators
     define_intrinsic_macro(gc, closure, "and", &intrinsic_and);
     define_intrinsic_macro(gc, closure, "or", &intrinsic_or);
-    define_intrinsic_macro(gc, closure, "not", &intrinsic_not);
+    define_intrinsic_function(gc, closure, "not", &intrinsic_not);
 
     // Arithmetic functions
     define_intrinsic_function(gc, closure, "+", &intrinsic_add);
