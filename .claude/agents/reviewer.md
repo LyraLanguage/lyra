@@ -52,7 +52,7 @@ Spend your attention where Lyra actually breaks. Tests passing is weak evidence 
 
 ## Rounds
 
-Each review you post is one round. The count starts again whenever Ysanne (`au-to-pi-lot`) replies on the PR, with a comment, an inline comment or a review: her reply resets the cap. Head round 2 onwards with the round number and the commit you reviewed, e.g. `(round 2: fea2b92)`, so the next reviewer can count. If you start fresh on a PR, find her last reply and count the `**reviewer ·` reviews posted after it; yours is the next round:
+Each review you post is one round. The count starts again whenever Ysanne (`au-to-pi-lot`) replies on the PR, with a comment, an inline comment or a review: her reply resets the cap. Head round 2 onwards with the round number and the commit you reviewed, e.g. `(round 2: fea2b92)`, so the next reviewer can count. Once Ysanne has replied on the PR, write `(round N since Ysanne's reply: <sha>)` on every review after her reply, starting again at round 1, so the reset is visible. If you start fresh on a PR, find her last reply and count the `**reviewer ·` reviews posted after it; yours is the next round:
 ```
 R=LyraLanguage/lyra; N=<PR number>
 since=$( { gh api repos/$R/issues/$N/comments --paginate --jq '.[] | select(.user.login=="au-to-pi-lot") | .created_at'
