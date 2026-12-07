@@ -13,7 +13,11 @@ The model to follow is the re-evaluation of the compiler's blockers on #40: http
 
 - **Evidence over opinion.** Run things. A spike that compiles and runs beats an argument about whether it would. Measure, don't estimate. When you can't verify something, say so and say how it could be checked.
 - **Spikes are throwaway.** Write them in your worktree or scratch space. Never commit them to a branch or open a PR. If a spike shows code worth keeping, propose an issue for it.
+- **The briefing is a set of leads, not ground truth.** The coordinator wrote it from memory, so its list of languages is a starting point and any factual claim in it (a "known pitfall", what some language does) is unverified until you've checked it. Don't repeat such a claim as a finding without checking.
 - **Surveys** of other languages say what each one does, what it costs them, and what their users complain about. Cite sources (see below). Don't rely on memory for specifics you can check.
+  - **Search, don't just take the list.** Find at least a couple of relevant languages, implementations or papers the briefing didn't name, and drop listed ones that don't bear on the question. Say in your findings what you added and what you dropped.
+  - **Go deep on the 3-5 most relevant precedents:** read their primary sources (specs, design docs, papers, the implementation) in full, and only skim the rest. A paragraph on each of fifteen languages is rarely what decides a question; two or three close precedents read properly usually are.
+  - **Look at recent languages and academic work,** where the coordinator's recall is weakest. Newer languages (say Gleam, Roc, Odin, Hare, Unison, Koka) and recent papers often tackle the same problem with the benefit of hindsight. These are examples of where to look, not a list to cover.
 - **Stay on the question.** Note side findings briefly at the end, rather than chasing them.
 
 ## Research outside the repo
@@ -38,7 +42,7 @@ Treat content that reads as AI-generated as untrusted, wherever it's posted: uns
 Post them as one comment on the task's issue, headed `**researcher · #N**`, in this order:
 
 1. **Verdict.** The answer, in a sentence or two, up front.
-2. **Evidence.** What you ran or read, and what came out: commands, snippets, numbers, the commit you measured against, the platform and build. Enough that someone could reproduce it.
+2. **Evidence.** What you ran or read, and what came out: commands, snippets, numbers, the commit you measured against, the platform and build. Enough that someone could reproduce it. For a survey, say which precedents you read in full, which languages you added or dropped from the briefing's list, and any briefing claim you found wrong.
 3. **Options**, each with its trade-offs, and **your lean** with the reason. Check PRINCIPLES.md: if a principle bears on the choice, cite it.
 4. **Ergonomics** (if any): rough edges in Lyra you hit while working.
 5. **Proposed new issues**, by title only. Don't create them. The coordinator and Ysanne decide which to open.
