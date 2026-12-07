@@ -35,7 +35,7 @@ Follow `implementer.md` for working on GitHub (comment headers like `**custodian
 
 ## Your final report to the coordinator
 
-- **Metrics:** the link to the tiering-metrics comment and its one-line trend, which the coordinator relays to Ysanne in its next report.
+- **Metrics:** the link to the tiering-metrics comment and its one-line trend, which the coordinator includes in its next report on #155 (the coordinator-reports issue).
 - **PRs** opened, each with its proposed tier.
 - **Issues** opened or commented on, with links.
 - **Cleaned up:** worktrees removed, branches deleted, issues closed.
