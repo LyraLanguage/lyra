@@ -34,7 +34,7 @@ Phrase each question so it stands alone: the context, the options you see, their
 
 ## Definition of done
 
-1. The change is complete, with tests for new behavior.
+1. The change is complete, with tests for new behavior. `reviewer.md`'s "What failure looks like" lists how each area of Lyra tends to break; your tests should reach those failures, since the reviewer will look for them.
 2. The full test suite passes (`ctest --test-dir build -C Debug` on Windows, `make test` elsewhere). Never report done with failing tests; if you can't get them green, report that as a blocker with the output.
 
    **Building in a worktree:** the `external/vcpkg` submodule isn't checked out in worktrees, so point CMake at the main checkout's copy when you configure. This works in both Git Bash and PowerShell:
@@ -47,9 +47,39 @@ Phrase each question so it stands alone: the context, the options you see, their
 
 5. CI is green on the PR (`gh pr checks N`). Linux CI catches things a Windows run misses.
 
-PR description sections: **Summary**, **Proposed tier**, **Judgment calls**, **Concerns** (omit if empty), **Ergonomics** (omit if empty), **Testing**.
+## The PR description
+
+Ysanne reads PRs top-down and stops once she knows enough, so the description opens with what she needs and folds the rest away:
+
+```
+<!-- reviewer-summary -->
+**Reviewer's summary:** _awaiting review._
+<!-- /reviewer-summary -->
+
+## Summary
+What changed and why, in 2–4 sentences, for a reader who hasn't seen the issue.
+Then one line on size, e.g. "About 120 lines of C in src/eval.c; the rest is tests."
+
+<details>
+<summary>Implementer's write-up (<your model>)</summary>
+
+### Proposed tier
+### Judgment calls
+### Concerns
+### Ergonomics
+### Testing
+</details>
+
+Closes #N
+```
+
+- **Reviewer's summary** is the reviewer's to fill in, with where to look and how much to read (`reviewer.md`). Leave the placeholder and both markers as they are. If you edit the description after a review, keep whatever the reviewer wrote there; it refreshes the block on its next round.
+- **Concerns** and **Ergonomics** are omitted if empty.
+- If the PR fixes something an earlier PR broke, say `Fixes a regression from #N` in the Summary. That puts a cross-reference on #N, which is how the custodian counts follow-up fixes to mechanical merges.
 
 **Proposed tier** is one of `mechanical`, `specified` or `design`, with a sentence on why. The tiers are defined in `reviewer.md`. In short: **mechanical** changes no behaviour, or only behaviour a Decision fully specified; **specified** implements settled decisions but you made judgment calls; **design** covers anything else user-visible, and any change to CLAUDE.md, PRINCIPLES.md or `.claude/`. When unsure, propose the higher one. A reviewer agent checks your PR and confirms the tier before Ysanne sees it, and its fixes come back to you through the coordinator.
+
+**Testing** says what you ran and what it covers. For a **bug fix**, it opens with the regression test: `**Regression test:** <file>, <test> (TCase <name>)`, a test that fails without the fix and passes with it. Check that yourself before opening the PR: put the fixed files back to `main`, keep the test, and watch it fail. The reviewer repeats that check. If the fix can't be tested this way, say so explicitly instead, `**Regression test:** none, because ...` (a build or CI change, a fix to a test itself, a condition CI can't reproduce), and say how you verified the fix.
 
 **Ergonomics** lists anything in Lyra that was awkward to use while you worked: a missing stdlib function you hand-rolled, a name you guessed wrong, an unhelpful error message. Note them; don't fix them unless they're in scope. Repeat them in your final report.
 
