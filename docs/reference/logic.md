@@ -4,7 +4,7 @@
 
 [Reference index](index.md)
 
-Truth values and the short-circuiting [`and`](#and), [`or`](#or) and [`not`](#not). Only [`false`](#false) and [`nil`](lists.md#nil) are falsy; everything else, including `0` and `""`, is truthy.
+Truth values, the short-circuiting [`and`](#and) and [`or`](#or), and [`not`](#not). Only [`false`](#false) and [`nil`](lists.md#nil) are falsy; everything else, including `0` and `""`, is truthy.
 
 <a id="true"></a>
 
@@ -58,7 +58,7 @@ Stops at the first truthy operand. Returns operand values, not booleans: `(or fa
 
 ## `not`
 
-*special form*
+*function*
 
 ```lisp
 (not x)
