@@ -81,14 +81,17 @@ gh pr list -R $R --state closed --search "closed:>=$FROM is:unmerged" --limit 20
 ```
 A PR merged by `app/lyra-agent-app` merged without her; any other merger means it reached her. Count both groups by tier (`none` for an unlabelled PR), and count PRs closed unmerged separately.
 
-**Review rounds per PR.** For each PR merged or closed in the window, count the reviewer's reviews (each starts `**reviewer ·`), and note any that ended with Reconsider the approach:
+**Review rounds per PR.** For each PR closed in the window, and each PR still open, count the reviewer's reviews (each starts `**reviewer ·`) and the escalations among them (marked `<!-- reconsider-the-approach -->`):
 ```
-for n in $(gh pr list -R $R --state closed --search "closed:>=$FROM" --limit 200 --json number --jq '.[].number'); do
-  printf '%s\t%s\n' "$n" "$(gh api repos/$R/pulls/$n/reviews --paginate \
-    --jq '[.[] | select(.body|startswith("**reviewer"))] | "\(length)\t\(map(select(.body|contains("Reconsider the approach")))|length)"')"
+for state in closed open; do
+  search=$([ "$state" = closed ] && echo "closed:>=$FROM" || echo "is:open")
+  for n in $(gh pr list -R $R --state $state --search "$search" --limit 200 --json number --jq '.[].number'); do
+    printf '%s\t%s\t%s\n' "$state" "$n" "$(gh api repos/$R/pulls/$n/reviews --paginate \
+      --jq '[.[] | select(.body|startswith("**reviewer"))] | "\(length)\t\(map(select(.body|contains("<!-- reconsider-the-approach -->")))|length)"')"
+  done
 done
 ```
-Report the median and maximum, and list every PR at three rounds or more. PRs with no reviewer review predate the reviewer agent; leave them out.
+For closed PRs, report the median and maximum, and list every PR at three rounds or more. Report open PRs with two or more rounds separately, as currently looping. PRs with no reviewer review predate the reviewer agent, or haven't been reviewed yet; leave them out.
 
 **Reverts and follow-up fixes on mechanical merges.** A problem can surface weeks after a merge, so look back over every `tier: mechanical` PR merged in the last 60 days, and list what cross-referenced it during the window:
 ```

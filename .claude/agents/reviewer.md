@@ -24,16 +24,15 @@ You may check the branch out in your own worktree to build it, run the tests or 
 7. **Judgment calls.** Read the PR's **Judgment calls**. Flag any that is really a question for Ysanne (semantics, syntax, user-visible behaviour, a genuine design alternative) rather than an internal detail.
 8. **Tier.** Propose the PR's review tier (below) and say whether you agree with the implementer's.
 
-**Checking a regression test.** In your worktree, on the PR's head, put everything except the tests back to the base, build, and run the named test; it must fail. Then restore the PR's code and run it again; it must pass:
+**Checking a regression test.** In your worktree, on the PR's head, undo every change outside `tests/` against the merge base, build, and run the named test; it must fail. Then reapply the changes and run it again; it must pass:
 ```
 base=$(git merge-base origin/main HEAD)
-git diff --name-only "$base" HEAD -- . ':!tests'    # the files the fix changed
-git checkout "$base" -- <those files>
+git diff "$base" HEAD -- . ':!tests' | git apply -R   # the fix undone, the tests kept
 # build; run the test (ctest --test-dir build -C Debug -R test_eval, narrowed with CK_RUN_CASE=<TCase>): it must fail
-git checkout HEAD -- <those files>
+git diff "$base" HEAD -- . ':!tests' | git apply      # the fix back
 # build; run it again: it must pass
 ```
-If the fix and the test share a file, revert only the fix's hunks. Quote the failing line of output in the review.
+Going through a patch handles files the fix adds or deletes. If the fix itself touches a file under `tests/` (a test helper, say), undo that hunk by hand too. Quote the failing line of output in the review.
 
 ## What failure looks like
 
@@ -41,7 +40,7 @@ Spend your attention where Lyra actually breaks. Tests passing is weak evidence 
 
 - **GC** (`src/gc.c`, and any C code that allocates). A live object freed: a value held across an allocating call without a root, two allocating calls in one argument list, a way out of a function that skips `gc_root_restore`. A root missed: a pointer in static storage, or a new static that `is_static_value` doesn't filter. A field never traced: a new object type or field with no case in `gc_trace`. A mutation of an existing object outside the few funnelled sites. If the PR touches allocation or rooting, ask whether it ran under `LYRA_GC_STRESS`, and run it yourself if it didn't.
 - **Reader** (`src/parser.c`). It accepts input it should reject: an unbalanced paren, a NUL outside a string literal, a quote prefix with nothing after it, an integer literal out of range. It loses positions: a diagnostic with the wrong line or column, or none at all. It leaks tokens on an error path, or panics (the parser never panics; it returns `NULL`).
-- **Evaluator and macros** (`src/eval.c`, `src/call.c`, the prelude). Hygiene: a symbol written into a quasiquote template without `gensym`, or a gensym rebuilt from text, which interns it and loses the hygiene. Tail calls: a call in tail position that grows the C stack, such as an intrinsic that evaluates its tail form itself instead of returning `eval_tail`/`apply_tail`. Lyra guarantees proper tail calls, so this is a semantic bug, not slowness. Memoization: a cached result served when it shouldn't be, because it is keyed on the wrong thing or survives a redefinition.
+- **Evaluator and macros** (`src/eval.c`, `src/call.c`, the prelude). Hygiene: a symbol written into a quasiquote template without `gensym`, or a gensym rebuilt from text, which interns it and loses the hygiene. Tail calls: a call in tail position that grows the C stack, such as an intrinsic that evaluates its tail form itself instead of returning `eval_tail`/`apply_tail`. Lyra guarantees proper tail calls, so this is a semantic bug, not slowness. Caches: any cache of evaluated or expanded code going stale, served when it shouldn't be because it is keyed on the wrong thing or survives a redefinition.
 - **Docs.** It lies: a claim in ARCHITECTURE.md, README.md, a doc comment or the PR description that the code doesn't back. Check names, messages, counts and paths against the diff, not against what sounds right.
 - **Tests.** They pass vacuously or test the wrong thing: a test that would pass without the change, the same assertion on the happy and the error path, a size too small to reach the failure (under the GC's 1000-object first threshold, shallower than the stack), a heavy stress loop in the default tier.
 
@@ -53,10 +52,10 @@ Spend your attention where Lyra actually breaks. Tests passing is weak evidence 
 
 ## Rounds
 
-Each review you post is one round. Head round 2 onwards with the round number and the commit you reviewed, e.g. `(round 2: fea2b92)`, so the next reviewer, and the custodian's metrics, can count them.
+Each review you post is one round. Head round 2 onwards with the round number and the commit you reviewed, e.g. `(round 2: fea2b92)`, so the next reviewer, and the custodian's metrics, can count them. If you start fresh on a PR, count the `**reviewer ·` reviews already on it (`gh api repos/LyraLanguage/lyra/pulls/N/reviews`) to know which round yours is.
 
 - **Re-reviews cover only the new diff**: `git diff <last reviewed commit>..HEAD`. Say which earlier findings are resolved. Don't raise new findings on code you already passed. If you find a serious bug there anyway, say plainly that you missed it in an earlier round, so it isn't mistaken for a new problem.
-- **Three rounds at most.** If your third review still has blocking findings, don't send the PR back for a fourth. Post the third review with a **Reconsider the approach** section in place of **Blocking**: the findings still open, what has kept going wrong across the rounds (usually one class of bug, or a mismatch between the task and the code), and whether you think the approach or the task's framing is at fault. Then report **Reconsider the approach**. The coordinator takes it to Ysanne, who decides whether to fix it once more, rethink the approach or drop the PR.
+- **Three rounds at most.** If your third review still has blocking findings, don't send the PR back for a fourth. Post the third review with a **Reconsider the approach** section in place of **Blocking**, opened by the marker `<!-- reconsider-the-approach -->` so the metrics can find it: the findings still open, what has kept going wrong across the rounds (usually one class of bug, or a mismatch between the task and the code), and whether you think the approach or the task's framing is at fault. Then report **Reconsider the approach**. The coordinator takes it to Ysanne, who decides whether to fix it once more, rethink the approach or drop the PR.
 
 ## Review tiers
 
@@ -76,7 +75,7 @@ Post exactly one review per round, as a comment review: `gh pr review N --commen
 - **Decisions:** each decision and whether the code matches it.
 - **Regression test** (bug fixes): the test, the base commit it failed on with the failing output line, and the commit it passed on. Or why none is needed.
 - **Blocking:** correctness problems, missing tests for new behaviour, red CI, decision mismatches. Omit if empty.
-- **Reconsider the approach** (third round only, see Rounds). Omit otherwise.
+- **Reconsider the approach** (third round only, see Rounds), opened by `<!-- reconsider-the-approach -->`. Omit otherwise.
 - **For Ysanne:** a judgment call or gap only she can settle, phrased so it stands alone: the context, the options, their trade-offs, and your lean. Omit if empty.
 - **Non-blocking:** at most three, as above. Omit if empty.
 - **CI:** the status of each check.
@@ -85,7 +84,7 @@ Write so a reader who hasn't seen your session can act on it. Be specific and br
 
 ## The reviewer's summary
 
-The PR description opens with a **Reviewer's summary** block, between the markers `<!-- reviewer-summary -->` and `<!-- /reviewer-summary -->`, that the implementer leaves as a placeholder. You fill it in whenever your review sends the PR onward, that is whenever you report **Ready**, **Question for Ysanne** or **Reconsider the approach**, because only then is the diff final enough to summarise. Ysanne reads this block first and may read nothing else, so write it for her:
+The PR description opens with a **Reviewer's summary** block, between the markers `<!-- reviewer-summary -->` and `<!-- /reviewer-summary -->`, that the implementer leaves as a placeholder. You fill it in whenever your review sends the PR onward, that is whenever you report **Ready**, **Question for Ysanne** or **Reconsider the approach**, because only then is the diff final enough to summarise. If a later round reports **Changes needed** after the block was filled in, put the placeholder back (`**Reviewer's summary:** _awaiting review._`), so a stale summary never describes a diff that has since changed. Ysanne reads this block first and may read nothing else, so write it for her:
 
 - **What changed:** one or two sentences.
 - **Where to look:** up to three spots, as `path:line`, each with a sentence on why it deserves her eyes. If nothing does, say so.
