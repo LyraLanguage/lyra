@@ -106,8 +106,9 @@ These are raw totals, not reset by Ysanne's replies. For closed PRs, report the 
 **Update churn.** For each PR merged in the window, count the commits whose message starts "Merge branch" (what `gh pr update-branch` adds), and the interaction re-checks among its reviews (marked `<!-- interaction-recheck -->`, `agents/reviewer.md`). Raw totals and the maximum, with PR numbers; they feed the merge-queue threshold above:
 ```
 for n in $(gh pr list -R $R --state merged --search "merged:>=$FROM" --limit 200 --json number --jq '.[].number'); do
-  printf '%s	%s	%s
-' "$n"     "$(gh api repos/$R/pulls/$n/commits --paginate --jq '[.[] | select(.commit.message|startswith("Merge branch"))] | length')"     "$(gh api repos/$R/pulls/$n/reviews --paginate --jq '[.[] | select(.body|contains("<!-- interaction-recheck -->"))] | length')"
+  printf '%s\t%s\t%s\n' "$n" \
+    "$(gh api repos/$R/pulls/$n/commits --paginate --jq '[.[] | select(.commit.message|startswith("Merge branch"))] | length')" \
+    "$(gh api repos/$R/pulls/$n/reviews --paginate --jq '[.[] | select(.body|contains("<!-- interaction-recheck -->"))] | length')"
 done
 ```
 
