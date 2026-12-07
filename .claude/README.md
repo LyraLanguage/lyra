@@ -91,24 +91,24 @@ gh pr list -R $R --state closed --search "closed:>=$FROM is:unmerged" --limit 20
 ```
 A PR merged by `au-to-pi-lot` reached Ysanne; one merged by `app/lyra-agent-app` merged without her. Count both groups by tier (`none` for an unlabelled PR), and count PRs closed unmerged separately. A merge by anyone else is an anomaly: count it in neither group, list it on its own, and flag it in the trend line.
 
-**Review rounds per PR.** For each PR closed in the window, and each PR still open, count the reviewer's reviews (each starts `**reviewer ·`, except interaction re-checks, which are not rounds) and the escalations among them (marked `<!-- reconsider-the-approach -->`):
+**Review rounds per PR.** For each PR closed in the window, and each PR still open, count the reviewer's reviews (each starts `**reviewer ·`, except interaction re-checks, which are not rounds) and the escalations among them (first line ends `· reconsider the approach`):
 ```
 for state in closed open; do
   search=$([ "$state" = closed ] && echo "closed:>=$FROM" || echo "is:open")
   for n in $(gh pr list -R $R --state $state --search "$search" --limit 200 --json number --jq '.[].number'); do
     printf '%s\t%s\t%s\n' "$state" "$n" "$(gh api repos/$R/pulls/$n/reviews --paginate \
-      --jq '[.[] | select((.body|startswith("**reviewer")) and (.body|contains("<!-- interaction-recheck -->")|not))] | "\(length)\t\(map(select(.body|contains("<!-- reconsider-the-approach -->")))|length)"')"
+      --jq '[.[] | select((.body|startswith("**reviewer")) and (.body|split("\n")[0]|contains("interaction re-check")|not))] | "\(length)\t\(map(select(.body|split("\n")[0]|contains("reconsider the approach")))|length)"')"
   done
 done
 ```
 These are raw totals, not reset by Ysanne's replies. For closed PRs, report the median and maximum, and list every PR at three rounds or more. Report open PRs with two or more rounds separately, as currently looping. PRs with no reviewer review predate the reviewer agent, or haven't been reviewed yet; leave them out.
 
-**Update churn.** For each PR merged in the window, count the commits whose message starts "Merge branch" (what `gh pr update-branch` adds), and the interaction re-checks among its reviews (marked `<!-- interaction-recheck -->`, `agents/reviewer.md`). Raw totals and the maximum, with PR numbers; they feed the merge-queue threshold above:
+**Update churn.** For each PR merged in the window, count the commits whose message starts "Merge branch" (what `gh pr update-branch` adds), and the interaction re-checks among its reviews (first line contains `interaction re-check`, `agents/reviewer.md`). Raw totals and the maximum, with PR numbers; they feed the merge-queue threshold above:
 ```
 for n in $(gh pr list -R $R --state merged --search "merged:>=$FROM" --limit 200 --json number --jq '.[].number'); do
   printf '%s\t%s\t%s\n' "$n" \
     "$(gh api repos/$R/pulls/$n/commits --paginate --jq '[.[] | select(.commit.message|startswith("Merge branch"))] | length')" \
-    "$(gh api repos/$R/pulls/$n/reviews --paginate --jq '[.[] | select(.body|contains("<!-- interaction-recheck -->"))] | length')"
+    "$(gh api repos/$R/pulls/$n/reviews --paginate --jq '[.[] | select(.body|split("\n")[0]|contains("interaction re-check"))] | length')"
 done
 ```
 
