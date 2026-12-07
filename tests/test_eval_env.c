@@ -303,6 +303,9 @@ START_TEST(test_eval_import_in_context)
     run(&in, "(define f (%make-eval-env))");
     run(&in, "(%eval '(import lyra_evalenv_mod (em-val)) e)");
     ASSERT_TRUE(&in, "(= (%eval 'em-val e) 42)");
+    // import leaks no helpers into the importing scope (#144)
+    ASSERT_TRUE(&in, "(is-nil (%eval '(get-var 'find-export) e))");
+    ASSERT_TRUE(&in, "(is-nil (%eval '(get-var 'find-mod) e))");
     ASSERT_TRUE(&in, "(= (%eval '(get-var '*module-loaded-lyra_evalenv_mod*) e) true)");
     ASSERT_TRUE(&in, "(not (is-nil (%eval '*module-exports* e)))");
     // Nothing reached the caller or the other context

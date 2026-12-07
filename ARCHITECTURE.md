@@ -426,7 +426,7 @@ Available built-in functions and special forms defined in [src/prelude.c](src/pr
   - Defines only the listed symbols in the current scope
   - Track loading via `*module-loaded-<name>*` marker variables
   - **Implementation**: Fully derived macro (not an intrinsic!)
-  - Uses `begin`, `string`, `symbol`, `get-var` and `map`; the loading is done by the prelude helpers `load-module-dir` and `load-files`, which call `list-directory`, `load-file` and `%eval-string`
+  - Uses `begin`, `string`, `symbol`, `get-var` and `map`; the export lookup is done by the internal `%module-lookup`/`%find-export` (hoisted into the prelude so `import` binds no helper names in the importer's scope, #144), and the loading by the prelude helpers `load-module-dir` and `load-files`, which call `list-directory`, `load-file` and `%eval-string`
 - `match` - Pattern matching (intrinsic special form, `intrinsic_match` in [src/intrinsics.c](src/intrinsics.c))
   - Syntax: `(match expr (pattern1 body...) (pattern2 body...) ...)`: each clause is a pattern followed by its body forms, and the last body form is in tail position
   - Supports: literal values, quoted symbols, variable binding, list patterns, variadic patterns (`*args`), value patterns (`,expr`)
