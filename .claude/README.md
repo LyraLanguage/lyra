@@ -65,6 +65,16 @@ Every agent PR carries one of three labels, `tier: mechanical`, `tier: specified
 
 The `main` ruleset requires all three CI jobs (Linux CMake, Linux Makefile, Windows MSVC) to pass before any merge, so GitHub itself refuses a merge on red CI. The coordinator still runs `gh pr checks N` before merging, as a courtesy, so it doesn't attempt a merge that would be refused. The reviewer posts its review as a plain comment review (`gh pr review N --comment`), because GitHub doesn't let an account approve or request changes on its own PR, and every agent PR is the bot's.
 
+### Keeping PRs current with `main`
+
+The `main` ruleset has **"Require branches to be up to date before merging"** on (Settings, Rules, `main-no-merge-without-pr`, Require status checks; `strict_required_status_checks_policy`), so a PR that doesn't contain `main`'s tip can't merge. That removes merge-order hazards such as #129/#152, where git reported no conflict but a test written for the old `foldr` argument order silently stopped testing anything. The setting is Ysanne's to switch on; it isn't part of any PR. The coordinator keeps open PRs from piling up blocked:
+
+1. **Update.** Each `[#N PR merged]` line from the poller is the cue to run `gh pr update-branch M` on every other open PR. It merges `main` into the PR on GitHub's side, and CI reruns. Use merge commits, not `--rebase`: a rebase force-pushes over branches that implementers and reviewers have checked out.
+2. **Conflicts.** If GitHub reports one, the PR goes back to its implementer through `SendMessage`.
+3. **Re-review.** CI alone misses semantic hazards, so after an update the reviewer checks the PR against what just merged (`agents/reviewer.md`, "Interaction re-checks"). If the merged PR clearly doesn't touch the same area (say, a `.claude/`-only change against a C change), the coordinator may skip the re-review and say so in its report.
+
+Updates cost O(n^2) CI runs in the number of open PRs, which is fine at two or three. Move to GitHub's merge queue once open PRs routinely exceed about four, or the custodian's counts (see "Tiering metrics") show update or re-review churn.
+
 ### Review rounds and escalation
 
 The reviewer posts one review per round and allows three rounds at most, counted since Ysanne's (`au-to-pi-lot`) last comment or review on the PR: each reply from her resets the count. A third review that still has blocking findings ends with **Reconsider the approach** instead of going back to the implementer (`agents/reviewer.md`, "Rounds"). The coordinator then puts the PR on the decision board as Needs decision, with the reviewer's account of what kept going wrong, and the PR waits for Ysanne: one more fix, a different approach, or closing it.
@@ -92,6 +102,14 @@ for state in closed open; do
 done
 ```
 These are raw totals, not reset by Ysanne's replies. For closed PRs, report the median and maximum, and list every PR at three rounds or more. Report open PRs with two or more rounds separately, as currently looping. PRs with no reviewer review predate the reviewer agent, or haven't been reviewed yet; leave them out.
+
+**Update churn.** For each PR merged in the window, count the "Merge branch 'main'" commits that `gh pr update-branch` added to it, and the interaction re-checks among its reviews (`agents/reviewer.md`). Raw totals and the maximum, with PR numbers; they feed the merge-queue threshold above:
+```
+for n in $(gh pr list -R $R --state merged --search "merged:>=$FROM" --limit 200 --json number --jq '.[].number'); do
+  printf '%s	%s
+' "$n" "$(gh api repos/$R/pulls/$n/commits --paginate --jq '[.[] | select(.commit.message|startswith("Merge branch"))] | length')"
+done
+```
 
 **Reverts and follow-up fixes on mechanical merges.** A problem can surface weeks after a merge, so look back over every `tier: mechanical` PR merged in the last 60 days, and list what cross-referenced it during the window:
 ```

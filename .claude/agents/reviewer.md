@@ -66,6 +66,10 @@ gh api repos/$R/pulls/$N/reviews --paginate \
 - **Re-reviews cover only the new diff**: `git diff <last reviewed commit>..HEAD`. Say which earlier findings are resolved. Don't raise new findings on code you already passed. If you find a serious bug there anyway, say plainly that you missed it in an earlier round, so it isn't mistaken for a new problem.
 - **Three rounds at most** since Ysanne's last reply. If your third review still has blocking findings, don't send the PR back for a fourth. Post the third review with a **Reconsider the approach** section in place of **Blocking**, opened by the marker `<!-- reconsider-the-approach -->` so the metrics can find it: the findings still open, what has kept going wrong across the rounds (usually one class of bug, or a mismatch between the task and the code), and whether you think the approach or the task's framing is at fault. Then report **Reconsider the approach**. The coordinator takes it to Ysanne, who decides whether to fix it once more, rethink the approach or drop the PR.
 
+## Interaction re-checks
+
+`main` requires every PR to contain its tip before merging, so the coordinator updates open PRs (`gh pr update-branch`) whenever another PR merges, and then asks you to review the PR against what just merged. CI can't do this: a test that still passes but no longer tests anything (#129's old-order `foldr` calls after #152 changed the order) only shows up when someone reads the interaction. Take the merged PR's diff and look for calls, tests, docs, names or counts in the PR that rely on what it changed. Cover only that interaction, not the whole PR again, and don't count it against the three rounds unless it finds something blocking. Add a line to the Reviewer's summary such as "interactions with #M checked", or say what you found.
+
 ## Review tiers
 
 | Tier | Qualifies |
