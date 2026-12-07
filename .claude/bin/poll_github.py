@@ -13,9 +13,13 @@ coordinator handles the events and starts it again. Events:
 Anything authored by a bot account (including our own App) is ignored.
 Events by the owner (Ysanne, LYRA_OWNER) print as they are. Events by anyone
 else, comments, reviews, new issues and closes or merges alike, start with
-"[not Ysanne]": the repo is public, and only the owner's events can carry a
-decision or an approval. They are still reported, so outside activity isn't
-hidden.
+that person's role on the repo, e.g. "[write]" or "[read]" (role_name from
+the collaborator-permission endpoint; on a public repo everyone has at least
+"read"). "[none]" means GitHub doesn't know the login, and "[?]" means the
+lookup failed. Roles are cached for the poller's lifetime (failures are not).
+Authority comes from the owner's login alone, never from a role: an "[admin]"
+event is still not a decision or an approval from Ysanne. Such events are
+reported so that outside activity isn't hidden.
 
 Progress is kept in a state file, so each restart picks up exactly where the
 last run stopped. On the very first run there's no state, and it starts from
@@ -50,7 +54,7 @@ OVERLAP = timedelta(seconds=30)  # re-query a little history; `seen` dedupes it
 SEEN_LIMIT = 2000
 SNIPPET = 160
 FAILURE_LIMIT = 5
-NOT_OWNER = "[not Ysanne] "
+ROLES = {}  # login -> role_name, for the poller's lifetime
 
 
 def utcnow():
@@ -80,9 +84,26 @@ def is_human(obj):
     return user.get("type") != "Bot"
 
 
-def mark(login, owner):
-    """The prefix for an event by `login`: empty for the owner, a warning for anyone else."""
-    return "" if login == owner else NOT_OWNER
+def role_of(repo, login):
+    """`login`'s role on `repo` (admin, maintain, write, triage, read), "none" or "?"."""
+    if login in ROLES:
+        return ROLES[login]
+    try:
+        role = gh_api(f"repos/{repo}/collaborators/{login}/permission").get("role_name") or "?"
+    except RuntimeError as e:
+        if "HTTP 404" not in str(e):
+            print(f"poll_github: role lookup for {login}: {e}", file=sys.stderr, flush=True)
+            return "?"  # not cached, so the next event retries
+        role = "none"
+    ROLES[login] = role
+    return role
+
+
+def mark(repo, login, owner):
+    """The prefix for an event by `login`: empty for the owner, the role for anyone else."""
+    if login and login == owner:
+        return ""
+    return f"[{role_of(repo, login) if login else '?'}] "
 
 
 def snippet(body):
@@ -104,7 +125,7 @@ def collect(repo, owner, since):
         edited = " (edited)" if c["updated_at"] != c["created_at"] else ""
         n = number_from_url(c.get("issue_url"))
         yield (f"ic:{c['id']}:{c['updated_at']}", c["updated_at"],
-               f"{mark(c['user']['login'], owner)}[#{n} comment{edited}] {c['user']['login']}: {snippet(c['body'])} {c['html_url']}")
+               f"{mark(repo, c['user']['login'], owner)}[#{n} comment{edited}] {c['user']['login']}: {snippet(c['body'])} {c['html_url']}")
 
     for c in gh_api(f"repos/{repo}/pulls/comments?since={s}&sort=updated&per_page=100"):
         if not is_human(c):
@@ -112,7 +133,7 @@ def collect(repo, owner, since):
         edited = " (edited)" if c["updated_at"] != c["created_at"] else ""
         n = number_from_url(c.get("pull_request_url"))
         yield (f"rc:{c['id']}:{c['updated_at']}", c["updated_at"],
-               f"{mark(c['user']['login'], owner)}[#{n} review comment{edited} on {c.get('path')}] "
+               f"{mark(repo, c['user']['login'], owner)}[#{n} review comment{edited} on {c.get('path')}] "
                f"{c['user']['login']}: "
                f"{snippet(c['body'])} {c['html_url']}")
 
@@ -121,7 +142,7 @@ def collect(repo, owner, since):
         kind = "PR" if "pull_request" in i else "issue"
         if is_human(i) and parse_ts(i["created_at"]) >= since:
             yield (f"new:{i['id']}", i["created_at"],
-                   f"{mark(i['user']['login'], owner)}[#{i['number']} new {kind}] {i['user']['login']}: {i['title']} {i['html_url']}")
+                   f"{mark(repo, i['user']['login'], owner)}[#{i['number']} new {kind}] {i['user']['login']}: {i['title']} {i['html_url']}")
 
         if i.get("closed_at") and parse_ts(i["closed_at"]) >= since:
             # The list endpoint doesn't say who closed it; one extra call per closure.
@@ -132,7 +153,7 @@ def collect(repo, owner, since):
             what = "merged" if merged else ("closed unmerged" if kind == "PR" else "closed")
             reason = f" ({i['state_reason']})" if kind == "issue" and i.get("state_reason") else ""
             yield (f"closed:{i['id']}:{i['closed_at']}", i["closed_at"],
-                   f"{mark(closer.get('login'), owner)}[#{i['number']} {kind} {what}{reason}] "
+                   f"{mark(repo, closer.get('login'), owner)}[#{i['number']} {kind} {what}{reason}] "
                    f"by {closer.get('login', '?')}: "
                    f"{i['title']} {i['html_url']}")
 
@@ -144,7 +165,7 @@ def collect(repo, owner, since):
                 continue
             body = f": {snippet(r['body'])}" if r.get("body") else ""
             yield (f"rv:{r['id']}", submitted,
-                   f"{mark(r['user']['login'], owner)}[#{pr['number']} review {r['state']}] {r['user']['login']}{body} {r['html_url']}")
+                   f"{mark(repo, r['user']['login'], owner)}[#{pr['number']} review {r['state']}] {r['user']['login']}{body} {r['html_url']}")
 
 
 def load_state(path):
