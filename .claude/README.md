@@ -67,7 +67,7 @@ The `main` ruleset requires all three CI jobs (Linux CMake, Linux Makefile, Wind
 
 ### Review rounds and escalation
 
-The reviewer posts one review per round and allows three rounds at most. A third review that still has blocking findings ends with **Reconsider the approach** instead of going back to the implementer (`agents/reviewer.md`, "Rounds"). The coordinator then puts the PR on the decision board as Needs decision, with the reviewer's account of what kept going wrong, and the PR waits for Ysanne: one more fix, a different approach, or closing it.
+The reviewer posts one review per round and allows three rounds at most, counted since Ysanne's (`au-to-pi-lot`) last comment or review on the PR: each reply from her resets the count. A third review that still has blocking findings ends with **Reconsider the approach** instead of going back to the implementer (`agents/reviewer.md`, "Rounds"). The coordinator then puts the PR on the decision board as Needs decision, with the reviewer's account of what kept going wrong, and the PR waits for Ysanne: one more fix, a different approach, or closing it.
 
 ### Tiering metrics
 
@@ -91,7 +91,7 @@ for state in closed open; do
   done
 done
 ```
-For closed PRs, report the median and maximum, and list every PR at three rounds or more. Report open PRs with two or more rounds separately, as currently looping. PRs with no reviewer review predate the reviewer agent, or haven't been reviewed yet; leave them out.
+These are raw totals, not reset by Ysanne's replies. For closed PRs, report the median and maximum, and list every PR at three rounds or more. Report open PRs with two or more rounds separately, as currently looping. PRs with no reviewer review predate the reviewer agent, or haven't been reviewed yet; leave them out.
 
 **Reverts and follow-up fixes on mechanical merges.** A problem can surface weeks after a merge, so look back over every `tier: mechanical` PR merged in the last 60 days, and list what cross-referenced it during the window:
 ```

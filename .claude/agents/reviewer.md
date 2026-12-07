@@ -52,10 +52,19 @@ Spend your attention where Lyra actually breaks. Tests passing is weak evidence 
 
 ## Rounds
 
-Each review you post is one round. Head round 2 onwards with the round number and the commit you reviewed, e.g. `(round 2: fea2b92)`, so the next reviewer, and the custodian's metrics, can count them. If you start fresh on a PR, count the `**reviewer ·` reviews already on it (`gh api repos/LyraLanguage/lyra/pulls/N/reviews`) to know which round yours is.
+Each review you post is one round. The count starts again whenever Ysanne (`au-to-pi-lot`) replies on the PR, with a comment, an inline comment or a review: her reply resets the cap. Head round 2 onwards with the round number and the commit you reviewed, e.g. `(round 2: fea2b92)`, so the next reviewer can count. If you start fresh on a PR, find her last reply and count the `**reviewer ·` reviews posted after it; yours is the next round:
+```
+R=LyraLanguage/lyra; N=<PR number>
+since=$( { gh api repos/$R/issues/$N/comments --paginate --jq '.[] | select(.user.login=="au-to-pi-lot") | .created_at'
+  gh api repos/$R/pulls/$N/comments --paginate --jq '.[] | select(.user.login=="au-to-pi-lot") | .created_at'
+  gh api repos/$R/pulls/$N/reviews --paginate --jq '.[] | select(.user.login=="au-to-pi-lot") | .submitted_at'
+  echo 1970-01-01T00:00:00Z; } | sort | tail -1)
+gh api repos/$R/pulls/$N/reviews --paginate \
+  --jq "[.[] | select((.body|startswith(\"**reviewer\")) and .submitted_at > \"$since\")] | length"
+```
 
 - **Re-reviews cover only the new diff**: `git diff <last reviewed commit>..HEAD`. Say which earlier findings are resolved. Don't raise new findings on code you already passed. If you find a serious bug there anyway, say plainly that you missed it in an earlier round, so it isn't mistaken for a new problem.
-- **Three rounds at most.** If your third review still has blocking findings, don't send the PR back for a fourth. Post the third review with a **Reconsider the approach** section in place of **Blocking**, opened by the marker `<!-- reconsider-the-approach -->` so the metrics can find it: the findings still open, what has kept going wrong across the rounds (usually one class of bug, or a mismatch between the task and the code), and whether you think the approach or the task's framing is at fault. Then report **Reconsider the approach**. The coordinator takes it to Ysanne, who decides whether to fix it once more, rethink the approach or drop the PR.
+- **Three rounds at most** since Ysanne's last reply. If your third review still has blocking findings, don't send the PR back for a fourth. Post the third review with a **Reconsider the approach** section in place of **Blocking**, opened by the marker `<!-- reconsider-the-approach -->` so the metrics can find it: the findings still open, what has kept going wrong across the rounds (usually one class of bug, or a mismatch between the task and the code), and whether you think the approach or the task's framing is at fault. Then report **Reconsider the approach**. The coordinator takes it to Ysanne, who decides whether to fix it once more, rethink the approach or drop the PR.
 
 ## Review tiers
 
