@@ -16,7 +16,8 @@ else, comments, reviews, new issues and closes or merges alike, start with
 that person's role on the repo, e.g. "[write]" or "[read]" (role_name from
 the collaborator-permission endpoint; on a public repo everyone has at least
 "read"). "[none]" means GitHub doesn't know the login, and "[?]" means the
-lookup failed. Roles are cached for the poller's lifetime (failures are not).
+lookup failed. "[read]" usually means someone who isn't a collaborator at
+all (on a public repo everyone has read). Roles are cached for the poller's lifetime (failures are not).
 Authority comes from the owner's login alone, never from a role: an "[admin]"
 event is still not a decision or an approval from Ysanne. Such events are
 reported so that outside activity isn't hidden.
