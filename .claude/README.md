@@ -67,9 +67,9 @@ The `main` ruleset requires all three CI jobs (Linux CMake, Linux Makefile, Wind
 
 ### Keeping PRs current with `main`
 
-The `main` ruleset has **"Require branches to be up to date before merging"** on (Settings, Rules, `main-no-merge-without-pr`, Require status checks; `strict_required_status_checks_policy`), so a PR that doesn't contain `main`'s tip can't merge. That removes merge-order hazards such as #129/#152, where git reported no conflict but a test written for the old `foldr` argument order silently stopped testing anything. The setting is Ysanne's to switch on; it isn't part of any PR. The coordinator keeps open PRs from piling up blocked:
+Merge-order hazards, such as #129/#152 (git reported no conflict, but a test written for the old `foldr` argument order silently stopped testing anything), are removed by requiring every PR to contain `main`'s tip before it merges. GitHub enforces that with **"Require branches to be up to date before merging"** in the `main-no-merge-without-pr` ruleset (Settings, Rules, Require status checks; `strict_required_status_checks_policy`). Ysanne turns it on; it isn't part of any PR. Until she does, the coordinator's updates below are the only guard, and once it is on they keep PRs from piling up blocked:
 
-1. **Update.** Each `[#N PR merged]` line from the poller is the cue to run `gh pr update-branch M` on every other open PR. It merges `main` into the PR on GitHub's side, and CI reruns. Use merge commits, not `--rebase`: a rebase force-pushes over branches that implementers and reviewers have checked out.
+1. **Update.** After every merge to `main` (the poller's `[#N PR merged]` line for Ysanne's merges, which it prints because she isn't a bot, and straight after the coordinator's own `gh pr merge`, which the poller ignores), run `gh pr update-branch M` on every other open PR. It merges `main` into the PR on GitHub's side, and CI reruns. Use merge commits, not `--rebase`: a rebase force-pushes over branches that implementers and reviewers have checked out. An implementer who gets a PR back after an update runs `git pull` (or fetches and merges) before pushing, and never `--force`.
 2. **Conflicts.** If GitHub reports one, the PR goes back to its implementer through `SendMessage`.
 3. **Re-review.** CI alone misses semantic hazards, so after an update the reviewer checks the PR against what just merged (`agents/reviewer.md`, "Interaction re-checks"). If the merged PR clearly doesn't touch the same area (say, a `.claude/`-only change against a C change), the coordinator may skip the re-review and say so in its report.
 
@@ -91,23 +91,23 @@ gh pr list -R $R --state closed --search "closed:>=$FROM is:unmerged" --limit 20
 ```
 A PR merged by `au-to-pi-lot` reached Ysanne; one merged by `app/lyra-agent-app` merged without her. Count both groups by tier (`none` for an unlabelled PR), and count PRs closed unmerged separately. A merge by anyone else is an anomaly: count it in neither group, list it on its own, and flag it in the trend line.
 
-**Review rounds per PR.** For each PR closed in the window, and each PR still open, count the reviewer's reviews (each starts `**reviewer ·`) and the escalations among them (marked `<!-- reconsider-the-approach -->`):
+**Review rounds per PR.** For each PR closed in the window, and each PR still open, count the reviewer's reviews (each starts `**reviewer ·`, except interaction re-checks, which are not rounds) and the escalations among them (marked `<!-- reconsider-the-approach -->`):
 ```
 for state in closed open; do
   search=$([ "$state" = closed ] && echo "closed:>=$FROM" || echo "is:open")
   for n in $(gh pr list -R $R --state $state --search "$search" --limit 200 --json number --jq '.[].number'); do
     printf '%s\t%s\t%s\n' "$state" "$n" "$(gh api repos/$R/pulls/$n/reviews --paginate \
-      --jq '[.[] | select(.body|startswith("**reviewer"))] | "\(length)\t\(map(select(.body|contains("<!-- reconsider-the-approach -->")))|length)"')"
+      --jq '[.[] | select((.body|startswith("**reviewer")) and (.body|contains("<!-- interaction-recheck -->")|not))] | "\(length)\t\(map(select(.body|contains("<!-- reconsider-the-approach -->")))|length)"')"
   done
 done
 ```
 These are raw totals, not reset by Ysanne's replies. For closed PRs, report the median and maximum, and list every PR at three rounds or more. Report open PRs with two or more rounds separately, as currently looping. PRs with no reviewer review predate the reviewer agent, or haven't been reviewed yet; leave them out.
 
-**Update churn.** For each PR merged in the window, count the "Merge branch 'main'" commits that `gh pr update-branch` added to it, and the interaction re-checks among its reviews (`agents/reviewer.md`). Raw totals and the maximum, with PR numbers; they feed the merge-queue threshold above:
+**Update churn.** For each PR merged in the window, count the commits whose message starts "Merge branch" (what `gh pr update-branch` adds), and the interaction re-checks among its reviews (marked `<!-- interaction-recheck -->`, `agents/reviewer.md`). Raw totals and the maximum, with PR numbers; they feed the merge-queue threshold above:
 ```
 for n in $(gh pr list -R $R --state merged --search "merged:>=$FROM" --limit 200 --json number --jq '.[].number'); do
-  printf '%s	%s
-' "$n" "$(gh api repos/$R/pulls/$n/commits --paginate --jq '[.[] | select(.commit.message|startswith("Merge branch"))] | length')"
+  printf '%s	%s	%s
+' "$n"     "$(gh api repos/$R/pulls/$n/commits --paginate --jq '[.[] | select(.commit.message|startswith("Merge branch"))] | length')"     "$(gh api repos/$R/pulls/$n/reviews --paginate --jq '[.[] | select(.body|contains("<!-- interaction-recheck -->"))] | length')"
 done
 ```
 
