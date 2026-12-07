@@ -258,7 +258,7 @@ Available built-in functions and special forms defined in [src/prelude.c](src/pr
   - See Module System section for details
 
 **Logic** (functions):
-- `not` - an ordinary intrinsic function (#130), not a special form: `(map not xs)` and `(apply not '(false))` work. `(not x)` returns `true` or `false` by the Truthiness rule: `(not 0)` → `false`, `(not nil)` → `true`
+- `not` - an ordinary intrinsic function (#130), not a special form: `(map not xs)` and `(apply not (list false))` work. `(not x)` returns `true` or `false` by the Truthiness rule: `(not 0)` → `false`, `(not nil)` → `true`
 
 **Arithmetic**:
 - `+`, `-`, `*` - Basic arithmetic (variadic). All operands must be the same numeric type; mixing int and float panics (no implicit conversion). `(+)` is `0`, `(*)` is `1`, `(- x)` negates (`(- 5)` is `-5`; int `+ - *` and negation wrap around in two's complement, computed in unsigned arithmetic to avoid signed-overflow UB; `(- INT_MIN)` is `INT_MIN`); `(-)` panics with `- expects at least 1 argument, but got 0`.
@@ -661,7 +661,7 @@ The Lyra interpreter supports multiple modes:
 - Never build a gensym'd name as text (`string`/`symbol`/`%eval-string`). That yields an interned symbol and throws away the hygiene. No prelude macro does this. `import`'s `*module-loaded-...*` markers are deliberately interned, because every `import` of a module must find the same marker
 
 ## Testing
-- **Test Coverage**: 292 tests across 10 test files, all passing ✅ (including 18 `match` pattern-matching tests), plus the `cli_process_test` ctest
+- **Test Coverage**: 293 tests across 10 test files, all passing ✅ (including 18 `match` pattern-matching tests), plus the `cli_process_test` ctest
   - `test_eval.c`: 140 tests covering evaluation, special forms, macros, recursion, folds, list functions, gensym, match patterns, print/write, panics, and the stack guard (deep Lyra recursion, and `repr`/`values_equal`/`value_hash`/`value_unhashable_part` on a nest as deep as the stack (see "Test tiers and speed" below), all panic with the overflow message and leave the interpreter usable; a 1M-iteration tail loop does not)
   - `test_list.c`: 25 tests covering list operations
   - `test_parser.c`: 27 tests covering lexing and parsing (including integer literal bounds, and nesting too deep for the stack: parens, closed or not, and quotes nested as deep as the stack are a `PARSE_ERROR`; see "Test tiers and speed" below), and length-carrying input: NUL outside a string literal is an error (in lists, after `'`, after a symbol, in comments), NUL inside a literal is a byte, only `length` bytes are read, `parse_next` walks forms with positions carried across them, non-ASCII bytes, unbalanced parens (statuses for a stray `)` and a dangling quote prefix, column-1 forms inside a closed form stay valid, every diagnostic path run with output on, including nesting deeper than the rescan's initial stack)
