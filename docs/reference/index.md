@@ -79,14 +79,15 @@ Every built-in name: special forms, functions, macros and values. From a termina
 | [`int`](conversion.md#int) | function | Convert a number to an int, truncating a float toward zero. |
 | [`intersection`](dicts.md#intersection) | function | The set of members in every one of the sets. |
 | [`is-boolean`](predicates.md#is-boolean) | function | [`true`](logic.md#true) if `x` is [`true`](logic.md#true) or [`false`](logic.md#false). [`nil`](lists.md#nil) is not a boolean. |
-| [`is-cons`](predicates.md#is-cons) | function | [`true`](logic.md#true) if `x` is a list, including the empty list [`nil`](lists.md#nil). |
 | [`is-dict`](predicates.md#is-dict) | function | [`true`](logic.md#true) if `x` is a dict. |
 | [`is-float`](predicates.md#is-float) | function | [`true`](logic.md#true) if `x` is a float. |
 | [`is-function`](predicates.md#is-function) | function | [`true`](logic.md#true) if `x` is a function, written in Lyra or built in. Macros and special forms are not functions. |
 | [`is-int`](predicates.md#is-int) | function | [`true`](logic.md#true) if `x` is an int. |
-| [`is-macro`](predicates.md#is-macro) | function | [`true`](logic.md#true) if `x` is a macro or a special form: `(is-macro let)` and `(is-macro if)` are both [`true`](logic.md#true). |
+| [`is-list`](predicates.md#is-list) | function | [`true`](logic.md#true) if `x` is a list, including the empty list [`nil`](lists.md#nil). |
+| [`is-macro`](predicates.md#is-macro) | function | [`true`](logic.md#true) if `x` is a macro defined in Lyra, such as [`let`](definitions.md#let). Special forms like [`if`](definitions.md#if) are not macros: see [`is-special-form`](predicates.md#is-special-form). |
 | [`is-nil`](predicates.md#is-nil) | function | [`true`](logic.md#true) if `x` is the empty list [`nil`](lists.md#nil). |
 | [`is-set`](predicates.md#is-set) | function | [`true`](logic.md#true) if `x` is a set. |
+| [`is-special-form`](predicates.md#is-special-form) | function | [`true`](logic.md#true) if `x` is a built-in special form such as [`if`](definitions.md#if). Macros written in Lyra are not: see [`is-macro`](predicates.md#is-macro). |
 | [`is-string`](predicates.md#is-string) | function | [`true`](logic.md#true) if `x` is a string. |
 | [`is-symbol`](predicates.md#is-symbol) | function | [`true`](logic.md#true) if `x` is a symbol, interned or not ([`missing`](dicts.md#missing) is a symbol too). |
 | [`join`](strings.md#join) | function | Concatenate a list of strings with `separator` between them. |

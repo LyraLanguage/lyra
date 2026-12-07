@@ -289,7 +289,7 @@ const BuiltinDoc builtin_docs[] = {
      "other type. For a fresh symbol no one else can recreate, use `unique` or `gensym`."},
 
     // ---- Type predicates ------------------------------------------------------
-    {"is-cons", "predicates", DOC_FUNCTION, "(is-cons x)",
+    {"is-list", "predicates", DOC_FUNCTION, "(is-list x)",
      "`true` if `x` is a list, including the empty list `nil`."},
     {"is-nil", "predicates", DOC_FUNCTION, "(is-nil x)", "`true` if `x` is the empty list `nil`."},
     {"is-int", "predicates", DOC_FUNCTION, "(is-int x)", "`true` if `x` is an int."},
@@ -303,7 +303,11 @@ const BuiltinDoc builtin_docs[] = {
      "`true` if `x` is a function, written in Lyra or built in. Macros and special forms are not "
      "functions."},
     {"is-macro", "predicates", DOC_FUNCTION, "(is-macro x)",
-     "`true` if `x` is a macro or a special form: `(is-macro let)` and `(is-macro if)` are both `true`."},
+     "`true` if `x` is a macro defined in Lyra, such as `let`. Special forms like `if` are not macros: "
+     "see `is-special-form`."},
+    {"is-special-form", "predicates", DOC_FUNCTION, "(is-special-form x)",
+     "`true` if `x` is a built-in special form such as `if`. Macros written in Lyra are not: see "
+     "`is-macro`."},
     {"is-dict", "predicates", DOC_FUNCTION, "(is-dict x)", "`true` if `x` is a dict."},
     {"is-set", "predicates", DOC_FUNCTION, "(is-set x)", "`true` if `x` is a set."},
 
@@ -356,8 +360,8 @@ const BuiltinDoc builtin_docs[] = {
     {"foldr", "lists", DOC_FUNCTION, NULL,
      "Reduce `lst` from the right: `(f x1 (f x2 (f x3 acc)))`.\n"
      "\n"
-     "`f` takes an item first, then the accumulator; note the argument order `(foldr f lst acc)` "
-     "differs from `foldl`. `(foldr cons '(1 2 3) nil)` is `(1 2 3)`. Not tail recursive: a very long "
+     "`f` takes an item first, then the accumulator, the reverse of `foldl`'s `f`. The list comes "
+     "last, as in `foldl`: `(foldr cons nil '(1 2 3))` is `(1 2 3)`. Not tail recursive: a very long "
      "list can overflow the stack (which panics)."},
 
     // ---- Calling functions ----------------------------------------------------
