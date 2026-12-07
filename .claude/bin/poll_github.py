@@ -1,4 +1,4 @@
-"""Watch the Lyra repo for human activity the coordinator should react to.
+"""Watch the Lyra repo for activity by people that the coordinator should react to.
 
 Prints one line per new event. The coordinator runs it as a background shell
 command with --exit-on-event: it polls silently (costing no model tokens) and
@@ -11,6 +11,11 @@ coordinator handles the events and starts it again. Events:
   - merged PRs, PRs closed without merging, and closed issues
 
 Anything authored by a bot account (including our own App) is ignored.
+Events by the owner (Ysanne, LYRA_OWNER) print as they are. Events by anyone
+else, comments, reviews, new issues and closes or merges alike, start with
+"[not Ysanne]": the repo is public, and only the owner's events can carry a
+decision or an approval. They are still reported, so outside activity isn't
+hidden.
 
 Progress is kept in a state file, so each restart picks up exactly where the
 last run stopped. On the very first run there's no state, and it starts from
@@ -26,6 +31,7 @@ tool calls of its own and would otherwise outlive the hourly App token.
 Configuration from the environment:
   GH_CONFIG_DIR     gh config dir holding the bot token (see bot_token.py)
   LYRA_REPO         owner/repo to watch (default: LyraLanguage/lyra)
+  LYRA_OWNER        Ysanne's GitHub login (default: au-to-pi-lot)
   LYRA_POLL_STATE   state file path (default: poll_state.json next to GH_CONFIG_DIR)
 
 Usage: poll_github.py [--interval SECONDS] [--once | --exit-on-event]
@@ -44,6 +50,7 @@ OVERLAP = timedelta(seconds=30)  # re-query a little history; `seen` dedupes it
 SEEN_LIMIT = 2000
 SNIPPET = 160
 FAILURE_LIMIT = 5
+NOT_OWNER = "[not Ysanne] "
 
 
 def utcnow():
@@ -73,6 +80,11 @@ def is_human(obj):
     return user.get("type") != "Bot"
 
 
+def mark(login, owner):
+    """The prefix for an event by `login`: empty for the owner, a warning for anyone else."""
+    return "" if login == owner else NOT_OWNER
+
+
 def snippet(body):
     text = " ".join((body or "").split())
     return text if len(text) <= SNIPPET else text[:SNIPPET - 1] + "…"
@@ -82,8 +94,8 @@ def number_from_url(url):
     return url.rstrip("/").rsplit("/", 1)[-1] if url else "?"
 
 
-def collect(repo, since):
-    """Yield (key, timestamp, line) for every human event updated since `since`."""
+def collect(repo, owner, since):
+    """Yield (key, timestamp, line) for every event by a person updated since `since`."""
     s = fmt_ts(since)
 
     for c in gh_api(f"repos/{repo}/issues/comments?since={s}&sort=updated&per_page=100"):
@@ -92,7 +104,7 @@ def collect(repo, since):
         edited = " (edited)" if c["updated_at"] != c["created_at"] else ""
         n = number_from_url(c.get("issue_url"))
         yield (f"ic:{c['id']}:{c['updated_at']}", c["updated_at"],
-               f"[#{n} comment{edited}] {c['user']['login']}: {snippet(c['body'])} {c['html_url']}")
+               f"{mark(c['user']['login'], owner)}[#{n} comment{edited}] {c['user']['login']}: {snippet(c['body'])} {c['html_url']}")
 
     for c in gh_api(f"repos/{repo}/pulls/comments?since={s}&sort=updated&per_page=100"):
         if not is_human(c):
@@ -100,7 +112,8 @@ def collect(repo, since):
         edited = " (edited)" if c["updated_at"] != c["created_at"] else ""
         n = number_from_url(c.get("pull_request_url"))
         yield (f"rc:{c['id']}:{c['updated_at']}", c["updated_at"],
-               f"[#{n} review comment{edited} on {c.get('path')}] {c['user']['login']}: "
+               f"{mark(c['user']['login'], owner)}[#{n} review comment{edited} on {c.get('path')}] "
+               f"{c['user']['login']}: "
                f"{snippet(c['body'])} {c['html_url']}")
 
     # `since` on this endpoint filters by updated_at, so check what actually changed.
@@ -108,7 +121,7 @@ def collect(repo, since):
         kind = "PR" if "pull_request" in i else "issue"
         if is_human(i) and parse_ts(i["created_at"]) >= since:
             yield (f"new:{i['id']}", i["created_at"],
-                   f"[#{i['number']} new {kind}] {i['user']['login']}: {i['title']} {i['html_url']}")
+                   f"{mark(i['user']['login'], owner)}[#{i['number']} new {kind}] {i['user']['login']}: {i['title']} {i['html_url']}")
 
         if i.get("closed_at") and parse_ts(i["closed_at"]) >= since:
             # The list endpoint doesn't say who closed it; one extra call per closure.
@@ -119,7 +132,8 @@ def collect(repo, since):
             what = "merged" if merged else ("closed unmerged" if kind == "PR" else "closed")
             reason = f" ({i['state_reason']})" if kind == "issue" and i.get("state_reason") else ""
             yield (f"closed:{i['id']}:{i['closed_at']}", i["closed_at"],
-                   f"[#{i['number']} {kind} {what}{reason}] by {closer.get('login', '?')}: "
+                   f"{mark(closer.get('login'), owner)}[#{i['number']} {kind} {what}{reason}] "
+                   f"by {closer.get('login', '?')}: "
                    f"{i['title']} {i['html_url']}")
 
     # Reviews have no repo-wide endpoint, so check each open PR.
@@ -130,7 +144,7 @@ def collect(repo, since):
                 continue
             body = f": {snippet(r['body'])}" if r.get("body") else ""
             yield (f"rv:{r['id']}", submitted,
-                   f"[#{pr['number']} review {r['state']}] {r['user']['login']}{body} {r['html_url']}")
+                   f"{mark(r['user']['login'], owner)}[#{pr['number']} review {r['state']}] {r['user']['login']}{body} {r['html_url']}")
 
 
 def load_state(path):
@@ -149,7 +163,7 @@ def save_state(path, checked_at, seen):
     os.replace(tmp, path)
 
 
-def poll_once(repo, state_path):
+def poll_once(repo, owner, state_path):
     """Print any new events and return how many there were."""
     checked_at, seen = load_state(state_path)
     started = utcnow()
@@ -162,7 +176,7 @@ def poll_once(repo, state_path):
     subprocess.run([sys.executable, os.path.join(HERE, "bot_token.py")], check=True)
     seen_set = set(seen)
     events = sorted(
-        (e for e in collect(repo, checked_at - OVERLAP) if e[0] not in seen_set),
+        (e for e in collect(repo, owner, checked_at - OVERLAP) if e[0] not in seen_set),
         key=lambda e: e[1],
     )
     for key, _, line in events:
@@ -183,13 +197,14 @@ def main():
     sys.stdout.reconfigure(encoding="utf-8")  # Windows consoles default to cp1252
 
     repo = os.environ.get("LYRA_REPO", "LyraLanguage/lyra")
+    owner = os.environ.get("LYRA_OWNER", "au-to-pi-lot")
     state_path = os.environ.get("LYRA_POLL_STATE") or os.path.join(
         os.path.dirname(os.environ["GH_CONFIG_DIR"].rstrip("\\/")), "poll_state.json")
 
     failures = 0
     while True:
         try:
-            reported = poll_once(repo, state_path)
+            reported = poll_once(repo, owner, state_path)
             failures = 0
         except Exception as e:  # one failed poll shouldn't end the watch
             print(f"poll_github: {e}", file=sys.stderr, flush=True)
