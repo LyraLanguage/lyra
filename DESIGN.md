@@ -4,8 +4,6 @@
 
 Lyra is a high-performance, garbage-collected, functional-first programming language with pragmatic concessions to imperativity. It synthesizes the best ideas from multiple language traditions while avoiding their pitfalls.
 
-> **Syntax in this document is aspirational.** Examples use the planned names (`def`, `defn`, `defmacro`, `defsyntax`, `do`). The C interpreter spells them differently today: `define`, `fn`, `define-macro`, `begin`, and it has no `defsyntax` yet. See [ARCHITECTURE.md](ARCHITECTURE.md) for what exists.
-
 ## Core Philosophy
 
 - **Functional-first, not functional-pure**: Immutability by default, but pragmatic escape hatches

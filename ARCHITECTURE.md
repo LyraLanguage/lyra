@@ -496,7 +496,7 @@ The module system supports **multi-file modules** with explicit exports! Multipl
 **Architecture**:
 - `module` is an **intrinsic special form** in [src/intrinsics.c](src/intrinsics.c) (`intrinsic_module`)
 - `import` is a **derived macro** in [src/prelude.c](src/prelude.c) (written in Lisp!)
-- Global registry `*module-exports*` stores exports: `((module-name ((sym1 . val1) ...)) ...)`
+- Global registry `*module-exports*` stores exports: `((module-name ((sym1 val1) ...)) ...)`
 - `module` intrinsic walks to root closure to ensure registry is always global
 
 **Declaring a module**:
