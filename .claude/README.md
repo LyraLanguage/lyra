@@ -91,7 +91,7 @@ The reviewer posts one review per round and allows three rounds at most, counted
 
 ### Open questions for Ysanne
 
-The Reviewer's summary block on each PR opens with a list of the questions awaiting Ysanne (format in `agents/reviewer.md`, "Open questions"). The coordinator keeps it current between reviews: whenever it relays an answer (or raises a question for the PR, including one on the linked issue that blocks it), it edits the block in the PR description, moving the question to `Answered:` with a link to her comment. The reviewer re-derives the list on every review. Edit only the open-questions lines, even if the placeholder is still in place.
+The Reviewer's summary block on each PR opens with a list of the questions awaiting Ysanne (format in `agents/reviewer.md`, "Open questions"). The implementer writes the first version when it opens the PR; the reviewer keeps and refreshes that list rather than replacing it. The coordinator keeps it current between reviews: whenever it relays an answer (or raises a question for the PR, including one on the linked issue that blocks it), it edits the block in the PR description, moving the question to `Answered:` with a link to her comment (for an answer given in session, to the comment the coordinator first posts on the issue recording it). The reviewer re-derives the list on every review, Changes needed included. Edit only the open-questions lines, even if the placeholder is still in place.
 
 ### Tiering metrics
 
