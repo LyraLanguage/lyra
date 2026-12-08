@@ -30,6 +30,14 @@ jobs:
           - name: Windows (CMake, MSVC)
             os: windows-latest
             build: cmake
+          # GC stress mode (src/gc.c): every allocation runs a full
+          # collection and freed blocks are poisoned, so a Value* that C code
+          # holds unrooted across an allocating call crashes or misbehaves at
+          # once instead of rarely. Runs both tiers, like the other jobs.
+          - name: Linux (CMake, GC stress)
+            os: ubuntu-latest
+            build: cmake
+            cmake_flags: -DLYRA_GC_STRESS=ON
 
     env:
       # vcpkg builds every dependency from source. Its binary cache stores the
@@ -62,15 +70,16 @@ jobs:
       # The first configure bootstraps vcpkg from the submodule and installs
       # the manifest's dependencies. On Windows, CMake picks the newest Visual
       # Studio generator installed on the runner. LYRA_HEAVY_TESTS registers
-      # the heavy test tier, which local builds skip by default.
+      # the heavy test tier, which local builds skip by default. cmake_flags
+      # is empty except in the GC-stress job.
       - name: Configure (CMake)
         if: matrix.build == 'cmake'
         shell: bash
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then
-            cmake -S . -B build -A x64 -DLYRA_HEAVY_TESTS=ON
+            cmake -S . -B build -A x64 -DLYRA_HEAVY_TESTS=ON ${{ matrix.cmake_flags }}
           else
-            cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DLYRA_HEAVY_TESTS=ON
+            cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DLYRA_HEAVY_TESTS=ON ${{ matrix.cmake_flags }}
           fi
 
       - name: Build (CMake)
