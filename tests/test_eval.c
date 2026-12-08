@@ -1464,6 +1464,7 @@ START_TEST(test_not_is_a_function)
     // It is a first-class function value, not a macro or special form.
     ck_assert_ptr_eq(eval_string(&gc, closure, "(is-function not)"), TRUE);
     ck_assert_ptr_eq(eval_string(&gc, closure, "(is-macro not)"), FALSE);
+    ck_assert_ptr_eq(eval_string(&gc, closure, "(is-special-form not)"), FALSE);
     ck_assert_str_eq(utstring_body(repr(&gc, eval_string(&gc, closure, "(map not (list true false (list) 0))"))),
                      "(false true true false)");
     ck_assert_ptr_eq(eval_string(&gc, closure, "(apply not (list false))"), TRUE);
