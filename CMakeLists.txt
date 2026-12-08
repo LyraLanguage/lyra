@@ -111,4 +111,5 @@ endforeach()
 # Process-level CLI tests: run the real lyra executable (see the script).
 add_test(NAME cli_process_test
     COMMAND ${CMAKE_COMMAND} -DLYRA=$<TARGET_FILE:lyra> -DWORK=${CMAKE_BINARY_DIR}/cli_process_test
+            -DGC_STRESS=${LYRA_GC_STRESS}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_process_test.cmake)

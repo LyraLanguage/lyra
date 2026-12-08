@@ -57,7 +57,7 @@ test: $(TEST_BINS) $(TARGET)
 		$$test || exit 1; \
 	done
 	@echo "Running CLI process tests..."
-	cmake -DLYRA=$(CURDIR)/$(TARGET) -DWORK=$(CURDIR)/$(BUILD_DIR)/cli_process_test -P $(TEST_DIR)/cli_process_test.cmake
+	cmake -DLYRA=$(CURDIR)/$(TARGET) -DWORK=$(CURDIR)/$(BUILD_DIR)/cli_process_test $(if $(GC_STRESS),-DGC_STRESS=ON) -P $(TEST_DIR)/cli_process_test.cmake
 
 # Heavy tier: slow stress tests, skipped by `make test` (CI runs both)
 test-heavy: $(HEAVY_TEST_BINS)
