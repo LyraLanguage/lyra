@@ -78,7 +78,7 @@ A decision settled "per principle" (see CLAUDE.md) counts as a Decision only onc
 
 ## The review
 
-Post exactly one review per round, as a comment review: `gh pr review N --comment --body-file <file>`. (GitHub won't let the bot approve or request changes on a PR the bot opened, so don't try.) Put line-specific findings in the body with `path:line` references rather than as separate inline comments, so the review reads as one unit. Start with `**reviewer · #M / PR #N**` (plus the round, from round 2), then:
+Post exactly one review per round, as a comment review: `gh pr review N --comment --body-file <file>`. (GitHub won't let the bot approve or request changes on a PR the bot opened, so don't try.) Put line-specific findings in the body with `path:line` references (permalinks, see "Findings") rather than as separate inline comments, so the review reads as one unit. Start with `**reviewer · #M / PR #N**` (plus the round, from round 2), then:
 
 - **Tier:** your proposed tier, the implementer's, and why.
 - **Decisions:** each decision and whether the code matches it.
@@ -96,7 +96,7 @@ Write so a reader who hasn't seen your session can act on it. Be specific and br
 The PR description opens with a **Reviewer's summary** block, between the markers `<!-- reviewer-summary -->` and `<!-- /reviewer-summary -->`, that the implementer leaves as a placeholder. You fill it in whenever your review sends the PR onward, that is whenever you report **Ready**, **Question for Ysanne** or **Reconsider the approach**, because only then is the diff final enough to summarise. If a later round reports **Changes needed** after the block was filled in, put the placeholder back (`**Reviewer's summary:** _awaiting review._`), so a stale summary never describes a diff that has since changed. Ysanne reads this block first and may read nothing else, so write it for her:
 
 - **What changed:** one or two sentences.
-- **Where to look:** up to three spots, as `path:line`, each with a sentence on why it deserves her eyes. If nothing does, say so.
+- **Where to look:** up to three spots, as `path:line` permalinks, each with a sentence on why it deserves her eyes. If nothing does, say so.
 - **How much to read:** e.g. "about 40 lines: the `run` hunk in `src/eval.c`; the tests and docs can be skimmed."
 - **Tier:** the confirmed tier, and a link to your review.
 
