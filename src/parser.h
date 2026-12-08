@@ -48,8 +48,8 @@ typedef enum ParseStatus {
     PARSE_OK,     // a form was returned
     PARSE_EOF,    // nothing but whitespace/comments left (returns NULL)
     PARSE_ERROR,  // malformed input (returns NULL)
-    PARSE_INCOMPLETE  // the input ended inside a form: an unclosed '(', an
-                      // unterminated string, or a quote prefix with nothing
+    PARSE_INCOMPLETE  // the input ended inside a form: an unclosed '(' or a quote
+                      // prefix with nothing
                       // after it. More text could complete it (returns NULL).
                       // Everything else malformed is PARSE_ERROR.
 } ParseStatus;
