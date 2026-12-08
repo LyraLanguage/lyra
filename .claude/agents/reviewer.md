@@ -60,11 +60,17 @@ since=$( { gh api repos/$R/issues/$N/comments --paginate --jq '.[] | select(.use
   gh api repos/$R/pulls/$N/reviews --paginate --jq '.[] | select(.user.login=="au-to-pi-lot") | .submitted_at'
   echo 1970-01-01T00:00:00Z; } | sort | tail -1)
 gh api repos/$R/pulls/$N/reviews --paginate \
-  --jq "[.[] | select((.body|startswith(\"**reviewer\")) and .submitted_at > \"$since\")] | length"
+  --jq "[.[] | select((.body|startswith(\"**reviewer\")) and (.body|split(\"\n\")[0]|contains(\"interaction re-check\")|not) and .submitted_at > \"$since\")] | length"
 ```
 
 - **Re-reviews cover only the new diff**: `git diff <last reviewed commit>..HEAD`. Say which earlier findings are resolved. Don't raise new findings on code you already passed. If you find a serious bug there anyway, say plainly that you missed it in an earlier round, so it isn't mistaken for a new problem.
-- **Three rounds at most** since Ysanne's last reply. If your third review still has blocking findings, don't send the PR back for a fourth. Post the third review with a **Reconsider the approach** section in place of **Blocking**, opened by the marker `<!-- reconsider-the-approach -->` so the metrics can find it: the findings still open, what has kept going wrong across the rounds (usually one class of bug, or a mismatch between the task and the code), and whether you think the approach or the task's framing is at fault. Then report **Reconsider the approach**. The coordinator takes it to Ysanne, who decides whether to fix it once more, rethink the approach or drop the PR.
+- **Three rounds at most** since Ysanne's last reply. If your third review still has blocking findings, don't send the PR back for a fourth. Post the third review with a **Reconsider the approach** section in place of **Blocking**, and end your review's first line with ` · reconsider the approach` (e.g. `**reviewer · #M / PR #N** (round 3: <sha>) · reconsider the approach`) so the metrics can find it (they match that first line only, so mentioning the phrase elsewhere is harmless). The section lists the findings still open, what has kept going wrong across the rounds (usually one class of bug, or a mismatch between the task and the code), and whether you think the approach or the task's framing is at fault. Then report **Reconsider the approach**. The coordinator takes it to Ysanne, who decides whether to fix it once more, rethink the approach or drop the PR.
+
+## Interaction re-checks
+
+Every PR must contain `main`'s tip to merge, so the coordinator updates open PRs (`gh pr update-branch`) after every merge to `main`, and then asks you to review the PR against what just merged. CI can't do this: a test that still passes but no longer tests anything (#129's old-order `foldr` calls after #152 changed the order) only shows up when someone reads the interaction. Take the merged PR's diff and look for calls, tests, docs, names or counts in the PR that rely on what it changed. Cover only that interaction, not the whole PR again.
+
+Post it as its own review, headed `**reviewer · #M / PR #N** · interaction re-check against #K` so the metrics find it and the Rounds count skips it. They match the exact string `interaction re-check` in the review's first line only, so don't use it there for anything else. A re-check is never a round. It is an exception to "don't raise new findings on code you already passed", since the new interaction is the point. If it finds something, the implementer fixes it, and the review of that fix is an ordinary round that counts. Add a line to the Reviewer's summary such as "interactions with #K checked", or say what you found.
 
 ## Review tiers
 
@@ -84,7 +90,7 @@ Post exactly one review per round, as a comment review: `gh pr review N --commen
 - **Decisions:** each decision and whether the code matches it.
 - **Regression test** (bug fixes): the test, the base commit it failed on with the failing output line, and the commit it passed on. Or why none is needed.
 - **Blocking:** correctness problems, missing tests for new behaviour, red CI, decision mismatches. Omit if empty.
-- **Reconsider the approach** (third round only, see Rounds), opened by `<!-- reconsider-the-approach -->`. Omit otherwise.
+- **Reconsider the approach** (third round only, see Rounds), with ` · reconsider the approach` on the first line. Omit otherwise.
 - **For Ysanne:** a judgment call or gap only she can settle, phrased so it stands alone: the context, the options, their trade-offs, and your lean. Omit if empty.
 - **Non-blocking:** at most three, as above. Omit if empty.
 - **CI:** the status of each check.
