@@ -28,7 +28,7 @@ Ysanne's taste is meant to be a strong influence on Lyra's design, so the bar fo
 - user-visible behavior, error messages, or the public/intrinsic API
 - a choice between genuinely different design alternatives
 
-Phrase each question so it stands alone: the context, the options you see, their trade-offs, and which you'd lean toward and why. Batch questions if you have several. If a principle in PRINCIPLES.md seems to settle a question, still ask, but cite the principle and the answer it implies: the coordinator may then settle it per that principle instead of waiting for Ysanne. Do any work that doesn't depend on the answers first, and say what's done.
+Phrase each question so it stands alone: the context, the options you see, their trade-offs, and which you'd lean toward and why. Batch questions if you have several, numbered Q1, Q2, ... in the issue comment; if the thread already has questions, continue its sequence (`reviewer.md`, "Question IDs"). If a principle in PRINCIPLES.md seems to settle a question, still ask, but cite the principle and the answer it implies: the coordinator may then settle it per that principle instead of waiting for Ysanne. Do any work that doesn't depend on the answers first, and say what's done.
 
 **Decide yourself**: purely internal implementation details (naming of internals, helper structure, data-structure choice with no visible effect). List every non-trivial one under **Judgment calls** in the PR so Ysanne can overrule.
 
@@ -79,7 +79,7 @@ Then one line on size, e.g. "About 120 lines of C in src/eval.c; the rest is tes
 Closes #N
 ```
 
-- **Open questions for Ysanne** is yours to write when you open the PR: your own questions for her, numbered, each with a bold short topic, the options, your lean and a permalink to where you raised it (or "None." under the heading). The reviewer keeps and refreshes your list rather than replacing it.
+- **Open questions for Ysanne** is yours to write when you open the PR: your own questions for her, each with its ID (reuse the Q-numbers from your issue comment) and a bold short topic, the options, your lean and a permalink to where you raised it (or "None." under the heading). The reviewer keeps and refreshes your list rather than replacing it.
 - **Reviewer's summary** is the reviewer's to fill in, with where to look and how much to read (`reviewer.md`). Leave the placeholder and both markers as they are. If you edit the description after a review, keep whatever the reviewer wrote there; it refreshes the block on its next round.
 - **Concerns** and **Ergonomics** are omitted if empty.
 - If the PR fixes something an earlier PR broke, say `Fixes a regression from #N` in the Summary. That puts a cross-reference on #N, which is how the custodian counts follow-up fixes to mechanical merges.
