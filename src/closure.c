@@ -43,16 +43,18 @@ static Variable *find_def(Closure *closure, UT_string *key) {
     return def;
 }
 
-void set_var(GC *gc, Closure *closure, UT_string *key, Value *value) {
+static void bind_var(GC *gc, Closure *closure, UT_string *key, Value *value, bool is_param) {
     Binding *slot = find_slot(closure, key);
     if (slot != NULL) {
         slot->value = value;
+        slot->is_param = is_param;
         return;
     }
 
     Variable *def = find_def(closure, key);
     if (def != NULL) {
         def->value = value;
+        def->is_param = is_param;
         return;
     }
 
@@ -60,6 +62,7 @@ void set_var(GC *gc, Closure *closure, UT_string *key, Value *value) {
         slot = &closure->slots[closure->count++];
         slot->key = key;
         slot->value = value;
+        slot->is_param = is_param;
         return;
     }
 
@@ -71,21 +74,38 @@ void set_var(GC *gc, Closure *closure, UT_string *key, Value *value) {
     gc_root_restore(gc, roots);
     def->key = key;
     def->value = value;
+    def->is_param = is_param;
     HASH_ADD_KEYPTR(hh, closure->defs, utstring_body(key), utstring_len(key), def);
 }
 
-Value *get_var(Closure *closure, UT_string *key) {
+void set_var(GC *gc, Closure *closure, UT_string *key, Value *value) {
+    bind_var(gc, closure, key, value, false);
+}
+
+void set_param(GC *gc, Closure *closure, UT_string *key, Value *value) {
+    bind_var(gc, closure, key, value, true);
+}
+
+Value *get_var_binding(Closure *closure, UT_string *key, bool *is_param) {
     for (; closure != NULL; closure = closure->parent) {
         Binding *slot = find_slot(closure, key);
         if (slot != NULL) {
+            *is_param = slot->is_param;
             return slot->value;
         }
         Variable *def = find_def(closure, key);
         if (def != NULL) {
+            *is_param = def->is_param;
             return def->value;
         }
     }
+    *is_param = false;
     return NULL;
+}
+
+Value *get_var(Closure *closure, UT_string *key) {
+    bool is_param;
+    return get_var_binding(closure, key, &is_param);
 }
 
 void del_var(Closure *closure, UT_string *key) {

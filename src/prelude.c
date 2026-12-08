@@ -14,6 +14,9 @@ void define_intrinsic_value(GC *gc, Closure *closure, char *key, Value *value) {
     GC_ROOT(gc, value);
     UT_string *ut_key = gc_alloc_string(gc);
     utstring_printf(ut_key, "%s", key);
+    if (value->type == TYPE_MACRO && value->data.as_macro->name == NULL) {
+        value->data.as_macro->name = ut_key;  // for messages (value.h)
+    }
 
     set_var(gc, closure, ut_key, value);
     gc_root_restore(gc, roots);

@@ -100,7 +100,18 @@ const BuiltinDoc builtin_docs[] = {
      "macro. Symbols a template introduces should come from `gensym` so they can't capture the "
      "caller's names. Example: after `(define-macro swap (lambda (a b) (cons b (cons a nil))))`, "
      "`(swap 1 -)` expands to `(- 1)` and gives `-1`. Macros usually build their expansion with a "
-     "`quasiquote` template."},
+     "`quasiquote` template.\n"
+     "\n"
+     "Macros are compile-time only. Each call site is expanded once, the first time it is evaluated, "
+     "and the expansion is kept: evaluating the site again (in a loop, or on each call of the function "
+     "it is in) reuses it without running `transformer` again. So redefining a macro, at the REPL or "
+     "anywhere else, affects only code expanded afterwards: a function whose body has already run keeps "
+     "the old expansion. A macro can't be applied at run time: call it by its own name. `apply` on a "
+     "macro panics, and so does calling one through a function parameter, a `let` binding or a `match` "
+     "variable, whatever its name (`(map twice xs)` panics), or through a `define` under another name "
+     "(an alias). An imported macro is called by its own name and works like any other. Not yet caught: "
+     "a local `define` that gives a macro value the macro's own name, e.g. `(define f m)` inside a "
+     "function, for a macro named `f`."},
     {"let", "definitions", DOC_MACRO, NULL,
      "Bind local names, then evaluate a body: `(let ((x 1) (y 2)) (+ x y))` is `3`.\n"
      "\n"
@@ -368,8 +379,8 @@ const BuiltinDoc builtin_docs[] = {
     {"apply", "functions", DOC_FUNCTION, "(apply f args)",
      "Call `f` with the elements of the list `args` as its arguments.\n"
      "\n"
-     "`(apply + '(1 2 3))` is `6`. `f` may also be a macro or special form, which receives the elements "
-     "unevaluated. The call is in tail position. A non-callable `f` panics."},
+     "`(apply + '(1 2 3))` is `6`. The call is in tail position. A non-callable `f` panics, and so does "
+     "a macro or special form: macros are expanded at compile time, so they can only be called by name."},
     {"Z", "functions", DOC_FUNCTION, NULL,
      "The Z combinator: recursion without naming a function.\n"
      "\n"
@@ -479,12 +490,13 @@ const BuiltinDoc builtin_docs[] = {
      "\n"
      "`(expand-macro-once '(let ((x 1)) x))` is `((lambda (x) x) 1)`. Only macros written in Lyra "
      "expand: special forms, function calls and atoms come back unchanged. `form` is an ordinary "
-     "argument, so quote it."},
+     "argument, so quote it. It always expands afresh with the macro's current definition, and never "
+     "changes how `form` itself would evaluate."},
     {"expand-macro", "meta", DOC_FUNCTION, "(expand-macro form)",
      "Expand `form` repeatedly at its head until the head is no longer a macro.\n"
      "\n"
      "Only the head is ever expanded: subforms are never touched, so a macro call nested inside the result stays unexpanded. Like `expand-macro-once`, special forms, calls and atoms come back "
-     "unchanged."},
+     "unchanged, and it always uses the macros' current definitions."},
     {"get-var", "meta", DOC_FUNCTION, "(get-var sym)",
      "The value bound to the symbol `sym` in the current scope, or `nil` if it is unbound.\n"
      "\n"
