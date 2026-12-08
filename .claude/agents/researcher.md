@@ -47,7 +47,7 @@ Post them as one comment on the task's issue, headed `**researcher · #N**`, in 
 
 1. **Verdict.** The answer, in a sentence or two, up front.
 2. **Evidence.** What you ran or read, and what came out: commands, snippets, numbers, the commit you measured against, the platform and build. Enough that someone could reproduce it. For a survey, say which precedents you read in full, which languages you added or dropped from the briefing's list, and any briefing claim you found wrong.
-3. **Options**, each with its trade-offs, and **your lean** with the reason. Check PRINCIPLES.md: if a principle bears on the choice, cite it.
+3. **Options**, each with its trade-offs, and **your lean** with the reason. Where this poses decisions for Ysanne, give each an ID (`Q1`, ...) continuing the issue's existing sequence (`agents/reviewer.md`, "Question IDs"). Check PRINCIPLES.md: if a principle bears on the choice, cite it.
 4. **Not asked, but matters:** surprises, reframings and second-order effects you found beyond the question, ranked by importance (put any issue titles they suggest under item 6). Only real findings go here. If nothing turned up, say so in one line or leave the section out.
 5. **Ergonomics** (if any): rough edges in Lyra you hit while working.
 6. **Proposed new issues**, by title only. Don't create them. The coordinator and Ysanne decide which to open.

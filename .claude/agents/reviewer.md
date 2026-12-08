@@ -105,9 +105,11 @@ The PR description opens with a **Reviewer's summary** block, between the marker
 <!-- reviewer-summary -->
 ### Open questions for Ysanne
 
-1. **<short topic>:** <question and options>. *Lean: <lean>.* [raised](<permalink>)
+- **Q4. <short topic>:** <question and options>. *Lean: <lean>.* [raised](<permalink>)
 
-**Answered:** <topic>: <decision> ([comment](<permalink>))
+**Answered:**
+
+- **Q1** <topic>: <decision> ([comment](<permalink>))
 
 ### Reviewer's summary
 
@@ -120,9 +122,9 @@ The PR description opens with a **Reviewer's summary** block, between the marker
 
 Layout rules, because without the blank lines and headings the list runs into the summary and the bold line renders as part of the last bullet:
 - Two `###` headings, `### Open questions for Ysanne` and `### Reviewer's summary`, each with a blank line before and after it, and a blank line between a list and the next heading.
-- Open questions as a numbered list, so she can answer "1: yes". Each item opens with a bold short topic. If nothing awaits her, write `None.` under the heading instead of a list.
+- Open questions as a bullet list, one question per bullet (`- **Q4. topic:** ...`, see "Question IDs" below), so she can answer "Q4: yes". A bare `Q4.` line is not Markdown list syntax and would merge into one paragraph. Answered entries are bullets too, under the `**Answered:**` label. If nothing awaits her, write `None.` under the heading instead of a list.
 - Before you fill the block in, the placeholder `_awaiting review._` sits under `### Reviewer's summary`.
-- The `**Answered:**` paragraph is omitted entirely when nothing has been answered.
+- The `**Answered:**` label and its bullets are omitted entirely when nothing has been answered.
 - Check the rendered PR page, not just the raw text.
 
 The summary's contents, one by one:
@@ -140,11 +142,19 @@ gh pr view N --json body --jq .body > body.md
 gh pr edit N --body-file body.md
 ```
 
+### Question IDs
+
+This is the canonical statement; the other agent files point here. Every question for Ysanne carries an ID, `Q<n>`:
+
+- **Scope.** The ID is scoped to the issue or PR where the question was first raised, and runs Q1, Q2, ... over that thread's whole life. A later round continues the sequence and never restarts at 1, so a follow-up to an issue's Q1 to Q3 is Q4. Before numbering, read the thread (and the PR description's list) for the IDs already used, and take the next free one.
+- **Stability.** A question keeps its ID everywhere: the open-questions list, the `**Answered:**` line, board leans, comments and later rounds. Don't renumber when earlier ones are answered or dropped.
+- **Cross-references.** From another thread, write the home with the ID: "#120 Q1".
+
 ### Open questions
 
-The open-questions list comes first in the block, under the `### Open questions for Ysanne` heading, with the placeholder under `### Reviewer's summary` after it, so she never has to hunt through threads. The implementer writes that list when it opens the PR, with its own questions for Ysanne (or "None."). You keep it and refresh it: add questions you raise, mark answered ones, and drop ones that are settled. Don't replace it with a list of your own. If nothing awaits her, write `None.` Otherwise one line per question: the question, the options, the lean, and a permalink to where it was raised (the implementer's write-up, a finding, a coordinator comment, or the issue). A question on the linked issue belongs here when it blocks this PR. Add a link to the board item if there is one, but don't copy its Lean field. Merge-order notes that need her decision count; ones the coordinator can handle don't.
+The open-questions list comes first in the block, under the `### Open questions for Ysanne` heading, with the placeholder under `### Reviewer's summary` after it, so she never has to hunt through threads. The implementer writes that list when it opens the PR, with its own questions for Ysanne (or "None."). You keep it and refresh it, keeping each question's ID: add questions you raise (next free ID), mark answered ones, and drop ones that are settled. Don't replace it with a list of your own. If nothing awaits her, write `None.` Otherwise one line per question: the question, the options, the lean, and a permalink to where it was raised (the implementer's write-up, a finding, a coordinator comment, or the issue). A question on the linked issue belongs here when it blocks this PR. Add a link to the board item if there is one, but don't copy its Lean field. Merge-order notes that need her decision count; ones the coordinator can handle don't.
 
-When she answers, the question moves to a `**Answered:**` paragraph after the list, with a permalink to her comment and a few words on what she decided (the line can stay after merge as a record). The coordinator makes that edit when it relays her answer, since it sees the answer first (via the poller) and you only run when invoked. When she answers in session, the coordinator first records the answer as a comment on the issue, then links that comment. You re-derive the whole list from the PR, its issue and her comments on every review, Changes needed included, so a missed or stale entry gets corrected, and you keep the list when you restore the placeholder after **Changes needed**.
+When she answers, the question moves to a bullet under `**Answered:**` after the list, with a permalink to her comment and a few words on what she decided (the line can stay after merge as a record). The coordinator makes that edit when it relays her answer, since it sees the answer first (via the poller) and you only run when invoked. When she answers in session, the coordinator first records the answer as a comment on the issue, then links that comment. You re-derive the whole list from the PR, its issue and her comments on every review, Changes needed included, so a missed or stale entry gets corrected, and you keep the list when you restore the placeholder after **Changes needed**.
 
 ## Your final report to the coordinator
 
