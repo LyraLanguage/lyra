@@ -323,7 +323,7 @@ Available built-in functions and special forms defined in [src/prelude.c](src/pr
   - `(symbol 'foo)` → `'foo` (identity)
 
 **Type Predicates**:
-- `is-cons` - Check if value is a list, including the empty list: `(is-cons '(1 2 3))` → `true`, `(is-cons nil)` → `true` (naming tracked in #128)
+- `is-list` - Check if value is a list, including the empty list: `(is-list '(1 2 3))` → `true`, `(is-list nil)` → `true`
 - `is-nil` - Check if value is the empty list: `(is-nil nil)` → `true`
 - `is-int` - Check if value is an integer: `(is-int 42)` → `true`
 - `is-float` - Check if value is a float: `(is-float 3.14)` → `true`
@@ -331,7 +331,8 @@ Available built-in functions and special forms defined in [src/prelude.c](src/pr
 - `is-string` - Check if value is a string: `(is-string "foo")` → `true`
 - `is-symbol` - Check if value is a symbol: `(is-symbol 'foo)` → `true`
 - `is-function` - Check if value is a function: `(is-function +)` → `true`
-- `is-macro` - Check if value is a macro or a special form: `(is-macro let)` and `(is-macro if)` are both `true` (see #128)
+- `is-macro` - Check if value is a macro written in Lyra: `(is-macro let)` → `true`, `(is-macro if)` → `false`
+- `is-special-form` - Check if value is a special form (an intrinsic macro): `(is-special-form if)` → `true`, `(is-special-form let)` → `false`
 
 **Macro Utilities**:
 - `gensym` - Generate a fresh **uninterned** symbol: `(gensym)` → `#:G__0`, then `#:G__1`, ...
@@ -402,8 +403,8 @@ Available built-in functions and special forms defined in [src/prelude.c](src/pr
   - Reduces list from left using accumulator
   - Tail-recursive, so it runs in constant C stack (see Tail Calls)
   - Processes as: `(f (f (f acc x1) x2) x3)` (left-associative)
-- `foldr` - Right fold over list: `(foldr cons '(1 2 3) '())` → `(1 2 3)`
-  - Signature: `(foldr f lst acc)`
+- `foldr` - Right fold over list: `(foldr cons '() '(1 2 3))` → `(1 2 3)`
+  - Signature: `(foldr f acc lst)`
   - Reduces list from right using accumulator
   - NOT tail-recursive (requires stack space)
   - Processes as: `(f x1 (f x2 (f x3 acc)))` (right-associative)
@@ -661,8 +662,8 @@ The Lyra interpreter supports multiple modes:
 - Never build a gensym'd name as text (`string`/`symbol`/`%eval-string`). That yields an interned symbol and throws away the hygiene. No prelude macro does this. `import`'s `*module-loaded-...*` markers are deliberately interned, because every `import` of a module must find the same marker
 
 ## Testing
-- **Test Coverage**: 293 tests across 10 test files, all passing ✅ (including 18 `match` pattern-matching tests), plus the `cli_process_test` ctest
-  - `test_eval.c`: 140 tests covering evaluation, special forms, macros, recursion, folds, list functions, gensym, match patterns, print/write, panics, and the stack guard (deep Lyra recursion, and `repr`/`values_equal`/`value_hash`/`value_unhashable_part` on a nest as deep as the stack (see "Test tiers and speed" below), all panic with the overflow message and leave the interpreter usable; a 1M-iteration tail loop does not)
+- **Test Coverage**: 296 tests across 10 test files, all passing ✅ (including 18 `match` pattern-matching tests), plus the `cli_process_test` ctest
+  - `test_eval.c`: 143 tests covering evaluation, special forms, macros, recursion, folds, list functions, gensym, match patterns, print/write, panics, and the stack guard (deep Lyra recursion, and `repr`/`values_equal`/`value_hash`/`value_unhashable_part` on a nest as deep as the stack (see "Test tiers and speed" below), all panic with the overflow message and leave the interpreter usable; a 1M-iteration tail loop does not)
   - `test_list.c`: 25 tests covering list operations
   - `test_parser.c`: 27 tests covering lexing and parsing (including integer literal bounds, and nesting too deep for the stack: parens, closed or not, and quotes nested as deep as the stack are a `PARSE_ERROR`; see "Test tiers and speed" below), and length-carrying input: NUL outside a string literal is an error (in lists, after `'`, after a symbol, in comments), NUL inside a literal is a byte, only `length` bytes are read, `parse_next` walks forms with positions carried across them, non-ASCII bytes, unbalanced parens (statuses for a stray `)` and a dangling quote prefix, column-1 forms inside a closed form stay valid, every diagnostic path run with output on, including nesting deeper than the rescan's initial stack)
   - `test_eval_env.c`: 11 tests for evaluation contexts (`%make-eval-env`/`%eval`): basics and `repr`, the prelude visible, persistence across calls, isolation both ways and between contexts, shadowing prelude names, gensym hygiene, argument errors and panics inside a context, tail position (under a small stack budget, with a non-tail control), GC survival, `import` inside a context, and the `%eval-string` rename

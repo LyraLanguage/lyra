@@ -787,9 +787,9 @@ START_TEST(test_foldr)
     prelude(&gc, closure);
 
     // Test foldr preserves list order when building with cons
-    // foldr cons '(1 2 3) '() → (cons 1 (cons 2 (cons 3 '()))) → (1 2 3)
+    // foldr cons '() '(1 2 3) → (cons 1 (cons 2 (cons 3 '()))) → (1 2 3)
     Value *result = eval_string(&gc, closure,
-        "(foldr cons (quote (1 2 3)) (quote ()))");
+        "(foldr cons (quote ()) (quote (1 2 3)))");
     ck_assert_ptr_nonnull(result);
     ck_assert_int_eq(list_length(result), 3);
     ck_assert_int_eq(list_index(result, 0)->data.as_int, 1);
@@ -828,6 +828,77 @@ START_TEST(test_list_function)
 }
 END_TEST
 
+START_TEST(test_foldr_argument_order)
+{
+    GC gc;
+    gc_init(&gc);
+    Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
+    prelude(&gc, closure);
+
+    // (foldr f acc lst), like foldl; f takes (elem acc). Subtraction is
+    // order-sensitive: 1 - (2 - (3 - 0)) = 2.
+    ck_assert_int_eq(eval_string(&gc, closure, "(foldr - 0 '(1 2 3))")->data.as_int, 2);
+    // The accumulator is the middle argument, and is returned for an empty list.
+    ck_assert_int_eq(eval_string(&gc, closure, "(foldr - 7 '())")->data.as_int, 7);
+    // foldl takes (acc elem): ((0 - 1) - 2) - 3 = -6.
+    ck_assert_int_eq(eval_string(&gc, closure, "(foldl - 0 '(1 2 3))")->data.as_int, -6);
+
+    gc_free_all(&gc);
+}
+END_TEST
+
+START_TEST(test_is_list)
+{
+    GC gc;
+    gc_init(&gc);
+    Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
+    prelude(&gc, closure);
+
+    ck_assert_ptr_eq(eval_string(&gc, closure, "(is-list '(1 2 3))"), TRUE);
+    ck_assert_ptr_eq(eval_string(&gc, closure, "(is-list nil)"), TRUE);
+    ck_assert_ptr_eq(eval_string(&gc, closure, "(is-list '())"), TRUE);
+    ck_assert_ptr_eq(eval_string(&gc, closure, "(is-list 1)"), FALSE);
+    ck_assert_ptr_eq(eval_string(&gc, closure, "(is-list \"a\")"), FALSE);
+    ck_assert_ptr_eq(eval_string(&gc, closure, "(is-list 'a)"), FALSE);
+    // is-cons is gone, with no alias.
+    ck_assert_panics(&gc, closure, "(is-cons '(1))", "undefined variable used as function/macro: `is-cons`");
+    ck_assert_panics(&gc, closure, "(is-list)", "is-list expects exactly 1 argument, but got 0");
+
+    gc_free_all(&gc);
+}
+END_TEST
+
+START_TEST(test_is_macro_and_is_special_form)
+{
+    GC gc;
+    gc_init(&gc);
+    Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
+    prelude(&gc, closure);
+    eval_string(&gc, closure, "(define-macro twice (lambda (x) `(+ ,x ,x)))");
+
+    // Special forms: special, not macros.
+    ck_assert_ptr_eq(eval_string(&gc, closure, "(is-special-form if)"), TRUE);
+    ck_assert_ptr_eq(eval_string(&gc, closure, "(is-special-form define)"), TRUE);
+    ck_assert_ptr_eq(eval_string(&gc, closure, "(is-macro if)"), FALSE);
+    ck_assert_ptr_eq(eval_string(&gc, closure, "(is-macro define)"), FALSE);
+    // A user macro and a prelude macro: macros, not special forms.
+    ck_assert_ptr_eq(eval_string(&gc, closure, "(is-macro twice)"), TRUE);
+    ck_assert_ptr_eq(eval_string(&gc, closure, "(is-special-form twice)"), FALSE);
+    ck_assert_ptr_eq(eval_string(&gc, closure, "(is-macro let)"), TRUE);
+    ck_assert_ptr_eq(eval_string(&gc, closure, "(is-special-form let)"), FALSE);
+    // Functions and plain values are neither.
+    ck_assert_ptr_eq(eval_string(&gc, closure, "(is-macro car)"), FALSE);
+    ck_assert_ptr_eq(eval_string(&gc, closure, "(is-special-form car)"), FALSE);
+    ck_assert_ptr_eq(eval_string(&gc, closure, "(is-special-form 1)"), FALSE);
+    ck_assert_panics(&gc, closure, "(is-special-form)", "is-special-form expects exactly 1 argument, but got 0");
+
+    gc_free_all(&gc);
+}
+END_TEST
+
 START_TEST(test_foldl_vs_foldr)
 {
     GC gc;
@@ -849,7 +920,7 @@ START_TEST(test_foldl_vs_foldr)
 
     // foldr with cons preserves order
     Value *foldr_result = eval_string(&gc, closure,
-        "(foldr cons (quote (1 2 3)) (quote ()))");
+        "(foldr cons (quote ()) (quote (1 2 3)))");
     ck_assert_ptr_nonnull(foldr_result);
     ck_assert_int_eq(list_length(foldr_result), 3);
     ck_assert_int_eq(list_index(foldr_result, 0)->data.as_int, 1);
@@ -1393,6 +1464,7 @@ START_TEST(test_not_is_a_function)
     // It is a first-class function value, not a macro or special form.
     ck_assert_ptr_eq(eval_string(&gc, closure, "(is-function not)"), TRUE);
     ck_assert_ptr_eq(eval_string(&gc, closure, "(is-macro not)"), FALSE);
+    ck_assert_ptr_eq(eval_string(&gc, closure, "(is-special-form not)"), FALSE);
     ck_assert_str_eq(utstring_body(repr(&gc, eval_string(&gc, closure, "(map not (list true false (list) 0))"))),
                      "(false true true false)");
     ck_assert_ptr_eq(eval_string(&gc, closure, "(apply not (list false))"), TRUE);
@@ -4220,6 +4292,9 @@ Suite *eval_suite(void)
     tcase_add_test(tc_core, test_foldr);
     tcase_add_test(tc_core, test_list_function);
     tcase_add_test(tc_core, test_foldl_vs_foldr);
+    tcase_add_test(tc_core, test_foldr_argument_order);
+    tcase_add_test(tc_core, test_is_list);
+    tcase_add_test(tc_core, test_is_macro_and_is_special_form);
     tcase_add_test(tc_core, test_reverse);
     tcase_add_test(tc_core, test_map);
     tcase_add_test(tc_core, test_filter);
