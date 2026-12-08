@@ -6,6 +6,14 @@
 
 static UINT saved_output_cp = 0;  // 0: nothing to restore
 
+// Ctrl-C, Ctrl-Break and closing the window end the process without running
+// atexit handlers. Restore, then return FALSE so default handling continues.
+static BOOL WINAPI ctrl_handler(DWORD type) {
+    (void)type;
+    platform_console_restore();
+    return FALSE;
+}
+
 bool platform_console_use_utf8(void) {
     if (saved_output_cp != 0) return true;  // already done
     // 0 means no console is attached (e.g. a CI runner); nothing to configure.
@@ -14,6 +22,7 @@ bool platform_console_use_utf8(void) {
     if (!SetConsoleOutputCP(CP_UTF8)) return false;
     saved_output_cp = original;
     atexit(platform_console_restore);
+    SetConsoleCtrlHandler(ctrl_handler, TRUE);
     return true;
 }
 

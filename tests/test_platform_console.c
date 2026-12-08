@@ -3,6 +3,7 @@
 // (GetConsoleOutputCP() == 0); the test then skips. Elsewhere the function is
 // a no-op.
 #include <check.h>
+#include <stdio.h>
 #include "../src/platform_console.h"
 #ifdef _WIN32
 #include <windows.h>
@@ -11,7 +12,11 @@
 START_TEST(test_use_utf8_then_restore) {
 #ifdef _WIN32
     UINT original = GetConsoleOutputCP();
-    if (original == 0 || original == CP_UTF8) return;  // no console / nothing to prove
+    if (original == 0 || original == CP_UTF8) {
+        fprintf(stderr, "test_platform_console: skipped (%s)\n",
+                original == 0 ? "no console attached" : "console already UTF-8");
+        return;
+    }
     ck_assert(platform_console_use_utf8());
     ck_assert_uint_eq(GetConsoleOutputCP(), CP_UTF8);
     ck_assert(platform_console_use_utf8());  // idempotent

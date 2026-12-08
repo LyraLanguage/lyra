@@ -6,9 +6,10 @@
 // difference (as platform_args.h does). Lyra always writes UTF-8 bytes, but a
 // Windows console decodes them with its output code page (437 or similar by
 // default), so non-ASCII text shows as mojibake. On Windows this sets the
-// console output code page to UTF-8 and registers an atexit handler that puts
-// the original one back, so every exit path (return from main, exit, a panic's
-// lyra_exit) restores it. Elsewhere it does nothing.
+// console output code page to UTF-8 and puts the original one back on: return
+// from main, exit (including a panic's lyra_exit; via atexit), and Ctrl-C,
+// Ctrl-Break or closing the window (via a console control handler). It is not
+// restored on abort or an out-of-memory kill. Elsewhere it does nothing.
 //
 // Returns true if the code page is now UTF-8 because of this call. False if
 // there is nothing to do (not Windows, no console attached, already UTF-8) or
