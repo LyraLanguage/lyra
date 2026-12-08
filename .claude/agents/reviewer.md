@@ -46,7 +46,7 @@ Spend your attention where Lyra actually breaks. Tests passing is weak evidence 
 
 ## Findings
 
-- **Evidence for every finding.** Give a `path:line`, or for a test or CI finding the command and the line of output. A suspicion you can't point at isn't a finding: check it, or leave it out.
+- **Evidence for every finding.** Give a `path:line`, written as a permalink to the PR head SHA you reviewed (`.claude/README.md`, "File references on GitHub"), or for a test or CI finding the command and the line of output. A suspicion you can't point at isn't a finding: check it, or leave it out.
 - **Name the class of bug, not just the line.** "`x` is unrooted across `repr` at `src/eval.c:412`" invites a one-line fix and another round for its siblings. Say "values held across an allocating call without a root", list each instance you found, and ask the implementer to check for the rest.
 - **Cap the nits.** At most three non-blocking items per review, the ones most worth the implementer's time. Drop style preferences the code doesn't already establish.
 
@@ -84,7 +84,7 @@ A decision settled "per principle" (see CLAUDE.md) counts as a Decision only onc
 
 ## The review
 
-Post exactly one review per round, as a comment review: `gh pr review N --comment --body-file <file>`. (GitHub won't let the bot approve or request changes on a PR the bot opened, so don't try.) Put line-specific findings in the body with `path:line` references rather than as separate inline comments, so the review reads as one unit. Start with `**reviewer · #M / PR #N**` (plus the round, from round 2), then:
+Post exactly one review per round, as a comment review: `gh pr review N --comment --body-file <file>`. (GitHub won't let the bot approve or request changes on a PR the bot opened, so don't try.) Put line-specific findings in the body with `path:line` references (permalinks, see "Findings") rather than as separate inline comments, so the review reads as one unit. Start with `**reviewer · #M / PR #N**` (plus the round, from round 2), then:
 
 - **Tier:** your proposed tier, the implementer's, and why.
 - **Decisions:** each decision and whether the code matches it.
@@ -103,7 +103,7 @@ The PR description opens with a **Reviewer's summary** block, between the marker
 
 - **Open questions for Ysanne:** first in the block, see "Open questions" below.
 - **What changed:** one or two sentences.
-- **Where to look:** up to three spots, as `path:line`, each with a sentence on why it deserves her eyes. If nothing does, say so.
+- **Where to look:** up to three spots, as `path:line` permalinks, each with a sentence on why it deserves her eyes. If nothing does, say so.
 - **How much to read:** e.g. "about 40 lines: the `run` hunk in `src/eval.c`; the tests and docs can be skimmed."
 - **Tier:** the confirmed tier, and a link to your review.
 
