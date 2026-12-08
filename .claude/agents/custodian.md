@@ -19,7 +19,8 @@ Read CLAUDE.md first, then `.claude/README.md`. You'll usually be told what's me
 - **Tiering metrics, every run.** Review tiers let mechanical PRs merge without Ysanne reading them. Whether more work can safely go that way is a question for numbers, not impressions, so each run you measure:
   - **reverts and follow-up fixes** on PRs merged as `tier: mechanical`, the guardrail: if these rise, the tiers are too loose;
   - **review rounds** per PR, and which PRs hit the three-round cap;
-  - **PRs that reached Ysanne**, by tier, against those merged without her.
+  - **PRs that reached Ysanne**, by tier, against those merged without her;
+  - **update churn**: branch updates and interaction re-reviews per merged PR, which decide when to move to a merge queue.
 
   The recipe, with the `gh` commands and what counts, is in `.claude/README.md` ("Tiering metrics"). Post the numbers as one comment on your run's issue, headed `**custodian · #N** · tiering metrics, <from> to <to>`, with the PR numbers behind each count so they can be checked. End it with a one-line trend against the previous report (find it on the previous `Custodian: <date>` issue). Report the counts as they are, including when the window is too small to mean much; don't interpret them beyond the trend line.
 
