@@ -130,6 +130,15 @@ static Token lex_string(Lexer* lex) {
 
     // A raw NUL inside the literal is an ordinary byte of the string.
     while (peek(lex) != '"' && peek(lex) != LEX_EOF) {
+        // A raw line break (LF, or CR alone or in CRLF) is a syntax error, so
+        // a string's value never depends on a file's line endings.
+        if (peek(lex) == '\n' || peek(lex) == '\r') {
+            parse_diag("Line break inside string literal (line %zu, string starts at line %zu): "
+                    "write \\n for a newline in a string\n",
+                    lex->line, start_line);
+            utstring_free(buffer);
+            return make_token(TOKEN_ERROR, NULL, start_line, start_col);
+        }
         char c = advance(lex);
         if (c == '\\' && peek(lex) != LEX_EOF) {
             // Handle escape sequences
@@ -160,8 +169,9 @@ static Token lex_string(Lexer* lex) {
     }
 
     if (peek(lex) != '"') {
-        // Ran off the end of the input: an unterminated literal is a syntax error.
-        hit_end_of_input = true;
+        // Ran off the end of the input: an unterminated literal is a syntax
+        // error. Not PARSE_INCOMPLETE: a literal can't span lines, so more
+        // REPL lines could never close it.
         parse_diag("Unterminated string literal (line %zu)\n", start_line);
         utstring_free(buffer);
         return make_token(TOKEN_ERROR, NULL, start_line, start_col);

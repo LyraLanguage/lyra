@@ -107,10 +107,17 @@ b()"
     STDIN "(write \"a\") (write \"b\"
 )
 ")
-run("REPL: a multi-line string literal" EXPECT_STATUS 0 EXPECT_OUT "\"a\\nb\""
-    STDIN "\"a
-b\"
+run("REPL: a string literal can't span lines (#149)" EXPECT_STATUS 0 EXPECT_OUT "Parse error
+\"ok\""
+    EXPECT_ERR_CONTAINS "Unterminated string literal (line 1)" STDIN "\"a
+\"ok\"
 ")
+run("REPL: a literal with an escaped newline still works" EXPECT_STATUS 0 EXPECT_OUT "\"a\\nb\""
+    STDIN "\"a\\nb\"\n")
+run("-c: a raw newline in a string literal names the line and suggests \\n (#149)" EXPECT_STATUS 1
+    EXPECT_ERR_CONTAINS "Line break inside string literal (line 1, string starts at line 1)"
+    ARGS -c "(print \"a
+b\")")
 run("REPL: a stray ) is reported at once" EXPECT_STATUS 0 EXPECT_OUT "Parse error
 3"
     EXPECT_ERR_CONTAINS "Syntax error: unmatched ')'" STDIN ")
@@ -161,8 +168,8 @@ run("file: an unclosed ( at EOF names the innermost open list" EXPECT_STATUS 1 E
     EXPECT_ERR_CONTAINS "Syntax error: unclosed '(' (line 3, column 3): `(if` is still open at end of input (2 lists are unclosed in all)"
     ARGS unclosed.lyra)
 file(WRITE "${WORK}/unclosed-string.lyra" "(list \"a\n(b\" 1\n")
-run("file: a column-1 ( inside a string is not a new form" EXPECT_STATUS 1
-    EXPECT_ERR_CONTAINS "Syntax error: unclosed '(' (line 1, column 1): `(list` is still open at end of input"
+run("file: a line break inside a string is the error, not the open (list (#149)" EXPECT_STATUS 1
+    EXPECT_ERR_CONTAINS "Line break inside string literal (line 1, string starts at line 1): write \\n for a newline in a string"
     ARGS unclosed-string.lyra)
 run("-c: an unclosed ( names its opener" EXPECT_STATUS 1
     EXPECT_ERR_CONTAINS "Syntax error: unclosed '(' (line 1, column 9): `(+ 3` is still open at end of input"

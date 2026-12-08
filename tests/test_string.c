@@ -623,6 +623,14 @@ START_TEST(test_nul_repr_roundtrip)
     ck_assert_int_eq(run_int(&in, "(byte \"a\\0b\" 1)"), 0);
     // Unknown escapes are parse errors
     ck_assert_ptr_null(parse(&in.gc, "\"\\q\""));
+    // A raw line break in a literal is a parse error (#149); the escapes still work
+    ck_assert_ptr_null(parse(&in.gc, "\"a\nb\""));
+    ck_assert_ptr_null(parse(&in.gc, "\"a\r\nb\""));
+    ck_assert_ptr_null(parse(&in.gc, "\"a\rb\""));
+    ck_assert_ptr_null(parse(&in.gc, "\"a\\\nb\""));  // backslash-newline too
+    ck_assert_int_eq(run_int(&in, "(count \"a\\nb\")"), 3);
+    ck_assert_int_eq(run_int(&in, "(byte \"a\\r\\nb\" 1)"), 13);
+    ck_assert_int_eq(run_int(&in, "(count \"a\" )\n"), 1);  // a newline outside a literal is fine
     interp_free(&in);
 }
 END_TEST

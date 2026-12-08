@@ -439,12 +439,12 @@ START_TEST(test_parse_incomplete_vs_error)
     GC gc;
     gc_init(&gc);
     ParseSource src;
-    const char *incomplete[] = {"(", "(a (b", "(a \"str", "'", "(a '", "\"abc\\"};
+    const char *incomplete[] = {"(", "(a (b", "'", "(a '"};
     for (size_t i = 0; i < sizeof incomplete / sizeof *incomplete; i++) {
         parse_source_init(&src, incomplete[i], strlen(incomplete[i]));
         ck_assert_int_eq(next_status(&gc, &src), PARSE_INCOMPLETE);
     }
-    const char *errors[] = {")", "(a))", "(a \"\\q\")", "(a ')", "99999999999"};
+    const char *errors[] = {")", "(a))", "(a \"\\q\")", "(a \"str", "\"abc\\", "\"a\nb\"", "\"a\rb\"", "\"a\r\nb\"", "(a ')", "99999999999"};
     for (size_t i = 0; i < sizeof errors / sizeof *errors; i++) {
         parse_source_init(&src, errors[i], strlen(errors[i]));
         ParseStatus st;
