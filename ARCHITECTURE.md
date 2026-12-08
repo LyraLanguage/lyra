@@ -241,7 +241,6 @@ Available built-in functions and special forms defined in [src/prelude.c](src/pr
   - **`_` can't be defined either**: `(define _ ...)` and `(define-macro _ ...)` panic with ``define cannot define `_`: it is a throwaway and cannot be read`` (`reject_throwaway_name`, intrinsics.c), before the value is evaluated. `fn` and `import` expand to `define`, so `(fn _ ...)` and importing a symbol named `_` hit the same rule. Likewise `(get-var '_)` panics (``get-var cannot read `_`: ...``) and `(module m (export _) ...)` panics (``module cannot export `_`: ...``, checked before the module body runs). All of these share `reject_throwaway_name`; `%eval-string "_"` and any other evaluation go through the ordinary lookup check. `match` never binds `_`, and `_` is not bound by any other path (only an interned `_` counts; an uninterned symbol printing as `_` is an ordinary name)
 - `if` - Conditional: `(if condition then-expr else-expr)`. The condition follows the Truthiness rule below; with no else branch a false condition gives `nil`
 - **Truthiness**: every conditional (`if`, `and`, `or`, `not`) decides through the one helper `is_truthy` in `src/types/boolean.c` (`truthiness` wraps it to a boolean). **Only `false` and `nil` (`()`) are falsy**; everything else is truthy, including `0`, `0.0` and `""`. This is expected to become strict booleans (conditions must be `bool`) once the static type system arrives (#64), so new code should route through `is_truthy` rather than test `FALSE`/`NIL` inline
-- `not` - `(not x)` returns `true` or `false` by the Truthiness rule: `(not 0)` → `false`, `(not nil)` → `true`
 - `define` - Define variable: `(define x 10)`
 - `define-macro` - Define macro: `(define-macro name (lambda ...))`
 - `quote` - Return unevaluated: `(quote (1 2 3))` or `'(1 2 3)`
@@ -257,6 +256,9 @@ Available built-in functions and special forms defined in [src/prelude.c](src/pr
   - Evaluates body and registers specified symbols in global `*module-exports*` registry
   - Multiple files can declare the same module - exports are merged
   - See Module System section for details
+
+**Logic** (functions):
+- `not` - an ordinary intrinsic function (#130), not a special form: `(map not xs)` and `(apply not (list false))` work. `(not x)` returns `true` or `false` by the Truthiness rule: `(not 0)` → `false`, `(not nil)` → `true`
 
 **Arithmetic**:
 - `+`, `-`, `*` - Basic arithmetic (variadic). All operands must be the same numeric type; mixing int and float panics (no implicit conversion). `(+)` is `0`, `(*)` is `1`, `(- x)` negates (`(- 5)` is `-5`; int `+ - *` and negation wrap around in two's complement, computed in unsigned arithmetic to avoid signed-overflow UB; `(- INT_MIN)` is `INT_MIN`); `(-)` panics with `- expects at least 1 argument, but got 0`.
@@ -659,8 +661,8 @@ The Lyra interpreter supports multiple modes:
 - Never build a gensym'd name as text (`string`/`symbol`/`%eval-string`). That yields an interned symbol and throws away the hygiene. No prelude macro does this. `import`'s `*module-loaded-...*` markers are deliberately interned, because every `import` of a module must find the same marker
 
 ## Testing
-- **Test Coverage**: 292 tests across 10 test files, all passing ✅ (including 18 `match` pattern-matching tests), plus the `cli_process_test` ctest
-  - `test_eval.c`: 139 tests covering evaluation, special forms, macros, recursion, folds, list functions, gensym, match patterns, print/write, panics, and the stack guard (deep Lyra recursion, and `repr`/`values_equal`/`value_hash`/`value_unhashable_part` on a nest as deep as the stack (see "Test tiers and speed" below), all panic with the overflow message and leave the interpreter usable; a 1M-iteration tail loop does not)
+- **Test Coverage**: 293 tests across 10 test files, all passing ✅ (including 18 `match` pattern-matching tests), plus the `cli_process_test` ctest
+  - `test_eval.c`: 140 tests covering evaluation, special forms, macros, recursion, folds, list functions, gensym, match patterns, print/write, panics, and the stack guard (deep Lyra recursion, and `repr`/`values_equal`/`value_hash`/`value_unhashable_part` on a nest as deep as the stack (see "Test tiers and speed" below), all panic with the overflow message and leave the interpreter usable; a 1M-iteration tail loop does not)
   - `test_list.c`: 25 tests covering list operations
   - `test_parser.c`: 27 tests covering lexing and parsing (including integer literal bounds, and nesting too deep for the stack: parens, closed or not, and quotes nested as deep as the stack are a `PARSE_ERROR`; see "Test tiers and speed" below), and length-carrying input: NUL outside a string literal is an error (in lists, after `'`, after a symbol, in comments), NUL inside a literal is a byte, only `length` bytes are read, `parse_next` walks forms with positions carried across them, non-ASCII bytes, unbalanced parens (statuses for a stray `)` and a dangling quote prefix, column-1 forms inside a closed form stay valid, every diagnostic path run with output on, including nesting deeper than the rescan's initial stack)
   - `test_eval_env.c`: 11 tests for evaluation contexts (`%make-eval-env`/`%eval`): basics and `repr`, the prelude visible, persistence across calls, isolation both ways and between contexts, shadowing prelude names, gensym hygiene, argument errors and panics inside a context, tail position (under a small stack budget, with a non-tail control), GC survival, `import` inside a context, and the `%eval-string` rename
