@@ -321,14 +321,15 @@ Value *intrinsic_or(GC *gc, Closure *closure, Value *args) {
     return eval_tail(closure, list_head(args));
 }
 
+// An ordinary function: the argument is already evaluated.
 Value *intrinsic_not(GC *gc, Closure *closure, Value *args) {
+    (void)gc;
+    (void)closure;
     int length = list_length(args);
     if (length != 1) {
         lyra_panic("not expects exactly one argument, but got %d", length);
     }
-    Value *arg = list_head(args);
-    Value *value = eval_s_expr(gc, closure, arg);
-    return boolean_not(truthiness(value));
+    return boolean_not(truthiness(list_head(args)));
 }
 
 // ---- Argument validation helpers --------------------------------------

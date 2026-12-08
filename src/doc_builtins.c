@@ -22,7 +22,7 @@ const DocGroup doc_groups[] = {
     {"quoting", "Quoting and templates",
      "Code as data: `quote`, and `quasiquote` templates with `unquote` holes."},
     {"logic", "Booleans and logic",
-     "Truth values and the short-circuiting `and`, `or` and `not`. Only `false` and `nil` are falsy; "
+     "Truth values, the short-circuiting `and` and `or`, and `not`. Only `false` and `nil` are falsy; "
      "everything else, including `0` and `\"\"`, is truthy."},
     {"arithmetic", "Arithmetic",
      "Integer and float arithmetic. Operands must all be ints or all floats: there is no implicit "
@@ -191,7 +191,7 @@ const BuiltinDoc builtin_docs[] = {
      "\n"
      "Stops at the first truthy operand. Returns operand values, not booleans: `(or false 3)` is `3` and "
      "`(or false nil)` is `nil`. `(or)` is `false`. The last operand is in tail position."},
-    {"not", "logic", DOC_SPECIAL_FORM, "(not x)",
+    {"not", "logic", DOC_FUNCTION, "(not x)",
      "`true` if `x` is falsy (`false` or `nil`), otherwise `false`.\n"
      "\n"
      "`(not 0)` is `false`, since `0` is truthy. Exactly one argument."},

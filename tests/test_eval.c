@@ -1371,6 +1371,50 @@ START_TEST(test_not)
 }
 END_TEST
 
+START_TEST(test_not_is_a_function)
+{
+    GC gc;
+    gc_init(&gc);
+    Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
+    prelude(&gc, closure);
+
+    // Every value: not agrees with `if` truthiness (only false and nil are falsy).
+    ck_assert_ptr_eq(eval_string(&gc, closure, "(not false)"), TRUE);
+    ck_assert_ptr_eq(eval_string(&gc, closure, "(not nil)"), TRUE);
+    ck_assert_ptr_eq(eval_string(&gc, closure, "(not '())"), TRUE);
+    const char *truthy[] = {"true", "0", "0.0", "\"\"", "\"a\"", "'(1)", "'x", "(lambda (x) x)", "(dict)"};
+    for (size_t i = 0; i < sizeof truthy / sizeof *truthy; i++) {
+        char src[64];
+        snprintf(src, sizeof src, "(not %s)", truthy[i]);
+        ck_assert_msg(eval_string(&gc, closure, src) == FALSE, "%s should be false", src);
+    }
+
+    // It is a first-class function value, not a macro or special form.
+    ck_assert_ptr_eq(eval_string(&gc, closure, "(is-function not)"), TRUE);
+    ck_assert_ptr_eq(eval_string(&gc, closure, "(is-macro not)"), FALSE);
+    ck_assert_str_eq(utstring_body(repr(&gc, eval_string(&gc, closure, "(map not (list true false (list) 0))"))),
+                     "(false true true false)");
+    ck_assert_ptr_eq(eval_string(&gc, closure, "(apply not (list false))"), TRUE);
+    ck_assert_ptr_eq(eval_string(&gc, closure, "(apply not '(1))"), FALSE);
+    eval_string(&gc, closure, "(define negate not)");
+    ck_assert_ptr_eq(eval_string(&gc, closure, "(negate false)"), TRUE);
+
+    // The argument is evaluated exactly once, before the call.
+    eval_string(&gc, closure, "(define n 0)");
+    eval_string(&gc, closure, "(not (begin (define n (+ n 1)) false))");
+    ck_assert_int_eq(eval_string(&gc, closure, "n")->data.as_int, 1);
+
+    // Arity errors, directly and through apply.
+    ck_assert_panics(&gc, closure, "(not)", "not expects exactly one argument, but got 0");
+    ck_assert_panics(&gc, closure, "(not 1 2)", "not expects exactly one argument, but got 2");
+    ck_assert_panics(&gc, closure, "(apply not '())", "not expects exactly one argument, but got 0");
+    ck_assert_panics(&gc, closure, "(apply not '(1 2))", "not expects exactly one argument, but got 2");
+
+    gc_free_all(&gc);
+}
+END_TEST
+
 START_TEST(test_truthiness_agrees_everywhere)
 {
     GC gc;
@@ -4207,8 +4251,8 @@ START_TEST(test_macro_via_higher_order_function_panics)
     ck_assert_panics(&in.gc, in.global, "(map twice '(1 2 3))", twice_msg);
     ck_assert_panics(&in.gc, in.global, "(filter twice '(1 2 3))", twice_msg);
     ck_assert_panics(&in.gc, in.global, "(foldl twice 0 '(1 2 3))", twice_msg);
-    ck_assert_panics(&in.gc, in.global, "(map not '(true false))",
-        "`not` is a special form, which can only be called by name: "
+    ck_assert_panics(&in.gc, in.global, "(map if '(true false))",
+        "`if` is a special form, which can only be called by name: "
         "macros are expanded at compile time, not applied at run time");
     ck_assert_str_eq(MACRO_REPR(&in, "(map (lambda (x) (+ x 100)) '(1 2 3))"), "(101 102 103)");
     ck_assert_str_eq(MACRO_REPR(&in, "(filter (lambda (x) (> x 1)) '(1 2 3))"), "(2 3)");
@@ -4536,6 +4580,7 @@ Suite *eval_suite(void)
     tcase_add_test(tc_core, test_expand_macro_non_macro_unchanged);
     tcase_add_test(tc_core, test_expand_macro_shows_gensym);
     tcase_add_test(tc_core, test_not);
+    tcase_add_test(tc_core, test_not_is_a_function);
     tcase_add_test(tc_core, test_truthiness_agrees_everywhere);
     tcase_add_test(tc_core, test_and_short_circuit);
     tcase_add_test(tc_core, test_or_short_circuit);
