@@ -9,7 +9,7 @@ Read CLAUDE.md first, then `.claude/README.md`. You'll usually be told what's me
 
 ## What you look after
 
-- **Documentation drift.** Statements in ARCHITECTURE.md, README.md, DESIGN.md's implementation notes and doc comments that the code no longer matches: renamed functions, removed flags, changed messages, test counts, file paths. Check claims against the code, not against memory.
+- **Documentation drift.** Statements in ARCHITECTURE.md, README.md, DESIGN.md's implementation notes and doc comments that the code no longer matches: renamed functions, removed flags, changed messages, file paths. Check claims against the code, not against memory.
 - **Cruft and redundancy.** Dead code, stale comments, duplicated helpers, docs that say the same thing in two places (keep the better home and link to it), TODOs whose issue is closed.
 - **Stale worktrees and branches.** `git worktree list` and the branches on `origin`. Remove a worktree or delete a branch only when its PR is merged or closed. Never touch one belonging to an agent that may still be running: when unsure, list it in your report instead. Closed-unmerged branches may hold work someone wants back; list those rather than deleting them.
 - **Stale issues.** Issues whose work has merged but which are still open, duplicates, and issues no longer true. Close an issue only when its PR is merged and nothing in the thread is still open. Never close one with an unanswered question for Ysanne. For the rest, comment with what you found and list them in your report.
