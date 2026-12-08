@@ -88,7 +88,7 @@ def acquire_lock(state_path):
         f.close()
         sys.exit(f"poll_github: another poller (pid {holder}) is already running "
                  f"(lock: {path}). Not starting a second one: two instances split "
-                 "the events between them. Stop the other one first.")
+                 "the events between them. If it is left over from an earlier session, stop it; otherwise it is already watching.")
     f.seek(0)
     f.write(b"\n" + str(os.getpid()).encode("ascii"))
     f.truncate()
