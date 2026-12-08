@@ -496,7 +496,7 @@ The module system supports **multi-file modules** with explicit exports! Multipl
 **Architecture**:
 - `module` is an **intrinsic special form** in [src/intrinsics.c](src/intrinsics.c) (`intrinsic_module`)
 - `import` is a **derived macro** in [src/prelude.c](src/prelude.c) (written in Lisp!)
-- Global registry `*module-exports*` stores exports: `((module-name ((sym1 . val1) ...)) ...)`
+- Global registry `*module-exports*` stores exports: `((module-name ((sym1 val1) ...)) ...)`
 - `module` intrinsic walks to root closure to ensure registry is always global
 
 **Declaring a module**:
@@ -585,6 +585,7 @@ The module system supports **multi-file modules** with explicit exports! Multipl
 ```
 
 **Limitations**:
+- The mutual-recursion example works only because it imports both names. A module's free names resolve in the *importer's* scope, not where the module is defined, so importing just `is-even` panics on `is-odd`, and an importer's own `is-odd` would be called instead (#143, #122)
 - No namespace isolation (imports pollute caller's scope)
 - No re-exports yet (can't re-export symbols from other modules)
 - No module-qualified access (can't do `math.square`, only `square`)
