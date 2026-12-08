@@ -55,7 +55,7 @@ Ysanne reads PRs top-down and stops once she knows enough, so the description op
 <!-- reviewer-summary -->
 ### Open questions for Ysanne
 
-Q1. **<short topic>:** <question and options>. *Lean: <lean>.* [raised](<permalink>)
+- **Q1. <short topic>:** <question and options>. *Lean: <lean>.* [raised](<permalink>)
 
 ### Reviewer's summary
 
