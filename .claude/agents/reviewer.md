@@ -46,7 +46,7 @@ Spend your attention where Lyra actually breaks. Tests passing is weak evidence 
 
 ## Findings
 
-- **Evidence for every finding.** Give a `path:line`, or for a test or CI finding the command and the line of output. A suspicion you can't point at isn't a finding: check it, or leave it out.
+- **Evidence for every finding.** Give a `path:line`, written as a permalink to the PR head SHA you reviewed (`.claude/README.md`, "File references on GitHub"), or for a test or CI finding the command and the line of output. A suspicion you can't point at isn't a finding: check it, or leave it out.
 - **Name the class of bug, not just the line.** "`x` is unrooted across `repr` at `src/eval.c:412`" invites a one-line fix and another round for its siblings. Say "values held across an allocating call without a root", list each instance you found, and ask the implementer to check for the rest.
 - **Cap the nits.** At most three non-blocking items per review, the ones most worth the implementer's time. Drop style preferences the code doesn't already establish.
 
@@ -60,11 +60,17 @@ since=$( { gh api repos/$R/issues/$N/comments --paginate --jq '.[] | select(.use
   gh api repos/$R/pulls/$N/reviews --paginate --jq '.[] | select(.user.login=="au-to-pi-lot") | .submitted_at'
   echo 1970-01-01T00:00:00Z; } | sort | tail -1)
 gh api repos/$R/pulls/$N/reviews --paginate \
-  --jq "[.[] | select((.body|startswith(\"**reviewer\")) and .submitted_at > \"$since\")] | length"
+  --jq "[.[] | select((.body|startswith(\"**reviewer\")) and (.body|split(\"\n\")[0]|contains(\"interaction re-check\")|not) and .submitted_at > \"$since\")] | length"
 ```
 
 - **Re-reviews cover only the new diff**: `git diff <last reviewed commit>..HEAD`. Say which earlier findings are resolved. Don't raise new findings on code you already passed. If you find a serious bug there anyway, say plainly that you missed it in an earlier round, so it isn't mistaken for a new problem.
-- **Three rounds at most** since Ysanne's last reply. If your third review still has blocking findings, don't send the PR back for a fourth. Post the third review with a **Reconsider the approach** section in place of **Blocking**, opened by the marker `<!-- reconsider-the-approach -->` so the metrics can find it: the findings still open, what has kept going wrong across the rounds (usually one class of bug, or a mismatch between the task and the code), and whether you think the approach or the task's framing is at fault. Then report **Reconsider the approach**. The coordinator takes it to Ysanne, who decides whether to fix it once more, rethink the approach or drop the PR.
+- **Three rounds at most** since Ysanne's last reply. If your third review still has blocking findings, don't send the PR back for a fourth. Post the third review with a **Reconsider the approach** section in place of **Blocking**, and end your review's first line with ` · reconsider the approach` (e.g. `**reviewer · #M / PR #N** (round 3: <sha>) · reconsider the approach`) so the metrics can find it (they match that first line only, so mentioning the phrase elsewhere is harmless). The section lists the findings still open, what has kept going wrong across the rounds (usually one class of bug, or a mismatch between the task and the code), and whether you think the approach or the task's framing is at fault. Then report **Reconsider the approach**. The coordinator takes it to Ysanne, who decides whether to fix it once more, rethink the approach or drop the PR.
+
+## Interaction re-checks
+
+Every PR must contain `main`'s tip to merge, so the coordinator updates open PRs (`gh pr update-branch`) after every merge to `main`, and then asks you to review the PR against what just merged. CI can't do this: a test that still passes but no longer tests anything (#129's old-order `foldr` calls after #152 changed the order) only shows up when someone reads the interaction. Take the merged PR's diff and look for calls, tests, docs, names or counts in the PR that rely on what it changed. Cover only that interaction, not the whole PR again.
+
+Post it as its own review, headed `**reviewer · #M / PR #N** · interaction re-check against #K` so the metrics find it and the Rounds count skips it. They match the exact string `interaction re-check` in the review's first line only, so don't use it there for anything else. A re-check is never a round. It is an exception to "don't raise new findings on code you already passed", since the new interaction is the point. If it finds something, the implementer fixes it, and the review of that fix is an ordinary round that counts. Add a line to the Reviewer's summary such as "interactions with #K checked", or say what you found.
 
 ## Review tiers
 
@@ -78,13 +84,13 @@ A decision settled "per principle" (see CLAUDE.md) counts as a Decision only onc
 
 ## The review
 
-Post exactly one review per round, as a comment review: `gh pr review N --comment --body-file <file>`. (GitHub won't let the bot approve or request changes on a PR the bot opened, so don't try.) Put line-specific findings in the body with `path:line` references rather than as separate inline comments, so the review reads as one unit. Start with `**reviewer · #M / PR #N**` (plus the round, from round 2), then:
+Post exactly one review per round, as a comment review: `gh pr review N --comment --body-file <file>`. (GitHub won't let the bot approve or request changes on a PR the bot opened, so don't try.) Put line-specific findings in the body with `path:line` references (permalinks, see "Findings") rather than as separate inline comments, so the review reads as one unit. Start with `**reviewer · #M / PR #N**` (plus the round, from round 2), then:
 
 - **Tier:** your proposed tier, the implementer's, and why.
 - **Decisions:** each decision and whether the code matches it.
 - **Regression test** (bug fixes): the test, the base commit it failed on with the failing output line, and the commit it passed on. Or why none is needed.
 - **Blocking:** correctness problems, missing tests for new behaviour, red CI, decision mismatches. Omit if empty.
-- **Reconsider the approach** (third round only, see Rounds), opened by `<!-- reconsider-the-approach -->`. Omit otherwise.
+- **Reconsider the approach** (third round only, see Rounds), with ` · reconsider the approach` on the first line. Omit otherwise.
 - **For Ysanne:** a judgment call or gap only she can settle, phrased so it stands alone: the context, the options, their trade-offs, and your lean. Omit if empty.
 - **Non-blocking:** at most three, as above. Omit if empty.
 - **CI:** the status of each check.
@@ -95,8 +101,9 @@ Write so a reader who hasn't seen your session can act on it. Be specific and br
 
 The PR description opens with a **Reviewer's summary** block, between the markers `<!-- reviewer-summary -->` and `<!-- /reviewer-summary -->`, that the implementer leaves as a placeholder. You fill it in whenever your review sends the PR onward, that is whenever you report **Ready**, **Question for Ysanne** or **Reconsider the approach**, because only then is the diff final enough to summarise. If a later round reports **Changes needed** after the block was filled in, put the placeholder back (`**Reviewer's summary:** _awaiting review._`), so a stale summary never describes a diff that has since changed. Ysanne reads this block first and may read nothing else, so write it for her:
 
+- **Open questions for Ysanne:** first in the block, see "Open questions" below.
 - **What changed:** one or two sentences.
-- **Where to look:** up to three spots, as `path:line`, each with a sentence on why it deserves her eyes. If nothing does, say so.
+- **Where to look:** up to three spots, as `path:line` permalinks, each with a sentence on why it deserves her eyes. If nothing does, say so.
 - **How much to read:** e.g. "about 40 lines: the `run` hunk in `src/eval.c`; the tests and docs can be skimmed."
 - **Tier:** the confirmed tier, and a link to your review.
 
@@ -106,6 +113,12 @@ gh pr view N --json body --jq .body > body.md
 # edit body.md: replace what is between the two markers
 gh pr edit N --body-file body.md
 ```
+
+### Open questions
+
+The first line of the block is `**Open questions for Ysanne:**`, so she never has to hunt through threads. If nothing awaits her, write `None.` Otherwise one line per question: the question, the options, the lean, and a permalink to where it was raised (the implementer's write-up, a finding, a coordinator comment, or the issue). A question on the linked issue belongs here when it blocks this PR. Add a link to the board item if there is one, but don't copy its Lean field. Merge-order notes that need her decision count; ones the coordinator can handle don't.
+
+When she answers, the question moves to `**Answered:**` on the next line, with a permalink to her comment and a few words on what she decided (drop the line once the PR merges). The coordinator makes that edit when it relays her answer, since it sees the answer first (via the poller) and you only run when invoked. You re-derive the whole list from the PR, its issue and her comments on each review, so a missed or stale entry gets corrected, and you keep the list when you restore the placeholder after **Changes needed**.
 
 ## Your final report to the coordinator
 

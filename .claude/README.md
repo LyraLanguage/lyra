@@ -59,15 +59,39 @@ Git follows the same identity, via environment variables that apply only inside 
 
 Requirements: Python 3 and an `openssl` binary (Git for Windows ships one). No pip packages.
 
+## File references on GitHub
+
+Ysanne reads agent text on GitHub and wants to click through to the code, so in anything an agent writes there (issue comments, PR bodies including the Reviewer's summary block, reviews, research findings), a reference to a file and line is a permalink pinned to a commit, with a line or range anchor: `https://github.com/LyraLanguage/lyra/blob/<commit_sha>/src/intrinsics.c#L785` (a range is `#L10-L15`). The link text can stay short: [`src/intrinsics.c:785`](https://github.com/LyraLanguage/lyra/blob/fdb8fae6a711968e622a139714f92a7e95ce5c23/src/intrinsics.c#L785).
+
+- **Which commit:** the one you read the line number from, since line numbers shift between commits. For code on a PR, the PR's head SHA (`gh pr view N --json headRefOid -q .headRefOid`); for code on `main`, main's SHA after a `git fetch` (`git rev-parse origin/main`); for your own unpushed work, push first, then `git rev-parse HEAD`. Take the line numbers from that same commit: a worktree that isn't on it gives a link that works but points at the wrong line. A branch name in the URL is not a permalink, since it moves.
+- **Always a full SHA**, not a short one or a branch name.
+- **Scope:** GitHub text only. Terminal output and reports back to the coordinator keep plain `path:line`.
+
+Each agent file that writes on GitHub states this or points here (custodian and qa through `implementer.md`), so the recipe lives in one place.
+
 ## Review tiers and merging
 
 Every agent PR carries one of three labels, `tier: mechanical`, `tier: specified` or `tier: design` (defined in `agents/reviewer.md`, applied by the coordinator once the reviewer has confirmed the tier). The bot merges `tier: mechanical` PRs itself, with a merge commit (`gh pr merge N --merge`), so the history keeps its "Merge pull request #N" shape. That needs the App to have write access to pull requests and contents.
 
 The `main` ruleset requires all three CI jobs (Linux CMake, Linux Makefile, Windows MSVC) to pass before any merge, so GitHub itself refuses a merge on red CI. The coordinator still runs `gh pr checks N` before merging, as a courtesy, so it doesn't attempt a merge that would be refused. The reviewer posts its review as a plain comment review (`gh pr review N --comment`), because GitHub doesn't let an account approve or request changes on its own PR, and every agent PR is the bot's.
 
+### Keeping PRs current with `main`
+
+Merge-order hazards, such as #129/#152 (git reported no conflict, but a test written for the old `foldr` argument order silently stopped testing anything), are removed by requiring every PR to contain `main`'s tip before it merges. GitHub enforces that with **"Require branches to be up to date before merging"** in the `main-no-merge-without-pr` ruleset (Settings, Rules, Require status checks; `strict_required_status_checks_policy`). It is on (Ysanne enabled it), so a stale PR can't merge, and the coordinator's updates below keep PRs from piling up blocked:
+
+1. **Update.** After every merge to `main` (the poller's `[#N PR merged]` line for Ysanne's merges, which it prints because she isn't a bot, and straight after the coordinator's own `gh pr merge`, which the poller ignores), run `gh pr update-branch M` on every other open PR. It merges `main` into the PR on GitHub's side, and CI reruns. Use merge commits, not `--rebase`: a rebase force-pushes over branches that implementers and reviewers have checked out. An implementer who gets a PR back after an update runs `git pull` (or fetches and merges) before pushing, and never `--force`.
+2. **Conflicts.** If GitHub reports one, the PR goes back to its implementer through `SendMessage`.
+3. **Re-review.** CI alone misses semantic hazards, so after an update the reviewer checks the PR against what just merged (`agents/reviewer.md`, "Interaction re-checks"). If the merged PR clearly doesn't touch the same area (say, a `.claude/`-only change against a C change), the coordinator may skip the re-review and say so in its report.
+
+Updates cost O(n^2) CI runs in the number of open PRs, which is fine at two or three. Move to GitHub's merge queue once open PRs routinely exceed about four, or the custodian's counts (see "Tiering metrics") show update or re-review churn.
+
 ### Review rounds and escalation
 
 The reviewer posts one review per round and allows three rounds at most, counted since Ysanne's (`au-to-pi-lot`) last comment or review on the PR: each reply from her resets the count. A third review that still has blocking findings ends with **Reconsider the approach** instead of going back to the implementer (`agents/reviewer.md`, "Rounds"). The coordinator then puts the PR on the decision board as Needs decision, with the reviewer's account of what kept going wrong, and the PR waits for Ysanne: one more fix, a different approach, or closing it.
+
+### Open questions for Ysanne
+
+The Reviewer's summary block on each PR opens with a list of the questions awaiting Ysanne (format in `agents/reviewer.md`, "Open questions"). The coordinator keeps it current between reviews: whenever it relays an answer (or raises a question for the PR, including one on the linked issue that blocks it), it edits the block in the PR description, moving the question to `Answered:` with a link to her comment. The reviewer re-derives the list on every review. Edit only the open-questions lines, even if the placeholder is still in place.
 
 ### Tiering metrics
 
@@ -81,17 +105,26 @@ gh pr list -R $R --state closed --search "closed:>=$FROM is:unmerged" --limit 20
 ```
 A PR merged by `au-to-pi-lot` reached Ysanne; one merged by `app/lyra-agent-app` merged without her. Count both groups by tier (`none` for an unlabelled PR), and count PRs closed unmerged separately. A merge by anyone else is an anomaly: count it in neither group, list it on its own, and flag it in the trend line.
 
-**Review rounds per PR.** For each PR closed in the window, and each PR still open, count the reviewer's reviews (each starts `**reviewer ·`) and the escalations among them (marked `<!-- reconsider-the-approach -->`):
+**Review rounds per PR.** For each PR closed in the window, and each PR still open, count the reviewer's reviews (each starts `**reviewer ·`, except interaction re-checks, which are not rounds) and the escalations among them (first line ends `· reconsider the approach`):
 ```
 for state in closed open; do
   search=$([ "$state" = closed ] && echo "closed:>=$FROM" || echo "is:open")
   for n in $(gh pr list -R $R --state $state --search "$search" --limit 200 --json number --jq '.[].number'); do
     printf '%s\t%s\t%s\n' "$state" "$n" "$(gh api repos/$R/pulls/$n/reviews --paginate \
-      --jq '[.[] | select(.body|startswith("**reviewer"))] | "\(length)\t\(map(select(.body|contains("<!-- reconsider-the-approach -->")))|length)"')"
+      --jq '[.[] | select((.body|startswith("**reviewer")) and (.body|split("\n")[0]|contains("interaction re-check")|not))] | "\(length)\t\(map(select(.body|split("\n")[0]|contains("reconsider the approach")))|length)"')"
   done
 done
 ```
 These are raw totals, not reset by Ysanne's replies. For closed PRs, report the median and maximum, and list every PR at three rounds or more. Report open PRs with two or more rounds separately, as currently looping. PRs with no reviewer review predate the reviewer agent, or haven't been reviewed yet; leave them out.
+
+**Update churn.** For each PR merged in the window, count the commits whose message starts "Merge branch" (what `gh pr update-branch` adds), and the interaction re-checks among its reviews (first line contains `interaction re-check`, `agents/reviewer.md`). Raw totals and the maximum, with PR numbers; they feed the merge-queue threshold above:
+```
+for n in $(gh pr list -R $R --state merged --search "merged:>=$FROM" --limit 200 --json number --jq '.[].number'); do
+  printf '%s\t%s\t%s\n' "$n" \
+    "$(gh api repos/$R/pulls/$n/commits --paginate --jq '[.[] | select(.commit.message|startswith("Merge branch"))] | length')" \
+    "$(gh api repos/$R/pulls/$n/reviews --paginate --jq '[.[] | select(.body|split("\n")[0]|contains("interaction re-check"))] | length')"
+done
+```
 
 **Reverts and follow-up fixes on mechanical merges.** A problem can surface weeks after a merge, so look back over every `tier: mechanical` PR merged in the last 60 days, and list what cross-referenced it during the window:
 ```

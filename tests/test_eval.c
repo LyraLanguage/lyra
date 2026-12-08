@@ -3139,7 +3139,22 @@ START_TEST(test_stack_overflow_deep_recursion_panics)
     prelude(&gc, closure);
 
     eval_string(&gc, closure, "(fn deep (n) (if (= n 0) 0 (+ 1 (deep (- n 1)))))");
-    ck_assert_panics(&gc, closure, "(deep 1000000)", STACK_OVERFLOW_MESSAGE);
+#ifdef LYRA_GC_STRESS
+    // Under stress every allocation marks the whole heap, which grows with
+    // the recursion, so using up the real stack (8 MiB on Linux) takes
+    // minutes. A 64 KiB budget still reaches the guard, the panic and the
+    // unwind. (The guard trips below stack_guard_limit, so raising the limit
+    // to just under this frame shrinks the stack it allows.)
+    uintptr_t saved_limit = stack_guard_limit;
+    char probe;
+    stack_guard_limit = (uintptr_t)&probe - 64 * 1024;
+#endif
+    bool overflowed = eval_panics(&gc, closure, "(deep 1000000)", NULL);
+#ifdef LYRA_GC_STRESS
+    stack_guard_limit = saved_limit;
+#endif
+    ck_assert_msg(overflowed, "expected a panic from: (deep 1000000)");
+    ck_assert_str_eq(panic_message(), STACK_OVERFLOW_MESSAGE);
 
     // The stack unwound with the panic: evaluation works again afterwards
     Value *result = NULL;
