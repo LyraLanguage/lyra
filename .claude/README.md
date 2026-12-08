@@ -89,6 +89,10 @@ Updates cost O(n^2) CI runs in the number of open PRs, which is fine at two or t
 
 The reviewer posts one review per round and allows three rounds at most, counted since Ysanne's (`au-to-pi-lot`) last comment or review on the PR: each reply from her resets the count. A third review that still has blocking findings ends with **Reconsider the approach** instead of going back to the implementer (`agents/reviewer.md`, "Rounds"). The coordinator then puts the PR on the decision board as Needs decision, with the reviewer's account of what kept going wrong, and the PR waits for Ysanne: one more fix, a different approach, or closing it.
 
+### Open questions for Ysanne
+
+The Reviewer's summary block on each PR opens with a list of the questions awaiting Ysanne (format in `agents/reviewer.md`, "Open questions"). The coordinator keeps it current between reviews: whenever it relays an answer (or raises a question for the PR, including one on the linked issue that blocks it), it edits the block in the PR description, moving the question to `Answered:` with a link to her comment. The reviewer re-derives the list on every review. Edit only the open-questions lines, even if the placeholder is still in place.
+
 ### Tiering metrics
 
 The custodian measures each run whether tiering is working (`agents/custodian.md`). The window runs from the previous report's end date to today; the first report starts at 2026-12-06, when tier labels began (#125). In Git Bash, with `R=LyraLanguage/lyra` and `FROM=<YYYY-MM-DD>`:
