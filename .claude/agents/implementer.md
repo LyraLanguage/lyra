@@ -53,7 +53,9 @@ Ysanne reads PRs top-down and stops once she knows enough, so the description op
 
 ```
 <!-- reviewer-summary -->
-**Reviewer's summary:** _awaiting review._
+### Reviewer's summary
+
+_awaiting review._
 <!-- /reviewer-summary -->
 
 ## Summary
