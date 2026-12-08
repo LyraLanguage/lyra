@@ -105,9 +105,9 @@ The PR description opens with a **Reviewer's summary** block, between the marker
 <!-- reviewer-summary -->
 ### Open questions for Ysanne
 
-1. **<short topic>:** <question and options>. *Lean: <lean>.* [raised](<permalink>)
+Q4. **<short topic>:** <question and options>. *Lean: <lean>.* [raised](<permalink>)
 
-**Answered:** <topic>: <decision> ([comment](<permalink>))
+**Answered:** Q1 <topic>: <decision> ([comment](<permalink>))
 
 ### Reviewer's summary
 
@@ -120,7 +120,7 @@ The PR description opens with a **Reviewer's summary** block, between the marker
 
 Layout rules, because without the blank lines and headings the list runs into the summary and the bold line renders as part of the last bullet:
 - Two `###` headings, `### Open questions for Ysanne` and `### Reviewer's summary`, each with a blank line before and after it, and a blank line between a list and the next heading.
-- Open questions as a numbered list, so she can answer "1: yes". Each item opens with a bold short topic. If nothing awaits her, write `None.` under the heading instead of a list.
+- Open questions as a list of question IDs (`Q4.`, see "Question IDs" below), so she can answer "Q4: yes". Each item opens with its ID and a bold short topic. If nothing awaits her, write `None.` under the heading instead of a list.
 - Before you fill the block in, the placeholder `_awaiting review._` sits under `### Reviewer's summary`.
 - The `**Answered:**` paragraph is omitted entirely when nothing has been answered.
 - Check the rendered PR page, not just the raw text.
