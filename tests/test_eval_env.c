@@ -327,6 +327,43 @@ START_TEST(test_eval_import_in_context)
 }
 END_TEST
 
+// import's helpers are hoisted out of its expansion (#144, #145 review): a
+// user's own `find-export` survives an import, and a local binding named
+// `car` doesn't break the lookup.
+#define IMPORT_HYGIENE_DIR "lyra_import_hygiene_mod"
+START_TEST(test_import_is_hygienic)
+{
+#ifdef _WIN32
+    _mkdir(IMPORT_HYGIENE_DIR);
+#else
+    mkdir(IMPORT_HYGIENE_DIR, 0755);
+#endif
+    FILE *file = fopen(IMPORT_HYGIENE_DIR "/m.lyra", "wb");
+    ck_assert_ptr_nonnull(file);
+    fputs("(module lyra_import_hygiene_mod (export hy-val) (define hy-val 42))\n", file);
+    fclose(file);
+
+    Interp in; interp_init(&in);
+    run(&in, "(define find-export 7)");
+    run(&in, "(import lyra_import_hygiene_mod (hy-val))");
+    ASSERT_TRUE(&in, "(= hy-val 42)");
+    ASSERT_TRUE(&in, "(= find-export 7)");
+    interp_free(&in);
+
+    Interp in2; interp_init(&in2);
+    run(&in2, "(define f (lambda (car) (begin (import lyra_import_hygiene_mod (hy-val)) hy-val)))");
+    ASSERT_TRUE(&in2, "(= (f 0) 42)");
+    interp_free(&in2);
+
+    remove(IMPORT_HYGIENE_DIR "/m.lyra");
+#ifdef _WIN32
+    _rmdir(IMPORT_HYGIENE_DIR);
+#else
+    rmdir(IMPORT_HYGIENE_DIR);
+#endif
+}
+END_TEST
+
 // eval-string is internal now (#46): `%eval-string`, and the old name is gone.
 START_TEST(test_eval_string_renamed)
 {
@@ -357,6 +394,7 @@ static Suite *eval_env_suite(void) {
     tcase_add_test(tc, test_eval_tail_position);
     tcase_add_test(tc, test_eval_env_survives_gc);
     tcase_add_test(tc, test_eval_import_in_context);
+    tcase_add_test(tc, test_import_is_hygienic);
     tcase_add_test(tc, test_eval_string_renamed);
     suite_add_tcase(s, tc);
     return s;

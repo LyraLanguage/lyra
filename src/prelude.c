@@ -239,8 +239,8 @@ void prelude(GC *gc, Closure *closure) {
 
     // Internal: look up an exported symbol in the module registry.
     // Hoisted out of import's expansion so import adds no helper names to the
-    // importer's scope (#144). Registry entries are (module-name exports...),
-    // exports being (symbol value) pairs.
+    // importer's scope (#144). Registry entries are (module-name exports),
+    // exports being a list of (symbol value) pairs.
     eval(gc, closure,
         "(define %find-export "
         "  (lambda (sym exports) "
