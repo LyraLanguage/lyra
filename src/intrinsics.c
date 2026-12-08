@@ -1333,7 +1333,7 @@ Value *intrinsic_module(GC *gc, Closure *closure, Value *args) {
     }
 
     // Register exports in *module-exports* registry
-    // Format: ((module-name . ((sym1 . val1) (sym2 . val2) ...)) ...)
+    // Format: ((module-name ((sym1 val1) (sym2 val2) ...)) ...)
 
     // Get the root (global) closure by walking up parent chain
     Closure *root_closure = closure;
@@ -1363,7 +1363,7 @@ Value *intrinsic_module(GC *gc, Closure *closure, Value *args) {
                        utstring_body(sym->data.as_symbol));
         }
 
-        // Add (sym . val) to exports_alist
+        // Add (sym val) to exports_alist
         pair = NIL;
         list_push(gc, val, &pair);
         list_push(gc, sym, &pair);
@@ -1378,7 +1378,7 @@ Value *intrinsic_module(GC *gc, Closure *closure, Value *args) {
         Value *entry_name = list_head(entry);
         if (entry_name->type == TYPE_SYMBOL && symbol_eq(entry_name, name_val)) {
             // Found existing module entry - save its exports for merging
-            // Entry format is (name . exports), so tail gives (exports), we need car of that
+            // Entry format is (name exports), so tail gives (exports), we need car of that
             Value *exports_cell = list_tail(entry);
             if (!is_nil(exports_cell)) {
                 existing_exports = list_head(exports_cell);
@@ -1415,7 +1415,7 @@ Value *intrinsic_module(GC *gc, Closure *closure, Value *args) {
         }
     }
 
-    // Add new entry: (name . merged_exports)
+    // Add new entry: (name merged_exports)
     list_push(gc, merged_exports, &module_entry);
     list_push(gc, name_val, &module_entry);
     list_push(gc, module_entry, &new_registry);
