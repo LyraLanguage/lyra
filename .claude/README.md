@@ -153,6 +153,10 @@ gh project item-edit --project-id <project id> --id <item id> --field-id <Lean f
 ```
 (`gh project view 1 --owner LyraLanguage --format json` gives the project id.) Keep the matching label in step whenever Status changes.
 
+## Coordinator reports
+
+The coordinator's reports to Ysanne (what merged, what waits on her, research posted) live on the pinned issue #155, "Coordinator reports (running log)", so a session restart or context reset doesn't lose them. Each report is one comment, headed `**coordinator · report, <date>**`. Decisions are not made there: a question or PR that needs Ysanne is still answered in its own thread, and the report only links to it. The poller ignores bot comments, so these comments wake nobody; Ysanne reads them when she chooses, and her replies there are picked up by the poller like any other comment by a person. They wake the coordinator only while the poller is running (it runs while anything awaits her); otherwise the coordinator sees them when the poller next starts.
+
 ## Watching for replies
 
 `bin/poll_github.py` prints one line per new event by a person (bot accounts, our App included, are ignored): comments on issues and PRs, inline review comments, reviews on open PRs, new issues or PRs, and merges and closures (merged PRs, PRs closed unmerged, closed issues), which are the cue to pull `main`, clean up worktrees and post the closing Decision comment. Ysanne's own events print as they are. Events by anyone else start with that person's role on the repo, from GitHub's collaborator-permission endpoint: `[admin]`, `[maintain]`, `[write]`, `[triage]` or `[read]` (on a public repo everyone has at least `read`), `[none]` if GitHub doesn't know the login, or `[?]` if the lookup failed. `[read]` usually means someone who isn't a collaborator at all (on a public repo everyone has read). They are worth knowing about, but never a decision or an approval: authority comes from Ysanne's login alone, not from any role, so even an `[admin]` event isn't hers. Her login comes from `LYRA_OWNER` (default `au-to-pi-lot`). The coordinator runs it as a **background shell command** (not under Monitor):
