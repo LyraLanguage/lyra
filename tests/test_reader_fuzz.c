@@ -36,6 +36,9 @@ static void ref_skip(Ref *r) {
     for (;;) {
         int c = ref_peek(r);
         if (ref_is_ws(c)) r->pos++;
+        // Mirrors the current reader: a `;` comment ends only at LF (or NUL, which is then an
+        // error). A lone CR does not end it. That is undecided (#179); the fix for #179 must
+        // update this line.
         else if (c == ';') { while (ref_peek(r) != -1 && ref_peek(r) != '\n' && ref_peek(r) != 0) r->pos++; }
         else return;
     }
@@ -131,7 +134,7 @@ static void escaped(char *dst, size_t cap, const unsigned char *s, size_t n) {
     size_t o = 0;
     for (size_t i = 0; i < n && o + 5 < cap; i++) {
         unsigned char c = s[i];
-        if (c >= 0x20 && c < 0x7f && c != '\\') dst[o++] = (char)c;
+        if (c >= 0x20 && c < 0x7f && c != '\\' && c != '"') dst[o++] = (char)c;
         else o += (size_t)snprintf(dst + o, cap - o, "\\x%02x", c);
     }
     dst[o] = 0;
@@ -201,8 +204,8 @@ START_TEST(test_reader_matches_model_long)
 }
 END_TEST
 
-// Every byte value, alone and after a quote or a backslash inside a string,
-// never crashes and is classified like the model says.
+// Every byte value after each prefix never crashes and keeps pos in range; after an open
+// string (`"`, `"\`) the result is never INCOMPLETE (no model comparison here).
 START_TEST(test_every_byte_in_every_string_position)
 {
     GC gc;
