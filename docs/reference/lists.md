@@ -149,10 +149,10 @@ Reduce `lst` from the left: `(f (f (f acc x1) x2) x3)`.
 *function*
 
 ```lisp
-(foldr f lst acc)
+(foldr f acc lst)
 ```
 
 Reduce `lst` from the right: `(f x1 (f x2 (f x3 acc)))`.
 
-`f` takes an item first, then the accumulator; note the argument order `(foldr f lst acc)` differs from [`foldl`](#foldl). `(foldr cons '(1 2 3) nil)` is `(1 2 3)`. Not tail recursive: a very long list can overflow the stack (which panics).
+`f` takes an item first, then the accumulator, the reverse of [`foldl`](#foldl)'s `f`. The list comes last, as in [`foldl`](#foldl): `(foldr cons nil '(1 2 3))` is `(1 2 3)`. Not tail recursive: a very long list can overflow the stack (which panics).
 

@@ -6,14 +6,14 @@
 
 Asking what type a value is. Each takes one value and returns [`true`](logic.md#true) or [`false`](logic.md#false).
 
-<a id="is-cons"></a>
+<a id="is-list"></a>
 
-## `is-cons`
+## `is-list`
 
 *function*
 
 ```lisp
-(is-cons x)
+(is-list x)
 ```
 
 [`true`](logic.md#true) if `x` is a list, including the empty list [`nil`](lists.md#nil).
@@ -112,7 +112,19 @@ Asking what type a value is. Each takes one value and returns [`true`](logic.md#
 (is-macro x)
 ```
 
-[`true`](logic.md#true) if `x` is a macro or a special form: `(is-macro let)` and `(is-macro if)` are both [`true`](logic.md#true).
+[`true`](logic.md#true) if `x` is a macro defined in Lyra, such as [`let`](definitions.md#let). Special forms like [`if`](definitions.md#if) are not macros: see [`is-special-form`](#is-special-form).
+
+<a id="is-special-form"></a>
+
+## `is-special-form`
+
+*function*
+
+```lisp
+(is-special-form x)
+```
+
+[`true`](logic.md#true) if `x` is a built-in special form such as [`if`](definitions.md#if). Macros written in Lyra are not: see [`is-macro`](#is-macro).
 
 <a id="is-dict"></a>
 

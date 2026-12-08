@@ -724,10 +724,10 @@ Value *intrinsic_expand_macro(GC *gc, Closure *closure, Value *args) {
 }
 
 // Type predicates
-Value *intrinsic_is_cons(GC *gc, Closure *closure, Value *args) {
+Value *intrinsic_is_list(GC *gc, Closure *closure, Value *args) {
     (void)gc;
     (void)closure;
-    expect_arity("is-cons", args, 1);
+    expect_arity("is-list", args, 1);
     Value *val = list_head(args);
     return val->type == TYPE_CONS ? TRUE : FALSE;
 }
@@ -785,7 +785,16 @@ Value *intrinsic_is_macro(GC *gc, Closure *closure, Value *args) {
     (void)closure;
     expect_arity("is-macro", args, 1);
     Value *val = list_head(args);
-    return val->type == TYPE_MACRO ? TRUE : FALSE;
+    // Special forms are intrinsic macros underneath; is-macro leaves them to is-special-form (#151).
+    return val->type == TYPE_MACRO && val->data.as_macro->type != INTRINSIC_MACRO ? TRUE : FALSE;
+}
+
+Value *intrinsic_is_special_form(GC *gc, Closure *closure, Value *args) {
+    (void)gc;
+    (void)closure;
+    expect_arity("is-special-form", args, 1);
+    Value *val = list_head(args);
+    return val->type == TYPE_MACRO && val->data.as_macro->type == INTRINSIC_MACRO ? TRUE : FALSE;
 }
 
 Value *intrinsic_is_nil(GC *gc, Closure *closure, Value *args) {

@@ -96,7 +96,7 @@ void prelude(GC *gc, Closure *closure) {
     define_intrinsic_macro(gc, closure, "doc", &intrinsic_doc);  // Prints documentation (doc.h)
 
     // Type predicates
-    define_intrinsic_function(gc, closure, "is-cons", &intrinsic_is_cons);
+    define_intrinsic_function(gc, closure, "is-list", &intrinsic_is_list);
     define_intrinsic_function(gc, closure, "is-int", &intrinsic_is_int);
     define_intrinsic_function(gc, closure, "is-float", &intrinsic_is_float);
     define_intrinsic_function(gc, closure, "is-boolean", &intrinsic_is_boolean);
@@ -104,6 +104,7 @@ void prelude(GC *gc, Closure *closure) {
     define_intrinsic_function(gc, closure, "is-symbol", &intrinsic_is_symbol);
     define_intrinsic_function(gc, closure, "is-function", &intrinsic_is_function);
     define_intrinsic_function(gc, closure, "is-macro", &intrinsic_is_macro);
+    define_intrinsic_function(gc, closure, "is-special-form", &intrinsic_is_special_form);
     define_intrinsic_function(gc, closure, "is-nil", &intrinsic_is_nil);
 
     // Type constructors
@@ -186,10 +187,10 @@ void prelude(GC *gc, Closure *closure) {
     );
 
     eval(gc, closure,
-        "(fn foldr (f lst acc) "
+        "(fn foldr (f acc lst) "
         "  (if (is-nil lst) "
         "    acc "
-        "    (f (car lst) (foldr f (cdr lst) acc))))"
+        "    (f (car lst) (foldr f acc (cdr lst)))))"
     );
 
     eval(gc, closure,

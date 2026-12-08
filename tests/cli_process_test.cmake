@@ -201,7 +201,7 @@ else()
     # panicked). The first is 10000 elements through foldr; the second recurses 3000
     # non-tail calls deep, both fine on Linux's 8 MiB.
     run("stack: foldr over 10000 elements" EXPECT_STATUS 0 EXPECT_OUT "50005000()"
-        ARGS -c "(fn build (n acc) (if (= n 0) acc (build (- n 1) (cons n acc)))) (write (repr (foldr + (build 10000 nil) 0)))")
+        ARGS -c "(fn build (n acc) (if (= n 0) acc (build (- n 1) (cons n acc)))) (write (repr (foldr + 0 (build 10000 nil))))")
     run("stack: 3000 deep non-tail recursion" EXPECT_STATUS 0 EXPECT_OUT "3000()"
         ARGS -c "(fn deep (n) (if (= n 0) 0 (+ 1 (deep (- n 1))))) (write (repr (deep 3000)))")
 endif()
