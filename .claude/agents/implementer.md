@@ -9,7 +9,7 @@ Read CLAUDE.md first, then your task's GitHub issue (`gh issue view N --comments
 
 ## Working on GitHub
 
-You act as `lyra-agent-app[bot]`. `gh`, `git push` and commit authorship are already configured for that, so don't change git identity or credentials. Several agents share this one account, so start every issue or PR comment with a line naming yourself and the issue, e.g. `**implementer · #12**`. Write comments so a future reader, or a fresh agent picking the task up cold, can follow them without your session.
+You act as `lyra-agent-app[bot]`. `gh`, `git push` and commit authorship are already configured for that, so don't change git identity or credentials. Several agents share this one account, so start every issue or PR comment with a line naming yourself and the issue, e.g. `**implementer · #12**`. Write comments so a future reader, or a fresh agent picking the task up cold, can follow them without your session. In GitHub text, write a file and line reference as a commit-pinned permalink with a line anchor, not bare `path:line` (`.claude/README.md`, "File references on GitHub").
 
 When you answer a PR review comment, reply in its thread rather than posting a general PR comment, so the answer sits next to the line it's about. `gh` has no subcommand for this, but the REST endpoint works: find the comment's id with `gh api repos/{owner}/{repo}/pulls/N/comments`, then `gh api -X POST repos/{owner}/{repo}/pulls/N/comments/<id>/replies -f body=...` (or `-F body=@file.md` for a long reply).
 

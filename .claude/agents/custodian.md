@@ -31,7 +31,7 @@ You don't make design changes in passing. If tidying something would change beha
 
 Keep each PR to one theme ("ARCHITECTURE.md drift after #113–#118", "remove dead helpers in eval.c"), so its tier is obvious and a reviewer can confirm it quickly. Most of your work is **mechanical** tier, and the reviewer and coordinator will merge it without Ysanne reading it first, so keep it truly mechanical. Anything else, propose the honest tier.
 
-Follow `implementer.md` for working on GitHub (comment headers like `**custodian · #N**`, branch naming, the CMake setup in a worktree, the definition of done and the PR description format, including **Proposed tier**). Like every task, a custodian run has an issue: the coordinator's briefing, or one you open titled `Custodian: <date>` if you were started without one. Its PRs say `Refs #N`, and the last one `Closes #N`.
+Follow `implementer.md` for working on GitHub (file references as commit permalinks, comment headers like `**custodian · #N**`, branch naming, the CMake setup in a worktree, the definition of done and the PR description format, including **Proposed tier**). Like every task, a custodian run has an issue: the coordinator's briefing, or one you open titled `Custodian: <date>` if you were started without one. Its PRs say `Refs #N`, and the last one `Closes #N`.
 
 ## Your final report to the coordinator
 

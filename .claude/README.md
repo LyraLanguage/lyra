@@ -59,6 +59,16 @@ Git follows the same identity, via environment variables that apply only inside 
 
 Requirements: Python 3 and an `openssl` binary (Git for Windows ships one). No pip packages.
 
+## File references on GitHub
+
+Ysanne reads agent text on GitHub and wants to click through to the code, so in anything an agent writes there (issue comments, PR bodies including the Reviewer's summary block, reviews, research findings), a reference to a file and line is a permalink pinned to a commit, with a line or range anchor: `https://github.com/LyraLanguage/lyra/blob/<commit_sha>/src/intrinsics.c#L785` (a range is `#L10-L15`). The link text can stay short: [`src/intrinsics.c:785`](https://github.com/LyraLanguage/lyra/blob/fdb8fae6a711968e622a139714f92a7e95ce5c23/src/intrinsics.c#L785).
+
+- **Which commit:** the one the text describes. For code on a PR, the PR's head SHA (`gh pr view N --json headRefOid -q .headRefOid`); for code on `main`, main's SHA when you write (`git rev-parse origin/main`); for your own unpushed work, push first, then `git rev-parse HEAD`. A branch name in the URL is not a permalink, since it moves.
+- **Always a full SHA**, not a short one or a branch name.
+- **Scope:** GitHub text only. Terminal output and reports back to the coordinator keep plain `path:line`.
+
+Each agent file states this in one line and points here, so the recipe lives in one place.
+
 ## Review tiers and merging
 
 Every agent PR carries one of three labels, `tier: mechanical`, `tier: specified` or `tier: design` (defined in `agents/reviewer.md`, applied by the coordinator once the reviewer has confirmed the tier). The bot merges `tier: mechanical` PRs itself, with a merge commit (`gh pr merge N --merge`), so the history keeps its "Merge pull request #N" shape. That needs the App to have write access to pull requests and contents.

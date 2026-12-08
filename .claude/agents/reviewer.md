@@ -46,7 +46,7 @@ Spend your attention where Lyra actually breaks. Tests passing is weak evidence 
 
 ## Findings
 
-- **Evidence for every finding.** Give a `path:line`, or for a test or CI finding the command and the line of output. A suspicion you can't point at isn't a finding: check it, or leave it out.
+- **Evidence for every finding.** Give a `path:line`, written as a permalink to the PR head SHA you reviewed (`.claude/README.md`, "File references on GitHub"), or for a test or CI finding the command and the line of output. A suspicion you can't point at isn't a finding: check it, or leave it out.
 - **Name the class of bug, not just the line.** "`x` is unrooted across `repr` at `src/eval.c:412`" invites a one-line fix and another round for its siblings. Say "values held across an allocating call without a root", list each instance you found, and ask the implementer to check for the rest.
 - **Cap the nits.** At most three non-blocking items per review, the ones most worth the implementer's time. Drop style preferences the code doesn't already establish.
 
