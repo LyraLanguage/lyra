@@ -42,7 +42,7 @@ Value *intrinsic_expand_macro_once(GC *gc, Closure *closure, Value *args);
 Value *intrinsic_expand_macro(GC *gc, Closure *closure, Value *args);
 
 // Type predicates
-Value *intrinsic_is_cons(GC *gc, Closure *closure, Value *args);
+Value *intrinsic_is_list(GC *gc, Closure *closure, Value *args);
 Value *intrinsic_is_int(GC *gc, Closure *closure, Value *args);
 Value *intrinsic_is_float(GC *gc, Closure *closure, Value *args);
 Value *intrinsic_is_boolean(GC *gc, Closure *closure, Value *args);
@@ -50,6 +50,7 @@ Value *intrinsic_is_string(GC *gc, Closure *closure, Value *args);
 Value *intrinsic_is_symbol(GC *gc, Closure *closure, Value *args);
 Value *intrinsic_is_function(GC *gc, Closure *closure, Value *args);
 Value *intrinsic_is_macro(GC *gc, Closure *closure, Value *args);
+Value *intrinsic_is_special_form(GC *gc, Closure *closure, Value *args);
 Value *intrinsic_is_nil(GC * gc, Closure *closure, Value *args);
 
 // File I/O
