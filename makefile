@@ -18,13 +18,16 @@ CFLAGS += -DLYRA_GC_STRESS
 BUILD_DIR = build-stress
 # Check's per-test timeouts (4 s by default) are sized for normal builds.
 export CK_TIMEOUT_MULTIPLIER = 20
+# Its own executable too, so a later plain `make test` can't pick up a
+# stress binary that is newer than the normal objects.
+TARGET = $(BUILD_DIR)/lyra
 else
 BUILD_DIR = build
+TARGET = lyra
 endif
 
 SRC_DIR = src
 TEST_DIR = tests
-TARGET = lyra
 
 SRCS = $(shell find $(SRC_DIR) -name '*.c')
 OBJS = $(SRCS:$(SRC_DIR)/%.c=$(BUILD_DIR)/%.o)
@@ -79,7 +82,7 @@ $(BUILD_DIR)/lyra_bench: $(BENCH_SRCS) $(LIB_OBJS) | $(BUILD_DIR)
 	$(CC) $(CFLAGS) -I$(SRC_DIR) $(BENCH_SRCS) $(LIB_OBJS) -o $@ $(LDFLAGS) -pthread -lm
 
 clean:
-	rm -rf build build-stress $(TARGET)
+	rm -rf build build-stress lyra
 
 external/vcpkg/vcpkg:
 	./external/vcpkg/bootstrap-vcpkg.sh

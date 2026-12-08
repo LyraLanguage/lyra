@@ -87,6 +87,10 @@ run("-c without code is an error" EXPECT_STATUS 1 EXPECT_ERR_CONTAINS "-c requir
 run("REPL: command-line-args is the empty string" EXPECT_STATUS 0 EXPECT_OUT "(\"\")"
     STDIN "(command-line-args)\n")
 run("REPL: exit ends the session with its status" EXPECT_STATUS 5 STDIN "(exit 5)\n(write \"unreachable\")\n")
+# The status proves the session kept going (and kept `ten`) after the panic.
+# Cheap enough to run under GC stress, unlike the stack overflow case below.
+run("REPL: survives a panic" EXPECT_STATUS 10 EXPECT_ERR_CONTAINS "panic: boom"
+    STDIN "(fn ten () 10)\n(panic \"boom\")\n(exit (ten))\n")
 
 # ---- REPL multi-line input (#105) ----
 # Piped stdin; replxx prints no prompts when stdin is not a terminal, so the
