@@ -47,7 +47,7 @@ A fresh uninterned symbol equal only to itself, with an optional print name.
 
 Expand the macro call `form` one step, without evaluating it.
 
-`(expand-macro-once '(let ((x 1)) x))` is `((lambda (x) x) 1)`. Only macros written in Lyra expand: special forms, function calls and atoms come back unchanged. `form` is an ordinary argument, so quote it.
+`(expand-macro-once '(let ((x 1)) x))` is `((lambda (x) x) 1)`. Only macros written in Lyra expand: special forms, function calls and atoms come back unchanged. `form` is an ordinary argument, so quote it. It always expands afresh with the macro's current definition, and never changes how `form` itself would evaluate.
 
 <a id="expand-macro"></a>
 
@@ -61,7 +61,7 @@ Expand the macro call `form` one step, without evaluating it.
 
 Expand `form` repeatedly at its head until the head is no longer a macro.
 
-Only the head is ever expanded: subforms are never touched, so a macro call nested inside the result stays unexpanded. Like [`expand-macro-once`](#expand-macro-once), special forms, calls and atoms come back unchanged.
+Only the head is ever expanded: subforms are never touched, so a macro call nested inside the result stays unexpanded. Like [`expand-macro-once`](#expand-macro-once), special forms, calls and atoms come back unchanged, and it always uses the macros' current definitions.
 
 <a id="get-var"></a>
 

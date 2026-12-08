@@ -274,6 +274,7 @@ Value *intrinsic_define_macro(GC *gc, Closure *closure, Value *args) {
     if (!macro_value) {
         lyra_panic("define-macro requires a function");
     }
+    macro_value->data.as_macro->name = name;  // for messages (value.h)
 
     set_var(gc, closure, name, macro_value);
 
@@ -660,7 +661,9 @@ Value *intrinsic_apply(GC *gc, Closure *closure, Value *args) {
     if (fn->type == TYPE_FUNCTION) {
         return apply_tail(closure, fn->data.as_function, arg_list);
     } else if (fn->type == TYPE_MACRO) {
-        return apply_tail(closure, fn->data.as_macro, arg_list);
+        // Macros are compile-time only (#120): there's nothing to apply at
+        // run time.
+        panic_macro_as_value("apply: ", fn->data.as_macro);
     }
 
     lyra_panic("apply: not callable: %s", utstring_body(repr(gc, fn)));
@@ -1733,13 +1736,13 @@ static void pattern_bind_vars(GC *gc, Closure *closure, Value *pattern, Value *v
             // Variadic pattern - bind to remaining list
             if (!symbol_is(pattern, "*_")) {
                 // Bind under the name without the *
-                set_var(gc, closure, symbol_key_suffix(gc, pattern->data.as_symbol, 1), value);
+                set_param(gc, closure, symbol_key_suffix(gc, pattern->data.as_symbol, 1), value);
             }
             // else *_ is a wildcard variadic - don't bind
             return;
         }
         // Regular symbol - bind variable
-        set_var(gc, closure, pattern->data.as_symbol, value);
+        set_param(gc, closure, pattern->data.as_symbol, value);
         return;
     }
 
@@ -1769,7 +1772,7 @@ static void pattern_bind_vars(GC *gc, Closure *closure, Value *pattern, Value *v
             if (sym[0] == '*') {
                 // Bind variadic to rest of list
                 if (!symbol_is(pattern_head, "*_")) {
-                    set_var(gc, closure, symbol_key_suffix(gc, pattern_head->data.as_symbol, 1), value);
+                    set_param(gc, closure, symbol_key_suffix(gc, pattern_head->data.as_symbol, 1), value);
                 }
                 return;  // Variadic is last, no more to bind
             }

@@ -18,7 +18,7 @@ Calling a function on a computed list of arguments, and recursion helpers.
 
 Call `f` with the elements of the list `args` as its arguments.
 
-`(apply + '(1 2 3))` is `6`. `f` may also be a macro or special form, which receives the elements unevaluated. The call is in tail position. A non-callable `f` panics.
+`(apply + '(1 2 3))` is `6`. The call is in tail position. A non-callable `f` panics, and so does a macro or special form: macros are expanded at compile time, so they can only be called by name.
 
 <a id="Z"></a>
 
