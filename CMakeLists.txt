@@ -33,6 +33,10 @@ endif()
 option(LYRA_GC_STRESS "Collect garbage before every allocation (slow; finds missing GC roots)" OFF)
 if(LYRA_GC_STRESS)
     add_compile_definitions(LYRA_GC_STRESS)
+    # Check's per-test timeouts (4 s by default) are sized for normal builds
+    # and are enforced only where Check forks (not on Windows); scale them
+    # for the test binaries, set on each ctest entry below.
+    set(LYRA_TEST_ENV CK_TIMEOUT_MULTIPLIER=20)
 endif()
 
 find_path(UTHASH_INCLUDE_DIR NAMES uthash.h REQUIRED)
@@ -94,6 +98,9 @@ foreach(TEST_SRC ${TEST_SOURCES})
     add_executable(${TEST_NAME} ${TEST_SRC})
     target_link_libraries(${TEST_NAME} PRIVATE lyra_core ${CHECK_LIBRARY})
     add_test(NAME ${TEST_NAME} COMMAND ${TEST_NAME})
+    if(LYRA_TEST_ENV)
+        set_tests_properties(${TEST_NAME} PROPERTIES ENVIRONMENT "${LYRA_TEST_ENV}")
+    endif()
     # Heavy tier (tests/test_support.h): a test whose source uses
     # TEST_TIER_HEAVY also gets a `<name>_heavy` entry running its heavy
     # TCases, labelled `heavy`. Off by default so plain `ctest` stays fast;
@@ -104,6 +111,9 @@ foreach(TEST_SRC ${TEST_SOURCES})
         if(NOT HEAVY_POS EQUAL -1)
             add_test(NAME ${TEST_NAME}_heavy COMMAND ${TEST_NAME} --heavy)
             set_tests_properties(${TEST_NAME}_heavy PROPERTIES LABELS heavy)
+            if(LYRA_TEST_ENV)
+                set_tests_properties(${TEST_NAME}_heavy PROPERTIES ENVIRONMENT "${LYRA_TEST_ENV}")
+            endif()
         endif()
     endif()
 endforeach()
@@ -111,4 +121,5 @@ endforeach()
 # Process-level CLI tests: run the real lyra executable (see the script).
 add_test(NAME cli_process_test
     COMMAND ${CMAKE_COMMAND} -DLYRA=$<TARGET_FILE:lyra> -DWORK=${CMAKE_BINARY_DIR}/cli_process_test
+            -DGC_STRESS=${LYRA_GC_STRESS}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_process_test.cmake)
