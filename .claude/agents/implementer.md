@@ -53,7 +53,13 @@ Ysanne reads PRs top-down and stops once she knows enough, so the description op
 
 ```
 <!-- reviewer-summary -->
-**Reviewer's summary:** _awaiting review._
+### Open questions for Ysanne
+
+1. **<short topic>:** <question and options>. *Lean: <lean>.* [raised](<permalink>)
+
+### Reviewer's summary
+
+_awaiting review._
 <!-- /reviewer-summary -->
 
 ## Summary
@@ -73,6 +79,7 @@ Then one line on size, e.g. "About 120 lines of C in src/eval.c; the rest is tes
 Closes #N
 ```
 
+- **Open questions for Ysanne** is yours to write when you open the PR: your own questions for her, numbered, each with a bold short topic, the options, your lean and a permalink to where you raised it (or "None." under the heading). The reviewer keeps and refreshes your list rather than replacing it.
 - **Reviewer's summary** is the reviewer's to fill in, with where to look and how much to read (`reviewer.md`). Leave the placeholder and both markers as they are. If you edit the description after a review, keep whatever the reviewer wrote there; it refreshes the block on its next round.
 - **Concerns** and **Ergonomics** are omitted if empty.
 - If the PR fixes something an earlier PR broke, say `Fixes a regression from #N` in the Summary. That puts a cross-reference on #N, which is how the custodian counts follow-up fixes to mechanical merges.
