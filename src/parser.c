@@ -26,7 +26,7 @@
 static bool diagnostics_enabled = true;
 
 // Set when the current parse failed only because the input ended early (an
-// open list, an unterminated string, a quote with nothing after it); reset by
+// open list, a quote with nothing after it); reset by
 // each parse_next_impl. It becomes PARSE_INCOMPLETE.
 static bool hit_end_of_input = false;
 
@@ -118,6 +118,15 @@ static void skip_whitespace(Lexer* lex) {
     }
 }
 
+// Report a raw line break at the lexer's position inside a string literal.
+static Token string_line_break_error(Lexer* lex, UT_string *buffer, size_t start_line, size_t start_col) {
+    parse_diag("Syntax error: line break inside string literal (line %zu, column %zu): "
+            "write \\n for a newline in a string\n",
+            lex->line, lex->column);
+    utstring_free(buffer);
+    return make_token(TOKEN_ERROR, NULL, start_line, start_col);
+}
+
 // Lex a string literal
 static Token lex_string(Lexer* lex) {
     size_t start_line = lex->line;
@@ -130,7 +139,16 @@ static Token lex_string(Lexer* lex) {
 
     // A raw NUL inside the literal is an ordinary byte of the string.
     while (peek(lex) != '"' && peek(lex) != LEX_EOF) {
+        // A raw line break (LF, or CR alone or in CRLF) is a syntax error, so
+        // a string's value never depends on a file's line endings.
+        if (peek(lex) == '\n' || peek(lex) == '\r') {
+            return string_line_break_error(lex, buffer, start_line, start_col);
+        }
         char c = advance(lex);
+        if (c == '\\' && (peek(lex) == '\n' || peek(lex) == '\r')) {
+            // A backslash before a raw line break is the same error
+            return string_line_break_error(lex, buffer, start_line, start_col);
+        }
         if (c == '\\' && peek(lex) != LEX_EOF) {
             // Handle escape sequences
             char next = advance(lex);
@@ -160,8 +178,9 @@ static Token lex_string(Lexer* lex) {
     }
 
     if (peek(lex) != '"') {
-        // Ran off the end of the input: an unterminated literal is a syntax error.
-        hit_end_of_input = true;
+        // Ran off the end of the input: an unterminated literal is a syntax
+        // error. Not PARSE_INCOMPLETE: a literal can't span lines, so more
+        // REPL lines could never close it.
         parse_diag("Unterminated string literal (line %zu)\n", start_line);
         utstring_free(buffer);
         return make_token(TOKEN_ERROR, NULL, start_line, start_col);
