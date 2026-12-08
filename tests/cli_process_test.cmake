@@ -1,6 +1,8 @@
 # Process-level tests of the lyra executable: argument splitting, real argv
 # contents, (exit) statuses, and panic statuses. Run by ctest as
-#   cmake -DLYRA=<path to lyra> -DWORK=<scratch dir> -P cli_process_test.cmake
+#   cmake -DLYRA=<path to lyra> -DWORK=<scratch dir> [-DGC_STRESS=ON] -P cli_process_test.cmake
+# GC_STRESS says lyra was built in GC stress mode (LYRA_GC_STRESS), where the
+# deep-recursion cases below would take many minutes, so they are skipped.
 # The unit-level argument tests live in tests/test_cli.c.
 
 file(MAKE_DIRECTORY "${WORK}")
@@ -85,6 +87,10 @@ run("-c without code is an error" EXPECT_STATUS 1 EXPECT_ERR_CONTAINS "-c requir
 run("REPL: command-line-args is the empty string" EXPECT_STATUS 0 EXPECT_OUT "(\"\")"
     STDIN "(command-line-args)\n")
 run("REPL: exit ends the session with its status" EXPECT_STATUS 5 STDIN "(exit 5)\n(write \"unreachable\")\n")
+# The status proves the session kept going (and kept `ten`) after the panic.
+# Cheap enough to run under GC stress, unlike the stack overflow case below.
+run("REPL: survives a panic" EXPECT_STATUS 10 EXPECT_ERR_CONTAINS "panic: boom"
+    STDIN "(fn ten () 10)\n(panic \"boom\")\n(exit (ten))\n")
 
 # ---- REPL multi-line input (#105) ----
 # Piped stdin; replxx prints no prompts when stdin is not a terminal, so the
@@ -186,21 +192,30 @@ run("-c: a quote before ) has no expression" EXPECT_STATUS 1
     ARGS -c "(list 1 ')")
 
 # ---- stack overflow (#54) ----
-run("deep recursion is a panic, after earlier output" EXPECT_STATUS 1 EXPECT_OUT "before"
-    EXPECT_ERR_CONTAINS "panic: stack overflow: recursion too deep"
-    ARGS -c "(write \"before\") (fn deep (n) (if (= n 0) 0 (+ 1 (deep (- n 1))))) (deep 1000000)")
-# The status proves the session kept going (and kept `deep`) after the panic.
-run("REPL: survives a stack overflow" EXPECT_STATUS 10
-    EXPECT_ERR_CONTAINS "panic: stack overflow: recursion too deep"
-    STDIN "(fn deep (n) (if (= n 0) 0 (+ 1 (deep (- n 1)))))\n(deep 1000000)\n(exit (deep 10))\n")
-# The executable has an 8 MiB stack on every platform (#119: the Windows default
-# is 1 MiB, where foldr over 10000 elements and 800-deep non-tail nesting
-# panicked). The first is 10000 elements through foldr; the second recurses 3000
-# non-tail calls deep, both fine on Linux's 8 MiB.
-run("stack: foldr over 10000 elements" EXPECT_STATUS 0 EXPECT_OUT "50005000()"
-    ARGS -c "(fn build (n acc) (if (= n 0) acc (build (- n 1) (cons n acc)))) (write (repr (foldr + (build 10000 nil) 0)))")
-run("stack: 3000 deep non-tail recursion" EXPECT_STATUS 0 EXPECT_OUT "3000()"
-    ARGS -c "(fn deep (n) (if (= n 0) 0 (+ 1 (deep (- n 1))))) (write (repr (deep 3000)))")
+# Under GC stress every allocation marks the whole heap, which grows with the
+# recursion depth, so these cost quadratic time (3000 deep alone takes most of a
+# minute). They test stack size and the overflow panic, not rooting, and the
+# normal build runs them; the parser nesting cases below allocate nothing and
+# stay.
+if(GC_STRESS)
+    message("skip: stack overflow and stack size cases (GC stress build)")
+else()
+    run("deep recursion is a panic, after earlier output" EXPECT_STATUS 1 EXPECT_OUT "before"
+        EXPECT_ERR_CONTAINS "panic: stack overflow: recursion too deep"
+        ARGS -c "(write \"before\") (fn deep (n) (if (= n 0) 0 (+ 1 (deep (- n 1))))) (deep 1000000)")
+    # The status proves the session kept going (and kept `deep`) after the panic.
+    run("REPL: survives a stack overflow" EXPECT_STATUS 10
+        EXPECT_ERR_CONTAINS "panic: stack overflow: recursion too deep"
+        STDIN "(fn deep (n) (if (= n 0) 0 (+ 1 (deep (- n 1)))))\n(deep 1000000)\n(exit (deep 10))\n")
+    # The executable has an 8 MiB stack on every platform (#119: the Windows default
+    # is 1 MiB, where foldr over 10000 elements and 800-deep non-tail nesting
+    # panicked). The first is 10000 elements through foldr; the second recurses 3000
+    # non-tail calls deep, both fine on Linux's 8 MiB.
+    run("stack: foldr over 10000 elements" EXPECT_STATUS 0 EXPECT_OUT "50005000()"
+        ARGS -c "(fn build (n acc) (if (= n 0) acc (build (- n 1) (cons n acc)))) (write (repr (foldr + (build 10000 nil) 0)))")
+    run("stack: 3000 deep non-tail recursion" EXPECT_STATUS 0 EXPECT_OUT "3000()"
+        ARGS -c "(fn deep (n) (if (= n 0) 0 (+ 1 (deep (- n 1))))) (write (repr (deep 3000)))")
+endif()
 # Source nested deeper than the stack allows is a parse error, not a crash.
 string(REPEAT "(" 1000000 deep_open)
 string(REPEAT ")" 1000000 deep_close)
