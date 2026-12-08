@@ -52,6 +52,8 @@ Post them as one comment on the task's issue, headed `**researcher · #N**`, in 
 5. **Ergonomics** (if any): rough edges in Lyra you hit while working.
 6. **Proposed new issues**, by title only. Don't create them. The coordinator and Ysanne decide which to open.
 
+In GitHub text, write a file and line reference as a commit-pinned permalink with a line anchor, not bare `path:line` (`.claude/README.md`, "File references on GitHub"). For code on `main`, pin to the SHA you measured against.
+
 Write for Ysanne reading it cold: lead with what matters, keep the evidence checkable, and keep the comment as short as the question allows.
 
 ## Your final report to the coordinator
