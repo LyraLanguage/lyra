@@ -585,6 +585,7 @@ The module system supports **multi-file modules** with explicit exports! Multipl
 ```
 
 **Limitations**:
+- The mutual-recursion example works only because it imports both names. A module's free names resolve in the *importer's* scope, not where the module is defined, so importing just `is-even` panics on `is-odd`, and an importer's own `is-odd` would be called instead (#143, #122)
 - No namespace isolation (imports pollute caller's scope)
 - No re-exports yet (can't re-export symbols from other modules)
 - No module-qualified access (can't do `math.square`, only `square`)
