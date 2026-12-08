@@ -614,6 +614,8 @@ The Lyra interpreter supports multiple modes:
 
 **UTF-8 arguments on Windows**: `main`'s `argv` arrives in the ANSI code page there (`lyra -c '(count "héllo")'` used to print 5, not 6). `main` therefore replaces it with `platform_utf8_argv` ([src/platform_args.c](src/platform_args.c); `GetCommandLineW` + `CommandLineToArgvW` + `WideCharToMultiByte`; a pass-through elsewhere), and the script path is opened with `platform_fopen_utf8`.
 
+**UTF-8 console output on Windows**: Lyra writes UTF-8 bytes, but a Windows console decodes them with its output code page (437 by default), so non-ASCII output was mojibake. `main` calls `platform_console_use_utf8` ([src/platform_console.c](src/platform_console.c)), which sets the output code page with `SetConsoleOutputCP(CP_UTF8)` and registers an `atexit` handler restoring the original (so `exit`, panics via `lyra_exit` and returning from `main` all restore it). It does nothing when no console is attached (`GetConsoleOutputCP() == 0`) or off Windows. The input code page is deliberately left alone: the REPL reads through replxx, not the CRT.
+
 **Examples**:
 ```bash
 ./lyra -c '(+ 1 2 3)'                                # → 6
