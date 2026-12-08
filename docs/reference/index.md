@@ -8,7 +8,7 @@ Every built-in name: special forms, functions, macros and values. From a termina
 
 - [Definitions and control flow](definitions.md): Making functions and macros, binding names, and choosing what to evaluate.
 - [Quoting and templates](quoting.md): Code as data: [`quote`](quoting.md#quote), and [`quasiquote`](quoting.md#quasiquote) templates with [`unquote`](quoting.md#unquote) holes.
-- [Booleans and logic](logic.md): Truth values and the short-circuiting [`and`](logic.md#and), [`or`](logic.md#or) and [`not`](logic.md#not). Only [`false`](logic.md#false) and [`nil`](lists.md#nil) are falsy; everything else, including `0` and `""`, is truthy.
+- [Booleans and logic](logic.md): Truth values, the short-circuiting [`and`](logic.md#and) and [`or`](logic.md#or), and [`not`](logic.md#not). Only [`false`](logic.md#false) and [`nil`](lists.md#nil) are falsy; everything else, including `0` and `""`, is truthy.
 - [Arithmetic](arithmetic.md): Integer and float arithmetic. Operands must all be ints or all floats: there is no implicit conversion, so use [`float`](conversion.md#float) or [`int`](conversion.md#int) to convert.
 - [Equality and comparison](comparison.md): [`=`](comparison.md#eq) compares any two values; [`<`](comparison.md#lt), [`<=`](comparison.md#lt-eq), [`>`](comparison.md#gt) and [`>=`](comparison.md#gt-eq) order two numbers of the same type or two strings.
 - [Conversion](conversion.md): Turning one type into another. Conversions are named after the type they produce.
@@ -105,7 +105,7 @@ Every built-in name: special forms, functions, macros and values. From a termina
 | [`missing`](dicts.md#missing) | value | The value [`get`](dicts.md#get) returns for an absent key, and string functions return on failure. |
 | [`module`](modules.md#module) | special form | Declare part of module `name`: evaluate the body, then register the exported names. |
 | [`nil`](lists.md#nil) | value | The empty list, `()`. With [`false`](logic.md#false), one of the only two falsy values. |
-| [`not`](logic.md#not) | special form | [`true`](logic.md#true) if `x` is falsy ([`false`](logic.md#false) or [`nil`](lists.md#nil)), otherwise [`false`](logic.md#false). |
+| [`not`](logic.md#not) | function | [`true`](logic.md#true) if `x` is falsy ([`false`](logic.md#false) or [`nil`](lists.md#nil)), otherwise [`false`](logic.md#false). |
 | [`or`](logic.md#or) | special form | Evaluate operands left to right and return the first truthy one's value, else the last one's. |
 | [`panic`](process.md#panic) | function | Stop evaluation with an error message: `(panic "bad value: " (repr x))`. |
 | [`panic-with-status`](process.md#panic-with-status) | function | Like [`panic`](process.md#panic), but a script exits with `status` (an int 1-255) instead of 1. |
