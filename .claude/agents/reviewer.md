@@ -99,9 +99,35 @@ Write so a reader who hasn't seen your session can act on it. Be specific and br
 
 ## The reviewer's summary
 
-The PR description opens with a **Reviewer's summary** block, between the markers `<!-- reviewer-summary -->` and `<!-- /reviewer-summary -->`, that the implementer leaves as a placeholder. You fill it in whenever your review sends the PR onward, that is whenever you report **Ready**, **Question for Ysanne** or **Reconsider the approach**, because only then is the diff final enough to summarise. If a later round reports **Changes needed** after the block was filled in, put the placeholder back (`**Reviewer's summary:** _awaiting review._`), so a stale summary never describes a diff that has since changed. Ysanne reads this block first and may read nothing else, so write it for her:
+The PR description opens with a **Reviewer's summary** block, between the markers `<!-- reviewer-summary -->` and `<!-- /reviewer-summary -->`, that the implementer leaves as a placeholder. You fill it in whenever your review sends the PR onward, that is whenever you report **Ready**, **Question for Ysanne** or **Reconsider the approach**, because only then is the diff final enough to summarise. If a later round reports **Changes needed** after the block was filled in, put the placeholder `_awaiting review._` back under `### Reviewer's summary`, so a stale summary never describes a diff that has since changed. Ysanne reads this block first and may read nothing else, so write it for her, in this layout:
 
-- **Open questions for Ysanne:** first in the block, see "Open questions" below.
+```
+<!-- reviewer-summary -->
+### Open questions for Ysanne
+
+1. **<short topic>:** <question and options>. *Lean: <lean>.* [raised](<permalink>)
+
+**Answered:** <topic>: <decision> ([comment](<permalink>))
+
+### Reviewer's summary
+
+- **What changed:** ...
+- **Where to look:** ...
+- **How much to read:** ...
+- **Tier:** ...
+<!-- /reviewer-summary -->
+```
+
+Layout rules, because without the blank lines and headings the list runs into the summary and the bold line renders as part of the last bullet:
+- Two `###` headings, `### Open questions for Ysanne` and `### Reviewer's summary`, each with a blank line before and after it, and a blank line between a list and the next heading.
+- Open questions as a numbered list, so she can answer "1: yes". Each item opens with a bold short topic. If nothing awaits her, write `None.` under the heading instead of a list.
+- Before you fill the block in, the placeholder `_awaiting review._` sits under `### Reviewer's summary`.
+- The `**Answered:**` paragraph is omitted entirely when nothing has been answered.
+- Check the rendered PR page, not just the raw text.
+
+The summary's contents, one by one:
+
+- **Open questions for Ysanne:** first in the block, under its heading, see "Open questions" below.
 - **What changed:** one or two sentences.
 - **Where to look:** up to three spots, as `path:line` permalinks, each with a sentence on why it deserves her eyes. If nothing does, say so.
 - **How much to read:** e.g. "about 40 lines: the `run` hunk in `src/eval.c`; the tests and docs can be skimmed."
@@ -116,9 +142,9 @@ gh pr edit N --body-file body.md
 
 ### Open questions
 
-The first line of the block is `**Open questions for Ysanne:**`, so she never has to hunt through threads. If nothing awaits her, write `None.` Otherwise one line per question: the question, the options, the lean, and a permalink to where it was raised (the implementer's write-up, a finding, a coordinator comment, or the issue). A question on the linked issue belongs here when it blocks this PR. Add a link to the board item if there is one, but don't copy its Lean field. Merge-order notes that need her decision count; ones the coordinator can handle don't.
+The open-questions list comes first in the block, under the `### Open questions for Ysanne` heading, with the placeholder under `### Reviewer's summary` after it, so she never has to hunt through threads. The implementer writes that list when it opens the PR, with its own questions for Ysanne (or "None."). You keep it and refresh it: add questions you raise, mark answered ones, and drop ones that are settled. Don't replace it with a list of your own. If nothing awaits her, write `None.` Otherwise one line per question: the question, the options, the lean, and a permalink to where it was raised (the implementer's write-up, a finding, a coordinator comment, or the issue). A question on the linked issue belongs here when it blocks this PR. Add a link to the board item if there is one, but don't copy its Lean field. Merge-order notes that need her decision count; ones the coordinator can handle don't.
 
-When she answers, the question moves to `**Answered:**` on the next line, with a permalink to her comment and a few words on what she decided (drop the line once the PR merges). The coordinator makes that edit when it relays her answer, since it sees the answer first (via the poller) and you only run when invoked. You re-derive the whole list from the PR, its issue and her comments on each review, so a missed or stale entry gets corrected, and you keep the list when you restore the placeholder after **Changes needed**.
+When she answers, the question moves to a `**Answered:**` paragraph after the list, with a permalink to her comment and a few words on what she decided (the line can stay after merge as a record). The coordinator makes that edit when it relays her answer, since it sees the answer first (via the poller) and you only run when invoked. When she answers in session, the coordinator first records the answer as a comment on the issue, then links that comment. You re-derive the whole list from the PR, its issue and her comments on every review, Changes needed included, so a missed or stale entry gets corrected, and you keep the list when you restore the placeholder after **Changes needed**.
 
 ## Your final report to the coordinator
 
