@@ -16,6 +16,8 @@ endif
 ifdef GC_STRESS
 CFLAGS += -DLYRA_GC_STRESS
 BUILD_DIR = build-stress
+# Check's per-test timeouts (4 s by default) are sized for normal builds.
+export CK_TIMEOUT_MULTIPLIER = 20
 else
 BUILD_DIR = build
 endif
