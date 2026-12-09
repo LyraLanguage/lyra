@@ -238,12 +238,25 @@ print(
 //standalone
 //string
 
-# Interpolation (with prefix, like Python f-strings)
+# Prefixes: every line of the block carries the same one
 let name = "Alice"
-let msg = f//
-    //Hello, {name}!
-    //Welcome.
+let msg =
+    f//Hello, {name}!
+    f//Welcome.
+
+let msg =
+    f//Hello, {name}!
+    //Welcome.  # Syntax error! Mixed prefixes in one block
 ```
+
+A letter before the `//` changes what the block means, as Python's string prefixes do:
+
+- `//` - a plain string
+- `f//` - interpolated: `{expr}` is replaced by the value of `expr`, like Python f-strings
+- `r//` - raw: no escapes are expanded
+- `b//` - bytes: the block is a bytestring rather than a string (see Strings)
+
+Every line of a block carries the identical prefix, and mixing prefixes within a block is an error, worded so it offers both fixes: add the prefix to every line, or separate the two strings. Since the markers are then all the same width, the content of a prefixed block lines up just as an unprefixed one does, each line still means what it says without looking at its neighbours, and a forgotten `f` is caught rather than silently starting a second string. Decided in #146. Whether prefixes combine (Python allows `rb` and `fr`, but not `fb`) is open: #146 Q1.
 
 **Function Call Syntax:**
 
@@ -293,7 +306,8 @@ match lst:
 {a: 1, 2}           # Syntax error (can't mix)
 (set 'a 'b 'c)      # S-expression forms; symbols are the idiomatic keys
 (dict ('a 1) ('b 2) ('c 3))
-                    # Keys and set members need total equality: no floats (#17).
+                    # Keys and set members need total equality. The default
+                    # float has it (NaN-free); the IEEE float doesn't (#17).
                     # Iteration order is not guaranteed (hash seeding against
                     # flooding, speed); ordered dicts are separate. #31
 
@@ -365,7 +379,7 @@ rational(2, 3) / 2.0      # 0.333... (float contaminates)
 - **`->` arrow**: Function definitions (single or multi-line)
 - **Range syntax**: `1..n` (Rust/Ruby style)
 - **Destructuring assignment**: Pattern matching in bindings
-- **String interpolation**: F-string style (prefix with `f//` for multiline)
+- **String interpolation**: F-string style (prefix every line with `f//` for multiline)
 - **Infix arithmetic**: Natural mathematical expressions
 - **Multiple bracket types**: Different semantics for `()`, `[]`, `{}`
 - **Splat/spread**: `*args` unpacking for iterables
@@ -641,13 +655,49 @@ Lyra uses lightweight green threads (Go-style goroutines) for concurrency, not a
 - Cheap thread spawning (thousands/millions of threads)
 - M:N scheduling (many green threads on N OS threads)
 
-**Structured concurrency:** with green threads at the core, leaked tasks are a real risk. In Go, a goroutine can outlive everything that cares about it, so errors vanish and leaks are found in production. A spawned task's lifetime should be bounded by a scope that waits for it, with cancellation propagating down and failures up (Trio nurseries, Kotlin coroutine scopes). What exactly `spawn` means under this is open: #18. Settle it before the scheduler is built.
+**Structured concurrency:** with green threads at the core, leaked tasks are a real risk. In Go, a goroutine can outlive everything that cares about it, so errors vanish and leaks are found in production. In Lyra every task's lifetime is bounded by a scope that waits for it, with cancellation propagating down and failures up (Trio nurseries, Kotlin coroutine scopes, Java's `StructuredTaskScope`). Decided in #18; the names `scope`, `spawn`, `await` and `spawn-daemon` below are placeholders.
+
+- **Tasks are spawned into an explicit scope object.** A scope can't exit until all its children have. A function that leaves work running after it returns has to be *given* a scope, so the call site shows it; otherwise, when a function returns, its work is done.
+  ```scheme
+  (scope s
+    (let ((a (spawn s (fetch "a")))
+          (b (spawn s (fetch "b"))))
+      (list (await a) (await b))))
+  ```
+- **There is no global spawn.** `main` opens the root scope. Long-lived work fits inside the structure: a server's accept loop is given the scope and spawns each handler into it. A `spawn-daemon` child (Eio's `fork_daemon`) is cancelled once the scope's other children have finished, which covers background workers. Any truly detached spawn, if one ever exists, gets the longer, explicit name (see Core Philosophy).
+  ```scheme
+  (scope s                                   ; a server
+    (spawn-daemon s (report-stats-forever))
+    (let ((listener (listen 8080)))
+      (loop (spawn s (handle (accept listener))))))
+  ```
+- **Scopes fail fast.** The first child to return `(Err e)` cancels its siblings, and the scope evaluates to `(Err e)`; otherwise it evaluates to `(Ok body-value)`. Inside the body, `await` yields the child's plain value, since had the child failed the body would already have been cancelled, so the scope does the job of `?`. A child's panic likewise cancels its siblings and re-panics in the parent, with the child's original stack trace, once they have finished.
+  ```scheme
+  (match (scope s
+           (let ((u (spawn s (find-user id)))
+                 (o (spawn s (fetch-order id))))
+             (make-response (await u) (await o))))
+    ((Ok resp) (send-response resp))
+    ((Err e)   (log-error e)))
+  ```
+- **Cancellation is a quiet unwind at blocking checkpoints.** A cancelled task unwinds at its next blocking operation: a channel `send`/`recv`/`select`, `sleep`, I/O, `await`, or a scope join. It uses the panic mechanism without the report, and it is level-triggered: once cancelled, every later checkpoint unwinds. It can't be caught or swallowed, and since no token is passed around it can't be forgotten either and adds no function colouring. It becomes a value only at the scope that asked for it, such as a timeout:
+  ```scheme
+  (match (with-timeout 5000 (fetch url))   ; a cancel scope
+    ((Ok body) body)
+    ((Err 'timeout) (fallback)))
+  ```
+  Scoped cleanup (`with-file` and friends) runs on the way out, shielded from further cancellation (see Resource Cleanup). A CPU-bound loop that never blocks can call an explicit `(checkpoint)`. Scheduler preemption, needed for fairness and GC, is separate from cancellation: a task is never cancelled at an arbitrary point. Open: what each blocking primitive must guarantee when cancelled, e.g. that a `recv` which has already dequeued a message returns it rather than unwinding (#217).
+- **Supervision is a library over one builtin.** A supervising scope observes a child's exit as a value instead of failing, so one child's failure doesn't cancel its siblings. Erlang-style strategies (one-for-one, one-for-all, restart intensity) are then ordinary Lyra code. Open: whether a supervising scope may observe a child's *panic* as a value, given that panics are otherwise uncatchable and a crashed task may leave an `atom` or `mutex` half-updated (#216).
 
 **Primitives:**
-- `(spawn expr)` or `(go expr)` - spawn green thread
-- Channels (CSP-style) - thread-safe message passing
+- `(scope s body...)` - open a scope; evaluates to `(Ok v)` or the first `(Err e)`
+- `(spawn s expr)` - spawn a green thread into scope `s`; `(await task)` gets its value
+- `(spawn-daemon s expr)` - a background child, cancelled when the scope's other work is done
+- Channels (CSP-style) - thread-safe message passing. Channel operations are the main cancellation checkpoints, so a task blocked on a send nobody will receive can still be cancelled (the goroutine leak in Go's canonical bug study). A channel has no owner, and closing it stays explicit.
 - `(parallel-for [x xs] ...)` - data parallelism
 - `(pmap f collection)` - parallel map
+
+`parallel-for` and `pmap` are fail-fast scopes inside: the first failure cancels the rest.
 
 **Thread Safety through Immutability:**
 - Immutable data shared freely between threads (zero-cost)
@@ -712,7 +762,8 @@ match divide(10, 0):
 
 **Panics for Unrecoverable Errors:**
 ```scheme
-panic("Unreachable code reached!")  ; Unwinds, prints stack trace, kills thread/program
+panic("Unreachable code reached!")  ; Unwinds, prints stack trace, kills the program
+                                    ; (in a task: fails its scope, re-panics in the parent; #18)
 ```
 
 **Guidelines:**
@@ -722,7 +773,7 @@ panic("Unreachable code reached!")  ; Unwinds, prints stack trace, kills thread/
 
 **Resource Cleanup:**
 
-Resources are released by scope, deterministically, on every exit path including panics. No finalizers. GC timing is never observable through resource behavior.
+Resources are released by scope, deterministically, on every exit path including panics and cancellation. Cleanup runs shielded: a task being cancelled finishes its cleanup before unwinding further (#18). No finalizers. GC timing is never observable through resource behavior.
 
 **Rich Diagnostics (Rust-inspired):**
 
@@ -808,7 +859,11 @@ Clear types, no implicit conversions, hardware-close when needed.
 
 **Overflow** behaves the same in every build, never undefined (C) or build-dependent (Rust debug vs release). Wraparound is the preferred definition. Exact semantics, and how they relate to `Integer`: #28
 
-**Equality and ordering (Rust's model):** partial and total are separate traits. Floats implement only the partial versions, since IEEE 754's NaN ≠ NaN breaks reflexivity. Anything that needs lawful equality or ordering requires the total trait: set members, map keys, sorting, deduplication. Making partial equality ergonomic, so that floats don't become a constant papercut, is open: #17.
+**Equality and ordering (Rust's model):** partial and total are separate traits. Anything that needs lawful equality or ordering requires the total trait: set members, map keys, sorting, deduplication.
+
+**Floats are NaN-free by default (Erlang's model):** IEEE 754's NaN ≠ NaN breaks reflexivity, and every language that keeps NaN in its everyday float pays for it with friction (Rust can't `sort` or `max` floats), silent corruption (a NaN misorders a Python sort or loses a dict key), or two equalities that disagree (Java, Julia, Go). Lyra's default `float` can't hold NaN: an operation that would produce one panics there, with its source position, rather than surfacing later as a wrong sort or a lost key. So `float` has total equality, ordering and hashing, and `sort`, `max`, dedup, sets and dict keys just work on floats. Infinities stay, since they are ordered, and `-0.0 = 0.0`, hashing the same. A NaN coming in from outside (parsing, C interop, conversion from the IEEE type) is caught by a checked conversion.
+
+Code that wants IEEE semantics, NaN propagation included (numerics, C interop), opts into a separate IEEE float type. It implements only the partial traits, so sorting or keying on it needs an explicit total order such as IEEE 754 totalOrder. The cost of the default is a NaN check on float operations, which is invisible in the interpreter but measurable in compiled, vectorizable loops; those can use the IEEE type. Decided in #17, which revised an earlier decision that made every float partial-only.
 
 ## Standard Library
 
@@ -994,11 +1049,11 @@ Learning from others' mistakes:
 
 **IEEE 754: NaN Breaks Equality**
 - NaN ≠ NaN makes float equality non-reflexive, which silently breaks sets, maps and sorting
-- Separate partial from total equality/ordering, as Rust does, and make the partial case ergonomic (#17)
+- Separate partial from total equality/ordering, as Rust does, and keep NaN out of the default float so that it is total; IEEE NaN is opt-in (#17)
 
 **Go: Leaked Goroutines**
 - Unstructured `go` lets tasks outlive their purpose. Errors vanish, leaks pile up
-- Structured concurrency: task lifetimes bounded by scope (#18)
+- Structured concurrency: every task is spawned into a scope that waits for it, and there is no global spawn (#18)
 
 **Lua: Assignment Creates Globals**
 - A typo in an assignment silently creates a new global
