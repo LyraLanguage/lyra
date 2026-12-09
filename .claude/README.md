@@ -155,6 +155,14 @@ gh project item-edit --project-id <project id> --id <item id> --field-id <Lean f
 ```
 (`gh project view 1 --owner LyraLanguage --format json` gives the project id.) Keep the matching label in step whenever Status changes.
 
+## Coordinator scripts
+
+Three scripts in `bin/` replace the coordinator's longest `gh` incantations (#198). They act as whoever `gh` is logged in as (the bot, in a session), share helpers in `bin/lyra_github.py`, and print usage with `--help`.
+
+- **`merge.py N --sha <reviewed SHA>`** merges a PR the way "Review tiers and merging" describes. It refuses, listing every reason, unless CI is all green, `mergeStateStatus` is `CLEAN`, the PR is labelled `tier: mechanical` (`--allow-tier specified|design` once Ysanne has approved it), the reviewed SHA is an ancestor of the head, and `git rev-list --no-merges <head> ^<sha> ^origin/main` prints nothing. `--check-merge-committer` also requires every merge since the reviewed SHA to be committed by `GitHub`, i.e. made by `update-branch`, not by hand. It merges pinned to the head it checked (`--match-head-commit`), runs `gh pr update-branch` on every other open PR, and moves the PR, and any issue it closes that is on the board, to Done. The interaction re-check stays a judgment, made before running it. `--dry-run` checks and prints the plan; `merge.py N --after-merge` does only the after-merge steps, for a PR Ysanne merged.
+- **`board.py N [--status S] [--lean TEXT]`** adds issue or PR #N to the board if it's missing and sets its fields, keeping the `needs-decision`/`needs-review` labels in step with Status. `board.py --list [--status S]` lists the board. Status names come from the project, and matching ignores case and treats `-` as a space.
+- **`relay.py --since 6h|<ISO time> [--full]`** prints Ysanne's comments, reviews, new issues and PRs, and issue or PR events (merges, closes, labels, ...) since then, oldest first, matched by her numeric user id (`LYRA_OWNER_ID`), never her login. It keeps no state, unlike the poller.
+
 ## Coordinator reports
 
 The coordinator's reports to Ysanne (what merged, what waits on her, research posted) live on the pinned issue #155, "Coordinator reports (running log)", so a session restart or context reset doesn't lose them. Each report is one comment, headed `**coordinator · report, <date>**`. Decisions are not made there: a question or PR that needs Ysanne is still answered in its own thread, and the report only links to it. The poller ignores bot comments, so these comments wake nobody; Ysanne reads them when she chooses, and her replies there are picked up by the poller like any other comment by a person. They wake the coordinator only while the poller is running (it runs while anything awaits her); otherwise the coordinator sees them when the poller next starts.
