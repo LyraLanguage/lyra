@@ -12,4 +12,4 @@
               (+ total
                  (foldl + 0 (map (lambda (x) (* x 2))
                                  (filter (lambda (x) (< x 1000)) xs))))))))
-(pass 40 0)
+(print (string (pass 40 0)))
