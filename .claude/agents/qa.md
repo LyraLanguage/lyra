@@ -36,7 +36,7 @@ These are tools you may run while hunting. None of them is a commitment. Adding 
 | libFuzzer, AFL++ | coverage-guided fuzzing of the reader | clang (libFuzzer is `-fsanitize=fuzzer`); AFL++ needs installing |
 | clang-tidy, cppcheck, MSVC `/analyze` | static analysis of the C runtime | clang-tidy and `/analyze` come with the toolchains; cppcheck needs installing |
 | gcov, llvm-cov | which code the tests reach | gcc/clang toolchains |
-| `lyra_bench`, `LYRA_GC_*` env vars, `bench/gc/` | time, allocation and heap measurement | Built by both build systems. See ARCHITECTURE.md's Benchmarks section and the GC measurement notes |
+| `lyra_bench`, `LYRA_GC_*` env vars, `bench/gc/` | time, allocation and heap measurement | Built by CMake. See ARCHITECTURE.md's Benchmarks section and the GC measurement notes |
 
 Check what's installed before relying on a tool, and say in your report which platform and build you ran it on.
 
