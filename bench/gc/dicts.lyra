@@ -16,4 +16,4 @@
           (define ds (fill 2000 (dict) (set)))
           (define d (car ds))
           (round (- k 1) (+ acc (sum-lookups 2000 d 0) (count (car (cdr ds)))))))))
-(round 15 0)
+(print (string (round 15 0)))
