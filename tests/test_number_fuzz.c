@@ -239,14 +239,16 @@ static void m_skip(Model *m) {
     for (;;) {
         int c = m_peek(m);
         if (c != -1 && is_ws(c)) m->pos++;
-        else if (c == ';') { while (m_peek(m) != -1 && m_peek(m) != '\n') m->pos++; }
+        else if (c == ';') { while (m_peek(m) != -1 && m_peek(m) != '\n' && m_peek(m) != '\r') m->pos++; }  // LF or CR ends it (#179)
         else return;
     }
 }
 static void m_linecol(Model *m, size_t pos, size_t *line, size_t *col) {
     *line = 1; *col = 1;
     for (size_t i = 0; i < pos; i++) {
-        if (m->s[i] == '\n') { (*line)++; *col = 1; } else (*col)++;
+        // A break is LF, a lone CR, or CRLF counted once (at its LF) (#179)
+        bool cr_then_lf = m->s[i] == '\r' && i + 1 < m->n && m->s[i + 1] == '\n';
+        if (m->s[i] == '\n' || (m->s[i] == '\r' && !cr_then_lf)) { (*line)++; *col = 1; } else (*col)++;
     }
 }
 
