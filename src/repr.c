@@ -17,7 +17,8 @@ static UT_string *repr_internal(Value *val, UT_string *out);
 // so the digits are laid out positionally, and a whole number keeps a ".0" so
 // it reads back as a float, not an int. The digits come from "%.*e" and are
 // collected by hand, so the C locale's decimal point never matters. inf and
-// nan have no reader syntax; they print as the C library spells them.
+// nan have no reader syntax; they print as "inf", "-inf" and "nan" on every
+// platform (the C library spells NaN differently per platform).
 static void repr_float(float f, UT_string *out) {
     if (isnan(f)) {
         utstring_printf(out, "nan");  // not "-nan(ind)" or "-nan": the sign and spelling vary by platform

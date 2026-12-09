@@ -520,14 +520,14 @@ const BuiltinDoc builtin_docs[] = {
      "terminal, `lyra doc NAME` does the same, and `lyra doc --all` lists every built-in name."},
 
     // ---- Input and output -----------------------------------------------------
-    {"print", "io", DOC_FUNCTION, "(print *strings)",
-     "Write the strings to stdout, then a newline. Returns `nil`.\n"
+    {"print", "io", DOC_FUNCTION, "(print *values)",
+     "Write the values to stdout, then a newline. Returns `nil`.\n"
      "\n"
      "Arguments that aren't strings are converted as `string` does: `(print 3)` writes `3` and "
      "`(print '(1 \"a\"))` writes `(1 \"a\")`. `(print \"a\" \"b\")` writes `ab`. Output is flushed "
      "after every call."},
-    {"write", "io", DOC_FUNCTION, "(write *strings)",
-     "Write the strings to stdout with no newline. Returns `nil`.\n"
+    {"write", "io", DOC_FUNCTION, "(write *values)",
+     "Write the values to stdout with no newline. Returns `nil`.\n"
      "\n"
      "Like `print` otherwise: non-string arguments are converted as `string` does, and output is "
      "flushed after every call."},
