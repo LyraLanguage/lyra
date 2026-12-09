@@ -77,9 +77,34 @@ static void qq_check_arity(Value *form, const char *name) {
     }
 }
 
+// Evaluate the argument of the depth-0 form `(unquote-splicing expr)` and
+// return the list it gives, panicking if it is not a list.
+static Value *qq_eval_splice(GC *gc, Closure *closure, Value *splice_form) {
+    qq_check_arity(splice_form, "unquote-splicing");
+    Value *spliced_list = eval_s_expr(gc, closure, list_index(splice_form, 1));
+    if (spliced_list->type != TYPE_CONS) {
+        lyra_panic("unquote-splicing expects a list, but got %s",
+                   utstring_body(repr(gc, spliced_list)));
+    }
+    return spliced_list;
+}
+
+// True iff `v` is a non-empty list whose head is the interned symbol `name`.
+static bool qq_form_is(Value *v, const char *name) {
+    return v->type == TYPE_CONS && !is_nil(v) && symbol_is(list_head(v), name);
+}
+
 // Process the elements of `list` as subtemplates at `depth` and return the
 // rebuilt list. An element `(unquote-splicing xs)` at depth 0 is evaluated and
 // its elements are spliced in; at any other depth it is an ordinary element.
+//
+// At depth 1, an element `(unquote (unquote-splicing xs))` (`,,@xs`) or
+// `(unquote-splicing (unquote-splicing xs))` (`,@,@xs`) has a depth-0 `,@` as
+// its whole argument. As in Common Lisp (CLtL2 22.1.3), it becomes one
+// `(unquote v)` (or `(unquote-splicing v)`) per element `v` of `xs`, spliced
+// into this list, so `unquote` keeps exactly one argument and an empty `xs`
+// contributes nothing: `(a `(b ,,@xs)) with xs = (p q) gives
+// (a (quasiquote (b (unquote p) (unquote q)))).
 static Value *qq_list(GC *gc, Closure *closure, Value *list, int depth) {
     Value *result = NIL;
     Value *spliced_list = NIL;
@@ -93,18 +118,32 @@ static Value *qq_list(GC *gc, Closure *closure, Value *list, int depth) {
     for (Value *curr = list; !is_nil(curr); curr = list_tail(curr)) {
         Value *elem = list_head(curr);
 
-        if (depth == 0 && elem->type == TYPE_CONS && !is_nil(elem) &&
-            symbol_is(list_head(elem), "unquote-splicing")) {
-            qq_check_arity(elem, "unquote-splicing");
-            spliced_list = eval_s_expr(gc, closure, list_index(elem, 1));
-            if (spliced_list->type != TYPE_CONS) {
-                lyra_panic("unquote-splicing expects a list, but got %s",
-                           utstring_body(repr(gc, spliced_list)));
-            }
+        if (depth == 0 && qq_form_is(elem, "unquote-splicing")) {
+            spliced_list = qq_eval_splice(gc, closure, elem);
             for (Value *splice_curr = spliced_list; !is_nil(splice_curr); splice_curr = list_tail(splice_curr)) {
                 list_push(gc, list_head(splice_curr), &result);
             }
             continue;
+        }
+
+        if (depth == 1 && (qq_form_is(elem, "unquote") || qq_form_is(elem, "unquote-splicing"))) {
+            Value *head = list_head(elem);
+            qq_check_arity(elem, symbol_is(head, "unquote") ? "unquote" : "unquote-splicing");
+            Value *arg = list_index(elem, 1);
+            if (qq_form_is(arg, "unquote-splicing")) {
+                spliced_list = qq_eval_splice(gc, closure, arg);
+                // `head` is reachable from `list`, and each element from `spliced_list`
+                for (Value *splice_curr = spliced_list; !is_nil(splice_curr); splice_curr = list_tail(splice_curr)) {
+                    size_t form_roots = gc_root_depth(gc);
+                    Value *form = NIL;
+                    GC_ROOT(gc, form);
+                    list_push(gc, list_head(splice_curr), &form);
+                    list_push(gc, head, &form);
+                    list_push(gc, form, &result);
+                    gc_root_restore(gc, form_roots);
+                }
+                continue;
+            }
         }
 
         Value *processed = qq_template(gc, closure, elem, depth);
@@ -149,16 +188,20 @@ static Value *qq_template(GC *gc, Closure *closure, Value *expr, int depth) {
     }
 
     // A nested quasiquote-family form: keep its head and process its
-    // argument one level in or out. The argument goes through qq_list, so
-    // at depth 0 a `,@` there splices into the form, as in Common Lisp:
-    // `(a `(b ,,@xs)) with xs = (1) gives (a (quasiquote (b (unquote 1)))).
+    // argument one level in or out. A depth-0 `,@` as that argument is
+    // spliced per form by the enclosing qq_list (`,,@xs`, see there); one
+    // reaching this point is not in a list, e.g. `(a `,,@xs), and panics
+    // in the recursive call.
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, head);
-    Value *rest = qq_list(gc, closure, list_tail(expr), arg_depth);
+    Value *rest = qq_template(gc, closure, list_index(expr, 1), arg_depth);
     GC_ROOT(gc, rest);
-    list_push(gc, head, &rest);
+    Value *form = NIL;
+    GC_ROOT(gc, form);
+    list_push(gc, rest, &form);
+    list_push(gc, head, &form);
     gc_root_restore(gc, roots);
-    return rest;
+    return form;
 }
 
 // Evaluate the template of a `(quasiquote template)` form

@@ -586,6 +586,19 @@ static void assert_eval_repr(GC *gc, Closure *closure, const char *input, const 
     ck_assert_msg(strcmp(got, expected) == 0, "%s gave %s, expected %s", input, got, expected);
 }
 
+// Assert that evaluating `input` gives code which, evaluated in turn in the
+// same scope, gives a value that `repr` prints as `expected`.
+static void assert_eval_result_repr(GC *gc, Closure *closure, const char *input, const char *expected) {
+    size_t roots = gc_root_depth(gc);
+    Value *code = eval_string(gc, closure, input);
+    ck_assert_msg(code != NULL, "evaluation failed: %s", input);
+    GC_ROOT(gc, code);
+    Value *result = eval_s_expr(gc, closure, code);
+    const char *got = utstring_body(repr(gc, result));
+    ck_assert_msg(strcmp(got, expected) == 0, "%s then its result gave %s, expected %s", input, got, expected);
+    gc_root_restore(gc, roots);
+}
+
 // Nested quasiquote tracks depth (#183): only unquotes at the outermost
 // template's level are evaluated; inner templates keep theirs.
 START_TEST(test_eval_quasiquote_nested_depth)
@@ -664,10 +677,35 @@ START_TEST(test_eval_quasiquote_nested_splicing)
     // ...and so is a ,@ inside a list inside a depth-1 ,@
     assert_eval_repr(&gc, closure, "`(a `(b ,@(c ,@xs)))",
                      "(a (quasiquote (b (unquote-splicing (c 1 2)))))");
-    // A depth-0 ,@ directly inside a nested unquote splices into that form,
-    // as in Common Lisp
-    eval_string(&gc, closure, "(define one '(only))");
-    assert_eval_repr(&gc, closure, "`(a `(b ,,@one))", "(a (quasiquote (b (unquote only))))");
+    // A depth-0 ,@ as the whole argument of a depth-1 , or ,@ (`,,@` and
+    // `,@,@`) gives one such form per element, as in Common Lisp: zero, one
+    // or two elements give zero, one or two forms
+    eval_string(&gc, closure, "(define none '())");
+    eval_string(&gc, closure, "(define one '(p))");
+    eval_string(&gc, closure, "(define two '(p q))");
+    assert_eval_repr(&gc, closure, "`(a `(b ,,@none c))", "(a (quasiquote (b c)))");
+    assert_eval_repr(&gc, closure, "`(a `(b ,,@one c))", "(a (quasiquote (b (unquote p) c)))");
+    assert_eval_repr(&gc, closure, "`(a `(b ,,@two c))",
+                     "(a (quasiquote (b (unquote p) (unquote q) c)))");
+    assert_eval_repr(&gc, closure, "`(a `(b ,@,@none c))", "(a (quasiquote (b c)))");
+    assert_eval_repr(&gc, closure, "`(a `(b ,@,@one c))", "(a (quasiquote (b (unquote-splicing p) c)))");
+    assert_eval_repr(&gc, closure, "`(a `(b ,@,@two c))",
+                     "(a (quasiquote (b (unquote-splicing p) (unquote-splicing q) c)))");
+    // Evaluating those inner templates gives CL's results: ,,@ inserts the
+    // value of each form, ,@,@ splices the list each form evaluates to
+    eval_string(&gc, closure, "(define p 1)");
+    eval_string(&gc, closure, "(define q 2)");
+    assert_eval_result_repr(&gc, closure, "(car (cdr `(a `(b ,,@two c))))", "(b 1 2 c)");
+    assert_eval_result_repr(&gc, closure, "(car (cdr `(a `(b ,,@none c))))", "(b c)");
+    eval_string(&gc, closure, "(define two '(ps qs))");
+    eval_string(&gc, closure, "(define ps '(10 11))");
+    eval_string(&gc, closure, "(define qs '(12))");
+    assert_eval_result_repr(&gc, closure, "(car (cdr `(a `(b ,@,@two c))))", "(b 10 11 12 c)");
+    // Not in a list, there is nothing to splice the forms into
+    ck_assert_panics(&gc, closure, "`(a `,,@two)", "unquote-splicing used outside a list");
+    ck_assert_panics(&gc, closure, "`(a `(b ,,@5))", "unquote-splicing expects a list, but got 5");
+    ck_assert_panics(&gc, closure, "`(a `(b (unquote ,@two extra)))",
+                     "unquote expects exactly 1 argument, but got 2");
     // Evaluating the inner template later splices at its own depth 0
     eval_string(&gc, closure, "(define env (%make-eval-env))");
     eval_string(&gc, closure, "(%eval '(define ys '(3 4)) env)");
