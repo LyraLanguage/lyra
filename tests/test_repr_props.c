@@ -88,7 +88,8 @@ static Value *gen_string(GC *gc) {
         switch (rng_below(6)) {
             case 0: case 1: buf[i] = (unsigned char)(0x20 + rng_below(0x5f)); break;
             case 2: buf[i] = SPECIAL[rng_below(sizeof SPECIAL)]; break;
-            case 3: buf[i] = (unsigned char)(0x80 + rng_below(0x80)); break;  // any high byte, valid UTF-8 or not
+            case 3: buf[i] = (unsigned char)(0x80 + rng_below(0x80)); break;  // any high byte, valid UTF-8 or not. Invalid UTF-8 round-trips today, but DESIGN.md:776 says
+            // strings will be valid UTF-8 (#50), so a future change may need to update this
             case 4: buf[i] = (unsigned char)rng_below(256); break;
             default: buf[i] = (unsigned char)('a' + rng_below(26)); break;
         }
@@ -96,10 +97,12 @@ static Value *gen_string(GC *gc) {
     return mk_string(gc, buf, n);
 }
 
+// The punctuation in REST (`: . ~ ^ $ & %`) and `//` are unsettled under #85; a change to the
+// symbol rules may need to update this alphabet.
 // Symbols a reader reads back as themselves: a letter, then letters, digits and the usual
 // punctuation; and the operator names. Odd names (spaces, a leading digit) are #85's.
 static Value *gen_symbol(GC *gc) {
-    static const char *OPS[] = {"+", "-", "*", "/", "<=", ">=", "->", "=", "nil", "true", "x"};
+    static const char *OPS[] = {"+", "-", "*", "/", "<=", ">=", "->", "=", "x"};
     static const char REST[] = "abcdefghijklmnopqrstuvwxyz0123456789-_+*/<>=!?%&$.:~^";
     char name[16];
     if (rng_below(6) == 0) {
@@ -225,7 +228,8 @@ static void escaped(char *dst, size_t cap, const char *s, size_t n) {
     size_t o = 0;
     for (size_t i = 0; i < n && o + 6 < cap; i++) {
         unsigned char c = (unsigned char)s[i];
-        if (c >= 0x20 && c < 0x7f && c != '\\') dst[o++] = (char)c;
+        if (c == '\\') { dst[o++] = '\\'; dst[o++] = '\\'; }
+        else if (c >= 0x20 && c < 0x7f) dst[o++] = (char)c;
         else o += (size_t)snprintf(dst + o, cap - o, "\\x%02x", c);
     }
     dst[o] = 0;
@@ -453,7 +457,7 @@ START_TEST(test_float_round_trip_bits)
         Value *v = make_float(gc, f);
         GC_ROOT(gc, v);
         gc_set_auto_collect(gc, true);
-        check_round_trip(&in, bits, (int)i, v, false);
+        check_round_trip(&in, 0xF10A7ULL, (int)i, v, false);  // the seed above, and the index into its sequence
         gc_root_restore(gc, gc_root_depth(gc) - 1);
     }
     interp_free(&in);
