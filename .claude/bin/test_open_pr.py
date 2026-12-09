@@ -1,0 +1,196 @@
+"""Tests for open_pr.py's parsing, validation and body layout (no network).
+
+Run: python .claude/bin/test_open_pr.py
+"""
+
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import open_pr as op  # noqa: E402
+
+GOOD = """## Questions
+- **Q1. Topic:** a question. *Lean: yes.*
+- **Q2. Other:** another.
+  continued, indented.
+
+## Summary
+Did a thing.
+
+## Tier
+design, because.
+
+## Judgment calls
+None.
+
+## Testing
+Ran it.
+"""
+
+
+def parse(text=GOOD):
+    s = op.parse_sections(text)
+    op.validate(s)
+    return s
+
+
+class Validation(unittest.TestCase):
+    def rejects(self, text, needle):
+        with self.assertRaises(op.Invalid) as cm:
+            parse(text)
+        self.assertIn(needle, str(cm.exception))
+
+    def test_good(self):
+        self.assertEqual(op.validate(parse()), "design")
+
+    def test_none_questions(self):
+        parse(GOOD.replace(GOOD.split("## Summary")[0], "## Questions\nNone.\n\n"))
+
+    def test_missing_section(self):
+        self.rejects(GOOD.replace("## Testing\nRan it.\n", ""), "## Testing")
+
+    def test_empty_section(self):
+        self.rejects(GOOD.replace("Did a thing.", ""), "## Summary")
+
+    def test_unknown_and_duplicate_section(self):
+        self.rejects(GOOD + "## Sumary\nx\n", "unknown section")
+        self.rejects(GOOD + "## Testing\nx\n", "twice")
+
+    def test_question_ids_increase_but_need_not_start_at_one(self):
+        parse(GOOD.replace("Q1.", "Q3.").replace("Q2.", "Q5."))  # continues the issue's Q1-Q2
+        self.rejects(GOOD.replace("Q2.", "Q1."), "after Q1")
+        self.rejects(GOOD.replace("Q1.", "Q2."), "after Q2")
+
+    def test_answered_label_and_cross_thread_bullet(self):
+        q = ("- **#198 Q1. Blocking:** on the issue.\n- **Q4. Mine:** text.\n\n"
+             "**Answered:**\n\n- **Q1** topic: yes ([comment](u))")
+        parse(GOOD.replace(GOOD.split("## Summary")[0], "## Questions\n" + q + "\n\n"))
+
+    def test_question_not_bold_or_malformed(self):
+        self.rejects(GOOD.replace("- **Q1. Topic:**", "- Q1. Topic:"), "bold")
+        self.rejects(GOOD.replace("- **Q1. Topic:**", "- **Q1 Topic:**"), "bold")
+        self.rejects(GOOD.replace("- **Q1. Topic:**", "Q1. Topic:"), "expected 'None.'")
+
+    def test_unindented_prose_after_bullet(self):
+        self.rejects(GOOD.replace("  continued, indented.", "stray prose"), "stray prose")
+
+    def test_bad_tier(self):
+        self.rejects(GOOD.replace("design, because.", "big, because."), "Tier")
+
+    def test_heading_in_code_fence_is_not_a_section(self):
+        s = parse(GOOD.replace("Ran it.", "```\n## Nope\n```"))
+        self.assertIn("## Nope", s["testing"])
+
+
+class Body(unittest.TestCase):
+    def test_layout(self):
+        s = parse(GOOD + "\n## Ergonomics\nOdd.\n")
+        b = op.build_body(s, "Opus", [], [198])
+        self.assertTrue(b.startswith("<!-- reviewer-summary -->\n### Open questions for Ysanne\n\n- **Q1."))
+        for want in ("\n\n### Reviewer's summary\n\n_awaiting review._\n<!-- /reviewer-summary -->\n\n## Summary\nDid a thing.",
+                     "<summary>Implementer's write-up (Opus)</summary>\n\n### Proposed tier\n\ndesign, because.",
+                     "### Ergonomics\n\nOdd.", "### Testing\n\nRan it.\n\n</details>\n\nRefs #198\n\n"):
+            self.assertIn(want, b)
+        self.assertNotIn("### Concerns", b)
+        self.assertTrue(b.endswith("\U0001F916 Generated with [Claude Code](https://claude.com/claude-code)\n"))
+
+    def test_closes_and_refs(self):
+        b = op.build_body(parse(), "m", [1, 2], [3])
+        self.assertIn("Closes #1\nCloses #2\nRefs #3\n", b)
+
+    def test_update_keeps_reviewer_block(self):
+        old = op.build_body(parse(), "m", [], [1], reviewer="- **What changed:** x")
+        old = old.replace("- **Q1. Topic:** a question.", "- **Q1. Topic:** edited by coordinator.")
+        questions, reviewer = op.existing_block(old)
+        self.assertEqual(reviewer, "- **What changed:** x")
+        new = op.build_body(parse(), "m", [], [1], questions, reviewer)
+        self.assertIn("edited by coordinator.", new)
+        self.assertIn("- **What changed:** x\n<!-- /reviewer-summary -->", new)
+
+
+class UpdateMerge(unittest.TestCase):
+    GITHUB = ("- **Q1. Floats:** corrected by the reviewer. *Lean: repr.* [raised](https://x/1)\n"
+              "- **Q2. Reviewer's:** added in review.\n  continued.\n\n"
+              "A stand-alone paragraph the coordinator wrote.\n\n"
+              "**Answered:**\n\n- **Q9** old: yes ([comment](u))")
+    FILE = ("- **Q1. Floats:** the implementer's original wording.\n"
+            "- **Q3. New:** fresh.\n- **Q9. Old:** reasked.")
+
+    def test_existing_ids_are_never_touched_by_default(self):
+        out, added, replaced = op.merge_questions(self.GITHUB, self.FILE)
+        self.assertIn("corrected by the reviewer. *Lean: repr.* [raised](https://x/1)", out)
+        self.assertNotIn("original wording", out)       # #190-shaped: reviewer's Q1 survives
+        self.assertNotIn("reasked", out)                # answered IDs are not reopened
+        self.assertIn("added in review.\n  continued.\n\nA stand-alone paragraph", out)  # blanks kept
+        self.assertTrue(out.endswith("**Answered:**\n\n- **Q9** old: yes ([comment](u))"))
+        self.assertIn("- **Q3. New:** fresh.", out)
+        self.assertEqual((added, replaced), (["Q3"], []))
+
+    def test_replace_question_on_request_only(self):
+        out, added, replaced = op.merge_questions(self.GITHUB, self.FILE, ["Q1"])
+        self.assertIn("- **Q1. Floats:** the implementer's original wording.", out)
+        self.assertNotIn("corrected by the reviewer", out)
+        self.assertIn("added in review.", out)
+        self.assertEqual((added, replaced), (["Q3"], ["Q1"]))
+
+    def test_replace_question_must_be_in_file(self):
+        with self.assertRaises(op.Invalid):
+            op.merge_questions(self.GITHUB, self.FILE, ["Q7"])
+
+    def test_update_from_none(self):
+        self.assertEqual(op.merge_questions("None.", "- **Q1. A:** b.")[0], "- **Q1. A:** b.")
+
+
+class BoardFlag(unittest.TestCase):
+    """--board goes through board.Board; its network calls are mocked."""
+
+    def run_main(self, argv, calls=None, statuses=("Needs review", "In progress")):
+        from unittest import mock
+        fake = mock.Mock()
+        fake.status_name.side_effect = lambda t: next(
+            (n for n in statuses if n.lower() == t.lower()), None) or sys.exit("no such status")
+        fake.set.return_value = "#7 on the board"
+        calls = [] if calls is None else calls
+
+        def fake_run(cmd, stdin=None):
+            calls.append(cmd)
+            if cmd[:3] == ["git", "branch", "--show-current"]:
+                return "feature"
+            return "https://github.com/LyraLanguage/lyra/pull/7" if cmd[:3] == ["gh", "pr", "create"] else ""
+
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_test_pr_input.md")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(GOOD)
+        try:
+            with mock.patch.object(op, "open_board", return_value=fake), \
+                    mock.patch.object(op, "run", fake_run), \
+                    mock.patch.object(sys, "argv", ["open_pr.py", path, "--model", "m", "--title", "t",
+                                                    "--refs", "1", "--no-push"] + argv):
+                op.main()
+        finally:
+            os.remove(path)
+        return fake, calls
+
+    def test_board_sets_in_progress_by_default(self):
+        fake, calls = self.run_main(["--board"])
+        fake.set.assert_called_once_with(7, status="In progress", lean=None)
+        self.assertFalse([c for c in calls if "project" in c])  # no shelling out to gh project
+
+    def test_board_status_and_lean_imply_board(self):
+        fake, _ = self.run_main(["--board-status", "needs review", "--lean", "ship it"])
+        fake.set.assert_called_once_with(7, status="Needs review", lean="ship it")
+
+    def test_bad_status_stops_before_creating_the_pr(self):
+        calls = []
+        with self.assertRaises(SystemExit):
+            self.run_main(["--board-status", "bogus"], calls)
+        self.assertFalse([c for c in calls if c[:3] == ["gh", "pr", "create"]])
+
+    def test_no_board_flag_leaves_board_alone(self):
+        fake, _ = self.run_main([])
+        fake.set.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()
