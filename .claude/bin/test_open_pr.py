@@ -158,12 +158,22 @@ class UpdateMerge(unittest.TestCase):
 class BoardFlag(unittest.TestCase):
     """--board goes through board.Board; its network calls are mocked."""
 
-    def run_main(self, argv, calls=None, statuses=("Needs review", "In progress")):
+    def setUp(self):
+        # guard: nothing in these tests may start a subprocess (gh, bot_token.py) or hit the network
+        from unittest import mock
+        guard = mock.patch("subprocess.run", side_effect=AssertionError("test reached a subprocess"))
+        guard.start()
+        self.addCleanup(guard.stop)
+
+    def run_main(self, argv, calls=None, statuses=("Needs review", "In progress"),
+                 on_board=True, set_error=None):
         from unittest import mock
         fake = mock.Mock()
         fake.status_name.side_effect = lambda t: next(
             (n for n in statuses if n.lower() == t.lower()), None) or sys.exit("no such status")
         fake.set.return_value = "#7 on the board"
+        fake.set.side_effect = set_error
+        fake.find_item.return_value = "item" if on_board else None
         calls = [] if calls is None else calls
 
         def fake_run(cmd, stdin=None):
@@ -207,6 +217,18 @@ class BoardFlag(unittest.TestCase):
         fake, _ = self.run_main(["--update", "--board"])
         fake.set.assert_called_once_with(7, status=None, lean=None)
 
+    def test_update_board_adds_a_missing_item_at_the_default_status(self):
+        fake, _ = self.run_main(["--update", "--board"], on_board=False)
+        fake.set.assert_called_once_with(7, status="In progress", lean=None)
+
+    def test_board_set_failure_prints_the_full_board_py_command(self):
+        import io
+        from unittest import mock
+        err = io.StringIO()
+        with mock.patch.object(sys, "stderr", err):
+            self.run_main(["--board", "--lean", "ship it"], set_error=RuntimeError("boom"))
+        self.assertIn('board.py 7 --status "In progress" --lean "ship it"', err.getvalue())
+
     def test_update_board_explicit_status_wins(self):
         fake, _ = self.run_main(["--update", "--board-status", "In progress"])
         fake.set.assert_called_once_with(7, status="In progress", lean=None)
@@ -214,11 +236,12 @@ class BoardFlag(unittest.TestCase):
     def test_board_unreachable_is_a_clean_error_before_anything_is_created(self):
         from unittest import mock
         calls = []
-        with mock.patch.object(op, "refresh_token", create=True), \
+        with mock.patch("lyra_github.refresh_token") as refresh, \
                 mock.patch.dict(sys.modules, {"board": mock.Mock(Board=mock.Mock(side_effect=RuntimeError("offline")))}):
             with self.assertRaises(SystemExit) as cm:
                 op.open_board()
         self.assertIn("open_pr: can't reach the board: offline", str(cm.exception))
+        refresh.assert_called_once()  # the patched one, so no bot_token.py or network
 
     def test_no_board_flag_leaves_board_alone(self):
         fake, _ = self.run_main([])

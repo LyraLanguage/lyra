@@ -281,7 +281,7 @@ def main():
     ap.add_argument("--label", action="store_true", help="apply the 'tier: <tier>' label")
     ap.add_argument("--board", action="store_true",
                     help=f"add the PR to the decision board, a new PR at Status '{BOARD_STATUS}' "
-                         "(with --update the status is left alone) (board.py)")
+                         "(with --update only if not yet on the board) (board.py)")
     ap.add_argument("--board-status", metavar="S", help="Status to set instead (implies --board)")
     ap.add_argument("--lean", metavar="TEXT", help="Lean text for the board item (implies --board)")
     ap.add_argument("--no-push", action="store_true", help="don't push the branch first")
@@ -331,9 +331,12 @@ def main():
     board = None
     if a.board and not a.dry_run:
         board = open_board()  # before anything is created, so a bad status stops it early
-        # --update must not reset a status someone moved on (Needs review, ...), so only an
-        # explicit --board-status sets one then; a new PR starts at BOARD_STATUS
-        wanted = a.board_status or (None if a.update else BOARD_STATUS)
+        # --update must not reset a status someone moved on (Needs review, ...), so it sets the
+        # default only when the PR isn't on the board yet (nothing to overwrite); an explicit
+        # --board-status always wins. A new PR starts at BOARD_STATUS.
+        wanted = a.board_status or BOARD_STATUS
+        if a.update and not a.board_status and board.find_item(board.content(int(number))) is not None:
+            wanted = None
         status = board.status_name(wanted) if wanted else None
     body = build_body(sections, a.model, a.closes, a.refs, questions, reviewer)
     if a.dry_run:
@@ -362,8 +365,12 @@ def main():
             print(board.set(int(url.rstrip("/").rsplit("/", 1)[1]), status=status, lean=a.lean),
                   file=sys.stderr)
         except (Exception, SystemExit) as e:
-            print(f"open_pr: the PR is up but the board update failed: {e}\n"
-                  f"Run: python .claude/bin/board.py {url.rsplit('/', 1)[1]}", file=sys.stderr)
+            fix = f"python .claude/bin/board.py {url.rsplit('/', 1)[1]}"
+            if status:
+                fix += f' --status "{status}"'
+            if a.lean is not None:
+                fix += f' --lean "{a.lean}"'
+            print(f"open_pr: the PR is up but the board update failed: {e}\nRun: {fix}", file=sys.stderr)
     print(url)
 
 
