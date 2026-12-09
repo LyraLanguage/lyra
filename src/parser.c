@@ -231,7 +231,7 @@ static const char *const NUMBER_SHAPE_HINT =
 //   ['-'] ( '0x' hex+ | '0o' oct+ | '0b' bin+ |
 //           dec+ ['.' dec*] [('e'|'E') ['+'|'-'] dec+] )
 // where each digit run `d+` may contain single '_' between digits.
-static const char *number_shape_error(const char *t) {
+static const char *number_shape_error(const char *t, char *buf, size_t buf_size) {
     if (*t == '-') t++;
     int radix = (t[0] == '0') ? radix_of_prefix((unsigned char)t[1]) : 0;
     if (radix) {
@@ -256,8 +256,26 @@ static const char *number_shape_error(const char *t) {
     }
     if (*t) return NUMBER_SHAPE_HINT;
     if (!is_float && int_end - int_start > 1 && *int_start == '0') {
-        return "leading zeros are not allowed in decimal integers "
-               "(a leading 0 could be mistaken for octal; write 0o17 for octal, or drop the zeros)";
+        // The digits without leading zeros or separators, to suggest a fix
+        // that fits this literal ('08' is not octal at all).
+        char rest[64];
+        size_t n = 0;
+        bool octal = true;
+        for (const char *r = int_start; r < int_end; r++) {
+            if (*r == '_' || (n == 0 && *r == '0')) continue;
+            if (*r > '7') octal = false;
+            if (n + 1 < sizeof rest) rest[n++] = *r;
+        }
+        rest[n] = '\0';
+        if (n == 0) {
+            snprintf(buf, buf_size, "leading zeros are not allowed in decimal integers (write 0)");
+        } else if (octal) {
+            snprintf(buf, buf_size, "leading zeros are not allowed in decimal integers "
+                     "(a leading 0 could be mistaken for octal; write 0o%s for octal, or %s for decimal)", rest, rest);
+        } else {
+            snprintf(buf, buf_size, "leading zeros are not allowed in decimal integers (write %s)", rest);
+        }
+        return buf;
     }
     return NULL;
 }
@@ -278,7 +296,8 @@ static Token lex_number(Lexer* lex) {
         advance_into(lex, buffer);
     }
 
-    const char *why = number_shape_error(utstring_body(buffer));
+    char hint[256];
+    const char *why = number_shape_error(utstring_body(buffer), hint, sizeof hint);
     if (why) {
         parse_diag("Syntax error: malformed number literal '%s' (line %zu, column %zu): %s\n",
                    utstring_body(buffer), start_line, start_col, why);
