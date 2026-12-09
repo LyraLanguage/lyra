@@ -57,9 +57,15 @@ class Validation(unittest.TestCase):
         self.rejects(GOOD + "## Sumary\nx\n", "unknown section")
         self.rejects(GOOD + "## Testing\nx\n", "twice")
 
-    def test_question_gap_and_start(self):
-        self.rejects(GOOD.replace("Q2.", "Q3."), "expected Q2")
-        self.rejects(GOOD.replace("Q1.", "Q2.").replace("Q2. Other", "Q3. Other"), "expected Q1")
+    def test_question_ids_increase_but_need_not_start_at_one(self):
+        parse(GOOD.replace("Q1.", "Q3.").replace("Q2.", "Q5."))  # continues the issue's Q1-Q2
+        self.rejects(GOOD.replace("Q2.", "Q1."), "after Q1")
+        self.rejects(GOOD.replace("Q1.", "Q2."), "after Q2")
+
+    def test_answered_label_and_cross_thread_bullet(self):
+        q = ("- **#198 Q1. Blocking:** on the issue.\n- **Q4. Mine:** text.\n\n"
+             "**Answered:**\n\n- **Q1** topic: yes ([comment](u))")
+        parse(GOOD.replace(GOOD.split("## Summary")[0], "## Questions\n" + q + "\n\n"))
 
     def test_question_not_bold_or_malformed(self):
         self.rejects(GOOD.replace("- **Q1. Topic:**", "- Q1. Topic:"), "bold")
@@ -101,6 +107,24 @@ class Body(unittest.TestCase):
         new = op.build_body(parse(), "m", [], [1], questions, reviewer)
         self.assertIn("edited by coordinator.", new)
         self.assertIn("- **What changed:** x\n<!-- /reviewer-summary -->", new)
+
+
+class UpdateMerge(unittest.TestCase):
+    def test_update_keeps_reviewers_and_answered_and_adds_new(self):
+        github = ("- **Q2. Reviewer's:** added in review.\n- **Q3. Mine:** old text.\n"
+                  "  continued.\n\n**Answered:**\n\n- **Q1** first: yes ([comment](u))")
+        file = "- **Q1. First:** reasked.\n- **Q3. Mine:** new text.\n- **Q4. New:** fresh."
+        out = op.merge_questions(github, file)
+        self.assertIn("added in review.", out)           # reviewer's question kept
+        self.assertIn("- **Q3. Mine:** new text.", out)  # replaced by ID
+        self.assertNotIn("old text", out)
+        self.assertNotIn("continued.", out)              # replaced entry took its continuation
+        self.assertIn("- **Q4. New:** fresh.", out)
+        self.assertIn("**Answered:**\n\n- **Q1** first: yes", out)
+        self.assertNotIn("reasked", out)                 # answered IDs are not reopened
+
+    def test_update_from_none(self):
+        self.assertEqual(op.merge_questions("None.", "- **Q1. A:** b."), "- **Q1. A:** b.")
 
 
 if __name__ == "__main__":

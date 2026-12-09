@@ -21,3 +21,6 @@
 
 # Machine-specific Claude Code settings (bot App credentials paths, etc.)
 /.claude/settings.local.json
+
+# Python bytecode
+__pycache__/

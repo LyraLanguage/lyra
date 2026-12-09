@@ -22,12 +22,17 @@ Input is a Markdown file of `## Heading` sections (fenced code is not split):
     ## Ergonomics       optional
 
 Everything is checked before anything is pushed or created: all of the above
-but the last two are required, the Q-IDs must be bold and run Q1, Q2, ... with
-no gaps, and the tier must be one of the three. A PR needs --closes or --refs.
+but the last two are required, the Q-IDs must be bold and increasing (they are
+never renumbered, so the first may be Q3 and gaps are fine; `- **#198 Q1. ...`
+is allowed for another thread's question; a trailing `**Answered:**` list is not
+checked), and the tier must be one of the three. A PR needs --closes or --refs.
 
---update edits the current branch's PR instead. It keeps the reviewer's summary
-and (when the file has no `## Questions`) the open-questions list as they are
-on GitHub, since the reviewer and coordinator edit those.
+--update edits the current branch's PR instead (push first). It keeps the
+reviewer's summary as it is on GitHub. Questions are merged by Q-ID, never
+replaced: the GitHub list, including the reviewer's additions and the
+coordinator's **Answered:** lines, stays, and only the IDs in the file are
+added or replaced (an ID already under **Answered:** is skipped). Without a
+`## Questions` section the list is left untouched.
 
 Examples:
     open_pr.py pr.md --model "Sonnet 5.5" --title "Add foo" --closes 12
@@ -53,7 +58,10 @@ SECTIONS = {  # key -> required
     "testing": True, "concerns": False, "ergonomics": False,
 }
 ALIASES = {"open questions": "questions", "proposed tier": "tier"}
-QUESTION = re.compile(r"^- \*\*Q(\d+)\. [^*\n]+?:\*\*\s*\S")
+# `- **Q4. topic:** text`, or `- **#198 Q1. topic:** text` for a question on another thread
+QUESTION = re.compile(r"^- \*\*(#\d+ )?Q(\d+)\. [^*\n]+?:\*\*\s*\S")
+KEY = re.compile(r"^- \*\*(#\d+ )?(Q\d+)")
+ANSWERED = "**Answered:**"
 BOARD_OWNER, BOARD_NUMBER = "LyraLanguage", "1"
 
 
@@ -90,27 +98,59 @@ def parse_sections(text):
 
 
 def check_questions(text):
-    """The open-questions block: `None.` or bold, sequential `- **Qn. topic:**` bullets."""
+    """`None.`, or bold bullets `- **Qn. topic:**` with increasing IDs.
+
+    A `**Answered:**` label ends the check: what follows is the coordinator's.
+    """
     if text == "None.":
         return
-    expect = 1
+    last, seen = 0, False
     for line in text.split("\n"):
         if not line.strip():
             continue
+        if line.strip() == ANSWERED:
+            return
         m = QUESTION.match(line)
         if m:
-            if int(m.group(1)) != expect:
-                raise Invalid(f"questions: expected Q{expect}, found Q{m.group(1)} "
-                              "(IDs run Q1, Q2, ... with no gaps)")
-            expect += 1
+            if m.group(1):
+                seen = True  # another thread's ID, not ours to order
+                continue
+            if int(m.group(2)) <= last:
+                raise Invalid(f"questions: Q{m.group(2)} after Q{last} (IDs increase and are never reused)")
+            last, seen = int(m.group(2)), True
         elif line.startswith("- "):
             raise Invalid("questions: bullet isn't '- **Q<n>. <topic>:** <text>' "
                           "(bold, with the period after the number and the colon inside the bold): "
                           + line[:70])
-        elif expect == 1 or not line.startswith((" ", "\t")):
+        elif not seen or not line.startswith((" ", "\t")):
             # unindented prose after a bullet would be read as part of it
-            raise Invalid("questions: expected 'None.' or bullets starting '- **Q1. topic:**'; got: "
+            raise Invalid("questions: expected 'None.' or bullets starting '- **Q<n>. topic:**'; got: "
                           + line[:70])
+
+
+def split_questions(text):
+    """(open entries {key: bullet text}, Answered tail) of a questions block."""
+    head, sep, tail = (text or "").partition(ANSWERED)
+    entries, key = {}, None
+    for line in head.split("\n"):
+        m = KEY.match(line)
+        if m:
+            key = (m.group(1) or "") + m.group(2)
+            entries[key] = line
+        elif key and line.strip():
+            entries[key] += "\n" + line
+    return entries, (ANSWERED + tail.rstrip()) if sep else ""
+
+
+def merge_questions(old, new):
+    """Merge the file's questions into GitHub's by Q-ID, keeping the rest of `old`."""
+    entries, tail = split_questions(old)
+    answered = {(m.group(1) or "") + m.group(2) for m in re.finditer(r"- \*\*(#\d+ )?(Q\d+)", tail)}
+    for key, text in split_questions(new)[0].items():
+        if key not in answered:
+            entries[key] = text
+    out = "\n".join(entries.values()) or "None."
+    return out + ("\n\n" + tail if tail else "")
 
 
 def validate(sections, need_questions=True):
@@ -182,7 +222,7 @@ def main():
     a = ap.parse_args()
 
     if a.file == "-":
-        text = sys.stdin.buffer.read().decode("utf-8")
+        text = sys.stdin.buffer.read().decode("utf-8-sig")
     else:
         with open(a.file, encoding="utf-8-sig") as f:
             text = f.read()
@@ -201,7 +241,11 @@ def main():
         number = run(["gh", "pr", "view", "--json", "number", "--jq", ".number"])
         old = existing_block(run(["gh", "pr", "view", "--json", "body", "--jq", ".body"]))
         if old:
-            questions, reviewer = (None if sections.get("questions") else old[0]), old[1]
+            questions, reviewer = old[0], old[1]
+            if questions and sections.get("questions"):
+                questions = merge_questions(questions, sections["questions"])
+            elif sections.get("questions"):
+                questions = None
     body = build_body(sections, a.model, a.closes, a.refs, questions, reviewer)
     if a.dry_run:
         sys.stdout.buffer.write(body.encode("utf-8"))

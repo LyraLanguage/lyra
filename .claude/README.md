@@ -73,12 +73,12 @@ Each agent file that writes on GitHub states this or points here (custodian and 
 
 `bin/open_pr.py` opens (or, with `--update`, edits) a PR from the current branch with the house body layout from `agents/implementer.md`: the reviewer-summary block with the open questions, the Summary, the collapsed implementer's write-up, `Closes #N` / `Refs #N` and the attribution footer. It exists because agents kept getting the layout slightly wrong, and because a fixed shared temp file (`/tmp/b2.md`) let one agent's body overwrite another's (#187). The body goes to `gh` on stdin as UTF-8 bytes, so there is no temp file and the footer's emoji survives Windows.
 
-The input is a Markdown file of `## Section` blocks: `Questions` (`None.`, or bullets `- **Q1. topic:** ...` with bold, sequential IDs), `Summary`, `Tier` (starts with `mechanical`, `specified` or `design`), `Judgment calls`, `Testing`, and optional `Concerns` and `Ergonomics`. A missing required section, a malformed questions block or a bad tier stops it before anything is pushed. Keep the file in your scratchpad, not a fixed `/tmp` name.
+The input is a Markdown file of `## Section` blocks: `Questions` (`None.`, or bullets `- **Q1. topic:** ...` with bold, increasing IDs; they continue the issue's, so the first needn't be Q1), `Summary`, `Tier` (starts with `mechanical`, `specified` or `design`), `Judgment calls`, `Testing`, and optional `Concerns` and `Ergonomics`. A missing required section, a malformed questions block or a bad tier stops it before anything is pushed. Keep the file in your scratchpad, not a fixed `/tmp` name.
 
 ```
 python .claude/bin/open_pr.py pr.md --model "Opus" --title "..." --closes 12 --label
 ```
-`--refs N` instead of `--closes N` for a PR that isn't the last of its issue; `--label` applies `tier: <tier>` (the coordinator can still change it after review); `--board` adds the PR to the decision board (it does not set Status or Lean, see "The decision board"); `--draft`, `--dry-run` (print the body) and `--no-push` are also there. `--update` keeps the reviewer's summary and, if the file has no `## Questions`, the open-questions list as they are on GitHub. Tests: `python .claude/bin/test_open_pr.py`.
+`--refs N` instead of `--closes N` for a PR that isn't the last of its issue; `--label` applies `tier: <tier>` from the proposal (normally leave it off: the coordinator labels once the reviewer has confirmed the tier); `--board` adds the PR to the decision board (it does not set Status or Lean, see "The decision board"); `--draft`, `--dry-run` (print the body) and `--no-push` are also there. `--update` (push first) keeps the reviewer's summary as it is on GitHub and merges `## Questions` into the GitHub list by Q-ID, so the reviewer's additions and the coordinator's **Answered:** lines survive. Tests: `python .claude/bin/test_open_pr.py`.
 
 ## Review tiers and merging
 

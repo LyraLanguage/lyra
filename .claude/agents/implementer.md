@@ -49,7 +49,7 @@ Phrase each question so it stands alone: the context, the options you see, their
 
 ## The PR description
 
-Write the sections below to a file and run `python .claude/bin/open_pr.py FILE --model "<your model>" --title "..." --closes N --label` (`--refs N` for a non-final PR of a series; `--update` after review fixes; `--help` and `.claude/README.md` have the file format). It builds this layout, refuses a malformed one, and avoids the shared-temp-file and emoji problems of `gh pr create --body-file`. Don't hand-write the body.
+Write the sections below to a file and run `python .claude/bin/open_pr.py FILE --model "<your model>" --title "..." --closes N` (`--refs N` for a non-final PR of a series; push, then `--update` after review fixes; `--help` and `.claude/README.md` have the file format). It builds this layout, refuses a malformed one, and avoids the shared-temp-file and emoji problems of `gh pr create --body-file`. Don't hand-write the body.
 
 Ysanne reads PRs top-down and stops once she knows enough, so the description opens with what she needs and folds the rest away:
 
