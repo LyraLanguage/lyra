@@ -573,11 +573,85 @@ START_TEST(test_string_converts_each_argument)
     assert_string(&in, "(string 42)", "42", 2);
     assert_string(&in, "(string \"a\" \"b\" \"c\")", "abc", 3);
     assert_string(&in, "(string \"n=\" 42 \" sym=\" 'x)", "n=42 sym=x", 10);
-    assert_string(&in, "(string 1.5 \"|\" -7)", "1.500000|-7", 11);
+    assert_string(&in, "(string 1.5 \"|\" -7)", "1.5|-7", 6);
     assert_string(&in, "(string 'a 'b)", "ab", 2);
-    ck_assert_panics(&in, "(string \"a\" 1 '(1) \"b\")", "string: cannot convert (1) to a string (argument 3)");
-    ck_assert_panics(&in, "(string 1 2 (dict))", "string: cannot convert (dict) to a string (argument 3)");
-    ck_assert_panics(&in, "(string '(1))", "string: cannot convert (1) to a string");
+    interp_free(&in);
+}
+END_TEST
+
+// `string` accepts every type (#173). Everything but a string, symbol or int
+// prints as `repr` does, so a string nested inside a collection is quoted.
+START_TEST(test_string_every_type)
+{
+    Interp in; interp_init(&in);
+    // floats: shortest round-trip text, never %f padding
+    ASSERT_STR(&in, "(string 0.1)", "0.1");
+    ASSERT_STR(&in, "(string 3.0)", "3.0");
+    ASSERT_STR(&in, "(string -0.0)", "-0.0");
+    ASSERT_STR(&in, "(string (/ 1.0 3.0))", "0.33333334");
+    ASSERT_STR(&in, "(string (/ 1.0 100000000.0))", "0.00000001");
+    ASSERT_STR(&in, "(string 123456789.0)", "123456790.0");
+    // inf and nan are spelled the same on every platform
+    ASSERT_STR(&in, "(string (* 100000000000000000000000000000000000000.0 100000000000000000000000000000000000000.0))", "inf");
+    ASSERT_STR(&in, "(string (- (* 100000000000000000000000000000000000000.0 100000000000000000000000000000000000000.0)))", "-inf");
+    ASSERT_STR(&in, "(string (- (* 100000000000000000000000000000000000000.0 100000000000000000000000000000000000000.0) (* 100000000000000000000000000000000000000.0 100000000000000000000000000000000000000.0)))", "nan");
+    // booleans, nil, missing
+    ASSERT_STR(&in, "(string true false)", "truefalse");
+    ASSERT_STR(&in, "(string nil)", "()");
+    ASSERT_STR(&in, "(string missing)", "missing");
+    // collections print as repr: nested strings are quoted
+    ASSERT_STR(&in, "(string '(1 \"a\" b))", "(1 \"a\" b)");
+    ASSERT_STR(&in, "(string '(1 (2 (3))))", "(1 (2 (3)))");
+    ASSERT_STR(&in, "(string '(\"a\\nb\"))", "(\"a\\nb\")");
+    ASSERT_STR(&in, "(string (dict ('a \"x\")))", "(dict ('a \"x\"))");
+    ASSERT_STR(&in, "(string (dict))", "(dict)");
+    ASSERT_STR(&in, "(string (set 'a))", "(set 'a)");
+    // an uninterned symbol inside a list keeps its #: marker; alone it is its name
+    ASSERT_STR(&in, "(string (list (unique \"g\")))", "(#:g)");
+    ASSERT_STR(&in, "(string (unique \"g\"))", "g");
+    // unreadable values use repr's spelling (see #103)
+    ASSERT_STR(&in, "(string car)", "#<intrinsic>");
+    ASSERT_STR(&in, "(string (lambda (x) x))", "#<function>");
+    ASSERT_STR(&in, "(string if)", "#<intrinsic-macro>");
+    ASSERT_STR(&in, "(string (%make-eval-env))", "#<eval-env>");
+    // mixed
+    ASSERT_STR(&in, "(string \"a\" 1 '(1) \"b\")", "a1(1)b");
+    interp_free(&in);
+}
+END_TEST
+
+// print and write convert non-string arguments with `string` (#173)
+START_TEST(test_print_converts_every_type)
+{
+    FILE *tmp = tmpfile();
+    ck_assert_ptr_nonnull(tmp);
+    intrinsic_set_print_stream(tmp);
+    Interp in; interp_init(&in);
+    run(&in, "(print 3)");
+    run(&in, "(print 1.5 \" \" true \" \" nil)");
+    run(&in, "(print '(1 \"a\"))");
+    run(&in, "(print 'sym)");
+    run(&in, "(print (dict ('a 1)))");
+    run(&in, "(print missing)");
+    run(&in, "(print car)");
+    run(&in, "(write 42 \"|\")");
+    run(&in, "(print \"plain \\\" string\")");
+    intrinsic_set_print_stream(NULL);
+    rewind(tmp);
+    char buf[256] = {0};
+    size_t n = fread(buf, 1, sizeof(buf) - 1, tmp);
+    buf[n] = '\0';
+    fclose(tmp);
+    ck_assert_str_eq(buf,
+        "3\n"
+        "1.5 true ()\n"
+        "(1 \"a\")\n"
+        "sym\n"
+        "(dict ('a 1))\n"
+        "missing\n"
+        "#<intrinsic>\n"
+        "42|"
+        "plain \" string\n");
     interp_free(&in);
 }
 END_TEST
@@ -731,6 +805,8 @@ static Suite *string_suite(void) {
     tcase_add_test(tc, test_string_ordering);
     tcase_add_test(tc, test_string_equality_with_nul);
     tcase_add_test(tc, test_string_converts_each_argument);
+    tcase_add_test(tc, test_string_every_type);
+    tcase_add_test(tc, test_print_converts_every_type);
     tcase_add_test(tc, test_nul_in_concat_and_conversion);
     tcase_add_test(tc, test_nul_in_write);
     tcase_add_test(tc, test_nul_repr_roundtrip);

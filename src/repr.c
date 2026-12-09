@@ -13,14 +13,20 @@ static UT_string *repr_internal(Value *val, UT_string *out);
 
 // Print a float as the shortest decimal text that reads back to the identical
 // float (#74). Lyra floats are 32-bit, so 9 significant digits always suffice.
-// The reader has no exponent syntax (a number token is '-', digits and '.'),
-// so the digits are laid out positionally, and a whole number keeps a ".0" so
-// it reads back as a float, not an int. The digits come from "%.*e" and are
+// The reader accepts exponents and 0x/0o/0b ints (#175), but repr always
+// prints plain decimal: the digits are laid out positionally (never an
+// exponent), and a whole number keeps a ".0" so it reads back as a float, not
+// an int. The digits come from "%.*e" and are
 // collected by hand, so the C locale's decimal point never matters. inf and
-// nan have no reader syntax; they print as the C library spells them.
+// nan have no reader syntax; they print as "inf", "-inf" and "nan" on every
+// platform (the C library spells NaN differently per platform).
 static void repr_float(float f, UT_string *out) {
-    if (!isfinite(f)) {
-        utstring_printf(out, "%g", f);
+    if (isnan(f)) {
+        utstring_printf(out, "nan");  // not "-nan(ind)" or "-nan": the sign and spelling vary by platform
+        return;
+    }
+    if (isinf(f)) {
+        utstring_printf(out, f < 0 ? "-inf" : "inf");
         return;
     }
     char buf[64];
@@ -185,4 +191,7 @@ UT_string *repr(GC *gc, Value *val) {
     UT_string *result = gc_alloc_string(gc);
     gc_root_restore(gc, roots);
     return repr_internal(val, result);
+}
+void repr_append(Value *val, UT_string *out) {
+    repr_internal(val, out);
 }
