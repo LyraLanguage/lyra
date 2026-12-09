@@ -206,6 +206,15 @@ run("-c: an extra ) is reported where it is" EXPECT_STATUS 1
 run("-c: a quote before ) has no expression" EXPECT_STATUS 1
     EXPECT_ERR_CONTAINS "Syntax error: ' has no expression after it (line 1, column 9)"
     ARGS -c "(list 1 ')")
+run("-c: a malformed number names its position and why (#175)" EXPECT_STATUS 1
+    EXPECT_ERR_CONTAINS "Syntax error: malformed number literal '0x' (line 1, column 7): "
+    ARGS -c "(list 0x)")
+run("-c: a leading zero explains itself (#175)" EXPECT_STATUS 1
+    EXPECT_ERR_CONTAINS "Syntax error: malformed number literal '017' (line 1, column 7): leading zeros are not allowed in decimal integers"
+    ARGS -c "(list 017)")
+run("-c: an out-of-range int names its position and the range (#175)" EXPECT_STATUS 1
+    EXPECT_ERR_CONTAINS "Syntax error: integer literal 0xFFFFFFFF is out of range for int, which holds -2147483648 to 2147483647 (line 1, column 7)"
+    ARGS -c "(list 0xFFFFFFFF)")
 
 # ---- stack overflow (#54) ----
 # Under GC stress every allocation marks the whole heap, which grows with the
