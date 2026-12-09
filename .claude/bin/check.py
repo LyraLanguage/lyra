@@ -31,7 +31,7 @@ cli_process_test if src/ changed; it is for quick iterations, not the final
 run before a push.
 
 The build always uses CMake, on every platform, so test selection is one
-mechanism (ctest) everywhere; CI covers the Makefile. On Windows CMake picks
+mechanism (ctest) everywhere. On Windows CMake picks
 the newest Visual Studio, as in CI. In a worktree, whose external/vcpkg
 submodule is empty, the vcpkg toolchain comes from the main checkout.
 
