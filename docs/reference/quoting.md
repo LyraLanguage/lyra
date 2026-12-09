@@ -50,7 +50,7 @@ Handled by the evaluator itself, so `quasiquote` is not a bound name.
 
 In a [`quasiquote`](#quasiquote) template, a hole filled with the value of `expr`. `,expr` is shorthand.
 
-In a [`match`](definitions.md#match) pattern, `,expr` is a value pattern instead. Anywhere else it is not defined, and calling it panics.
+In a [`match`](definitions.md#match) pattern, `,expr` is a value pattern instead. Anywhere else it is not defined, and evaluating it panics with `unquote (,) used outside a quasiquote template`.
 
 <a id="unquote-splicing"></a>
 
@@ -64,5 +64,5 @@ In a [`match`](definitions.md#match) pattern, `,expr` is a value pattern instead
 
 In a [`quasiquote`](#quasiquote) template, splice the elements of the list `expr` into the surrounding list. `,@expr` is shorthand.
 
-Panics if `expr` isn't a list, or if it isn't directly inside a list in the template (one in a nested template is kept as written instead). Not allowed in [`match`](definitions.md#match) patterns.
+Panics if `expr` isn't a list, or if it isn't directly inside a list in the template (one in a nested template is kept as written instead). Not allowed in [`match`](definitions.md#match) patterns. Outside a template it panics with `unquote-splicing (,@) used outside a quasiquote template`.
 
