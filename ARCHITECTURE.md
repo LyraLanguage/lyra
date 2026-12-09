@@ -405,8 +405,8 @@ Available built-in functions and special forms defined in [src/prelude.c](src/pr
   - Output goes to `stdout` unless redirected with `intrinsic_set_print_stream(FILE*)` (test hook)
 
 **Errors**:
-- `panic` - Abort evaluation with a message: `(panic "bad value: " (string x))`
-  - Strings only, unlike `print`: any number of strings, concatenated with no separator; a non-string argument is itself a panic (`panic requires string arguments`). `(panic)` has an empty message
+- `panic` - Abort evaluation with a message: `(panic "bad value: " x)`
+  - Like `print`, any number of arguments, concatenated with no separator, each converted by `string`'s rules via the shared `append_string_form` (#193): `(panic "got " 3 " " '(1 2.5))` has message `got 3 (1 2.5)`. Nothing is refused. `(panic)` has an empty message
   - Not catchable from Lyra code; see the Panics section
 - `panic-with-status` - Same, with an explicit process exit status first: `(panic-with-status 2 "bad config: " path)`
   - Status must be an int in 1..255 (0 would report success; POSIX truncates beyond 255); otherwise it's an ordinary status-1 panic

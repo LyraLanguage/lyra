@@ -556,12 +556,13 @@ const BuiltinDoc builtin_docs[] = {
     {"panic", "process", DOC_FUNCTION, "(panic *message-parts)",
      "Stop evaluation with an error message: `(panic \"bad value: \" (repr x))`.\n"
      "\n"
-     "The arguments must be strings and are concatenated. A panic can't be caught from Lyra code: a "
+     "The arguments are concatenated, converting non-strings as `string` does, so `(panic \"got \" 3)` "
+     "works. A panic can't be caught from Lyra code: a "
      "script exits with status 1 and the message on stderr, and the REPL returns to its prompt."},
     {"panic-with-status", "process", DOC_FUNCTION, "(panic-with-status status *message-parts)",
      "Like `panic`, but a script exits with `status` (an int 1-255) instead of 1.\n"
      "\n"
-     "An invalid status is itself an ordinary panic. In the REPL it behaves exactly like `panic`."},
+     "The message parts are converted as in `panic`. An invalid status is itself an ordinary panic. In the REPL it behaves exactly like `panic`."},
     {"exit", "process", DOC_FUNCTION, "(exit)\n(exit code)",
      "End the process with exit status `code` (default 0), after flushing output.\n"
      "\n"
