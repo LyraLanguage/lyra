@@ -15,6 +15,7 @@
 #include "cli.h"
 #include "program_args.h"
 #include "platform_args.h"
+#include "platform_console.h"
 #include "platform_file.h"
 #include "doc.h"
 
@@ -314,6 +315,8 @@ void run_command(GC *gc, Closure *global, const char *code) {
 }
 
 int main(int argc, char **argv) {
+    // Windows consoles decode output with a legacy code page; ask for UTF-8.
+    platform_console_use_utf8();
     // Windows hands main an ANSI-code-page argv; use the UTF-8 form instead.
     argv = platform_utf8_argv(&argc, argv);
     CliOptions cli = cli_parse(argc, argv);
