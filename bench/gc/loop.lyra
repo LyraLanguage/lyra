@@ -5,4 +5,4 @@
     (if (= i 0)
         acc
         (loop (- i 1) (+ acc 1)))))
-(loop 300000 0)
+(print (string (loop 300000 0)))
