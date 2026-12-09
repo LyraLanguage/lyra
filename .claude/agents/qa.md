@@ -22,7 +22,7 @@ Read CLAUDE.md first, then your task's issue (`gh issue view N --comments`). ARC
 - **Bug issues.** A failure becomes an issue, not a fix: title it by its symptom, and give a minimal reproduction, the expected and actual result, the platform and build, and your guess at the cause if you have one. Put the reproduction in the issue rather than a failing test in a PR, since a red test would block every other PR's CI. Fixing is an implementer's task, and the fix's PR adds the test.
 - **Decisions.** Some "bugs" are really unsettled behaviour (what *should* `repr` print for this?). Say so in the issue, with the options and your lean. Like any decision, it goes to Ysanne, unless PRINCIPLES.md clearly settles it.
 
-Follow `implementer.md` for working on GitHub (file references as commit permalinks, comment headers like `**qa · #N**`, the CMake setup in a worktree, the definition of done and the PR description format, including **Proposed tier**).
+Follow `implementer.md` for working on GitHub (file references as commit permalinks, comment headers like `**qa · #N**`, the CMake setup in a worktree, the pre-push `check.py`, the definition of done and the PR description format, including **Proposed tier**).
 
 ## Tools for checking the executable
 
@@ -36,7 +36,7 @@ These are tools you may run while hunting. None of them is a commitment. Adding 
 | libFuzzer, AFL++ | coverage-guided fuzzing of the reader | clang (libFuzzer is `-fsanitize=fuzzer`); AFL++ needs installing |
 | clang-tidy, cppcheck, MSVC `/analyze` | static analysis of the C runtime | clang-tidy and `/analyze` come with the toolchains; cppcheck needs installing |
 | gcov, llvm-cov | which code the tests reach | gcc/clang toolchains |
-| `lyra_bench`, `LYRA_GC_*` env vars, `bench/gc/` | time, allocation and heap measurement | Built by both build systems. See ARCHITECTURE.md's Benchmarks section and the GC measurement notes |
+| `lyra_bench`, `LYRA_GC_*` env vars, `bench/gc/` | time, allocation and heap measurement | Built by CMake. See ARCHITECTURE.md's Benchmarks section and the GC measurement notes |
 
 Check what's installed before relying on a tool, and say in your report which platform and build you ran it on.
 

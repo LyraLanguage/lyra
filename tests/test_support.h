@@ -36,12 +36,11 @@ static int depth_to_exhaust_stack(void) {
 
 // --- Test tiers ---
 //
-// The default tier is everything run by plain `ctest` / `make test` and must
+// The default tier is everything run by plain `ctest` and must
 // stay fast. A TCase tagged TEST_TIER_HEAVY is a stress test: run only when
 // the binary is given --heavy (ctest registers it as `<binary>_heavy`, with
-// label `heavy`, when configured with -DLYRA_HEAVY_TESTS=ON; `make
-// test-heavy`). The build systems look for the string TEST_TIER_HEAVY in a
-// test's source to decide whether it has a heavy tier.
+// label `heavy`, when configured with -DLYRA_HEAVY_TESTS=ON). CMake looks
+// for the string TEST_TIER_HEAVY in a test's source to decide whether it has a heavy tier.
 #define TEST_TIER_HEAVY "heavy"
 
 // Run `sr` for the tier chosen by argv, and return the number of failures.

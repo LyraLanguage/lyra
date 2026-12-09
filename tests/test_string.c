@@ -512,7 +512,7 @@ START_TEST(test_repr_read_roundtrip)
 END_TEST
 
 // Lyra floats are 32-bit. repr prints the shortest text that reads back to the
-// same float, positionally (the reader has no exponent syntax), and a whole
+// same float, positionally (never exponent form, though the reader accepts it), and a whole
 // number keeps its ".0" so it reads back as a float, not an int.
 START_TEST(test_repr_float_roundtrip)
 {
@@ -537,6 +537,13 @@ START_TEST(test_repr_float_roundtrip)
     assert_repr(&in, "-0.0", "-0.0");
     assert_repr(&in, "1000000000.0", "1000000000.0");
     assert_repr(&in, "0.000001", "0.000001");
+    // Exponent and radix literals print as plain decimal (#175).
+    assert_repr(&in, "1e10", "10000000000.0");
+    assert_repr(&in, "2.5E-3", "0.0025");
+    assert_repr(&in, "0xFF", "255");
+    assert_repr(&in, "-0b1010", "-10");
+    assert_repr(&in, "0o17", "15");
+    assert_repr(&in, "(+ 0x10 1)", "17");
     interp_free(&in);
 }
 END_TEST

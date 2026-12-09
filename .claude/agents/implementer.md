@@ -37,19 +37,21 @@ Phrase each question so it stands alone: the context, the options you see, their
 ## Definition of done
 
 1. The change is complete, with tests for new behavior. `reviewer.md`'s "What failure looks like" lists how each area of Lyra tends to break; your tests should reach those failures, since the reviewer will look for them.
-2. The full test suite passes (`ctest --test-dir build -C Debug` on Windows, `make test` elsewhere). Never report done with failing tests; if you can't get them green, report that as a blocker with the output.
+2. `python .claude/bin/check.py` passes. Run it before every push: it builds, runs the full test suite and the GC-stress build, checks `docs/reference` and that your branch contains `origin/main` (`.claude/README.md`, "Pre-push check"). Never report done with a failing check; if you can't get it green, report that as a blocker with the output.
 
-   **Building in a worktree:** the `external/vcpkg` submodule isn't checked out in worktrees, so point CMake at the main checkout's copy when you configure. This works in both Git Bash and PowerShell:
+   **Building by hand in a worktree** (check.py does this itself): the `external/vcpkg` submodule isn't checked out in worktrees, so point CMake at the main checkout's copy when you configure. This works in both Git Bash and PowerShell:
    ```
    cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE="$(git rev-parse --path-format=absolute --git-common-dir)/../external/vcpkg/scripts/buildsystems/vcpkg.cmake"
    ```
    (`--git-common-dir` is the main checkout's `.git`, so its parent is the main checkout.) The worktree sandbox refuses the `$(git rev-parse ...)` form as too complex. If yours does, use the literal path instead: the main checkout is the first line of `git worktree list`, so the value is `<main checkout>/external/vcpkg/scripts/buildsystems/vcpkg.cmake`.
 3. ARCHITECTURE.md is updated if you changed or added something it documents.
-4. Your work is committed on a descriptively named branch and opened as a PR against `main` with `gh pr create`, with `Closes #N` in the body. If `gh` is unavailable or unauthenticated, push the branch if you can, and report the branch name instead. Never commit to or push `main`.
+4. Your work is committed on a descriptively named branch and opened as a PR against `main` with `.claude/bin/open_pr.py` (see below), with `Closes #N` in the body. If `gh` is unavailable or unauthenticated, push the branch if you can, and report the branch name instead. Never commit to or push `main`.
 
 5. CI is green on the PR (`gh pr checks N`). Linux CI catches things a Windows run misses.
 
 ## The PR description
+
+Once `check.py` passes (step 2) and the branch is pushed, write the sections below to a file and run `python .claude/bin/open_pr.py FILE --model "<your model>" --title "..." --closes N` (`--refs N` for a non-final PR of a series; after review fixes, run `check.py`, push, then `--update`; `--help` and `.claude/README.md` have the file format). It builds this layout, refuses a malformed one, and avoids the shared-temp-file and emoji problems of `gh pr create --body-file`. Don't hand-write the body.
 
 Ysanne reads PRs top-down and stops once she knows enough, so the description opens with what she needs and folds the rest away:
 

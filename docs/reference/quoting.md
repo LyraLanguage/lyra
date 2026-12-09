@@ -32,7 +32,11 @@ Return `form` itself, unevaluated. `'form` is shorthand.
 
 Build a structure from a template, filling in holes. A backquote before a form is shorthand.
 
-Inside the template, `,expr` ([`unquote`](#unquote)) is replaced by the value of `expr`, and `,@expr` ([`unquote-splicing`](#unquote-splicing)) splices the elements of the list `expr` into the surrounding list. Everything else is taken as written. Example: if `xs` is `(x y)`, the template `(a ,(+ 1 2) ,@xs)` gives `(a 3 x y)`. The usual way for a macro to build its expansion. Handled by the evaluator itself, so `quasiquote` is not a bound name.
+Inside the template, `,expr` ([`unquote`](#unquote)) is replaced by the value of `expr`, and `,@expr` ([`unquote-splicing`](#unquote-splicing)) splices the elements of the list `expr` into the surrounding list. Everything else is taken as written. Example: if `xs` is `(x y)`, the template `(a ,(+ 1 2) ,@xs)` gives `(a 3 x y)`. The usual way for a macro to build its expansion.
+
+Templates nest. An inner backquote opens a template one level deeper, and each `,` or `,@` steps one level back out. Only holes at the outermost level are filled; the inner template is kept as written, to be filled when it is evaluated in turn, which lets a macro write a macro. Example: if `x` is 5, `` `(a `(b ,(c ,x))) `` gives `(a (quasiquote (b (unquote (c 5)))))`.
+
+Handled by the evaluator itself, so `quasiquote` is not a bound name.
 
 <a id="unquote"></a>
 
@@ -60,5 +64,5 @@ In a [`match`](definitions.md#match) pattern, `,expr` is a value pattern instead
 
 In a [`quasiquote`](#quasiquote) template, splice the elements of the list `expr` into the surrounding list. `,@expr` is shorthand.
 
-Panics if `expr` isn't a list, or if it isn't directly inside a list in the template. Not allowed in [`match`](definitions.md#match) patterns.
+Panics if `expr` isn't a list, or if it isn't directly inside a list in the template (one in a nested template is kept as written instead). Not allowed in [`match`](definitions.md#match) patterns.
 

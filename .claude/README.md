@@ -59,6 +59,18 @@ Git follows the same identity, via environment variables that apply only inside 
 
 Requirements: Python 3 and an `openssl` binary (Git for Windows ships one). No pip packages.
 
+## Pre-push check
+
+Implementers, qa and the custodian run `python .claude/bin/check.py` before every push or PR, instead of a hand-typed recipe. It runs these checks and prints one summary table, exiting non-zero if any fails:
+- **branch**: after `git fetch origin main`, HEAD contains `origin/main`;
+- **scripts**: the unit tests for these scripts (`.claude/bin/test_*.py`);
+- **build**: CMake configure and build in `build-check/`, finding the vcpkg toolchain in the main checkout when run in a worktree;
+- **tests**: `ctest`, the default tier;
+- **docs**: `lyra doc --markdown` matches `docs/reference/`;
+- **gc**: the default tier again under `LYRA_GC_STRESS`, in `build-check-gc/`.
+
+`--skip gc,docs` skips checks, `--heavy` adds the heavy tier, and `--quick` limits the GC-stress run to the test files changed since `origin/main`, for iterating; the run before a push is the full one. A failing check prints the relevant part of its output and the path to its full log. The full check takes about 2.5 minutes on a warm Windows Debug build, most of it the GC-stress run of `test_eval`. CI runs the script tests too, in the Linux and Windows CMake jobs.
+
 ## File references on GitHub
 
 Ysanne reads agent text on GitHub and wants to click through to the code, so in anything an agent writes there (issue comments, PR bodies including the Reviewer's summary block, reviews, research findings), a reference to a file and line is a permalink pinned to a commit, with a line or range anchor: `https://github.com/LyraLanguage/lyra/blob/<commit_sha>/src/intrinsics.c#L785` (a range is `#L10-L15`). The link text can stay short: [`src/intrinsics.c:785`](https://github.com/LyraLanguage/lyra/blob/fdb8fae6a711968e622a139714f92a7e95ce5c23/src/intrinsics.c#L785).
@@ -69,11 +81,22 @@ Ysanne reads agent text on GitHub and wants to click through to the code, so in 
 
 Each agent file that writes on GitHub states this or points here (custodian and qa through `implementer.md`), so the recipe lives in one place.
 
+## Opening PRs with `open_pr.py`
+
+`bin/open_pr.py` opens (or, with `--update`, edits) a PR from the current branch with the house body layout from `agents/implementer.md`: the reviewer-summary block with the open questions, the Summary, the collapsed implementer's write-up, `Closes #N` / `Refs #N` and the attribution footer. It exists because agents kept getting the layout slightly wrong, and because a fixed shared temp file (`/tmp/b2.md`) let one agent's body overwrite another's (#187). The body goes to `gh` on stdin as UTF-8 bytes, so there is no temp file and the footer's emoji survives Windows.
+
+The input is a Markdown file of `## Section` blocks: `Questions` (`None.`, or bullets `- **Q1. topic:** ...` with bold, increasing IDs; they continue the issue's, so the first needn't be Q1), `Summary`, `Tier` (starts with `mechanical`, `specified` or `design`), `Judgment calls`, `Testing`, and optional `Concerns` and `Ergonomics`. A missing required section, a malformed questions block or a bad tier stops it before anything is pushed. Keep the file in your scratchpad, not a fixed `/tmp` name.
+
+```
+python .claude/bin/open_pr.py pr.md --model "Opus" --title "..." --closes 12 --label
+```
+`--refs N` instead of `--closes N` for a PR that isn't the last of its issue; `--label` applies `tier: <tier>` from the proposal (normally leave it off: the coordinator labels once the reviewer has confirmed the tier); `--board` adds the PR to the decision board through `board.py` with Status "In progress" (not "Needs review", which is for when it waits on Ysanne; `--board-status S` and `--lean TEXT` override, see "The decision board"); `--draft`, `--dry-run` (print the body) and `--no-push` are also there. `--update` (push first) keeps the reviewer's summary as it is on GitHub and only *adds* `## Questions` entries whose Q-ID isn't on GitHub yet, leaving the reviewer's rewordings and additions and the coordinator's **Answered:** lines as they are (`--replace-question Q3`, repeatable, overwrites an open one on purpose). Tests: `python .claude/bin/test_open_pr.py`.
+
 ## Review tiers and merging
 
 Every agent PR carries one of three labels, `tier: mechanical`, `tier: specified` or `tier: design` (defined in `agents/reviewer.md`, applied by the coordinator once the reviewer has confirmed the tier). The bot merges `tier: mechanical` PRs itself, with a merge commit pinned to the head the reviewer passed (`gh pr merge N --merge --match-head-commit <sha>`), so the history keeps its "Merge pull request #N" shape. The pin makes GitHub refuse the merge if the head moved after the check below. Because `update-branch` moves the head, the flow is: (1) update the branch (zero, one or several times) and wait for green CI on the current head; (2) run `git fetch origin && git rev-list --no-merges <head> ^<passed-sha> ^origin/main`, where `<passed-sha>` is the SHA the reviewer passed: it must print nothing, meaning every commit since the review is a merge from `main`, and anything printed means a re-review; (3) do the interaction re-check, or skip it under the rule in "Keeping PRs current" below; (4) pin the merge to that current head, the one that passed step 2, not to the reviewer's SHA. The reviewer's **Ready** report names the SHA it passed, and every review names the head it reviewed (`agents/reviewer.md`).
 
-The `main` ruleset requires all three CI jobs (Linux CMake, Linux Makefile, Windows MSVC) to pass before any merge, so GitHub itself refuses a merge on red CI. The coordinator still runs `gh pr checks N` before merging, as a courtesy, so it doesn't attempt a merge that would be refused. The reviewer posts its review as a plain comment review (`gh pr review N --comment`), because GitHub doesn't let an account approve or request changes on its own PR, and every agent PR is the bot's.
+The `main` ruleset requires the CI jobs (Linux CMake, Linux CMake GC stress, Windows MSVC) to pass before any merge, so GitHub itself refuses a merge on red CI. The coordinator still runs `gh pr checks N` before merging, as a courtesy, so it doesn't attempt a merge that would be refused. The reviewer posts its review as a plain comment review (`gh pr review N --comment`), because GitHub doesn't let an account approve or request changes on its own PR, and every agent PR is the bot's.
 
 ### Keeping PRs current with `main`
 
@@ -156,6 +179,14 @@ gh project item-edit --project-id <project id> --id <item id> --field-id <Status
 gh project item-edit --project-id <project id> --id <item id> --field-id <Lean field id> --text "<one-line lean>"
 ```
 (`gh project view 1 --owner LyraLanguage --format json` gives the project id.) Keep the matching label in step whenever Status changes.
+
+## Coordinator scripts
+
+Three scripts in `bin/` replace the coordinator's longest `gh` incantations (#198). They act as whoever `gh` is logged in as (the bot, in a session), share helpers in `bin/lyra_github.py`, and print usage with `--help`.
+
+- **`merge.py N --sha <reviewed SHA>`** merges a PR the way "Review tiers and merging" describes. It refuses, listing every reason, unless CI is all green, `mergeStateStatus` is `CLEAN`, the PR is labelled `tier: mechanical` (`--allow-tier specified|design` once Ysanne has approved it), the reviewed SHA is an ancestor of the head, and `git rev-list --no-merges <head> ^<sha> ^origin/main` prints nothing. Every merge commit since the reviewed SHA must also have exactly the tree `git merge-tree --write-tree` gives for its parents, so a hand-resolved conflict or an extra edit inside a merge is refused, whoever made it ([#198 Q3](https://github.com/LyraLanguage/lyra/pull/205#issuecomment-7561750021)). That needs git 2.38 or later, and an older git is a refusal. `--no-check-merge-trees` skips the check with a loud warning, for merges that were reviewed another way. It warns when no `**reviewer ·` review on the PR is on the given SHA or names it. It merges pinned to the head it checked (`--match-head-commit`), runs `gh pr update-branch` on every other open PR, and moves the PR, and any issue it closes that is on the board, to Done. The interaction re-check stays a judgment, made before running it. `--dry-run` checks and prints the plan. **After Ysanne merges a PR**, run `merge.py N --after-merge`, which does only the after-merge steps. git runs in the clone the script lives in, whose `origin` must be this repo. `bin/test_merge.py` unit-tests the gate.
+- **`board.py N [--status S] [--lean TEXT]`** adds issue or PR #N to the board if it's missing and sets its fields, keeping the `needs-decision`/`needs-review` labels in step with Status. `board.py --list [--status S]` lists the board. Status names come from the project, and matching ignores case and treats `-` as a space.
+- **`relay.py --since 6h|<ISO time> [--full]`** prints Ysanne's comments, reviews, new issues and PRs, and issue or PR events (merges, closes, labels, ...) since then, oldest first, matched by her numeric user id (`LYRA_OWNER_ID`), never her login. It keeps no state, unlike the poller.
 
 ## Coordinator reports
 

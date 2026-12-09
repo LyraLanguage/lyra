@@ -11,6 +11,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <limits.h>
+#include <math.h>
 #include <stdbool.h>
 #include <stdarg.h>
 
@@ -198,7 +199,94 @@ static bool is_digit_at(Lexer *lex, size_t offset) {
     return c != LEX_EOF && isdigit(c);
 }
 
-// Lex a number
+// The radix for a 0x / 0o / 0b prefix character, or 0 if c is none of them.
+// Prefixes are lower-case only: one spelling (see ARCHITECTURE.md).
+static int radix_of_prefix(int c) {
+    return c == 'x' ? 16 : c == 'o' ? 8 : c == 'b' ? 2 : 0;
+}
+
+static bool is_radix_digit(int c, int radix) {
+    if (radix == 16) return isxdigit(c) != 0;
+    return c >= '0' && c < '0' + radix;
+}
+
+// A run of digits in `radix`, with '_' allowed only between two digits (the
+// strict rule of Rust, Python and Java): no leading, trailing or doubled '_'.
+// Advances *tp past the run; false if there is no digit at *tp.
+static bool scan_digits(const char **tp, int radix) {
+    const char *t = *tp;
+    if (!is_radix_digit((unsigned char)*t, radix)) return false;
+    for (;;) {
+        if (is_radix_digit((unsigned char)*t, radix)) t++;
+        else if (*t == '_' && is_radix_digit((unsigned char)t[1], radix)) t++;
+        else break;
+    }
+    *tp = t;
+    return true;
+}
+
+static const char *const NUMBER_SHAPE_HINT =
+    "a number is digits with optional '.' and exponent, or a 0x/0o/0b prefix "
+    "(lower-case) and digits; '_' may only separate two digits";
+
+// Check that `t` (NUL-terminated, all the token's bytes) is a number literal.
+// Returns NULL if so, else the reason it is not. Grammar:
+//   ['-'] ( '0x' hex+ | '0o' oct+ | '0b' bin+ |
+//           dec+ ['.' dec*] [('e'|'E') ['+'|'-'] dec+] )
+// where each digit run `d+` may contain single '_' between digits.
+static const char *number_shape_error(const char *t, char *buf, size_t buf_size) {
+    if (*t == '-') t++;
+    int radix = (t[0] == '0') ? radix_of_prefix((unsigned char)t[1]) : 0;
+    if (radix) {
+        t += 2;
+        if (!scan_digits(&t, radix) || *t) return NUMBER_SHAPE_HINT;
+        return NULL;
+    }
+    const char *int_start = t;
+    if (!scan_digits(&t, 10)) return NUMBER_SHAPE_HINT;
+    const char *int_end = t;
+    bool is_float = false;
+    if (*t == '.') {
+        is_float = true;
+        t++;
+        if (is_radix_digit((unsigned char)*t, 10)) scan_digits(&t, 10);
+    }
+    if (*t == 'e' || *t == 'E') {
+        is_float = true;
+        t++;
+        if (*t == '+' || *t == '-') t++;
+        if (!scan_digits(&t, 10)) return NUMBER_SHAPE_HINT;
+    }
+    if (*t) return NUMBER_SHAPE_HINT;
+    if (!is_float && int_end - int_start > 1 && *int_start == '0') {
+        // The digits without leading zeros or separators, to suggest a fix
+        // that fits this literal ('08' is not octal at all).
+        char rest[64];
+        size_t n = 0;
+        bool octal = true;
+        for (const char *r = int_start; r < int_end; r++) {
+            if (*r == '_' || (n == 0 && *r == '0')) continue;
+            if (*r > '7') octal = false;
+            if (n + 1 < sizeof rest) rest[n++] = *r;
+        }
+        rest[n] = '\0';
+        if (n == 0) {
+            snprintf(buf, buf_size, "leading zeros are not allowed in decimal integers (write 0)");
+        } else if (octal) {
+            snprintf(buf, buf_size, "leading zeros are not allowed in decimal integers "
+                     "(a leading 0 could be mistaken for octal; write 0o%s for octal, or %s for decimal)", rest, rest);
+        } else {
+            snprintf(buf, buf_size, "leading zeros are not allowed in decimal integers (write %s)", rest);
+        }
+        return buf;
+    }
+    return NULL;
+}
+
+// Lex a number. The token runs to the next delimiter (the same ones that end
+// a symbol: whitespace, parens, `"` and `;`, which starts a comment, #200) and must then be a well-formed number: `0x`, `0b2`, `1e`, `1e5x`
+// and `12abc` are errors, never a number followed by a symbol, nor a symbol
+// (#175, #85).
 static Token lex_number(Lexer* lex) {
     size_t start_line = lex->line;
     size_t start_col = lex->column;
@@ -206,13 +294,18 @@ static Token lex_number(Lexer* lex) {
     UT_string *buffer;
     utstring_new(buffer);
 
-    // Handle negative numbers
-    if (peek(lex) == '-') {
+    while (peek(lex) != LEX_EOF && peek(lex) != '\0' && !isspace(peek(lex)) &&
+           peek(lex) != '(' && peek(lex) != ')' && peek(lex) != '"' && peek(lex) != ';') {
         advance_into(lex, buffer);
     }
 
-    while (is_digit_at(lex, 0) || peek(lex) == '.') {
-        advance_into(lex, buffer);
+    char hint[256];
+    const char *why = number_shape_error(utstring_body(buffer), hint, sizeof hint);
+    if (why) {
+        parse_diag("Syntax error: malformed number literal '%s' (line %zu, column %zu): %s\n",
+                   utstring_body(buffer), start_line, start_col, why);
+        utstring_free(buffer);
+        return make_token(TOKEN_ERROR, NULL, start_line, start_col);
     }
 
     return make_token(TOKEN_NUMBER, buffer, start_line, start_col);
@@ -230,7 +323,7 @@ static Token lex_symbol(Lexer* lex) {
     // A NUL ends the symbol, so that next_token reports it: symbol names never
     // contain NUL (see symbol.h).
     while (peek(lex) != LEX_EOF && peek(lex) != '\0' && !isspace(peek(lex)) &&
-           peek(lex) != '(' && peek(lex) != ')' && peek(lex) != '"') {
+           peek(lex) != '(' && peek(lex) != ')' && peek(lex) != '"' && peek(lex) != ';') {
         advance_into(lex, buffer);
     }
 
@@ -427,22 +520,42 @@ static Value* parse_atom(GC *gc, Token* tok) {
 
     switch (tok->type) {
         case TOKEN_NUMBER: {
-            // A number token holds only '-', digits and '.', so its body is a
-            // NUL-free C string and the C conversions see all of it.
-            if (utstring_find(tok->value, 0, ".", 1) >= 0) {
-                val = make_float(gc, strtof(utstring_body(tok->value), NULL));
+            // The lexer checked the shape (see number_shape_error). Copy the
+            // text without its '_' separators, so the C conversions see plain digits.
+            const char *src = utstring_body(tok->value);
+            char *text = malloc(strlen(src) + 1);
+            if (!text) {
+                parse_diag("Out of memory reading a number literal\n");
+                return NULL;
+            }
+            char *w = text;
+            for (const char *r = src; *r; r++) if (*r != '_') *w++ = *r;
+            *w = '\0';
+            bool neg = (*text == '-');
+            const char *digits = text + neg;
+            int radix = (digits[0] == '0') ? radix_of_prefix((unsigned char)digits[1]) : 0;
+            if (radix == 0 && strpbrk(digits, ".eE") != NULL) {
+                // Overflow reads as inf (or -inf), underflow as 0.0: not
+                // errors (Ysanne, #186).
+                val = make_float(gc, strtof(text, NULL));
             } else {
-                // strtoll, not strtol: long is 32-bit on Windows. Out-of-range
-                // literals are a parse error (NULL), never a silent wrap.
-                const char *text = utstring_body(tok->value);
+                // strtoull, not strtoul: long is 32-bit on Windows. The sign
+                // is applied after, so the most negative int is writable.
+                // Out of the int type's range is a parse error (NULL), never
+                // a silent wrap.
+                if (radix) digits += 2;
                 errno = 0;
-                long long n = strtoll(text, NULL, 10);
-                if (errno == ERANGE || n < INT_MIN || n > INT_MAX) {
-                    parse_diag("Integer literal out of range: %s\n", text);
+                unsigned long long m = strtoull(digits, NULL, radix ? radix : 10);
+                unsigned long long max = neg ? (unsigned long long)INT_MAX + 1 : (unsigned long long)INT_MAX;
+                if (errno == ERANGE || m > max) {
+                    parse_diag("Syntax error: integer literal %s is out of range for int, which holds %d to %d (line %zu, column %zu)\n",
+                               src, INT_MIN, INT_MAX, tok->line, tok->column);
+                    free(text);
                     return NULL;
                 }
-                val = make_int(gc, (int)n);
+                val = make_int(gc, neg ? (int)(-(long long)m) : (int)m);
             }
+            free(text);
             break;
         }
 
