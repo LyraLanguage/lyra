@@ -184,19 +184,16 @@ void repl(GC *gc, Closure *global) {
     replxx_end(replxx);
 }
 
-// Parse and evaluate every expression in the `length` bytes at `source`,
-// printing only the final result. Any failure (parse error, evaluation error,
-// panic) is reported on stderr and exits with status 1. `context` (may be
+// Parse and evaluate every expression in the `length` bytes at `source`.
+// Nothing is echoed: a program prints only what it prints itself (#172; the
+// REPL is the one place values are echoed). Any failure (parse error,
+// evaluation error, panic) is reported on stderr and exits with status 1. `context` (may be
 // NULL) names the source in parse/evaluation error messages. `owned` (may be
 // NULL) is freed before exiting or returning.
 static void eval_source(GC *gc, Closure *global, const char *source, size_t length,
                         const char *context, char *owned) {
     ParseSource src;
     parse_source_init(&src, source, length);
-    Value *result = NIL;
-    size_t roots = gc_root_depth(gc);
-    GC_ROOT(gc, result);  // held across the next form's parse and evaluation
-
     for (;;) {
         ParseStatus status;
         Value *ast = parse_next(gc, &src, &status, false);
@@ -214,8 +211,7 @@ static void eval_source(GC *gc, Closure *global, const char *source, size_t leng
             lyra_exit(1);
         }
 
-        result = eval_s_expr(gc, global, ast);
-        if (result == NULL) {
+        if (eval_s_expr(gc, global, ast) == NULL) {
             if (context) {
                 fprintf(stderr, "Evaluation error in file '%s'\n", context);
             } else {
@@ -226,9 +222,6 @@ static void eval_source(GC *gc, Closure *global, const char *source, size_t leng
         }
     }
 
-    // Print only the final result
-    printf("%s\n", utstring_body(repr(gc, result)));
-    gc_root_restore(gc, roots);
     free(owned);
 
     // Run garbage collection after evaluation

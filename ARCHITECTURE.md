@@ -113,7 +113,7 @@ cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE=<main-checkout>/external/vcpkg/script
 
 - **File Evaluation**: `run_file()` evaluates all expressions in a file
   - One `ParseSource` over the whole file, parsing and evaluating each form in turn until `PARSE_EOF`
-  - Only prints the result of the final expression
+  - Prints nothing itself: values are echoed only by the REPL (#172). File and `-c` runs print just what the program prints; errors and exit statuses are unchanged
   - Trailing whitespace and comments are end of input (a trailing comment after the last form used to be a parse error in file/`-c` mode and `%eval-string`, whose "rest is empty?" check didn't know about comments)
 
 ## Panics (Unrecoverable Errors)
@@ -619,9 +619,9 @@ The Lyra interpreter supports multiple modes:
 
 **Examples**:
 ```bash
-./lyra -c '(+ 1 2 3)'                                # → 6
-./lyra -c '(import math (square)) (square 7)'        # → 49
-./lyra -c '(define x 10) (define y 20) (+ x y)'      # → 30
+./lyra -c '(print (repr (+ 1 2 3)))'                           # → 6
+./lyra -c '(import math (square)) (print (repr (square 7)))'   # → 49
+./lyra -c '(define x 10) (define y 20) (print (repr (+ x y)))' # → 30
 ```
 
 ## Important Fixes & Gotchas
