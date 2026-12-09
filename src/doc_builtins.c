@@ -568,7 +568,8 @@ const BuiltinDoc builtin_docs[] = {
     {"panic-with-status", "process", DOC_FUNCTION, "(panic-with-status status *message-parts)",
      "Like `panic`, but a script exits with `status` (an int 1-255) instead of 1.\n"
      "\n"
-     "The message parts are converted as in `panic`. An invalid status is itself an ordinary panic. In the REPL it behaves exactly like `panic`."},
+     "The message parts are converted as in `panic`. An invalid status is itself an ordinary panic. "
+     "In the REPL it behaves exactly like `panic`."},
     {"exit", "process", DOC_FUNCTION, "(exit)\n(exit code)",
      "End the process with exit status `code` (default 0), after flushing output.\n"
      "\n"
