@@ -1,4 +1,5 @@
 #include <check.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -254,6 +255,140 @@ START_TEST(test_parse_int_out_of_range)
 }
 END_TEST
 
+START_TEST(test_parse_radix_integers)
+{
+    GC gc;
+    gc_init(&gc);
+    struct { const char *src; int want; } ok[] = {
+        {"0xFF", 255}, {"0xff", 255}, {"0xFf", 255}, {"0o17", 15}, {"0b1010", 10},
+        {"0x0", 0}, {"0b0", 0}, {"0o0", 0}, {"-0xFF", -255}, {"-0b1", -1}, {"-0o17", -15},
+        {"0x7FFFFFFF", INT_MAX}, {"-0x80000000", INT_MIN}, {"0x000000000000FF", 255},
+        {"0b1111111111111111111111111111111", INT_MAX},
+        {"0o17777777777", INT_MAX},
+    };
+    for (size_t i = 0; i < sizeof ok / sizeof ok[0]; i++) {
+        Value *v = parse(&gc, ok[i].src);
+        ck_assert_msg(v != NULL && v->type == TYPE_INT, "%s", ok[i].src);
+        ck_assert_msg(v->data.as_int == ok[i].want, "%s", ok[i].src);
+    }
+    ck_assert_ptr_nonnull(parse(&gc, "(0x10 -0x10)"));
+    gc_free_all(&gc);
+}
+END_TEST
+
+START_TEST(test_parse_radix_out_of_range)
+{
+    GC gc;
+    gc_init(&gc);
+    const char *bad[] = {"0x80000000", "0xFFFFFFFF", "-0x80000001", "0x10000000000000000",
+                         "0xFFFFFFFFFFFFFFFFFFFF", "0o20000000000", "0b10000000000000000000000000000000"};
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++)
+        ck_assert_msg(parse(&gc, bad[i]) == NULL, "%s", bad[i]);
+    gc_free_all(&gc);
+}
+END_TEST
+
+START_TEST(test_parse_float_exponent)
+{
+    GC gc;
+    gc_init(&gc);
+    struct { const char *src; float want; } ok[] = {
+        {"1e10", 1e10f}, {"1E10", 1e10f}, {"2.5E-3", 2.5e-3f}, {"2.5e+3", 2500.0f},
+        {"1e3", 1000.0f}, {"-1e3", -1000.0f}, {"1.e3", 1000.0f}, {"0e0", 0.0f},
+        {"1e-50", 0.0f}, {"3.4028235e38", 3.4028235e38f},
+    };
+    for (size_t i = 0; i < sizeof ok / sizeof ok[0]; i++) {
+        Value *v = parse(&gc, ok[i].src);
+        ck_assert_msg(v != NULL && v->type == TYPE_FLOAT, "%s", ok[i].src);
+        ck_assert_msg(v->data.as_float == ok[i].want, "%s", ok[i].src);
+    }
+    // Hex digits include e: 0x1e is an integer, not a float.
+    Value *v = parse(&gc, "0x1e");
+    ck_assert_ptr_nonnull(v);
+    ck_assert_int_eq(v->type, TYPE_INT);
+    ck_assert_int_eq(v->data.as_int, 30);
+    // Float overflow reads as inf, not an error (Ysanne, #186); underflow as 0.0.
+    v = parse(&gc, "1e39");
+    ck_assert_ptr_nonnull(v);
+    ck_assert(isinf(v->data.as_float) && v->data.as_float > 0);
+    v = parse(&gc, "-1e999");
+    ck_assert_ptr_nonnull(v);
+    ck_assert(isinf(v->data.as_float) && v->data.as_float < 0);
+    gc_free_all(&gc);
+}
+END_TEST
+
+START_TEST(test_parse_digit_separators)
+{
+    GC gc;
+    gc_init(&gc);
+    struct { const char *src; int want; } ints[] = {
+        {"1_000", 1000}, {"1_0_0", 100}, {"-1_000", -1000}, {"0xFF_FF", 65535},
+        {"0b1010_1010", 170}, {"0o7_7", 63}, {"0x1_0", 16}, {"2_147_483_647", INT_MAX},
+    };
+    for (size_t i = 0; i < sizeof ints / sizeof ints[0]; i++) {
+        Value *v = parse(&gc, ints[i].src);
+        ck_assert_msg(v != NULL && v->type == TYPE_INT, "%s", ints[i].src);
+        ck_assert_msg(v->data.as_int == ints[i].want, "%s", ints[i].src);
+    }
+    struct { const char *src; float want; } floats[] = {
+        {"1_000.5", 1000.5f}, {"1.5_5", 1.55f}, {"1e1_0", 1e10f}, {"1_0e-1_0", 1e-9f},
+        {"1_0.2_5e+0_1", 102.5f},
+    };
+    for (size_t i = 0; i < sizeof floats / sizeof floats[0]; i++) {
+        Value *v = parse(&gc, floats[i].src);
+        ck_assert_msg(v != NULL && v->type == TYPE_FLOAT, "%s", floats[i].src);
+        ck_assert_msg(v->data.as_float == floats[i].want, "%s", floats[i].src);
+    }
+    // '_' only between two digits of the literal's radix.
+    const char *bad[] = {
+        "1_", "1__0", "0x_FF", "0_x1", "0xFF_", "0x1__0", "0b_1", "0b1_", "0b1_2",
+        "0o_7", "1_.5", "1._5", "1.5_", "1_e5", "1e_5", "1e5_", "1e+_5", "1e-5_", "0_b1", "1_000_",
+    };
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++)
+        ck_assert_msg(parse(&gc, bad[i]) == NULL, "%s", bad[i]);
+    // A leading underscore is a symbol, as before; only digit-led tokens are numbers.
+    ck_assert_ptr_nonnull(parse(&gc, "(_1 a_1 x_ _)"));
+    // Out of range still applies after the separators are dropped.
+    ck_assert_ptr_null(parse(&gc, "2_147_483_648"));
+    gc_free_all(&gc);
+}
+END_TEST
+
+START_TEST(test_parse_leading_zeros)
+{
+    GC gc;
+    gc_init(&gc);
+    // Decimal integers may not start with a zero unless they are exactly 0.
+    const char *bad[] = {"017", "00", "01", "-017", "0_0", "0_1", "007"};
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++)
+        ck_assert_msg(parse(&gc, bad[i]) == NULL, "%s", bad[i]);
+    const char *ok[] = {"0", "-0", "0.5", "00.5", "0e3", "0.0", "0x0", "0x00", "0b01", "0o017", "10"};
+    for (size_t i = 0; i < sizeof ok / sizeof ok[0]; i++)
+        ck_assert_msg(parse(&gc, ok[i]) != NULL, "%s", ok[i]);
+    gc_free_all(&gc);
+}
+END_TEST
+
+START_TEST(test_parse_malformed_numbers_are_errors)
+{
+    GC gc;
+    gc_init(&gc);
+    const char *bad[] = {
+        "0x", "0o", "0b", "-0x", "0b2", "0o8", "0xG", "0xfg", "0X1F", "0B1", "0O7",
+        "1e", "1e+", "1e-", "1e5x", "1E", "12abc", "0x_1", "1.2.3", "1e2.5",
+        "0x1.8", "0b1e1", "1+", "1-", "-1x", "(a 0x)", "'0b2", "(1e)", "0x1p3",
+    };
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++)
+        ck_assert_msg(parse(&gc, bad[i]) == NULL, "%s", bad[i]);
+    // Delimiters still end the token, and symbols that merely contain digits stay symbols.
+    ck_assert_ptr_nonnull(parse(&gc, "(0xFF)"));
+    ck_assert_ptr_nonnull(parse(&gc, "(a1e5 x0x1 e5 -x - -)"));
+    ck_assert_ptr_nonnull(parse(&gc, "(1 2)"));
+    gc_free_all(&gc);
+}
+END_TEST
+
 // ---- Length-carrying input (#75) ----
 // Sources below are (bytes, length) with embedded NULs, so they're written as
 // arrays and measured with sizeof, never strlen.
@@ -265,6 +400,58 @@ static ParseStatus next_status(GC *gc, ParseSource *src) {
     parse_next(gc, src, &status, true);
     return status;
 }
+
+// `;` ends a symbol or number token and starts a comment (#200).
+static void check_semicolon_form(const char *src_text, ValueType type, const char *sym, long long ival) {
+    GC gc;
+    gc_init(&gc);
+    ParseSource src;
+    parse_source_init(&src, src_text, strlen(src_text));
+    ParseStatus st;
+    Value *v = parse_next(&gc, &src, &st, true);
+    ck_assert_msg(v != NULL && st == PARSE_OK, "%s", src_text);
+    ck_assert_msg(v->type == type, "%s", src_text);
+    if (type == TYPE_SYMBOL) ck_assert_str_eq(utstring_body(v->data.as_symbol), sym);
+    if (type == TYPE_INT) ck_assert_int_eq(v->data.as_int, ival);
+    if (type == TYPE_FLOAT) ck_assert_float_eq(v->data.as_float, 1.5f);
+    ck_assert_msg(next_status(&gc, &src) == PARSE_EOF, "%s", src_text);
+    gc_free_all(&gc);
+}
+
+START_TEST(test_parse_semicolon_ends_token)
+{
+    check_semicolon_form("1;c\n", TYPE_INT, NULL, 1);
+    check_semicolon_form("a;b", TYPE_SYMBOL, "a", 0);
+    check_semicolon_form("-1;x", TYPE_INT, NULL, -1);
+    check_semicolon_form("1.5;x", TYPE_FLOAT, NULL, 0);
+    check_semicolon_form("0xFF;x", TYPE_INT, NULL, 255);
+    check_semicolon_form("1;", TYPE_INT, NULL, 1);
+    check_semicolon_form("a;", TYPE_SYMBOL, "a", 0);
+    check_semicolon_form("'a;b", TYPE_CONS, NULL, 0);
+    GC gc;
+    gc_init(&gc);
+    // `1;c` newline `2`: the comment ends at the newline
+    ParseSource src;
+    parse_source_init(&src, BYTES("1;c\n2"));
+    // Read each form before parsing the next: nothing roots it (GC stress)
+    Value *a = parse_next(&gc, &src, NULL, true);
+    ck_assert_ptr_nonnull(a);
+    ck_assert_int_eq(a->data.as_int, 1);
+    Value *b = parse_next(&gc, &src, NULL, true);
+    ck_assert_ptr_nonnull(b);
+    ck_assert_int_eq(b->data.as_int, 2);
+    ck_assert_ptr_nonnull(parse(&gc, "(+ 1;one\n 2)"));
+    // after a number, quote, backquote and comma stay errors
+    ck_assert_ptr_null(parse(&gc, "1'a"));
+    ck_assert_ptr_null(parse(&gc, "1`a"));
+    ck_assert_ptr_null(parse(&gc, "1,a"));
+    // a symbol still contains a quote
+    Value *q = parse(&gc, "a'b");
+    ck_assert_ptr_nonnull(q);
+    ck_assert_int_eq(q->type, TYPE_SYMBOL);
+    gc_free_all(&gc);
+}
+END_TEST
 
 // `depth` copies of `open`, then `atom`, then `depth` copies of `close`
 // (either may be NUL to omit it). Caller frees.
@@ -654,6 +841,13 @@ Suite *parser_suite(void)
     tcase_add_test(tc_core, test_parse_int_out_of_range);
     tcase_add_test(tc_core, test_parse_nul_outside_string_is_error);
     tcase_add_test(tc_core, test_parse_nesting_too_deep_is_error);
+    tcase_add_test(tc_core, test_parse_radix_integers);
+    tcase_add_test(tc_core, test_parse_radix_out_of_range);
+    tcase_add_test(tc_core, test_parse_float_exponent);
+    tcase_add_test(tc_core, test_parse_digit_separators);
+    tcase_add_test(tc_core, test_parse_leading_zeros);
+    tcase_add_test(tc_core, test_parse_malformed_numbers_are_errors);
+    tcase_add_test(tc_core, test_parse_semicolon_ends_token);
     tcase_add_test(tc_core, test_parse_nul_inside_string_is_a_byte);
     tcase_add_test(tc_core, test_parse_respects_length);
     tcase_add_test(tc_core, test_parse_next_walks_forms);
