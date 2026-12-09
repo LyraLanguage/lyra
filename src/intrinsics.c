@@ -978,6 +978,44 @@ Value *intrinsic_eval_string(GC *gc, Closure *closure, Value *args) {
     return result;
 }
 
+// Appends the string form of one `string` argument to `out` (#173): a string
+// as is, a symbol's name, an int with %d, and everything else (floats, booleans,
+// nil, lists, dicts, sets, functions, ...) with the same text `repr` gives it.
+// Nothing here allocates on the GC heap, so `out` needs no root, and no value
+// is refused: `string` and `print` accept every type.
+static void append_string_form(UT_string *out, Value *arg) {
+    switch (arg->type) {
+        case TYPE_STRING:
+            utstring_concat(out, arg->data.as_string);
+            break;
+        case TYPE_SYMBOL:
+            utstring_printf(out, "%s", utstring_body(arg->data.as_symbol));
+            break;
+        case TYPE_INT:
+            utstring_printf(out, "%d", arg->data.as_int);
+            break;
+        default:
+            repr_append(arg, out);
+            break;
+    }
+}
+
+Value *intrinsic_string(GC *gc, Closure *closure, Value *args) {
+    (void)closure;
+    // Each argument is converted by the same rules and the results are
+    // concatenated:
+    // (string) => ""
+    // (string 'foo) => "foo"   - symbol to string
+    // (string 42) => "42"       - int to string
+    // (string "n=" 42 " sym=" 'x) => "n=42 sym=x"
+    // (string 1.5 true '(1 "a")) => "1.5true(1 \"a\")"
+    UT_string *result = gc_alloc_string(gc);
+    for (; !is_nil(args); args = list_tail(args)) {
+        append_string_form(result, list_head(args));
+    }
+    return make_string(gc, result);
+}
+
 static FILE *print_stream = NULL;
 
 void intrinsic_set_print_stream(FILE *stream) {
@@ -988,42 +1026,38 @@ FILE *intrinsic_print_stream(void) {
     return print_stream ? print_stream : stdout;
 }
 
-// Shared by print/write: concatenates string args (no separator) to the output stream,
-// optionally followed by a newline. All args are validated before anything is written.
+// Shared by print/write: concatenates the args (no separator) to the output
+// stream, optionally followed by a newline. A non-string arg is converted with
+// `string`'s rules (#173), so everything is built before anything is written.
 // A future file-handle variant of write can peel a handle off the front of args here.
-static Value *write_strings(Value *args, const char *name, bool newline) {
+static Value *write_strings(GC *gc, Value *args, bool newline) {
+    UT_string *text = gc_alloc_string(gc);
     for (Value *p = args; !is_nil(p); p = list_tail(p)) {
-        if (list_head(p)->type != TYPE_STRING) {
-            lyra_panic("%s requires string arguments", name);
-        }
+        append_string_form(text, list_head(p));
     }
+    if (newline) utstring_bincpy(text, "\n", 1);
 
     FILE *out = print_stream ? print_stream : stdout;
-    for (Value *p = args; !is_nil(p); p = list_tail(p)) {
-        UT_string *piece = list_head(p)->data.as_string;
-        fwrite(utstring_body(piece), 1, utstring_len(piece), out);
-    }
-    if (newline) fputc('\n', out);
+    fwrite(utstring_body(text), 1, utstring_len(text), out);
     fflush(out);
     return NIL;
 }
 
-// (print "a" "b" ...) - like write, plus a trailing newline
+// (print x ...) - like write, plus a trailing newline
 Value *intrinsic_print(GC *gc, Closure *closure, Value *args) {
-    (void)gc;
     (void)closure;
-    return write_strings(args, "print", true);
+    return write_strings(gc, args, true);
 }
 
-// (write "a" "b" ...) - no trailing newline
+// (write x ...) - no trailing newline
 Value *intrinsic_write(GC *gc, Closure *closure, Value *args) {
-    (void)gc;
     (void)closure;
-    return write_strings(args, "write", false);
+    return write_strings(gc, args, false);
 }
 
 // (panic "a" "b" ...) - abort evaluation with the concatenated message.
-// Same argument rules as print/write: strings only, no implicit conversion.
+// Unlike print/write (which convert with `string`, #173), panic still takes
+// strings only: no implicit conversion.
 // Concatenate panic message args, panicking (as `name`) on a non-string.
 static UT_string *panic_message_from_args(GC *gc, Value *args, const char *name) {
     UT_string *message = gc_alloc_string(gc);
@@ -1192,52 +1226,6 @@ Value *intrinsic_float(GC *gc, Closure *closure, Value *args) {
         lyra_panic("float expects a number, but got %s", utstring_body(repr(gc, v)));
     }
     return make_float(gc, (float)v->data.as_int);
-}
-
-// Appends the string form of one `string` argument to `out`: a string as is, a
-// symbol's name, an int with %d, a float with %f. `pos` is the argument's
-// 1-based position and `nargs` the argument count; the position is named in
-// the panic message only when there are several arguments. Nothing allocates
-// before the panic path, so `out` needs no root.
-static void append_string_form(GC *gc, UT_string *out, Value *arg, size_t pos, size_t nargs) {
-    switch (arg->type) {
-        case TYPE_STRING:
-            utstring_concat(out, arg->data.as_string);
-            break;
-        case TYPE_SYMBOL:
-            utstring_printf(out, "%s", utstring_body(arg->data.as_symbol));
-            break;
-        case TYPE_INT:
-            utstring_printf(out, "%d", arg->data.as_int);
-            break;
-        case TYPE_FLOAT:
-            utstring_printf(out, "%f", arg->data.as_float);
-            break;
-        default:
-            if (nargs > 1) {
-                lyra_panic("string: cannot convert %s to a string (argument %zu)",
-                           utstring_body(repr(gc, arg)), pos);
-            }
-            lyra_panic("string: cannot convert %s to a string", utstring_body(repr(gc, arg)));
-    }
-}
-
-Value *intrinsic_string(GC *gc, Closure *closure, Value *args) {
-    (void)closure;
-    // Each argument is converted by the same rules and the results are
-    // concatenated:
-    // (string) => ""
-    // (string 'foo) => "foo"   - symbol to string
-    // (string 42) => "42"       - int to string
-    // (string "n=" 42 " sym=" 'x) => "n=42 sym=x"
-    size_t nargs = list_length(args);
-    UT_string *result = gc_alloc_string(gc);
-    size_t pos = 1;
-    while (!is_nil(args)) {
-        append_string_form(gc, result, list_head(args), pos++, nargs);
-        args = list_tail(args);
-    }
-    return make_string(gc, result);
 }
 
 Value *intrinsic_symbol(GC *gc, Closure *closure, Value *args) {

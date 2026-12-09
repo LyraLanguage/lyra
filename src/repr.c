@@ -19,8 +19,12 @@ static UT_string *repr_internal(Value *val, UT_string *out);
 // collected by hand, so the C locale's decimal point never matters. inf and
 // nan have no reader syntax; they print as the C library spells them.
 static void repr_float(float f, UT_string *out) {
-    if (!isfinite(f)) {
-        utstring_printf(out, "%g", f);
+    if (isnan(f)) {
+        utstring_printf(out, "nan");  // not "-nan(ind)" or "-nan": the sign and spelling vary by platform
+        return;
+    }
+    if (isinf(f)) {
+        utstring_printf(out, f < 0 ? "-inf" : "inf");
         return;
     }
     char buf[64];
@@ -185,4 +189,7 @@ UT_string *repr(GC *gc, Value *val) {
     UT_string *result = gc_alloc_string(gc);
     gc_root_restore(gc, roots);
     return repr_internal(val, result);
+}
+void repr_append(Value *val, UT_string *out) {
+    repr_internal(val, out);
 }
