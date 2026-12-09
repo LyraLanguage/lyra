@@ -71,7 +71,7 @@ Each agent file that writes on GitHub states this or points here (custodian and 
 
 ## Review tiers and merging
 
-Every agent PR carries one of three labels, `tier: mechanical`, `tier: specified` or `tier: design` (defined in `agents/reviewer.md`, applied by the coordinator once the reviewer has confirmed the tier). The bot merges `tier: mechanical` PRs itself, with a merge commit pinned to the head the reviewer passed (`gh pr merge N --merge --match-head-commit <sha>`), so the history keeps its "Merge pull request #N" shape. The pin makes GitHub refuse the merge if the head moved since the review (a late push, or an `update-branch` nobody re-checked); take the SHA from the review, and re-review or re-check the interaction before merging a different one. That needs the App to have write access to pull requests and contents.
+Every agent PR carries one of three labels, `tier: mechanical`, `tier: specified` or `tier: design` (defined in `agents/reviewer.md`, applied by the coordinator once the reviewer has confirmed the tier). The bot merges `tier: mechanical` PRs itself, with a merge commit pinned to the head the reviewer passed (`gh pr merge N --merge --match-head-commit <sha>`), so the history keeps its "Merge pull request #N" shape. The pin makes GitHub refuse the merge if the head moved since the review. Because `update-branch` moves the head, the flow is: (1) update the branch and wait for green CI; (2) check that the new head's parents are exactly the SHA the reviewer passed and `main`'s tip (`gh api repos/$R/commits/<head> --jq '[.parents[].sha]'`); (3) do the interaction re-check, or skip it under the rule in "Keeping PRs current" below; (4) pin that head. Any other push to the PR means a re-review. The reviewer's **Ready** report names the SHA it passed (`agents/reviewer.md`).
 
 The `main` ruleset requires all three CI jobs (Linux CMake, Linux Makefile, Windows MSVC) to pass before any merge, so GitHub itself refuses a merge on red CI. The coordinator still runs `gh pr checks N` before merging, as a courtesy, so it doesn't attempt a merge that would be refused. The reviewer posts its review as a plain comment review (`gh pr review N --comment`), because GitHub doesn't let an account approve or request changes on its own PR, and every agent PR is the bot's.
 
@@ -88,6 +88,8 @@ Updates cost O(n^2) CI runs in the number of open PRs, which is fine at two or t
 ### Review rounds and escalation
 
 The reviewer posts one review per round and allows three rounds at most, counted since Ysanne's (`au-to-pi-lot`) last comment or review on the PR: each reply from her resets the count. A third review that still has blocking findings ends with **Reconsider the approach** instead of going back to the implementer (`agents/reviewer.md`, "Rounds"). The coordinator then puts the PR on the decision board as Needs decision, with the reviewer's account of what kept going wrong, and the PR waits for Ysanne: one more fix, a different approach, or closing it.
+
+**Each round gets a fresh reviewer, not a resumed one** (implementers are still resumed with `SendMessage`). Brief it with the link to the previous review and the commit that review reviewed, and, when the previous review was a **Question for Ysanne**, with her answer. It is cheaper than resuming (the 2026-12-08 token numbers on #155) and avoids the "worktree could not be verified" resume failures (#150).
 
 ### Open questions for Ysanne
 
@@ -156,6 +158,8 @@ gh project item-edit --project-id <project id> --id <item id> --field-id <Lean f
 (`gh project view 1 --owner LyraLanguage --format json` gives the project id.) Keep the matching label in step whenever Status changes.
 
 ## Coordinator reports
+
+The coordinator follows the temp-file rule in `agents/implementer.md` ("Temp files"): its scratch files go under a subdirectory named for the issue or PR, never a fixed name.
 
 The coordinator's reports to Ysanne (what merged, what waits on her, research posted) live on the pinned issue #155, "Coordinator reports (running log)", so a session restart or context reset doesn't lose them. Each report is one comment, headed `**coordinator · report, <date>**`. Decisions are not made there: a question or PR that needs Ysanne is still answered in its own thread, and the report only links to it. The poller ignores bot comments, so these comments wake nobody; Ysanne reads them when she chooses, and her replies there are picked up by the poller like any other comment by a person. They wake the coordinator only while the poller is running (it runs while anything awaits her); otherwise the coordinator sees them when the poller next starts.
 

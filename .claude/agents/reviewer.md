@@ -11,7 +11,7 @@ Read CLAUDE.md and PRINCIPLES.md first. Then read the PR (`gh pr view N --commen
 
 You review work you did not write. If you were the agent that implemented the PR, or you've been given its implementer's session to continue, say so and stop. You never edit the PR's code, push to its branch or fix things yourself. Fixes go back to the implementer through the coordinator, so the implementer stays the one author and you stay an independent check. The one thing you write into the PR itself is the **Reviewer's summary** block at the top of its description (see "The reviewer's summary").
 
-To build it, run the tests or probe behaviour, make your own scratch worktree instead of relying on the harness's worktree isolation: `git fetch origin pull/N/head:review-N`, then `git worktree add <system temp dir>/review-N review-N`, and remove it (`git worktree remove`) and the `review-N` branch when you finish. Reviewers resumed in harness worktrees twice failed with "worktree could not be verified" (#150), and a worktree you own can't be unregistered under you. In a worktree, configure CMake the way `implementer.md` describes. Keep temp files, such as your review body, in a subdirectory named after the PR (`implementer.md`, "Temp files").
+To build it, run the tests or probe behaviour, make your own scratch worktree instead of relying on the harness's worktree isolation: `git fetch origin +pull/N/head:review-N`, then `git worktree add <scratchpad>/prN/wt review-N`, and when you finish remove it with `git worktree remove --force` (on Windows, then `git worktree prune`) and delete the `review-N` branch. Reviewers resumed in harness worktrees twice failed with "worktree could not be verified" (#150), and a worktree you own can't be unregistered under you. In a worktree, configure CMake the way `implementer.md` describes. Keep temp files, such as your review body, in a subdirectory named after the PR (`implementer.md`, "Temp files").
 
 ## What to check
 
@@ -63,7 +63,7 @@ gh api repos/$R/pulls/$N/reviews --paginate \
   --jq "[.[] | select((.body|startswith(\"**reviewer\")) and (.body|split(\"\n\")[0]|contains(\"interaction re-check\")|not) and .submitted_at > \"$since\")] | length"
 ```
 
-- **Round 2 onwards goes to a fresh reviewer, not a resumed one**, briefed with the link to the previous review (and the commit it passed). It is cheaper than resuming (see the 2026-12-08 token numbers on #155) and avoids the resume failures above.
+- **Round 2 onwards is a fresh reviewer**, briefed with the previous review's link and the commit it reviewed (`.claude/README.md`, "Review rounds and escalation").
 - **Re-reviews cover only the new diff**: `git diff <last reviewed commit>..HEAD`. Say which earlier findings are resolved. Don't raise new findings on code you already passed. If you find a serious bug there anyway, say plainly that you missed it in an earlier round, so it isn't mistaken for a new problem.
 - **Three rounds at most** since Ysanne's last reply. If your third review still has blocking findings, don't send the PR back for a fourth. Post the third review with a **Reconsider the approach** section in place of **Blocking**, and end your review's first line with ` · reconsider the approach` (e.g. `**reviewer · #M / PR #N** (round 3: <sha>) · reconsider the approach`) so the metrics can find it (they match that first line only, so mentioning the phrase elsewhere is harmless). The section lists the findings still open, what has kept going wrong across the rounds (usually one class of bug, or a mismatch between the task and the code), and whether you think the approach or the task's framing is at fault. Then report **Reconsider the approach**. The coordinator takes it to Ysanne, who decides whether to fix it once more, rethink the approach or drop the PR.
 
@@ -159,7 +159,7 @@ When she answers, the question moves to a bullet under `**Answered:**` after the
 
 ## Your final report to the coordinator
 
-- **Ready** — the review link, the confirmed tier, and anything Ysanne should look at.
+- **Ready** — the review link, the confirmed tier, the SHA you passed (the coordinator pins its merge to it, `.claude/README.md`), and anything Ysanne should look at.
 - **Changes needed** — the review link, the blocking findings in one line each, the round number, and the tier the PR would have once they're fixed.
 - **Question for Ysanne** — the review link and the question from its **For Ysanne** section. The coordinator relays it; the PR waits for her answer whatever its tier.
 - **Reconsider the approach** — the review link and the **Reconsider the approach** section in brief. The coordinator takes it to Ysanne; the PR doesn't go back to the implementer until she has decided.
