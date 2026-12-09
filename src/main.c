@@ -185,8 +185,8 @@ void repl(GC *gc, Closure *global) {
 
 // Parse and evaluate every expression in the `length` bytes at `source`.
 // Nothing is echoed: a program prints only what it prints itself (#172; the
-// REPL is the one place values are echoed). Any failure (parse error, evaluation error,
-// panic) is reported on stderr and exits with status 1. `context` (may be
+// REPL is the one place values are echoed). Any failure (parse error,
+// evaluation error, panic) is reported on stderr and exits with status 1. `context` (may be
 // NULL) names the source in parse/evaluation error messages. `owned` (may be
 // NULL) is freed before exiting or returning.
 static void eval_source(GC *gc, Closure *global, const char *source, size_t length,

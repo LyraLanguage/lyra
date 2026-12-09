@@ -14,6 +14,11 @@ set(failures 0)
 # whitespace (CRLF on Windows).
 function(run name)
     cmake_parse_arguments(R "" "EXPECT_STATUS;EXPECT_OUT;EXPECT_ERR_CONTAINS;STDIN" "ARGS" ${ARGN})
+    # An empty value ("EXPECT_OUT \"\"") leaves the variable undefined, which
+    # would silently skip the check; the keyword is listed as missing a value.
+    if("EXPECT_OUT" IN_LIST R_KEYWORDS_MISSING_VALUES)
+        set(R_EXPECT_OUT "")
+    endif()
     set(input_args)
     if(DEFINED R_STDIN)
         file(WRITE "${WORK}/stdin.txt" "${R_STDIN}")

@@ -617,9 +617,9 @@ The Lyra interpreter supports multiple modes:
 
 **Examples**:
 ```bash
-./lyra -c '(+ 1 2 3)'                                # → 6
-./lyra -c '(import math (square)) (square 7)'        # → 49
-./lyra -c '(define x 10) (define y 20) (+ x y)'      # → 30
+./lyra -c '(print (repr (+ 1 2 3)))'                           # → 6
+./lyra -c '(import math (square)) (print (repr (square 7)))'   # → 49
+./lyra -c '(define x 10) (define y 20) (print (repr (+ x y)))' # → 30
 ```
 
 ## Important Fixes & Gotchas
