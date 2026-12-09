@@ -1,4 +1,5 @@
 #include <check.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <limits.h>
@@ -428,6 +429,104 @@ START_TEST(test_parse_next_walks_forms)
 }
 END_TEST
 
+// ---- Line endings (#179) ----
+// A lone CR is a line break everywhere: it ends a `;` comment and advances
+// the line, as it already did inside string literals (#149). CRLF is one break.
+
+// Parse every form of `text` (all ints), writing 'i<n> ' per form and then
+// '[status]' for the status that stopped the walk. Each form is used before
+// the next parse_next call, since a GC may run in between.
+static void forms_of(GC *gc, const char *text, size_t len, char *out, size_t cap, ParseSource *src) {
+    parse_source_init(src, text, len);
+    out[0] = '\0';
+    for (;;) {
+        ParseStatus st;
+        Value *v = parse_next(gc, src, &st, true);
+        size_t n = strlen(out);
+        if (st != PARSE_OK) {
+            snprintf(out + n, cap - n, "[%d]", (int)st);
+            return;
+        }
+        if (v->type == TYPE_INT) snprintf(out + n, cap - n, "i%lld ", (long long)v->data.as_int);
+        else snprintf(out + n, cap - n, "? ");
+    }
+}
+
+START_TEST(test_lone_cr_ends_comment)
+{
+    GC gc;
+    gc_init(&gc);
+    ParseSource src;
+    char out[128];
+    // The #179 reproducer: code after a comment in a CR-only file
+    forms_of(&gc, BYTES("1 ; c\r2\r3"), out, sizeof out, &src);
+    ck_assert_str_eq(out, "i1 i2 i3 [1]");
+    ck_assert_uint_eq(src.line, 3);
+    // LF, CR and CRLF give the same forms and the same final line
+    const char *variants[] = {"1 ; c\n2\n3\n", "1 ; c\r2\r3\r", "1 ; c\r\n2\r\n3\r\n"};
+    for (int i = 0; i < 3; i++) {
+        forms_of(&gc, variants[i], strlen(variants[i]), out, sizeof out, &src);
+        ck_assert_str_eq(out, "i1 i2 i3 [1]");
+        ck_assert_uint_eq(src.line, 4);
+        ck_assert_uint_eq(src.column, 1);
+    }
+    // A comment ended by a CR at the very end of input, and one with no ending
+    forms_of(&gc, BYTES("1 ; c\r"), out, sizeof out, &src);
+    ck_assert_str_eq(out, "i1 [1]");
+    ck_assert_uint_eq(src.line, 2);
+    forms_of(&gc, BYTES("1 ;c"), out, sizeof out, &src);
+    ck_assert_str_eq(out, "i1 [1]");
+    // A bare CR at end of input, and CR-only comment lines
+    forms_of(&gc, BYTES("1\r"), out, sizeof out, &src);
+    ck_assert_uint_eq(src.line, 2);
+    forms_of(&gc, BYTES(";\r;\r;\r7"), out, sizeof out, &src);
+    ck_assert_str_eq(out, "i7 [1]");
+    ck_assert_uint_eq(src.line, 4);
+    // Mixed endings: LF, CR, CRLF, CR CR, LF CR
+    forms_of(&gc, BYTES("1 ;a\n2 ;b\r3 ;c\r\n4 ;d\r\r5 ;e\n\r6"), out, sizeof out, &src);
+    ck_assert_str_eq(out, "i1 i2 i3 i4 i5 i6 [1]");
+    ck_assert_uint_eq(src.line, 8);  // 7 breaks: LF, CR, CRLF, CR, CR, LF, CR
+    // `1;c\r2`: a number, a comment ended by CR, a number
+    forms_of(&gc, BYTES("1;c\r2"), out, sizeof out, &src);
+    ck_assert_str_eq(out, "i1 i2 [1]");
+    gc_free_all(&gc);
+}
+END_TEST
+
+START_TEST(test_line_endings_positions)
+{
+    GC gc;
+    gc_init(&gc);
+    ParseSource src;
+    // The same error position under each ending (CRLF counted once, so line 3)
+    const char *variants[] = {"1\n2\n  \0", "1\r2\r  \0", "1\r\n2\r\n  \0"};
+    size_t lens[] = {7, 7, 9};
+    for (int i = 0; i < 3; i++) {
+        parse_source_init(&src, variants[i], lens[i]);
+        ck_assert_int_eq(next_status(&gc, &src), PARSE_OK);
+        ck_assert_int_eq(next_status(&gc, &src), PARSE_OK);
+        ck_assert_int_eq(next_status(&gc, &src), PARSE_ERROR);
+        ck_assert_uint_eq(src.line, 3);
+        ck_assert_uint_eq(src.column, 3);
+    }
+    // The line after a CR-ended comment
+    parse_source_init(&src, BYTES("; hi\r\0"));
+    ck_assert_int_eq(next_status(&gc, &src), PARSE_ERROR);
+    ck_assert_uint_eq(src.line, 2);
+    ck_assert_uint_eq(src.column, 1);
+    // A CR and a CRLF inside a list
+    parse_source_init(&src, BYTES("(a ; c\rb\r\nc)"));
+    ck_assert_int_eq(next_status(&gc, &src), PARSE_OK);
+    ck_assert_uint_eq(src.line, 3);
+    // The unclosed-paren rescan on CR-only input, with diagnostics on
+    ParseStatus st;
+    parse_source_init(&src, BYTES("(fn f\r(x\r"));
+    parse_next(&gc, &src, &st, false);
+    ck_assert_int_eq(st, PARSE_INCOMPLETE);
+    gc_free_all(&gc);
+}
+END_TEST
+
 // ---- Unbalanced parens (#101) ----
 // The message texts are checked in cli_process_test.cmake; these check the
 // statuses, and run the diagnostic paths (quiet=false) for memory errors.
@@ -558,6 +657,8 @@ Suite *parser_suite(void)
     tcase_add_test(tc_core, test_parse_nul_inside_string_is_a_byte);
     tcase_add_test(tc_core, test_parse_respects_length);
     tcase_add_test(tc_core, test_parse_next_walks_forms);
+    tcase_add_test(tc_core, test_lone_cr_ends_comment);
+    tcase_add_test(tc_core, test_line_endings_positions);
     tcase_add_test(tc_core, test_parse_incomplete_vs_error);
     tcase_add_test(tc_core, test_parse_unbalanced_statuses);
     tcase_add_test(tc_core, test_parse_unclosed_deep_nesting);
