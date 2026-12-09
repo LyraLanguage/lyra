@@ -26,6 +26,10 @@ Progress is kept in a state file, so each restart picks up exactly where the
 last run stopped. On the very first run there's no state, and it starts from
 "now" rather than replaying history.
 
+Only one poller may run per state file: it takes an OS lock on
+`<state file>.lock` at startup and exits with a message if another instance
+holds it (`--once` included, since it would consume events the same way).
+
 Single failed polls (network blips) are only logged to stderr. After
 FAILURE_LIMIT failures in a row it prints one "[poller] failing" line, and in
 --exit-on-event mode exits, so a persistent problem doesn't go unnoticed.
@@ -56,6 +60,40 @@ SEEN_LIMIT = 2000
 SNIPPET = 160
 FAILURE_LIMIT = 5
 ROLES = {}  # login -> role_name, for the poller's lifetime
+
+
+def acquire_lock(state_path):
+    """Hold an OS lock on `<state file>.lock` for this process's lifetime.
+
+    Two pollers sharing one state file lose events: whichever polls first
+    reports an event and records it as seen, so the other never prints it
+    (this swallowed a merge on 2026-12-07, #150). Exits if another instance
+    holds the lock. The OS drops the lock when the process dies, however it
+    dies, so a crash leaves no stale lock to clean up. Returns the open file,
+    which the caller must keep referenced.
+    """
+    path = state_path + ".lock"
+    open(path, "ab").close()  # make sure it exists
+    f = open(path, "r+b")
+    try:
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)  # byte 0
+        else:
+            import fcntl
+            fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        f.seek(1)  # byte 0 is locked on Windows, so the pid lives after it
+        holder = f.read().decode("ascii", "replace").strip() or "unknown"
+        f.close()
+        sys.exit(f"poll_github: another poller (pid {holder}) is already running "
+                 f"(lock: {path}). Not starting a second one: two instances split "
+                 "the events between them. If it is left over from an earlier session, stop it; otherwise it is already watching.")
+    f.seek(0)
+    f.write(b"\n" + str(os.getpid()).encode("ascii"))
+    f.truncate()
+    f.flush()
+    return f
 
 
 def utcnow():
@@ -223,6 +261,7 @@ def main():
     state_path = os.environ.get("LYRA_POLL_STATE") or os.path.join(
         os.path.dirname(os.environ["GH_CONFIG_DIR"].rstrip("\\/")), "poll_state.json")
 
+    lock = acquire_lock(state_path)  # noqa: F841 - held until the process exits
     failures = 0
     while True:
         try:
