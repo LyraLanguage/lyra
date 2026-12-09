@@ -1056,24 +1056,21 @@ Value *intrinsic_write(GC *gc, Closure *closure, Value *args) {
 }
 
 // (panic "a" "b" ...) - abort evaluation with the concatenated message.
-// Unlike print/write (which convert with `string`, #173), panic still takes
-// strings only: no implicit conversion.
-// Concatenate panic message args, panicking (as `name`) on a non-string.
-static UT_string *panic_message_from_args(GC *gc, Value *args, const char *name) {
+// Like print/write, each argument is converted with `string`'s rules (#193),
+// so no argument is refused. The message is the only GC allocation made
+// before the panic, and nothing else allocates while it is built, so it
+// needs no root.
+static UT_string *panic_message_from_args(GC *gc, Value *args) {
     UT_string *message = gc_alloc_string(gc);
     for (Value *p = args; !is_nil(p); p = list_tail(p)) {
-        Value *arg = list_head(p);
-        if (arg->type != TYPE_STRING) {
-            lyra_panic("%s requires string arguments", name);
-        }
-        utstring_concat(message, arg->data.as_string);
+        append_string_form(message, list_head(p));
     }
     return message;
 }
 
 Value *intrinsic_panic(GC *gc, Closure *closure, Value *args) {
     (void)closure;
-    UT_string *message = panic_message_from_args(gc, args, "panic");
+    UT_string *message = panic_message_from_args(gc, args);
     lyra_panic_bytes(PANIC_DEFAULT_STATUS, utstring_body(message), utstring_len(message));
 }
 
@@ -1094,7 +1091,7 @@ Value *intrinsic_panic_with_status(GC *gc, Closure *closure, Value *args) {
         lyra_panic("panic-with-status exit status must be between 1 and 255, got %d",
                    status->data.as_int);
     }
-    UT_string *message = panic_message_from_args(gc, list_tail(args), "panic-with-status");
+    UT_string *message = panic_message_from_args(gc, list_tail(args));
     lyra_panic_bytes(status->data.as_int, utstring_body(message), utstring_len(message));
 }
 
