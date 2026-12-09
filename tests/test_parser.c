@@ -432,11 +432,12 @@ START_TEST(test_parse_semicolon_ends_token)
     // `1;c` newline `2`: the comment ends at the newline
     ParseSource src;
     parse_source_init(&src, BYTES("1;c\n2"));
+    // Read each form before parsing the next: nothing roots it (GC stress)
     Value *a = parse_next(&gc, &src, NULL, true);
-    Value *b = parse_next(&gc, &src, NULL, true);
     ck_assert_ptr_nonnull(a);
-    ck_assert_ptr_nonnull(b);
     ck_assert_int_eq(a->data.as_int, 1);
+    Value *b = parse_next(&gc, &src, NULL, true);
+    ck_assert_ptr_nonnull(b);
     ck_assert_int_eq(b->data.as_int, 2);
     ck_assert_ptr_nonnull(parse(&gc, "(+ 1;one\n 2)"));
     // after a number, quote, backquote and comma stay errors
