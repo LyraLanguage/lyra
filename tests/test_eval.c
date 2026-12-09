@@ -2593,8 +2593,10 @@ START_TEST(test_panic_intrinsic)
     // Variadic like print: strings are concatenated with no separator
     ck_assert_panics(&gc, closure, "(panic \"bad value: \" (string 42))", "bad value: 42");
     ck_assert_panics(&gc, closure, "(panic)", "");
-    // No implicit conversion
-    ck_assert_panics(&gc, closure, "(panic 42)", "panic requires string arguments");
+    // Non-strings are converted as `string` does (#193)
+    ck_assert_panics(&gc, closure, "(panic 42)", "42");
+    ck_assert_panics(&gc, closure, "(panic \"v=\" 1.5 \" \" '(1 \"a\") \" \" 'sym \" \" true)",
+                     "v=1.5 (1 \"a\") sym true");
 
     // A panic deep inside nested calls unwinds all the way out
     eval_string(&gc, closure, "(define f (lambda (x) (if (= x 0) (panic \"bottom\") (f (- x 1)))))");
@@ -2634,9 +2636,13 @@ START_TEST(test_panic_with_status)
                      "panic-with-status exit status must be between 1 and 255, got 0");
     ck_assert_panics(&gc, closure, "(panic-with-status 256)",
                      "panic-with-status exit status must be between 1 and 255, got 256");
-    ck_assert_panics(&gc, closure, "(panic-with-status 2 42)", "panic-with-status requires string arguments");
     ck_assert_int_eq(panic_exit_status(), 1);
 
+    // Non-string message parts are converted as in panic (#193)
+    ck_assert_panics(&gc, closure, "(panic-with-status 2 42)", "42");
+    ck_assert_int_eq(panic_exit_status(), 2);
+    ck_assert_panics(&gc, closure, "(panic-with-status 3 \"x\" '(1 2.5) nil)", "x(1 2.5)()");
+    ck_assert_int_eq(panic_exit_status(), 3);
 
     gc_free_all(&gc);
 }
