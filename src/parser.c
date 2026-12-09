@@ -86,7 +86,10 @@ static int peek(Lexer *lex) {
 // Advance one byte. Only called when peek(lex) != LEX_EOF.
 static char advance(Lexer* lex) {
     char c = lex->input[lex->pos++];
-    if (c == '\n') {
+    // A line break is LF, a lone CR, or CRLF counted once (the same rule as
+    // lex_string, #149/#179): a CR followed by LF is not a break by itself,
+    // the LF is.
+    if (c == '\n' || (c == '\r' && peek(lex) != '\n')) {
         lex->line++;
         lex->column = 1;
     } else {
@@ -109,8 +112,8 @@ static void skip_whitespace(Lexer* lex) {
         if (c != LEX_EOF && isspace(c)) {
             advance(lex);
         } else if (c == ';') {
-            // Line comment - skip until newline
-            while (peek(lex) != LEX_EOF && peek(lex) != '\n' && peek(lex) != '\0') {
+            // Line comment - skip until a line break (LF or CR, #179)
+            while (peek(lex) != LEX_EOF && peek(lex) != '\n' && peek(lex) != '\r' && peek(lex) != '\0') {
                 advance(lex);
             }
         } else {
