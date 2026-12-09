@@ -5,7 +5,7 @@ Welcome. Lyra is a long-running project spanning many sessions with many differe
 This file is loaded into every session's context, so it stays intentionally short and abstract. For anything else:
 - **[ARCHITECTURE.md](ARCHITECTURE.md)** — the implementation deep-dive: GC internals, the full intrinsic/special-form reference, the module system, fixed-bug writeups, platform quirks, test coverage. Read the section you need on demand; don't load it wholesale.
 - **[DESIGN.md](DESIGN.md)** — the long-term language vision (syntax, type system, concurrency model). The C interpreter here is early scaffolding toward that, not the destination itself.
-- **[README.md](README.md)** — build instructions (Linux/macOS via Makefile, Windows via CMake/MSVC).
+- **[README.md](README.md)** — build instructions (CMake on every platform; MSVC on Windows).
 - **[PRINCIPLES.md](PRINCIPLES.md)** — Ysanne's decision principles, drawn from her past decisions. Check it before asking her a design question.
 
 **Keep this file lean.** Before adding something here, ask: is this an abstract pattern to follow when writing *new* code, or a fact about what's already been built? The former belongs here; the latter belongs in ARCHITECTURE.md.
@@ -38,7 +38,7 @@ Subagents never commit to `main` (a ruleset enforces this).
 ## Patterns to Follow
 
 ### Build system auto-discovers sources
-Both the Makefile (`find`-based) and `CMakeLists.txt` (`GLOB ... CONFIGURE_DEPENDS`-based) pick up every `.c` file under `src/` automatically. Just create the file — there's no list to edit.
+`CMakeLists.txt` (`GLOB ... CONFIGURE_DEPENDS`-based) picks up every `.c` file under `src/` automatically. Just create the file — there's no list to edit.
 
 Always configure CMake out-of-source (`cmake -S . -B build`), never `cmake .` from the repo root — `CMakeLists.txt` has a guard that fails fast if you forget, but CMake still drops a stray `CMakeCache.txt`/`CMakeFiles/` before that guard runs, so clean those up if it happens.
 
@@ -52,4 +52,4 @@ Any symbol written literally inside a `quasiquote` template that isn't supplied 
 `windows.h` defines many short, common identifiers (`INT`, `FLOAT`, `BOOLEAN`, `STRING`, ...). Lyra's own enum constants are prefixed (`TYPE_INT`, `TYPE_FLOAT`, ...) so `windows.h` and `src/types/value.h` can share a translation unit; keep new global identifiers prefixed or otherwise unlikely to collide, and never name a bare all-caps constant after a common word. Isolating OS APIs behind a small platform-neutral header is still the preferred style (see `src/platform_dir.h`/`.c`, which hides `FindFirstFile` vs `opendir` behind a plain `char **` API), but it is a matter of tidiness, not a compile-failure workaround.
 
 ### Test after non-trivial changes
-`make test` (Linux/macOS) or `ctest --test-dir build -C Debug` (Windows). Both build systems auto-discover new test files the same way they do `src/`.
+`ctest --test-dir build -C Debug` (CMake is the only build system). New test files under `tests/` are auto-discovered the same way as `src/`.
