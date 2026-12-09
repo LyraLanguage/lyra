@@ -39,7 +39,6 @@ The counters live in `src/gc_stats.c` and are compiled in only with
 ```bash
 cmake -S . -B build-stats -DLYRA_GC_STATS=ON      # plus the usual toolchain flags
 cmake --build build-stats --config Release --target lyra
-# Makefile: make CFLAGS+=-DLYRA_GC_STATS (use a separate build directory)
 ```
 
 An instrumented `lyra` prints one `LYRA_GC_STATS {json}` line to stderr at exit:

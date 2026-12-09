@@ -31,7 +31,7 @@ apples: 3, figs: 1
 
 ## Running Lyra
 
-After [building](#building-from-source), the executable is `build/lyra` with CMake (`./lyra` with the Makefile, `build\Debug\lyra.exe` on Windows). Source files use the `.lyra` extension.
+After [building](#building-from-source), the executable is `build/lyra` (`build\Debug\lyra.exe` on Windows). Source files use the `.lyra` extension.
 
 ```shell
 lyra                       # start the REPL
@@ -64,17 +64,18 @@ git submodule sync --recursive
 
 Libraries (`uthash`, `check`, `replxx`) are installed via vcpkg, which is compiled locally as part of the build, so no system-level libraries are needed beyond a compiler toolchain.
 
-### Linux / macOS (Makefile)
+### Linux / macOS (CMake)
 
-Prerequisites: `gcc`, `make`, `automake`, `autoconf`, `cmake`, `libtool`.
+Prerequisites: `git`, a C and a C++ compiler (`gcc` and `g++`, or clang; replxx is C++), `cmake` (3.21+), `automake`, `autoconf`, `libtool`, plus `curl`, `zip`, `unzip` and `tar` for vcpkg. `pkg-config` is optional (some vcpkg ports use it if present).
 
 ```shell
-make install   # bootstraps vcpkg and installs dependencies
-make           # build ./lyra
-make run       # run the REPL
-make test      # run the test suite (default tier)
-make test-heavy  # run the heavy tier (slow stress tests)
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug   # first run bootstraps vcpkg and installs dependencies
+cmake --build build --parallel                 # build ./build/lyra
+./build/lyra                                   # run the REPL
+ctest --test-dir build --output-on-failure     # run the test suite (default tier)
 ```
+
+For an optimized build use `-DCMAKE_BUILD_TYPE=Release`. The benchmark executable `lyra_bench` is built alongside (see [bench/](bench/)).
 
 ### Windows (MSVC + CMake)
 
@@ -94,13 +95,11 @@ The first configure step bootstraps vcpkg and installs dependencies automaticall
 ctest --test-dir build -C Debug --output-on-failure   # run the test suite
 ```
 
-CMake also works on Linux/macOS (`-G "Unix Makefiles"` or `Ninja`) if you'd rather not use the Makefile.
-
 ### Tests
 
 The tests come in two tiers:
 
-- **Default**: everything `make test` and plain `ctest` run. It is meant to stay fast (a few seconds in a Debug build), so run it as often as you like.
+- **Default**: everything plain `ctest` runs. It is meant to stay fast (a few seconds in a Debug build), so run it as often as you like.
 - **Heavy**: stress tests that are too slow to run on every change, such as tail-call loops of a million iterations. CI runs them on every pull request.
 
 To run the heavy tier with CMake, configure with `-DLYRA_HEAVY_TESTS=ON` (which adds a `<test>_heavy` entry, labelled `heavy`, for each test binary that has a heavy tier), then:
@@ -111,7 +110,7 @@ ctest --test-dir build -C Debug -LE heavy   # default tier only
 ctest --test-dir build -C Debug             # both
 ```
 
-With the Makefile, `make test-heavy` runs the heavy tier. A test binary can also be run directly: `test_eval` runs its default tier and `test_eval --heavy` its heavy tier.
+A test binary can also be run directly: `test_eval` runs its default tier and `test_eval --heavy` its heavy tier.
 
 ### Continuous integration
 

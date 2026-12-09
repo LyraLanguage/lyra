@@ -24,9 +24,6 @@ jobs:
           - name: Linux (CMake)
             os: ubuntu-latest
             build: cmake
-          - name: Linux (Makefile)
-            os: ubuntu-latest
-            build: make
           - name: Windows (CMake, MSVC)
             os: windows-latest
             build: cmake
@@ -107,20 +104,3 @@ jobs:
       - name: Heavy tests (CMake)
         if: matrix.build == 'cmake'
         run: ctest --test-dir build -C Debug --output-on-failure -L heavy --no-tests=error
-
-      # --- Makefile (Linux) ---
-      - name: Install dependencies (Makefile)
-        if: matrix.build == 'make'
-        run: make install
-
-      - name: Build (Makefile)
-        if: matrix.build == 'make'
-        run: make -j"$(nproc)"
-
-      - name: Test (Makefile)
-        if: matrix.build == 'make'
-        run: make test
-
-      - name: Heavy tests (Makefile)
-        if: matrix.build == 'make'
-        run: make test-heavy
