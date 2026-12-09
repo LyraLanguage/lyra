@@ -578,6 +578,174 @@ START_TEST(test_eval_unquote_splicing)
 }
 END_TEST
 
+// Assert that evaluating `input` gives a value that `repr` prints as `expected`.
+static void assert_eval_repr(GC *gc, Closure *closure, const char *input, const char *expected) {
+    Value *result = eval_string(gc, closure, input);
+    ck_assert_msg(result != NULL, "evaluation failed: %s", input);
+    const char *got = utstring_body(repr(gc, result));
+    ck_assert_msg(strcmp(got, expected) == 0, "%s gave %s, expected %s", input, got, expected);
+}
+
+// Nested quasiquote tracks depth (#183): only unquotes at the outermost
+// template's level are evaluated; inner templates keep theirs.
+START_TEST(test_eval_quasiquote_nested_depth)
+{
+    GC gc;
+    gc_init(&gc);
+    Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
+    prelude(&gc, closure);
+
+    eval_string(&gc, closure, "(define x 5)");
+    // The inner ,x is at depth 0 (one unquote per quasiquote), the ,(c ...) is not
+    assert_eval_repr(&gc, closure, "`(a `(b ,(c ,x)))", "(a (quasiquote (b (unquote (c 5)))))");
+    // An inner template with no depth-0 unquote is returned as written
+    assert_eval_repr(&gc, closure, "`(a `(b ,x))", "(a (quasiquote (b (unquote x))))");
+    // Three levels: only the innermost-written ,x reaches depth 0
+    assert_eval_repr(&gc, closure, "`(1 `(2 `(3 ,(4 ,(5 ,x)))))",
+                     "(1 (quasiquote (2 (quasiquote (3 (unquote (4 (unquote (5 5)))))))))");
+    // `quote` does not change the depth
+    assert_eval_repr(&gc, closure, "`(a '(b ,x) `(c ',x))",
+                     "(a (quote (b 5)) (quasiquote (c (quote (unquote x)))))");
+    // Long-form spellings behave the same as the shorthand
+    assert_eval_repr(&gc, closure, "(quasiquote (a (quasiquote (b (unquote (c (unquote x)))))))",
+                     "(a (quasiquote (b (unquote (c 5)))))");
+
+    gc_free_all(&gc);
+}
+END_TEST
+
+// R7RS 4.2.8's quasiquote examples, in Lyra syntax. Lyra prints the forms
+// long-hand, so `(b ,x) is (quasiquote (b (unquote x))).
+START_TEST(test_eval_quasiquote_r7rs_examples)
+{
+    GC gc;
+    gc_init(&gc);
+    Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
+    prelude(&gc, closure);
+
+    // `(a `(b ,(+ 1 2) ,(foo ,(+ 1 3) d) e) f) => (a `(b ,(+ 1 2) ,(foo 4 d) e) f)
+    assert_eval_repr(&gc, closure, "`(a `(b ,(+ 1 2) ,(foo ,(+ 1 3) d) e) f)",
+                     "(a (quasiquote (b (unquote (+ 1 2)) (unquote (foo 4 d)) e)) f)");
+    // (let ((name1 'x) (name2 'y)) `(a `(b ,,name1 ,',name2 d) e)) => (a `(b ,x ,'y d) e)
+    assert_eval_repr(&gc, closure, "(let ((name1 'x) (name2 'y)) `(a `(b ,,name1 ,',name2 d) e))",
+                     "(a (quasiquote (b (unquote x) (unquote (quote y)) d)) e)");
+    // `(1 `,(+ 1 ,(+ 2 3)) 4) => (1 `,(+ 1 5) 4)
+    assert_eval_repr(&gc, closure, "`(1 `,(+ 1 ,(+ 2 3)) 4)",
+                     "(1 (quasiquote (unquote (+ 1 5))) 4)");
+    // The single-level examples are unchanged
+    assert_eval_repr(&gc, closure, "`(list ,(+ 1 2) 4)", "(list 3 4)");
+    assert_eval_repr(&gc, closure, "(let ((name 'a)) `(list ,name ',name))", "(list a (quote a))");
+    assert_eval_repr(&gc, closure, "`(a ,(+ 1 2) ,@(map (lambda (n) (if (< n 0) (- 0 n) n)) '(4 -5 6)) b)", "(a 3 4 5 6 b)");
+    assert_eval_repr(&gc, closure, "`(10 5 ,(+ 1 1) ,@(map (lambda (i) (+ 5 i)) '(4 3)) 8)",
+                     "(10 5 2 9 8 8)");
+
+    gc_free_all(&gc);
+}
+END_TEST
+
+// ,@ splices only at depth 0; deeper it is kept in the output as written.
+START_TEST(test_eval_quasiquote_nested_splicing)
+{
+    GC gc;
+    gc_init(&gc);
+    Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
+    prelude(&gc, closure);
+
+    eval_string(&gc, closure, "(define xs '(1 2))");
+    // Depth 0: spliced
+    assert_eval_repr(&gc, closure, "`(a ,@xs b)", "(a 1 2 b)");
+    // Depth 1: kept, its argument untouched
+    assert_eval_repr(&gc, closure, "`(a `(b ,@xs))", "(a (quasiquote (b (unquote-splicing xs))))");
+    // A , inside a depth-1 ,@ reaches depth 0 and is evaluated...
+    assert_eval_repr(&gc, closure, "`(a `(b ,@,xs))", "(a (quasiquote (b (unquote-splicing (1 2)))))");
+    // ...and so is a ,@ inside a list inside a depth-1 ,@
+    assert_eval_repr(&gc, closure, "`(a `(b ,@(c ,@xs)))",
+                     "(a (quasiquote (b (unquote-splicing (c 1 2)))))");
+    // A depth-0 ,@ directly inside a nested unquote splices into that form,
+    // as in Common Lisp
+    eval_string(&gc, closure, "(define one '(only))");
+    assert_eval_repr(&gc, closure, "`(a `(b ,,@one))", "(a (quasiquote (b (unquote only))))");
+    // Evaluating the inner template later splices at its own depth 0
+    eval_string(&gc, closure, "(define env (%make-eval-env))");
+    eval_string(&gc, closure, "(%eval '(define ys '(3 4)) env)");
+    assert_eval_repr(&gc, closure, "(%eval (car (cdr `(a `(b ,@ys ,,(car xs))))) env)", "(b 3 4 1)");
+    // A depth-1 ,@ is not spliced, so it may stand outside a list
+    assert_eval_repr(&gc, closure, "`(a `,@xs)", "(a (quasiquote (unquote-splicing xs)))");
+    ck_assert_panics(&gc, closure, "`,@xs", "unquote-splicing used outside a list");
+
+    gc_free_all(&gc);
+}
+END_TEST
+
+// Arity is checked for quasiquote-family forms at every depth.
+START_TEST(test_eval_quasiquote_nested_arity)
+{
+    GC gc;
+    gc_init(&gc);
+    Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
+    prelude(&gc, closure);
+
+    ck_assert_panics(&gc, closure, "`(a (quasiquote 1 2))", "quasiquote expects exactly 1 argument, but got 2");
+    ck_assert_panics(&gc, closure, "`(a `(b (unquote)))", "unquote expects exactly 1 argument, but got 0");
+    ck_assert_panics(&gc, closure, "`(a `(b (unquote-splicing x y)))",
+                     "unquote-splicing expects exactly 1 argument, but got 2");
+    ck_assert_panics(&gc, closure, "`(a `(b ,(unquote)))", "unquote expects exactly 1 argument, but got 0");
+
+    gc_free_all(&gc);
+}
+END_TEST
+
+// A macro that defines a macro, with the inner template nested in the outer
+// one (#183; before it, the inner ,x was evaluated by the outer template).
+START_TEST(test_eval_macro_defining_macro)
+{
+    GC gc;
+    gc_init(&gc);
+    Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
+    prelude(&gc, closure);
+
+    eval_string(&gc, closure,
+        "(define-macro def-squarer (lambda (name) "
+        "  `(define-macro ,name (lambda (x) `(* ,x ,x)))))");
+    eval_string(&gc, closure, "(def-squarer sq)");
+    Value *result = eval_string(&gc, closure, "(sq 7)");
+    ck_assert_int_eq(result->type, TYPE_INT);
+    ck_assert_int_eq(result->data.as_int, 49);
+    assert_eval_repr(&gc, closure, "(expand-macro '(sq (+ 1 2)))", "(* (+ 1 2) (+ 1 2))");
+
+    // The outer macro's argument reaches the inner template through ,',
+    // the usual idiom: here the inner macro adds a fixed offset.
+    eval_string(&gc, closure,
+        "(define-macro def-adder (lambda (name n) "
+        "  `(define-macro ,name (lambda (x) `(+ ,x ,',n)))))");
+    eval_string(&gc, closure, "(def-adder add10 10)");
+    result = eval_string(&gc, closure, "(add10 5)");
+    ck_assert_int_eq(result->type, TYPE_INT);
+    ck_assert_int_eq(result->data.as_int, 15);
+    assert_eval_repr(&gc, closure, "(expand-macro '(add10 y))", "(+ y 10)");
+
+    // The outer macro's gensym, shared by every expansion of the inner one:
+    // ,',g puts the same uninterned symbol in each inner expansion.
+    eval_string(&gc, closure,
+        "(define-macro def-counter (lambda (name) "
+        "  (let ((g (gensym))) "
+        "    `(begin (define ,g 0) "
+        "            (define-macro ,name (lambda () `(begin (define ,',g (+ ,',g 1)) ,',g)))))))");
+    eval_string(&gc, closure, "(def-counter tick)");
+    eval_string(&gc, closure, "(tick)");
+    result = eval_string(&gc, closure, "(tick)");
+    ck_assert_int_eq(result->type, TYPE_INT);
+    ck_assert_int_eq(result->data.as_int, 2);
+
+    gc_free_all(&gc);
+}
+END_TEST
+
 START_TEST(test_eval_fn_macro_simple)
 {
     GC gc;
@@ -4628,6 +4796,11 @@ Suite *eval_suite(void)
     tcase_add_test(tc_core, test_eval_quasiquote_with_unquote);
     tcase_add_test(tc_core, test_eval_quasiquote_nested);
     tcase_add_test(tc_core, test_eval_unquote_splicing);
+    tcase_add_test(tc_core, test_eval_quasiquote_nested_depth);
+    tcase_add_test(tc_core, test_eval_quasiquote_r7rs_examples);
+    tcase_add_test(tc_core, test_eval_quasiquote_nested_splicing);
+    tcase_add_test(tc_core, test_eval_quasiquote_nested_arity);
+    tcase_add_test(tc_core, test_eval_macro_defining_macro);
     tcase_add_test(tc_core, test_eval_fn_macro_simple);
     tcase_add_test(tc_core, test_eval_fn_macro_factorial);
     tcase_add_test(tc_core, test_eval_variadic_args);

@@ -158,7 +158,13 @@ const BuiltinDoc builtin_docs[] = {
      "Inside the template, `,expr` (`unquote`) is replaced by the value of `expr`, and `,@expr` "
      "(`unquote-splicing`) splices the elements of the list `expr` into the surrounding list. "
      "Everything else is taken as written. Example: if `xs` is `(x y)`, the template "
-     "`(a ,(+ 1 2) ,@xs)` gives `(a 3 x y)`. The usual way for a macro to build its expansion. "
+     "`(a ,(+ 1 2) ,@xs)` gives `(a 3 x y)`. The usual way for a macro to build its expansion.\n"
+     "\n"
+     "Templates nest. An inner backquote opens a template one level deeper, and each `,` or `,@` "
+     "steps one level back out. Only holes at the outermost level are filled; the inner template is "
+     "kept as written, to be filled when it is evaluated in turn, which lets a macro write a macro. "
+     "Example: if `x` is 5, `` `(a `(b ,(c ,x))) `` gives `(a (quasiquote (b (unquote (c 5)))))`.\n"
+     "\n"
      "Handled by the evaluator itself, so `quasiquote` is not a bound name."},
     {"unquote", "quoting", DOC_SPECIAL_FORM, "(unquote expr)",
      "In a `quasiquote` template, a hole filled with the value of `expr`. `,expr` is shorthand.\n"
@@ -169,8 +175,8 @@ const BuiltinDoc builtin_docs[] = {
      "In a `quasiquote` template, splice the elements of the list `expr` into the surrounding list. "
      "`,@expr` is shorthand.\n"
      "\n"
-     "Panics if `expr` isn't a list, or if it isn't directly inside a list in the template. Not allowed "
-     "in `match` patterns."},
+     "Panics if `expr` isn't a list, or if it isn't directly inside a list in the template (one in a "
+     "nested template is kept as written instead). Not allowed in `match` patterns."},
 
     // ---- Booleans and logic ---------------------------------------------------
     {"true", "logic", DOC_VALUE, NULL,
