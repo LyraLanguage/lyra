@@ -36,10 +36,8 @@ static void ref_skip(Ref *r) {
     for (;;) {
         int c = ref_peek(r);
         if (ref_is_ws(c)) r->pos++;
-        // Mirrors the current reader: a `;` comment ends only at LF (or NUL, which is then an
-        // error). A lone CR does not end it. That is undecided (#179); the fix for #179 must
-        // update this line.
-        else if (c == ';') { while (ref_peek(r) != -1 && ref_peek(r) != '\n' && ref_peek(r) != 0) r->pos++; }
+        // A `;` comment ends at LF or a lone CR (#179), or at NUL (which is then an error).
+        else if (c == ';') { while (ref_peek(r) != -1 && ref_peek(r) != '\n' && ref_peek(r) != '\r' && ref_peek(r) != 0) r->pos++; }
         else return;
     }
 }
