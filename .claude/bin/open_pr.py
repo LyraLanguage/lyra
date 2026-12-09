@@ -28,11 +28,12 @@ is allowed for another thread's question; a trailing `**Answered:**` list is not
 checked), and the tier must be one of the three. A PR needs --closes or --refs.
 
 --update edits the current branch's PR instead (push first). It keeps the
-reviewer's summary as it is on GitHub. Questions are merged by Q-ID, never
-replaced: the GitHub list, including the reviewer's additions and the
-coordinator's **Answered:** lines, stays, and only the IDs in the file are
-added or replaced (an ID already under **Answered:** is skipped). Without a
-`## Questions` section the list is left untouched.
+reviewer's summary as it is on GitHub. Questions are only added, never
+overwritten: the GitHub list, including the reviewer's rewordings and
+additions and the coordinator's **Answered:** lines, stays verbatim, and only
+Q-IDs not on GitHub yet are appended. To overwrite an open one on purpose, name
+it with `--replace-question Q3` (repeatable); what was added and replaced is
+printed. Without a `## Questions` section the list is left untouched.
 
 Examples:
     open_pr.py pr.md --model "Sonnet 5.5" --title "Add foo" --closes 12
@@ -142,15 +143,46 @@ def split_questions(text):
     return entries, (ANSWERED + tail.rstrip()) if sep else ""
 
 
-def merge_questions(old, new):
-    """Merge the file's questions into GitHub's by Q-ID, keeping the rest of `old`."""
-    entries, tail = split_questions(old)
-    answered = {(m.group(1) or "") + m.group(2) for m in re.finditer(r"- \*\*(#\d+ )?(Q\d+)", tail)}
-    for key, text in split_questions(new)[0].items():
-        if key not in answered:
-            entries[key] = text
-    out = "\n".join(entries.values()) or "None."
-    return out + ("\n\n" + tail if tail else "")
+def merge_questions(old, new, replace=()):
+    """Merge the file's questions into GitHub's list. Returns (text, added, replaced).
+
+    The GitHub text is kept verbatim (blank lines, paragraphs, the Answered
+    tail), because the reviewer and coordinator edit it: a reviewer may have
+    reworded a question or added a lean. Only Q-IDs that aren't on GitHub yet,
+    open or answered, are appended. An existing open ID is overwritten only if
+    it is named in `replace`.
+    """
+    head, sep, tail = old.partition(ANSWERED)
+    tail = (ANSWERED + tail.rstrip()) if sep else ""
+    lines = [] if head.strip() == "None." else head.rstrip().split("\n")
+    mine = split_questions(new)[0]
+    for key in replace:
+        if key not in mine:
+            raise Invalid(f"--replace-question {key}: not in the ## Questions section")
+
+    def span(key):  # (start, end) of an open bullet and its continuation lines
+        for i, line in enumerate(lines):
+            m = KEY.match(line)
+            if m and (m.group(1) or "") + m.group(2) == key:
+                j = i + 1
+                while j < len(lines) and lines[j].strip() and not lines[j].startswith("- "):
+                    j += 1
+                return i, j
+        return None
+
+    present = {(m.group(1) or "") + m.group(2)
+               for m in re.finditer(r"^- \*\*(#\d+ )?(Q\d+)", old, re.M)}
+    added, replaced = [], []
+    for key, text in mine.items():
+        at = span(key) if key in replace else None
+        if at:
+            lines[at[0]:at[1]] = text.split("\n")
+            replaced.append(key)
+        elif key not in present:
+            lines += text.split("\n")
+            added.append(key)
+    out = "\n".join(lines) or "None."
+    return out + ("\n\n" + tail if tail else ""), added, replaced
 
 
 def validate(sections, need_questions=True):
@@ -213,6 +245,9 @@ def main():
     ap.add_argument("--closes", type=int, action="append", default=[], metavar="N")
     ap.add_argument("--refs", type=int, action="append", default=[], metavar="N")
     ap.add_argument("--update", action="store_true", help="edit the current branch's PR")
+    ap.add_argument("--replace-question", action="append", default=[], metavar="Qn",
+                    help="with --update, overwrite GitHub's open question Qn with the file's "
+                         "(repeatable; by default existing IDs are never touched)")
     ap.add_argument("--base", default="main")
     ap.add_argument("--draft", action="store_true")
     ap.add_argument("--label", action="store_true", help="apply the 'tier: <tier>' label")
@@ -243,7 +278,11 @@ def main():
         if old:
             questions, reviewer = old[0], old[1]
             if questions and sections.get("questions"):
-                questions = merge_questions(questions, sections["questions"])
+                questions, added, replaced = merge_questions(
+                    questions, sections["questions"], a.replace_question)
+                print(f"open_pr: questions added: {', '.join(added) or 'none'}; "
+                      f"replaced: {', '.join(replaced) or 'none'}; the rest left as on GitHub",
+                      file=sys.stderr)
             elif sections.get("questions"):
                 questions = None
     body = build_body(sections, a.model, a.closes, a.refs, questions, reviewer)

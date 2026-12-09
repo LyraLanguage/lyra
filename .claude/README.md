@@ -78,7 +78,7 @@ The input is a Markdown file of `## Section` blocks: `Questions` (`None.`, or bu
 ```
 python .claude/bin/open_pr.py pr.md --model "Opus" --title "..." --closes 12 --label
 ```
-`--refs N` instead of `--closes N` for a PR that isn't the last of its issue; `--label` applies `tier: <tier>` from the proposal (normally leave it off: the coordinator labels once the reviewer has confirmed the tier); `--board` adds the PR to the decision board (it does not set Status or Lean, see "The decision board"); `--draft`, `--dry-run` (print the body) and `--no-push` are also there. `--update` (push first) keeps the reviewer's summary as it is on GitHub and merges `## Questions` into the GitHub list by Q-ID, so the reviewer's additions and the coordinator's **Answered:** lines survive. Tests: `python .claude/bin/test_open_pr.py`.
+`--refs N` instead of `--closes N` for a PR that isn't the last of its issue; `--label` applies `tier: <tier>` from the proposal (normally leave it off: the coordinator labels once the reviewer has confirmed the tier); `--board` adds the PR to the decision board (it does not set Status or Lean, see "The decision board"); `--draft`, `--dry-run` (print the body) and `--no-push` are also there. `--update` (push first) keeps the reviewer's summary as it is on GitHub and only *adds* `## Questions` entries whose Q-ID isn't on GitHub yet, leaving the reviewer's rewordings and additions and the coordinator's **Answered:** lines as they are (`--replace-question Q3`, repeatable, overwrites an open one on purpose). Tests: `python .claude/bin/test_open_pr.py`.
 
 ## Review tiers and merging
 

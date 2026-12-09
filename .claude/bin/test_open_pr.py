@@ -110,21 +110,36 @@ class Body(unittest.TestCase):
 
 
 class UpdateMerge(unittest.TestCase):
-    def test_update_keeps_reviewers_and_answered_and_adds_new(self):
-        github = ("- **Q2. Reviewer's:** added in review.\n- **Q3. Mine:** old text.\n"
-                  "  continued.\n\n**Answered:**\n\n- **Q1** first: yes ([comment](u))")
-        file = "- **Q1. First:** reasked.\n- **Q3. Mine:** new text.\n- **Q4. New:** fresh."
-        out = op.merge_questions(github, file)
-        self.assertIn("added in review.", out)           # reviewer's question kept
-        self.assertIn("- **Q3. Mine:** new text.", out)  # replaced by ID
-        self.assertNotIn("old text", out)
-        self.assertNotIn("continued.", out)              # replaced entry took its continuation
-        self.assertIn("- **Q4. New:** fresh.", out)
-        self.assertIn("**Answered:**\n\n- **Q1** first: yes", out)
-        self.assertNotIn("reasked", out)                 # answered IDs are not reopened
+    GITHUB = ("- **Q1. Floats:** corrected by the reviewer. *Lean: repr.* [raised](https://x/1)\n"
+              "- **Q2. Reviewer's:** added in review.\n  continued.\n\n"
+              "A stand-alone paragraph the coordinator wrote.\n\n"
+              "**Answered:**\n\n- **Q9** old: yes ([comment](u))")
+    FILE = ("- **Q1. Floats:** the implementer's original wording.\n"
+            "- **Q3. New:** fresh.\n- **Q9. Old:** reasked.")
+
+    def test_existing_ids_are_never_touched_by_default(self):
+        out, added, replaced = op.merge_questions(self.GITHUB, self.FILE)
+        self.assertIn("corrected by the reviewer. *Lean: repr.* [raised](https://x/1)", out)
+        self.assertNotIn("original wording", out)       # #190-shaped: reviewer's Q1 survives
+        self.assertNotIn("reasked", out)                # answered IDs are not reopened
+        self.assertIn("added in review.\n  continued.\n\nA stand-alone paragraph", out)  # blanks kept
+        self.assertTrue(out.endswith("**Answered:**\n\n- **Q9** old: yes ([comment](u))"))
+        self.assertIn("- **Q3. New:** fresh.", out)
+        self.assertEqual((added, replaced), (["Q3"], []))
+
+    def test_replace_question_on_request_only(self):
+        out, added, replaced = op.merge_questions(self.GITHUB, self.FILE, ["Q1"])
+        self.assertIn("- **Q1. Floats:** the implementer's original wording.", out)
+        self.assertNotIn("corrected by the reviewer", out)
+        self.assertIn("added in review.", out)
+        self.assertEqual((added, replaced), (["Q3"], ["Q1"]))
+
+    def test_replace_question_must_be_in_file(self):
+        with self.assertRaises(op.Invalid):
+            op.merge_questions(self.GITHUB, self.FILE, ["Q7"])
 
     def test_update_from_none(self):
-        self.assertEqual(op.merge_questions("None.", "- **Q1. A:** b."), "- **Q1. A:** b.")
+        self.assertEqual(op.merge_questions("None.", "- **Q1. A:** b.")[0], "- **Q1. A:** b.")
 
 
 if __name__ == "__main__":
