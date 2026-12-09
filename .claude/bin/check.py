@@ -17,6 +17,10 @@ Checks, in the order they run:
 Each can be skipped: --skip gc,docs. A check whose input failed (tests after
 a failed build) is reported as "not run" and counts as a failure.
 
+The checks test the working tree, not the commit, so a file never `git add`ed
+passes here and then fails CI. The summary warns (without failing) about
+untracked files under src/, tests/, docs/ and .claude/bin/.
+
 The GC-stress check runs the full default tier by default, because a missing
 root can as well be in src/ as in a test, and then any test that reaches that
 code can catch it, not only the tests the branch changed. That costs about
@@ -49,6 +53,8 @@ CHECKS = ["branch", "scripts", "build", "tests", "docs", "gc"]
 BUILD_DIR = "build-check"
 GC_BUILD_DIR = "build-check-gc"
 TOOLCHAIN = os.path.join("external", "vcpkg", "scripts", "buildsystems", "vcpkg.cmake")
+# Untracked files here pass locally but are missing from the pushed commit.
+WATCHED = ("src/", "tests/", "docs/", ".claude/bin/")
 SHOW_LINES = 60  # most lines of a failing check's output to print
 
 
@@ -213,7 +219,7 @@ class Checker:
         if os.path.exists(log):
             os.remove(log)
         cmd = [ctest, "--test-dir", os.path.join(self.root, build_dir), "-C", "Debug",
-               "--output-on-failure", "--parallel", self.jobs]
+               "--output-on-failure", "--no-tests=error", "--parallel", self.jobs]
         if not self.args.heavy:
             cmd += ["-LE", "heavy"]
         if names is not None:
@@ -267,7 +273,8 @@ class Checker:
     def changed_tests(self):
         """ctest names for the test files changed since the merge base with origin/main."""
         base = git(self.root, "merge-base", "origin/main", "HEAD")
-        files = git(self.root, "diff", "--name-only", base).splitlines()
+        # Not deleted files: there is no test left to build or run.
+        files = git(self.root, "diff", "--name-only", "--diff-filter=d", base).splitlines()
         files += git(self.root, "ls-files", "--others", "--exclude-standard").splitlines()
         return tests_for(files)
 
@@ -325,19 +332,22 @@ def parse_args(argv):
     return args
 
 
-def main(argv=None):
-    args = parse_args(sys.argv[1:] if argv is None else argv)
-    root = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True,
-                          text=True).stdout.strip()
-    root = os.path.normpath(root) if root else root
-    if not root:
-        sys.exit("check: not inside a git checkout")
-    checker = Checker(root, args)
+def untracked(porcelain):
+    """Untracked paths in `git status --porcelain` output that a build or test reads."""
+    paths = [l[3:] for l in porcelain.splitlines() if l.startswith("?? ")]
+    return [p for p in paths if p.startswith(WATCHED)]
+
+
+def run_checks(run_one, skip):
+    """Run every check not in `skip`; return {name: (status, seconds, note)}.
+
+    `run_one(name)` returns the check's note or raises CheckFailed. A check
+    whose dependency failed or was not run is "not run" itself.
+    """
     needs = {"tests": "build", "docs": "build"}
-    results = {}  # name -> (status, seconds, note)
-    total = time.monotonic()
+    results = {}
     for name in CHECKS:
-        if name in args.skip:
+        if name in skip:
             results[name] = ("skip", None, "--skip")
             continue
         dep = needs.get(name)
@@ -346,7 +356,7 @@ def main(argv=None):
             continue
         start = time.monotonic()
         try:
-            note = getattr(checker, "check_" + name)()
+            note = run_one(name)
             results[name] = ("ok", time.monotonic() - start, note)
         except CheckFailed as e:
             results[name] = ("FAIL", time.monotonic() - start, e.note)
@@ -354,11 +364,32 @@ def main(argv=None):
             if e.detail:
                 print(e.detail)
             print(flush=True)
+    return results
+
+
+def failures(results):
+    return [n for n in CHECKS if results[n][0] in ("FAIL", "not run")]
+
+
+def main(argv=None):
+    args = parse_args(sys.argv[1:] if argv is None else argv)
+    root = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True,
+                          text=True).stdout.strip()
+    root = os.path.normpath(root) if root else root
+    if not root:
+        sys.exit("check: not inside a git checkout")
+    checker = Checker(root, args)
+    total = time.monotonic()
+    results = run_checks(lambda name: getattr(checker, "check_" + name)(), args.skip)
     for name in CHECKS:
         status, secs, note = results[name]
         secs = f"{secs:.0f}s" if secs is not None else "-"
         print(f"{name:<7} {status:<8} {secs:>5}  {note}")
-    failed = [n for n in CHECKS if results[n][0] in ("FAIL", "not run")]
+    status, out = run(["git", "status", "--porcelain", "--untracked-files=all"], root)
+    loose = untracked(out) if status == 0 else []
+    if loose:
+        print("warning: untracked, so not in what CI tests (git add them?): " + ", ".join(loose))
+    failed = failures(results)
     elapsed = time.monotonic() - total
     print(f"check: {'FAIL (' + ', '.join(failed) + ')' if failed else 'ok'} in {elapsed:.0f}s")
     return 1 if failed else 0

@@ -6,6 +6,7 @@ Run with: python -m unittest discover -s .claude/bin -p "test_*.py"
 import contextlib
 import io
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -61,6 +62,82 @@ class CtestFailures(unittest.TestCase):
         self.assertEqual(failed, ["test_eval"])
         self.assertIn("tests/test_eval.c:12:F:Core:test_x:0: Assertion 'a == b' failed", lines)
         self.assertFalse(any("Passed" in l or "Start" in l for l in lines))
+
+
+class ChangedTests(unittest.TestCase):
+    """--quick's file list, from a real git repo with an origin/main ref."""
+
+    def git(self, *args):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                       cwd=self.repo, check=True, capture_output=True)
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.repo = self.tmp.name
+        os.makedirs(os.path.join(self.repo, "tests"))
+        for name in ("test_a.c", "test_b.c"):
+            with open(os.path.join(self.repo, "tests", name), "w") as f:
+                f.write("int main(void) { return 0; }\n")
+        self.git("init", "-q")
+        self.git("add", ".")
+        self.git("commit", "-q", "-m", "base")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def changed(self):
+        return check.Checker(self.repo, check.parse_args([])).changed_tests()
+
+    def test_deleted_test_file_is_not_run(self):
+        self.git("rm", "-q", "tests/test_a.c")
+        self.git("commit", "-q", "-m", "drop a")
+        with open(os.path.join(self.repo, "tests", "test_b.c"), "a") as f:
+            f.write("// changed, uncommitted\n")
+        self.assertEqual(self.changed(), ["test_b"])
+
+    def test_untracked_test_file_is_run(self):
+        with open(os.path.join(self.repo, "tests", "test_c.c"), "w") as f:
+            f.write("\n")
+        self.assertEqual(self.changed(), ["test_c"])
+
+
+class Untracked(unittest.TestCase):
+    def test_only_watched_dirs(self):
+        porcelain = ("?? tests/test_new.c\n?? notes.txt\n M src/gc.c\n"
+                     "?? .claude/bin/x.py\n?? docs/reference/new.md\n?? build-x/y\n")
+        self.assertEqual(check.untracked(porcelain),
+                         ["tests/test_new.c", ".claude/bin/x.py", "docs/reference/new.md"])
+
+    def test_none(self):
+        self.assertEqual(check.untracked(" M src/gc.c\n"), [])
+
+
+class RunChecks(unittest.TestCase):
+    def run_quietly(self, run_one, skip=()):
+        with contextlib.redirect_stdout(io.StringIO()):
+            return check.run_checks(run_one, set(skip))
+
+    def test_check_after_failed_dependency_is_not_run_and_fails(self):
+        ran = []
+
+        def run_one(name):
+            ran.append(name)
+            if name == "build":
+                raise check.CheckFailed("build failed")
+            return "fine"
+
+        results = self.run_quietly(run_one)
+        self.assertNotIn("tests", ran)
+        self.assertNotIn("docs", ran)
+        self.assertEqual(results["tests"][0], "not run")
+        self.assertEqual(check.failures(results), ["build", "tests", "docs"])
+
+    def test_skipped_checks_do_not_fail(self):
+        results = self.run_quietly(lambda name: "fine", skip=["build", "gc"])
+        self.assertEqual(results["build"][0], "skip")
+        self.assertEqual(results["tests"][0], "ok")  # runs against the existing build
+        self.assertEqual(check.failures(results), [])
 
 
 class Helpers(unittest.TestCase):
