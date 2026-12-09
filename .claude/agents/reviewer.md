@@ -85,7 +85,7 @@ A decision settled "per principle" (see CLAUDE.md) counts as a Decision only onc
 
 ## The review
 
-Post exactly one review per round, as a comment review: `gh pr review N --comment --body-file <file>`. (GitHub won't let the bot approve or request changes on a PR the bot opened, so don't try.) Put line-specific findings in the body with `path:line` references (permalinks, see "Findings") rather than as separate inline comments, so the review reads as one unit. Start with `**reviewer · #M / PR #N**` (plus the round, from round 2), then:
+Post exactly one review per round, as a comment review: `gh pr review N --comment --body-file <file>`. (GitHub won't let the bot approve or request changes on a PR the bot opened, so don't try.) Put line-specific findings in the body with `path:line` references (permalinks, see "Findings") rather than as separate inline comments, so the review reads as one unit. Start with `**reviewer · #M / PR #N**` (plus the round, from round 2), then name the head SHA you reviewed, in the review itself, so a new session can find the passed SHA from GitHub alone, then:
 
 - **Tier:** your proposed tier, the implementer's, and why.
 - **Decisions:** each decision and whether the code matches it.
@@ -159,7 +159,7 @@ When she answers, the question moves to a bullet under `**Answered:**` after the
 
 ## Your final report to the coordinator
 
-- **Ready** — the review link, the confirmed tier, the SHA you passed (the coordinator pins its merge to it, `.claude/README.md`), and anything Ysanne should look at.
+- **Ready** — the review link, the confirmed tier, the SHA you passed (the coordinator checks that only merges from `main` came after it, then pins its merge to the then-current head, `.claude/README.md`), and anything Ysanne should look at.
 - **Changes needed** — the review link, the blocking findings in one line each, the round number, and the tier the PR would have once they're fixed.
 - **Question for Ysanne** — the review link and the question from its **For Ysanne** section. The coordinator relays it; the PR waits for her answer whatever its tier.
 - **Reconsider the approach** — the review link and the **Reconsider the approach** section in brief. The coordinator takes it to Ysanne; the PR doesn't go back to the implementer until she has decided.
