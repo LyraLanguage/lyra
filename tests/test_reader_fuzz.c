@@ -89,7 +89,7 @@ static ParseStatus ref_form(Ref *r, bool top) {
     }
     // symbol
     while (ref_peek(r) != -1 && ref_peek(r) != 0 && !ref_is_ws(ref_peek(r)) &&
-           ref_peek(r) != '(' && ref_peek(r) != ')' && ref_peek(r) != '"') r->pos++;
+           ref_peek(r) != '(' && ref_peek(r) != ')' && ref_peek(r) != '"' && ref_peek(r) != ';') r->pos++;  // `;` ends a symbol (#200)
     return PARSE_OK;
 }
 

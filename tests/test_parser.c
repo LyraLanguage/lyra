@@ -400,6 +400,57 @@ static ParseStatus next_status(GC *gc, ParseSource *src) {
     return status;
 }
 
+// `;` ends a symbol or number token and starts a comment (#200).
+static void check_semicolon_form(const char *src_text, ValueType type, const char *sym, long long ival) {
+    GC gc;
+    gc_init(&gc);
+    ParseSource src;
+    parse_source_init(&src, src_text, strlen(src_text));
+    ParseStatus st;
+    Value *v = parse_next(&gc, &src, &st, true);
+    ck_assert_msg(v != NULL && st == PARSE_OK, "%s", src_text);
+    ck_assert_msg(v->type == type, "%s", src_text);
+    if (type == TYPE_SYMBOL) ck_assert_str_eq(utstring_body(v->data.as_symbol), sym);
+    if (type == TYPE_INT) ck_assert_int_eq(v->data.as_int, ival);
+    if (type == TYPE_FLOAT) ck_assert_float_eq(v->data.as_float, 1.5f);
+    ck_assert_msg(next_status(&gc, &src) == PARSE_EOF, "%s", src_text);
+    gc_free_all(&gc);
+}
+
+START_TEST(test_parse_semicolon_ends_token)
+{
+    check_semicolon_form("1;c\n", TYPE_INT, NULL, 1);
+    check_semicolon_form("a;b", TYPE_SYMBOL, "a", 0);
+    check_semicolon_form("-1;x", TYPE_INT, NULL, -1);
+    check_semicolon_form("1.5;x", TYPE_FLOAT, NULL, 0);
+    check_semicolon_form("0xFF;x", TYPE_INT, NULL, 255);
+    check_semicolon_form("1;", TYPE_INT, NULL, 1);
+    check_semicolon_form("a;", TYPE_SYMBOL, "a", 0);
+    check_semicolon_form("'a;b", TYPE_CONS, NULL, 0);
+    GC gc;
+    gc_init(&gc);
+    // `1;c` newline `2`: the comment ends at the newline
+    ParseSource src;
+    parse_source_init(&src, BYTES("1;c\n2"));
+    Value *a = parse_next(&gc, &src, NULL, true);
+    Value *b = parse_next(&gc, &src, NULL, true);
+    ck_assert_ptr_nonnull(a);
+    ck_assert_ptr_nonnull(b);
+    ck_assert_int_eq(a->data.as_int, 1);
+    ck_assert_int_eq(b->data.as_int, 2);
+    ck_assert_ptr_nonnull(parse(&gc, "(+ 1;one\n 2)"));
+    // after a number, quote, backquote and comma stay errors
+    ck_assert_ptr_null(parse(&gc, "1'a"));
+    ck_assert_ptr_null(parse(&gc, "1`a"));
+    ck_assert_ptr_null(parse(&gc, "1,a"));
+    // a symbol still contains a quote
+    Value *q = parse(&gc, "a'b");
+    ck_assert_ptr_nonnull(q);
+    ck_assert_int_eq(q->type, TYPE_SYMBOL);
+    gc_free_all(&gc);
+}
+END_TEST
+
 // `depth` copies of `open`, then `atom`, then `depth` copies of `close`
 // (either may be NUL to omit it). Caller frees.
 static char *nested_source(char open, const char *atom, char close, int depth) {
@@ -696,6 +747,7 @@ Suite *parser_suite(void)
     tcase_add_test(tc_core, test_parse_digit_separators);
     tcase_add_test(tc_core, test_parse_leading_zeros);
     tcase_add_test(tc_core, test_parse_malformed_numbers_are_errors);
+    tcase_add_test(tc_core, test_parse_semicolon_ends_token);
     tcase_add_test(tc_core, test_parse_nul_inside_string_is_a_byte);
     tcase_add_test(tc_core, test_parse_respects_length);
     tcase_add_test(tc_core, test_parse_next_walks_forms);
