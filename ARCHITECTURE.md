@@ -113,7 +113,7 @@ cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE=<main-checkout>/external/vcpkg/script
 
 - **File Evaluation**: `run_file()` evaluates all expressions in a file
   - One `ParseSource` over the whole file, parsing and evaluating each form in turn until `PARSE_EOF`
-  - Only prints the result of the final expression
+  - Prints nothing itself: values are echoed only by the REPL (#172). File and `-c` runs print just what the program prints; errors and exit statuses are unchanged
   - Trailing whitespace and comments are end of input (a trailing comment after the last form used to be a parse error in file/`-c` mode and `%eval-string`, whose "rest is empty?" check didn't know about comments)
 
 ## Panics (Unrecoverable Errors)

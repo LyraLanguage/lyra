@@ -52,6 +52,17 @@ function(run name)
     endif()
 endfunction()
 
+# ---- file and -c runs echo nothing (#172); only the REPL echoes values ----
+run("-c: the last form's value is not printed" EXPECT_STATUS 0 EXPECT_OUT "3"
+    ARGS -c "(print (repr (count \"abc\")))")
+run("-c: a value-only program prints nothing" EXPECT_STATUS 0 EXPECT_OUT "" ARGS -c "(+ 1 2)")
+run("-c: no form's value is printed, only explicit output" EXPECT_STATUS 0 EXPECT_OUT "a"
+    ARGS -c "1 (print \"a\") 2")
+file(WRITE "${WORK}/value.lyra" "(+ 1 2)\n\"s\"\n")
+run("file: a value-only program prints nothing" EXPECT_STATUS 0 EXPECT_OUT "" ARGS value.lyra)
+run("REPL: still echoes each value" EXPECT_STATUS 0 EXPECT_OUT "3
+\"s\"" STDIN "(+ 1 2)\n\"s\"\n")
+
 # ---- (exit) ----
 run("exit with no argument is status 0" EXPECT_STATUS 0 EXPECT_OUT "" ARGS -c "(exit)")
 run("exit with a code" EXPECT_STATUS 7 EXPECT_OUT "" ARGS -c "(exit 7)")
@@ -67,17 +78,17 @@ run("panic-with-status exits with its status" EXPECT_STATUS 3 EXPECT_ERR_CONTAIN
     ARGS -c "(panic-with-status 3 \"bad\")")
 
 # ---- command-line-args ----
-run("-c: index 0 is -c" EXPECT_STATUS 0 EXPECT_OUT "(\"-c\")" ARGS -c "(command-line-args)")
+run("-c: index 0 is -c" EXPECT_STATUS 0 EXPECT_OUT "(\"-c\")" ARGS -c "(print (repr (command-line-args)))")
 run("-c: program args follow, flags included" EXPECT_STATUS 0 EXPECT_OUT "(\"-c\" \"x\" \"-h\" \"--\")"
-    ARGS -c "(command-line-args)" x -h --)
+    ARGS -c "(print (repr (command-line-args)))" x -h --)
 
-file(WRITE "${WORK}/script.lyra" "(command-line-args)\n")
+file(WRITE "${WORK}/script.lyra" "(print (repr (command-line-args)))\n")
 run("file: path then args" EXPECT_STATUS 0 EXPECT_OUT "(\"script.lyra\" \"a\" \"b c\")"
     ARGS script.lyra a "b c")
 run("file: flags after the file belong to the program" EXPECT_STATUS 0
     EXPECT_OUT "(\"script.lyra\" \"-c\" \"-h\")" ARGS script.lyra -c -h)
 
-file(WRITE "${WORK}/-weird.lyra" "(command-line-args)\n")
+file(WRITE "${WORK}/-weird.lyra" "(print (repr (command-line-args)))\n")
 run("-- allows a file starting with a dash" EXPECT_STATUS 0 EXPECT_OUT "(\"-weird.lyra\" \"a\")"
     ARGS -- -weird.lyra a)
 run("a dashed file without -- is an unknown option" EXPECT_STATUS 1 EXPECT_ERR_CONTAINS "unknown option"
@@ -148,13 +159,13 @@ Parse error"
 ")
 
 # Non-ASCII arguments reach the program as UTF-8 (count is in bytes).
-file(WRITE "${WORK}/utf8.lyra" "(count (car (cdr (command-line-args))))\n")
+file(WRITE "${WORK}/utf8.lyra" "(print (repr (count (car (cdr (command-line-args))))))\n")
 run("file args are UTF-8" EXPECT_STATUS 0 EXPECT_OUT "6" ARGS utf8.lyra "héllo")
-run("-c code is UTF-8" EXPECT_STATUS 0 EXPECT_OUT "6" ARGS -c "(count \"héllo\")")
+run("-c code is UTF-8" EXPECT_STATUS 0 EXPECT_OUT "6" ARGS -c "(print (repr (count \"héllo\")))")
 
 # ---- source is read with its length, not as a C string (#75) ----
-run("-c: a trailing comment is not a parse error" EXPECT_STATUS 0 EXPECT_OUT "3" ARGS -c "(+ 1 2) ; done")
-file(WRITE "${WORK}/comment.lyra" "(+ 1 2)\n; trailing comment")
+run("-c: a trailing comment is not a parse error" EXPECT_STATUS 0 EXPECT_OUT "3" ARGS -c "(print (repr (+ 1 2))) ; done")
+file(WRITE "${WORK}/comment.lyra" "(print (repr (+ 1 2)))\n; trailing comment")
 run("file: a trailing comment is not a parse error" EXPECT_STATUS 0 EXPECT_OUT "3" ARGS comment.lyra)
 # CMake strings can't hold a NUL, so lyra writes the file itself (\0 escape).
 run("write a source file containing a NUL" EXPECT_STATUS 0
@@ -211,9 +222,9 @@ else()
     # is 1 MiB, where foldr over 10000 elements and 800-deep non-tail nesting
     # panicked). The first is 10000 elements through foldr; the second recurses 3000
     # non-tail calls deep, both fine on Linux's 8 MiB.
-    run("stack: foldr over 10000 elements" EXPECT_STATUS 0 EXPECT_OUT "50005000()"
+    run("stack: foldr over 10000 elements" EXPECT_STATUS 0 EXPECT_OUT "50005000"
         ARGS -c "(fn build (n acc) (if (= n 0) acc (build (- n 1) (cons n acc)))) (write (repr (foldr + 0 (build 10000 nil))))")
-    run("stack: 3000 deep non-tail recursion" EXPECT_STATUS 0 EXPECT_OUT "3000()"
+    run("stack: 3000 deep non-tail recursion" EXPECT_STATUS 0 EXPECT_OUT "3000"
         ARGS -c "(fn deep (n) (if (= n 0) 0 (+ 1 (deep (- n 1))))) (write (repr (deep 3000)))")
 endif()
 # Source nested deeper than the stack allows is a parse error, not a crash.
@@ -283,7 +294,7 @@ run("doc with no name is a usage error" EXPECT_STATUS 1
 run("doc --all lists everything" EXPECT_STATUS 0 ARGS doc --all)
 run("(doc name) in the REPL" EXPECT_STATUS 0 STDIN "(doc car)\n"
     ARGS)
-file(WRITE "${WORK}/doc" "(+ 1 2)\n")
+file(WRITE "${WORK}/doc" "(print (repr (+ 1 2)))\n")
 run("a script named doc runs after --" EXPECT_STATUS 0 EXPECT_OUT "3" ARGS -- doc)
 
 # The committed reference (docs/reference/) must match what the docs in
