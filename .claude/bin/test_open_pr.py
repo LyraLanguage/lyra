@@ -142,5 +142,55 @@ class UpdateMerge(unittest.TestCase):
         self.assertEqual(op.merge_questions("None.", "- **Q1. A:** b.")[0], "- **Q1. A:** b.")
 
 
+class BoardFlag(unittest.TestCase):
+    """--board goes through board.Board; its network calls are mocked."""
+
+    def run_main(self, argv, calls=None, statuses=("Needs review", "In progress")):
+        from unittest import mock
+        fake = mock.Mock()
+        fake.status_name.side_effect = lambda t: next(
+            (n for n in statuses if n.lower() == t.lower()), None) or sys.exit("no such status")
+        fake.set.return_value = "#7 on the board"
+        calls = [] if calls is None else calls
+
+        def fake_run(cmd, stdin=None):
+            calls.append(cmd)
+            if cmd[:3] == ["git", "branch", "--show-current"]:
+                return "feature"
+            return "https://github.com/LyraLanguage/lyra/pull/7" if cmd[:3] == ["gh", "pr", "create"] else ""
+
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_test_pr_input.md")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(GOOD)
+        try:
+            with mock.patch.object(op, "open_board", return_value=fake), \
+                    mock.patch.object(op, "run", fake_run), \
+                    mock.patch.object(sys, "argv", ["open_pr.py", path, "--model", "m", "--title", "t",
+                                                    "--refs", "1", "--no-push"] + argv):
+                op.main()
+        finally:
+            os.remove(path)
+        return fake, calls
+
+    def test_board_sets_in_progress_by_default(self):
+        fake, calls = self.run_main(["--board"])
+        fake.set.assert_called_once_with(7, status="In progress", lean=None)
+        self.assertFalse([c for c in calls if "project" in c])  # no shelling out to gh project
+
+    def test_board_status_and_lean_imply_board(self):
+        fake, _ = self.run_main(["--board-status", "needs review", "--lean", "ship it"])
+        fake.set.assert_called_once_with(7, status="Needs review", lean="ship it")
+
+    def test_bad_status_stops_before_creating_the_pr(self):
+        calls = []
+        with self.assertRaises(SystemExit):
+            self.run_main(["--board-status", "bogus"], calls)
+        self.assertFalse([c for c in calls if c[:3] == ["gh", "pr", "create"]])
+
+    def test_no_board_flag_leaves_board_alone(self):
+        fake, _ = self.run_main([])
+        fake.set.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

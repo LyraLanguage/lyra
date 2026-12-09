@@ -37,7 +37,7 @@ printed. Without a `## Questions` section the list is left untouched.
 
 Examples:
     open_pr.py pr.md --model "Sonnet 5.5" --title "Add foo" --closes 12
-    open_pr.py pr.md --model Opus --title "Part 1" --refs 198 --label --board
+    open_pr.py pr.md --model Opus --title "Part 1" --refs 198 --label --board --lean "..."
     open_pr.py pr.md --update --model Opus --refs 198   # after review fixes
     open_pr.py pr.md --model Opus --title t --closes 1 --dry-run   # print body
 
@@ -49,6 +49,8 @@ import argparse
 import re
 import subprocess
 import sys
+
+sys.dont_write_bytecode = True  # no __pycache__ in .claude/bin
 
 TIERS = ("mechanical", "specified", "design")
 FOOTER = "\U0001F916 Generated with [Claude Code](https://claude.com/claude-code)"
@@ -63,11 +65,19 @@ ALIASES = {"open questions": "questions", "proposed tier": "tier"}
 QUESTION = re.compile(r"^- \*\*(#\d+ )?Q(\d+)\. [^*\n]+?:\*\*\s*\S")
 KEY = re.compile(r"^- \*\*(#\d+ )?(Q\d+)")
 ANSWERED = "**Answered:**"
-BOARD_OWNER, BOARD_NUMBER = "LyraLanguage", "1"
+BOARD_STATUS = "In progress"  # not "Needs review": that waits for the reviewer, not Ysanne yet
 
 
 class Invalid(Exception):
     pass
+
+
+def open_board():
+    """board.py's Board (lazy import, so the script works without the network for --dry-run)."""
+    import board
+    from lyra_github import refresh_token
+    refresh_token()
+    return board.Board()
 
 
 def parse_sections(text):
@@ -251,10 +261,14 @@ def main():
     ap.add_argument("--base", default="main")
     ap.add_argument("--draft", action="store_true")
     ap.add_argument("--label", action="store_true", help="apply the 'tier: <tier>' label")
-    ap.add_argument("--board", action="store_true", help="add the PR to the decision board")
+    ap.add_argument("--board", action="store_true",
+                    help=f"add the PR to the decision board with Status '{BOARD_STATUS}' (board.py)")
+    ap.add_argument("--board-status", metavar="S", help="Status to set instead (implies --board)")
+    ap.add_argument("--lean", metavar="TEXT", help="Lean text for the board item (implies --board)")
     ap.add_argument("--no-push", action="store_true", help="don't push the branch first")
     ap.add_argument("--dry-run", action="store_true", help="validate and print the body only")
     a = ap.parse_args()
+    a.board = a.board or a.board_status is not None or a.lean is not None
 
     if a.file == "-":
         text = sys.stdin.buffer.read().decode("utf-8-sig")
@@ -285,6 +299,10 @@ def main():
                       file=sys.stderr)
             elif sections.get("questions"):
                 questions = None
+    board = None
+    if a.board and not a.dry_run:
+        board = open_board()  # before anything is created, so a bad status stops it early
+        status = board.status_name(a.board_status or BOARD_STATUS)
     body = build_body(sections, a.model, a.closes, a.refs, questions, reviewer)
     if a.dry_run:
         sys.stdout.buffer.write(body.encode("utf-8"))
@@ -307,8 +325,9 @@ def main():
         url = run(cmd, body.encode("utf-8")).splitlines()[-1]
     if a.label:
         run(["gh", "pr", "edit", url, "--add-label", f"tier: {tier}"])
-    if a.board:
-        run(["gh", "project", "item-add", BOARD_NUMBER, "--owner", BOARD_OWNER, "--url", url])
+    if board:
+        print(board.set(int(url.rstrip("/").rsplit("/", 1)[1]), status=status, lean=a.lean),
+              file=sys.stderr)
     print(url)
 
 
