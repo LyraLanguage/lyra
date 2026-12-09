@@ -59,6 +59,18 @@ Git follows the same identity, via environment variables that apply only inside 
 
 Requirements: Python 3 and an `openssl` binary (Git for Windows ships one). No pip packages.
 
+## Pre-push check
+
+Implementers, qa and the custodian run `python .claude/bin/check.py` before every push or PR, instead of a hand-typed recipe. It runs these checks and prints one summary table, exiting non-zero if any fails:
+- **branch**: after `git fetch origin main`, HEAD contains `origin/main`;
+- **scripts**: the unit tests for these scripts (`.claude/bin/test_*.py`);
+- **build**: CMake configure and build in `build-check/`, finding the vcpkg toolchain in the main checkout when run in a worktree;
+- **tests**: `ctest`, the default tier;
+- **docs**: `lyra doc --markdown` matches `docs/reference/`;
+- **gc**: the default tier again under `LYRA_GC_STRESS`, in `build-check-gc/`.
+
+`--skip gc,docs` skips checks, `--heavy` adds the heavy tier, and `--quick` limits the GC-stress run to the test files changed since `origin/main`, for iterating; the run before a push is the full one. A failing check prints the relevant part of its output and the path to its full log. The full check takes about 2.5 minutes on a warm Windows Debug build, most of it the GC-stress run of `test_eval`. CI runs the script tests too, in the Linux and Windows CMake jobs.
+
 ## File references on GitHub
 
 Ysanne reads agent text on GitHub and wants to click through to the code, so in anything an agent writes there (issue comments, PR bodies including the Reviewer's summary block, reviews, research findings), a reference to a file and line is a permalink pinned to a commit, with a line or range anchor: `https://github.com/LyraLanguage/lyra/blob/<commit_sha>/src/intrinsics.c#L785` (a range is `#L10-L15`). The link text can stay short: [`src/intrinsics.c:785`](https://github.com/LyraLanguage/lyra/blob/fdb8fae6a711968e622a139714f92a7e95ce5c23/src/intrinsics.c#L785).
@@ -154,6 +166,14 @@ gh project item-edit --project-id <project id> --id <item id> --field-id <Status
 gh project item-edit --project-id <project id> --id <item id> --field-id <Lean field id> --text "<one-line lean>"
 ```
 (`gh project view 1 --owner LyraLanguage --format json` gives the project id.) Keep the matching label in step whenever Status changes.
+
+## Coordinator scripts
+
+Three scripts in `bin/` replace the coordinator's longest `gh` incantations (#198). They act as whoever `gh` is logged in as (the bot, in a session), share helpers in `bin/lyra_github.py`, and print usage with `--help`.
+
+- **`merge.py N --sha <reviewed SHA>`** merges a PR the way "Review tiers and merging" describes. It refuses, listing every reason, unless CI is all green, `mergeStateStatus` is `CLEAN`, the PR is labelled `tier: mechanical` (`--allow-tier specified|design` once Ysanne has approved it), the reviewed SHA is an ancestor of the head, and `git rev-list --no-merges <head> ^<sha> ^origin/main` prints nothing. Every merge commit since the reviewed SHA must also have exactly the tree `git merge-tree --write-tree` gives for its parents, so a hand-resolved conflict or an extra edit inside a merge is refused, whoever made it ([#198 Q3](https://github.com/LyraLanguage/lyra/pull/205#issuecomment-7561750021)). That needs git 2.38 or later, and an older git is a refusal. `--no-check-merge-trees` skips the check with a loud warning, for merges that were reviewed another way. It warns when no `**reviewer ·` review on the PR is on the given SHA or names it. It merges pinned to the head it checked (`--match-head-commit`), runs `gh pr update-branch` on every other open PR, and moves the PR, and any issue it closes that is on the board, to Done. The interaction re-check stays a judgment, made before running it. `--dry-run` checks and prints the plan. **After Ysanne merges a PR**, run `merge.py N --after-merge`, which does only the after-merge steps. git runs in the clone the script lives in, whose `origin` must be this repo. `bin/test_merge.py` unit-tests the gate.
+- **`board.py N [--status S] [--lean TEXT]`** adds issue or PR #N to the board if it's missing and sets its fields, keeping the `needs-decision`/`needs-review` labels in step with Status. `board.py --list [--status S]` lists the board. Status names come from the project, and matching ignores case and treats `-` as a space.
+- **`relay.py --since 6h|<ISO time> [--full]`** prints Ysanne's comments, reviews, new issues and PRs, and issue or PR events (merges, closes, labels, ...) since then, oldest first, matched by her numeric user id (`LYRA_OWNER_ID`), never her login. It keeps no state, unlike the poller.
 
 ## Coordinator reports
 

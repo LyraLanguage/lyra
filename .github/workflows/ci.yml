@@ -63,6 +63,20 @@ jobs:
             vcpkg-${{ runner.os }}-${{ steps.vcpkg-key.outputs.vcpkg-sha }}-
             vcpkg-${{ runner.os }}-
 
+      # Unit tests for the agent scripts in .claude/bin (check.py and its
+      # siblings), on Linux and Windows since agents run them on both. Once
+      # per OS: skipped in the GC-stress job, which has nothing to add.
+      - name: Agent script tests
+        if: matrix.build == 'cmake' && !matrix.cmake_flags
+        shell: bash
+        run: |
+          py=python3; [ "$RUNNER_OS" = "Windows" ] && py=python
+          if ls .claude/bin/test_*.py >/dev/null 2>&1; then
+            "$py" -B -m unittest discover -s .claude/bin -p "test_*.py"
+          else
+            echo "no agent script tests"
+          fi
+
       # --- CMake (Linux and Windows) ---
       # The first configure bootstraps vcpkg from the submodule and installs
       # the manifest's dependencies. On Windows, CMake picks the newest Visual
