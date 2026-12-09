@@ -281,7 +281,7 @@ static const char *number_shape_error(const char *t, char *buf, size_t buf_size)
 }
 
 // Lex a number. The token runs to the next delimiter (the same ones that end
-// a symbol) and must then be a well-formed number: `0x`, `0b2`, `1e`, `1e5x`
+// a symbol: whitespace, parens, `"` and `;`, which starts a comment, #200) and must then be a well-formed number: `0x`, `0b2`, `1e`, `1e5x`
 // and `12abc` are errors, never a number followed by a symbol, nor a symbol
 // (#175, #85).
 static Token lex_number(Lexer* lex) {
@@ -292,7 +292,7 @@ static Token lex_number(Lexer* lex) {
     utstring_new(buffer);
 
     while (peek(lex) != LEX_EOF && peek(lex) != '\0' && !isspace(peek(lex)) &&
-           peek(lex) != '(' && peek(lex) != ')' && peek(lex) != '"') {
+           peek(lex) != '(' && peek(lex) != ')' && peek(lex) != '"' && peek(lex) != ';') {
         advance_into(lex, buffer);
     }
 
@@ -320,7 +320,7 @@ static Token lex_symbol(Lexer* lex) {
     // A NUL ends the symbol, so that next_token reports it: symbol names never
     // contain NUL (see symbol.h).
     while (peek(lex) != LEX_EOF && peek(lex) != '\0' && !isspace(peek(lex)) &&
-           peek(lex) != '(' && peek(lex) != ')' && peek(lex) != '"') {
+           peek(lex) != '(' && peek(lex) != ')' && peek(lex) != '"' && peek(lex) != ';') {
         advance_into(lex, buffer);
     }
 
