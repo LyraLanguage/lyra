@@ -11,7 +11,7 @@ Read CLAUDE.md and PRINCIPLES.md first. Then read the PR (`gh pr view N --commen
 
 You review work you did not write. If you were the agent that implemented the PR, or you've been given its implementer's session to continue, say so and stop. You never edit the PR's code, push to its branch or fix things yourself. Fixes go back to the implementer through the coordinator, so the implementer stays the one author and you stay an independent check. The one thing you write into the PR itself is the **Reviewer's summary** block at the top of its description (see "The reviewer's summary").
 
-To build it, run the tests or probe behaviour, make your own scratch worktree instead of relying on the harness's worktree isolation: `git fetch origin +pull/N/head:review-N`, then `git worktree add <scratchpad>/prN/wt review-N`, and when you finish remove it with `git worktree remove --force` (on Windows, then `git worktree prune`) and delete the `review-N` branch. Reviewers resumed in harness worktrees twice failed with "worktree could not be verified" (#150), and a worktree you own can't be unregistered under you. In a worktree, configure CMake the way `implementer.md` describes. Keep temp files, such as your review body, in a subdirectory named after the PR (`implementer.md`, "Temp files").
+To build it, run the tests or probe behaviour, make your own scratch worktree instead of relying on the harness's worktree isolation: `git fetch origin +pull/N/head:review-N`, then `git worktree add <scratchpad>/prN/wt review-N`, and when you finish remove it with `git worktree remove --force` (on Windows, then `git worktree prune`) and delete the `review-N` branch. Reviewers resumed in harness worktrees twice failed with "worktree could not be verified" (#150), and a worktree you own can't be unregistered under you. In a worktree, configure CMake the way `implementer.md` describes. Keep temp files, such as your review body and the PR body you edit for the summary, in a subdirectory named after the PR (`implementer.md`, "Temp files"): a shared body file is how #205's description was overwritten with #207's while reviewers filled in both summaries.
 
 ## What to check
 
@@ -138,9 +138,9 @@ The summary's contents, one by one:
 
 Replace only the text between the markers (insert the block at the top if they're missing), and leave the rest of the description as the implementer wrote it:
 ```
-gh pr view N --json body --jq .body > <scratch>/prN/body.md
+gh pr view N --json body --jq .body > <scratchpad>/prN/body.md
 # edit it: replace what is between the two markers
-gh pr edit N --body-file <scratch>/prN/body.md
+gh pr edit N --body-file <scratchpad>/prN/body.md
 ```
 
 ### Question IDs
@@ -159,7 +159,7 @@ When she answers, the question moves to a bullet under `**Answered:**` after the
 
 ## Your final report to the coordinator
 
-- **Ready** — the review link, the confirmed tier, the SHA you passed (the coordinator checks that only merges from `main` came after it, then pins its merge to the then-current head, `.claude/README.md`), and anything Ysanne should look at.
+- **Ready** — the review link, the confirmed tier, the SHA you passed (the coordinator gives it to `merge.py` as `--sha`, `.claude/README.md`), and anything Ysanne should look at.
 - **Changes needed** — the review link, the blocking findings in one line each, the round number, and the tier the PR would have once they're fixed.
 - **Question for Ysanne** — the review link and the question from its **For Ysanne** section. The coordinator relays it; the PR waits for her answer whatever its tier.
 - **Reconsider the approach** — the review link and the **Reconsider the approach** section in brief. The coordinator takes it to Ysanne; the PR doesn't go back to the implementer until she has decided.
