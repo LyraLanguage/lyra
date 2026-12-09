@@ -1,0 +1,233 @@
+"""Open (or update) a Lyra PR from the current branch, with the house body layout.
+
+Agents kept getting the PR description's layout slightly wrong, and a shared
+fixed temp file once let one agent's body clobber another's (#187). This builds
+the body from a skeleton plus the sections the agent supplies, validates them,
+and hands the body to `gh` on stdin as UTF-8 bytes: no temp file to collide on,
+and no Windows code-page round trip to mangle the footer's emoji.
+
+The layout is the one in .claude/agents/implementer.md ("The PR description"):
+the reviewer-summary block (open questions, placeholder for the reviewer), the
+Summary, a collapsed implementer's write-up, `Closes #N` / `Refs #N`, and the
+attribution footer. qa and custodian PRs use it unchanged.
+
+Input is a Markdown file of `## Heading` sections (fenced code is not split):
+
+    ## Questions        `None.`, or bullets `- **Q1. <topic>:** <question>`
+    ## Summary          2-4 sentences plus a size line
+    ## Tier             mechanical | specified | design, then why
+    ## Judgment calls   `None.` if there are none
+    ## Testing          what ran; for a bug fix, opens with **Regression test:**
+    ## Concerns         optional
+    ## Ergonomics       optional
+
+Everything is checked before anything is pushed or created: all of the above
+but the last two are required, the Q-IDs must be bold and run Q1, Q2, ... with
+no gaps, and the tier must be one of the three. A PR needs --closes or --refs.
+
+--update edits the current branch's PR instead. It keeps the reviewer's summary
+and (when the file has no `## Questions`) the open-questions list as they are
+on GitHub, since the reviewer and coordinator edit those.
+
+Examples:
+    open_pr.py pr.md --model "Sonnet 5.5" --title "Add foo" --closes 12
+    open_pr.py pr.md --model Opus --title "Part 1" --refs 198 --label --board
+    open_pr.py pr.md --update --model Opus --refs 198   # after review fixes
+    open_pr.py pr.md --model Opus --title t --closes 1 --dry-run   # print body
+
+Needs `gh` (already authenticated as the bot) and git. Stdlib only.
+Usage: open_pr.py FILE [options]   (see --help)
+"""
+
+import argparse
+import re
+import subprocess
+import sys
+
+TIERS = ("mechanical", "specified", "design")
+FOOTER = "\U0001F916 Generated with [Claude Code](https://claude.com/claude-code)"
+START, END = "<!-- reviewer-summary -->", "<!-- /reviewer-summary -->"
+PLACEHOLDER = "_awaiting review._"
+SECTIONS = {  # key -> required
+    "questions": True, "summary": True, "tier": True, "judgment calls": True,
+    "testing": True, "concerns": False, "ergonomics": False,
+}
+ALIASES = {"open questions": "questions", "proposed tier": "tier"}
+QUESTION = re.compile(r"^- \*\*Q(\d+)\. [^*\n]+?:\*\*\s*\S")
+BOARD_OWNER, BOARD_NUMBER = "LyraLanguage", "1"
+
+
+class Invalid(Exception):
+    pass
+
+
+def parse_sections(text):
+    """Split `## Heading` sections (outside code fences) into {key: text}."""
+    out, key, buf, fence = {}, None, [], False
+    for line in text.replace("\r\n", "\n").split("\n"):
+        if re.match(r"^\s*(```|~~~)", line):
+            fence = not fence
+        m = None if fence else re.match(r"^## +(.+?)\s*$", line)
+        if m:
+            if key is not None:
+                out[key] = "\n".join(buf).strip()
+            name = m.group(1).strip().lower().rstrip(":")
+            key = ALIASES.get(name, name)
+            if key not in SECTIONS:
+                raise Invalid(f"unknown section '## {m.group(1)}'; known: "
+                              + ", ".join(f"## {k.title()}" for k in SECTIONS))
+            if key in out:
+                raise Invalid(f"section '## {m.group(1)}' appears twice")
+            out[key] = ""  # reserve, so a repeat is caught
+            buf = []
+        elif key is not None:
+            buf.append(line)
+        elif line.strip():
+            raise Invalid("text before the first '## ' heading: " + line.strip()[:60])
+    if key is not None:
+        out[key] = "\n".join(buf).strip()
+    return out
+
+
+def check_questions(text):
+    """The open-questions block: `None.` or bold, sequential `- **Qn. topic:**` bullets."""
+    if text == "None.":
+        return
+    expect = 1
+    for line in text.split("\n"):
+        if not line.strip():
+            continue
+        m = QUESTION.match(line)
+        if m:
+            if int(m.group(1)) != expect:
+                raise Invalid(f"questions: expected Q{expect}, found Q{m.group(1)} "
+                              "(IDs run Q1, Q2, ... with no gaps)")
+            expect += 1
+        elif line.startswith("- "):
+            raise Invalid("questions: bullet isn't '- **Q<n>. <topic>:** <text>' "
+                          "(bold, with the period after the number and the colon inside the bold): "
+                          + line[:70])
+        elif expect == 1 or not line.startswith((" ", "\t")):
+            # unindented prose after a bullet would be read as part of it
+            raise Invalid("questions: expected 'None.' or bullets starting '- **Q1. topic:**'; got: "
+                          + line[:70])
+
+
+def validate(sections, need_questions=True):
+    missing = [f"## {k.title()}" for k, req in SECTIONS.items()
+               if req and not sections.get(k)
+               and not (k == "questions" and not need_questions)]
+    if missing:
+        raise Invalid("missing or empty required section(s): " + ", ".join(missing))
+    if sections.get("questions"):
+        check_questions(sections["questions"])
+    words = sections["tier"].split(None, 1)
+    tier = words[0].lower().strip(".,:;*`") if words else ""
+    if tier not in TIERS:
+        raise Invalid(f"## Tier must start with one of {', '.join(TIERS)}, then why; got '{tier}'")
+    return tier
+
+
+def build_body(sections, model, closes, refs, questions=None, reviewer=PLACEHOLDER):
+    questions = questions or sections["questions"]
+    parts = [
+        START, "### Open questions for Ysanne", "", questions, "",
+        "### Reviewer's summary", "", reviewer, END, "",
+        "## Summary", sections["summary"], "",
+        "<details>", f"<summary>Implementer's write-up ({model})</summary>", "",
+        "### Proposed tier", "", sections["tier"], "",
+        "### Judgment calls", "", sections["judgment calls"], "",
+    ]
+    for key, head in (("concerns", "Concerns"), ("ergonomics", "Ergonomics")):
+        if sections.get(key):
+            parts += [f"### {head}", "", sections[key], ""]
+    parts += ["### Testing", "", sections["testing"], "", "</details>", ""]
+    parts += [f"Closes #{n}" for n in closes] + [f"Refs #{n}" for n in refs]
+    parts += ["", FOOTER, ""]
+    return "\n".join(parts)
+
+
+def existing_block(body):
+    """(questions, reviewer part) of the description's reviewer-summary block, or None."""
+    m = re.search(re.escape(START) + r"\s*(.*?)\s*" + re.escape(END), body, re.S)
+    if not m:
+        return None
+    q, sep, rev = m.group(1).partition("### Reviewer's summary")
+    q = q.replace("### Open questions for Ysanne", "", 1).strip()
+    return (q or None), (rev.strip() if sep else PLACEHOLDER)
+
+
+def run(cmd, stdin=None):
+    p = subprocess.run(cmd, input=stdin, capture_output=True)
+    out, err = (s.decode("utf-8", "replace") for s in (p.stdout, p.stderr))
+    if p.returncode != 0:
+        sys.exit(f"open_pr: {' '.join(cmd[:3])} failed:\n{err.strip() or out.strip()}")
+    return out.strip()
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("file", help="Markdown file of '## Section' blocks, or - for stdin")
+    ap.add_argument("--model", required=True, help="your model, for the write-up's summary line")
+    ap.add_argument("--title", help="PR title (required unless --update)")
+    ap.add_argument("--closes", type=int, action="append", default=[], metavar="N")
+    ap.add_argument("--refs", type=int, action="append", default=[], metavar="N")
+    ap.add_argument("--update", action="store_true", help="edit the current branch's PR")
+    ap.add_argument("--base", default="main")
+    ap.add_argument("--draft", action="store_true")
+    ap.add_argument("--label", action="store_true", help="apply the 'tier: <tier>' label")
+    ap.add_argument("--board", action="store_true", help="add the PR to the decision board")
+    ap.add_argument("--no-push", action="store_true", help="don't push the branch first")
+    ap.add_argument("--dry-run", action="store_true", help="validate and print the body only")
+    a = ap.parse_args()
+
+    if a.file == "-":
+        text = sys.stdin.buffer.read().decode("utf-8")
+    else:
+        with open(a.file, encoding="utf-8-sig") as f:
+            text = f.read()
+    try:
+        sections = parse_sections(text)
+        tier = validate(sections, need_questions=not a.update)
+        if not (a.closes or a.refs):
+            raise Invalid("need --closes N or --refs N")
+        if not a.update and not a.title:
+            raise Invalid("--title is required to open a PR")
+    except Invalid as e:
+        sys.exit(f"open_pr: {e}\nNothing was pushed or created.")
+
+    questions, reviewer, number = None, PLACEHOLDER, None
+    if a.update and not a.dry_run:
+        number = run(["gh", "pr", "view", "--json", "number", "--jq", ".number"])
+        old = existing_block(run(["gh", "pr", "view", "--json", "body", "--jq", ".body"]))
+        if old:
+            questions, reviewer = (None if sections.get("questions") else old[0]), old[1]
+    body = build_body(sections, a.model, a.closes, a.refs, questions, reviewer)
+    if a.dry_run:
+        sys.stdout.buffer.write(body.encode("utf-8"))
+        return
+
+    if a.update:
+        cmd = ["gh", "pr", "edit", number, "--body-file", "-"]
+        if a.title:
+            cmd += ["--title", a.title]
+        run(cmd, body.encode("utf-8"))
+        url = run(["gh", "pr", "view", number, "--json", "url", "--jq", ".url"])
+    else:
+        branch = run(["git", "branch", "--show-current"])
+        if branch in ("", "main"):
+            sys.exit("open_pr: not on a feature branch; never open a PR from main.")
+        if not a.no_push:
+            run(["git", "push", "-u", "origin", branch])
+        cmd = ["gh", "pr", "create", "--base", a.base, "--head", branch,
+               "--title", a.title, "--body-file", "-"] + (["--draft"] if a.draft else [])
+        url = run(cmd, body.encode("utf-8")).splitlines()[-1]
+    if a.label:
+        run(["gh", "pr", "edit", url, "--add-label", f"tier: {tier}"])
+    if a.board:
+        run(["gh", "project", "item-add", BOARD_NUMBER, "--owner", BOARD_OWNER, "--url", url])
+    print(url)
+
+
+if __name__ == "__main__":
+    main()

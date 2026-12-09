@@ -69,6 +69,17 @@ Ysanne reads agent text on GitHub and wants to click through to the code, so in 
 
 Each agent file that writes on GitHub states this or points here (custodian and qa through `implementer.md`), so the recipe lives in one place.
 
+## Opening PRs with `open_pr.py`
+
+`bin/open_pr.py` opens (or, with `--update`, edits) a PR from the current branch with the house body layout from `agents/implementer.md`: the reviewer-summary block with the open questions, the Summary, the collapsed implementer's write-up, `Closes #N` / `Refs #N` and the attribution footer. It exists because agents kept getting the layout slightly wrong, and because a fixed shared temp file (`/tmp/b2.md`) let one agent's body overwrite another's (#187). The body goes to `gh` on stdin as UTF-8 bytes, so there is no temp file and the footer's emoji survives Windows.
+
+The input is a Markdown file of `## Section` blocks: `Questions` (`None.`, or bullets `- **Q1. topic:** ...` with bold, sequential IDs), `Summary`, `Tier` (starts with `mechanical`, `specified` or `design`), `Judgment calls`, `Testing`, and optional `Concerns` and `Ergonomics`. A missing required section, a malformed questions block or a bad tier stops it before anything is pushed. Keep the file in your scratchpad, not a fixed `/tmp` name.
+
+```
+python .claude/bin/open_pr.py pr.md --model "Opus" --title "..." --closes 12 --label
+```
+`--refs N` instead of `--closes N` for a PR that isn't the last of its issue; `--label` applies `tier: <tier>` (the coordinator can still change it after review); `--board` adds the PR to the decision board (it does not set Status or Lean, see "The decision board"); `--draft`, `--dry-run` (print the body) and `--no-push` are also there. `--update` keeps the reviewer's summary and, if the file has no `## Questions`, the open-questions list as they are on GitHub. Tests: `python .claude/bin/test_open_pr.py`.
+
 ## Review tiers and merging
 
 Every agent PR carries one of three labels, `tier: mechanical`, `tier: specified` or `tier: design` (defined in `agents/reviewer.md`, applied by the coordinator once the reviewer has confirmed the tier). The bot merges `tier: mechanical` PRs itself, with a merge commit (`gh pr merge N --merge`), so the history keeps its "Merge pull request #N" shape. That needs the App to have write access to pull requests and contents.
