@@ -35,7 +35,7 @@ Phrase each question so it stands alone: the context, the options you see, their
 ## Definition of done
 
 1. The change is complete, with tests for new behavior. `reviewer.md`'s "What failure looks like" lists how each area of Lyra tends to break; your tests should reach those failures, since the reviewer will look for them.
-2. The full test suite passes (`ctest --test-dir build -C Debug` on Windows, `make test` elsewhere). Never report done with failing tests; if you can't get them green, report that as a blocker with the output.
+2. The full test suite passes (`ctest --test-dir build -C Debug`). Never report done with failing tests; if you can't get them green, report that as a blocker with the output.
 
    **Building in a worktree:** the `external/vcpkg` submodule isn't checked out in worktrees, so point CMake at the main checkout's copy when you configure. This works in both Git Bash and PowerShell:
    ```
