@@ -13,12 +13,12 @@ Printing to stdout, and reading and writing whole files.
 *function*
 
 ```lisp
-(print *strings)
+(print *values)
 ```
 
-Write the strings to stdout, then a newline. Returns [`nil`](lists.md#nil).
+Write the values to stdout, then a newline. Returns [`nil`](lists.md#nil).
 
-Arguments must be strings; anything else panics before writing (convert with [`string`](conversion.md#string) or [`repr`](conversion.md#repr)). `(print "a" "b")` writes `ab`. Output is flushed after every call.
+Arguments that aren't strings are converted as [`string`](conversion.md#string) does: `(print 3)` writes `3` and `(print '(1 "a"))` writes `(1 "a")`. `(print "a" "b")` writes `ab`. Output is flushed after every call.
 
 <a id="write"></a>
 
@@ -27,12 +27,12 @@ Arguments must be strings; anything else panics before writing (convert with [`s
 *function*
 
 ```lisp
-(write *strings)
+(write *values)
 ```
 
-Write the strings to stdout with no newline. Returns [`nil`](lists.md#nil).
+Write the values to stdout with no newline. Returns [`nil`](lists.md#nil).
 
-Like [`print`](#print) otherwise: arguments must be strings, and output is flushed after every call.
+Like [`print`](#print) otherwise: non-string arguments are converted as [`string`](conversion.md#string) does, and output is flushed after every call.
 
 <a id="read-file"></a>
 
