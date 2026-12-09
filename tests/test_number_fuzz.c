@@ -18,10 +18,9 @@
 // diagnostic text) and the line/column it names. Seeded; the seed and the input
 // are printed on failure so it can be replayed.
 //
-// The model takes a number token to run to the next whitespace, '(', ')' or '"',
-// the same delimiters as a symbol. So `1;c`, `1'a`, "1`a" and `1,a` are one
-// malformed token, not a number and then a comment/quote (see number_delims()):
-// that is undecided, and the fix must update that one function.
+// The model takes a number token to run to the next whitespace, '(', ')', '"' or
+// ';', the same delimiters as a symbol (#200). So `1;c` is `1` plus a comment, but
+// `1'a`, "1`a" and `1,a` are one malformed token (see number_delims()).
 
 #include <check.h>
 #include <stdio.h>
@@ -211,12 +210,11 @@ static Num model_number(const char *t, size_t tn) {
 }
 
 // ---- the model: a reader over the whole input ----
-// The delimiters that end a number (or symbol) token. `;`, `'`, backquote and `,`
-// do not end it today (undecided: they ended a number before #186 and are
-// the same for symbols).
+// The delimiters that end a number (or symbol) token. `;` ends it (#200: a comment
+// may follow any token); `'`, backquote and `,` do not (undecided, #85).
 static bool number_delims(int c) {
     return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f' ||
-           c == '(' || c == ')' || c == '"';
+           c == '(' || c == ')' || c == '"' || c == ';';
 }
 static bool is_ws(int c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f'; }
 
@@ -703,7 +701,7 @@ static const Row TABLE[] = {
     BAD_("1e5_", K_SHAPE), BAD_("1_e5", K_SHAPE), BAD_("1e+_5", K_SHAPE), BAD_("-1_", K_SHAPE),
     BAD_("12abc", K_SHAPE), BAD_("1+", K_SHAPE), BAD_("1-2", K_SHAPE), BAD_("1e", K_SHAPE), BAD_("1e+", K_SHAPE), BAD_("1.5.2", K_SHAPE),
     BAD_("1..2", K_SHAPE), BAD_("1.e", K_SHAPE), BAD_("0x1.8", K_SHAPE), BAD_("0x1p3", K_SHAPE), BAD_("0b1e5", K_SHAPE), BAD_("1f", K_SHAPE),
-    BAD_("1e5e5", K_SHAPE), BAD_("1e5.5", K_SHAPE), BAD_("1;c", K_SHAPE), BAD_("1'a", K_SHAPE), BAD_("1,a", K_SHAPE),
+    BAD_("1e5e5", K_SHAPE), BAD_("1e5.5", K_SHAPE), BAD_("1'a", K_SHAPE), BAD_("1,a", K_SHAPE),
     FLT_("0.0", 0x00000000u), FLT_("-0.0", 0x80000000u), FLT_("1.0", 0x3f800000u), FLT_("1.", 0x3f800000u), FLT_("0.5", 0x3f000000u),
     FLT_("00.5", 0x3f000000u), FLT_("0e3", 0x00000000u), FLT_("00e3", 0x00000000u), FLT_("1e3", 0x447a0000u), FLT_("1E3", 0x447a0000u),
     FLT_("1e+3", 0x447a0000u), FLT_("1.e3", 0x447a0000u), FLT_("1_0.5", 0x41280000u), FLT_("1e1_0", 0x501502f9u), FLT_("-1.5", 0xbfc00000u),
