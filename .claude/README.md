@@ -59,6 +59,18 @@ Git follows the same identity, via environment variables that apply only inside 
 
 Requirements: Python 3 and an `openssl` binary (Git for Windows ships one). No pip packages.
 
+## Pre-push check
+
+Implementers, qa and the custodian run `python .claude/bin/check.py` before every push or PR, instead of a hand-typed recipe. It runs these checks and prints one summary table, exiting non-zero if any fails:
+- **branch**: after `git fetch origin main`, HEAD contains `origin/main`;
+- **scripts**: the unit tests for these scripts (`.claude/bin/test_*.py`);
+- **build**: CMake configure and build in `build-check/`, finding the vcpkg toolchain in the main checkout when run in a worktree;
+- **tests**: `ctest`, the default tier;
+- **docs**: `lyra doc --markdown` matches `docs/reference/`;
+- **gc**: the default tier again under `LYRA_GC_STRESS`, in `build-check-gc/`.
+
+`--skip gc,docs` skips checks, `--heavy` adds the heavy tier, and `--quick` limits the GC-stress run to the test files changed since `origin/main`, for iterating; the run before a push is the full one. A failing check prints the relevant part of its output and the path to its full log. The full check takes about 2.5 minutes on a warm Windows Debug build, most of it the GC-stress run of `test_eval`. CI runs the script tests too, in the Linux and Windows CMake jobs.
+
 ## File references on GitHub
 
 Ysanne reads agent text on GitHub and wants to click through to the code, so in anything an agent writes there (issue comments, PR bodies including the Reviewer's summary block, reviews, research findings), a reference to a file and line is a permalink pinned to a commit, with a line or range anchor: `https://github.com/LyraLanguage/lyra/blob/<commit_sha>/src/intrinsics.c#L785` (a range is `#L10-L15`). The link text can stay short: [`src/intrinsics.c:785`](https://github.com/LyraLanguage/lyra/blob/fdb8fae6a711968e622a139714f92a7e95ce5c23/src/intrinsics.c#L785).
