@@ -53,6 +53,16 @@ def run(args, input=None, check=True):
     return out.stdout
 
 
+_ROOT = []
+
+
+def repo_root():
+    """The top of the clone (or worktree) this script lives in, whatever the cwd."""
+    if not _ROOT:
+        _ROOT.append(run(["git", "-C", HERE, "rev-parse", "--show-toplevel"]).strip())
+    return _ROOT[0]
+
+
 def gh(*args, input=None):
     return run(["gh", *args], input=input)
 
