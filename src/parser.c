@@ -11,6 +11,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <limits.h>
+#include <math.h>
 #include <stdbool.h>
 #include <stdarg.h>
 
@@ -195,7 +196,49 @@ static bool is_digit_at(Lexer *lex, size_t offset) {
     return c != LEX_EOF && isdigit(c);
 }
 
-// Lex a number
+// The radix for a 0x / 0o / 0b prefix character, or 0 if c is none of them.
+// Prefixes are lower-case only: one spelling (see ARCHITECTURE.md).
+static int radix_of_prefix(int c) {
+    return c == 'x' ? 16 : c == 'o' ? 8 : c == 'b' ? 2 : 0;
+}
+
+static bool is_radix_digit(int c, int radix) {
+    if (radix == 16) return isxdigit(c) != 0;
+    return c >= '0' && c < '0' + radix;
+}
+
+// Does `t` (NUL-terminated, all the token's bytes) have the shape of a number
+// literal? Grammar:
+//   ['-'] ( '0x' hex+ | '0o' oct+ | '0b' bin+ |
+//           dec+ ['.' dec*] [('e'|'E') ['+'|'-'] dec+] )
+static bool number_shape_ok(const char *t) {
+    if (*t == '-') t++;
+    int radix = (t[0] == '0') ? radix_of_prefix((unsigned char)t[1]) : 0;
+    if (radix) {
+        t += 2;
+        if (!*t) return false;
+        for (; *t; t++) if (!is_radix_digit((unsigned char)*t, radix)) return false;
+        return true;
+    }
+    if (!isdigit((unsigned char)*t)) return false;
+    while (isdigit((unsigned char)*t)) t++;
+    if (*t == '.') {
+        t++;
+        while (isdigit((unsigned char)*t)) t++;
+    }
+    if (*t == 'e' || *t == 'E') {
+        t++;
+        if (*t == '+' || *t == '-') t++;
+        if (!isdigit((unsigned char)*t)) return false;
+        while (isdigit((unsigned char)*t)) t++;
+    }
+    return *t == '\0';
+}
+
+// Lex a number. The token runs to the next delimiter (the same ones that end
+// a symbol) and must then be a well-formed number: `0x`, `0b2`, `1e`, `1e5x`
+// and `12abc` are errors, never a number followed by a symbol, nor a symbol
+// (#175, #85).
 static Token lex_number(Lexer* lex) {
     size_t start_line = lex->line;
     size_t start_col = lex->column;
@@ -203,13 +246,16 @@ static Token lex_number(Lexer* lex) {
     UT_string *buffer;
     utstring_new(buffer);
 
-    // Handle negative numbers
-    if (peek(lex) == '-') {
+    while (peek(lex) != LEX_EOF && peek(lex) != '\0' && !isspace(peek(lex)) &&
+           peek(lex) != '(' && peek(lex) != ')' && peek(lex) != '"') {
         advance_into(lex, buffer);
     }
 
-    while (is_digit_at(lex, 0) || peek(lex) == '.') {
-        advance_into(lex, buffer);
+    if (!number_shape_ok(utstring_body(buffer))) {
+        parse_diag("Syntax error: malformed number literal '%s' (line %zu, column %zu)\n",
+                   utstring_body(buffer), start_line, start_col);
+        utstring_free(buffer);
+        return make_token(TOKEN_ERROR, NULL, start_line, start_col);
     }
 
     return make_token(TOKEN_NUMBER, buffer, start_line, start_col);
@@ -424,21 +470,33 @@ static Value* parse_atom(GC *gc, Token* tok) {
 
     switch (tok->type) {
         case TOKEN_NUMBER: {
-            // A number token holds only '-', digits and '.', so its body is a
-            // NUL-free C string and the C conversions see all of it.
-            if (utstring_find(tok->value, 0, ".", 1) >= 0) {
-                val = make_float(gc, strtof(utstring_body(tok->value), NULL));
+            // The lexer checked the shape (see number_shape_ok), so the body
+            // is a NUL-free C string the C conversions can read in full.
+            const char *text = utstring_body(tok->value);
+            bool neg = (*text == '-');
+            const char *digits = text + neg;
+            int radix = (digits[0] == '0') ? radix_of_prefix((unsigned char)digits[1]) : 0;
+            if (radix == 0 && strpbrk(digits, ".eE") != NULL) {
+                float f = strtof(text, NULL);
+                // Overflow to infinity is an error: there is no inf literal.
+                if (isinf(f)) {
+                    parse_diag("Float literal out of range: %s\n", text);
+                    return NULL;
+                }
+                val = make_float(gc, f);
             } else {
-                // strtoll, not strtol: long is 32-bit on Windows. Out-of-range
+                // strtoull, not strtoul: long is 32-bit on Windows. The sign
+                // is applied after, so -0x80000000 is fine. Out-of-range
                 // literals are a parse error (NULL), never a silent wrap.
-                const char *text = utstring_body(tok->value);
+                if (radix) digits += 2;
                 errno = 0;
-                long long n = strtoll(text, NULL, 10);
-                if (errno == ERANGE || n < INT_MIN || n > INT_MAX) {
+                unsigned long long m = strtoull(digits, NULL, radix ? radix : 10);
+                unsigned long long max = neg ? (unsigned long long)INT_MAX + 1 : (unsigned long long)INT_MAX;
+                if (errno == ERANGE || m > max) {
                     parse_diag("Integer literal out of range: %s\n", text);
                     return NULL;
                 }
-                val = make_int(gc, (int)n);
+                val = make_int(gc, neg ? (int)(-(long long)m) : (int)m);
             }
             break;
         }

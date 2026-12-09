@@ -253,6 +253,84 @@ START_TEST(test_parse_int_out_of_range)
 }
 END_TEST
 
+START_TEST(test_parse_radix_integers)
+{
+    GC gc;
+    gc_init(&gc);
+    struct { const char *src; int want; } ok[] = {
+        {"0xFF", 255}, {"0xff", 255}, {"0xFf", 255}, {"0o17", 15}, {"0b1010", 10},
+        {"0x0", 0}, {"0b0", 0}, {"0o0", 0}, {"-0xFF", -255}, {"-0b1", -1}, {"-0o17", -15},
+        {"0x7FFFFFFF", INT_MAX}, {"-0x80000000", INT_MIN}, {"0x000000000000FF", 255},
+        {"0b1111111111111111111111111111111", INT_MAX},
+        {"0o17777777777", INT_MAX},
+    };
+    for (size_t i = 0; i < sizeof ok / sizeof ok[0]; i++) {
+        Value *v = parse(&gc, ok[i].src);
+        ck_assert_msg(v != NULL && v->type == TYPE_INT, "%s", ok[i].src);
+        ck_assert_msg(v->data.as_int == ok[i].want, "%s", ok[i].src);
+    }
+    ck_assert_ptr_nonnull(parse(&gc, "(0x10 -0x10)"));
+    gc_free_all(&gc);
+}
+END_TEST
+
+START_TEST(test_parse_radix_out_of_range)
+{
+    GC gc;
+    gc_init(&gc);
+    const char *bad[] = {"0x80000000", "0xFFFFFFFF", "-0x80000001", "0x10000000000000000",
+                         "0xFFFFFFFFFFFFFFFFFFFF", "0o20000000000", "0b10000000000000000000000000000000"};
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++)
+        ck_assert_msg(parse(&gc, bad[i]) == NULL, "%s", bad[i]);
+    gc_free_all(&gc);
+}
+END_TEST
+
+START_TEST(test_parse_float_exponent)
+{
+    GC gc;
+    gc_init(&gc);
+    struct { const char *src; float want; } ok[] = {
+        {"1e10", 1e10f}, {"1E10", 1e10f}, {"2.5E-3", 2.5e-3f}, {"2.5e+3", 2500.0f},
+        {"1e3", 1000.0f}, {"-1e3", -1000.0f}, {"1.e3", 1000.0f}, {"0e0", 0.0f},
+        {"1e-50", 0.0f}, {"3.4028235e38", 3.4028235e38f},
+    };
+    for (size_t i = 0; i < sizeof ok / sizeof ok[0]; i++) {
+        Value *v = parse(&gc, ok[i].src);
+        ck_assert_msg(v != NULL && v->type == TYPE_FLOAT, "%s", ok[i].src);
+        ck_assert_msg(v->data.as_float == ok[i].want, "%s", ok[i].src);
+    }
+    // Hex digits include e: 0x1e is an integer, not a float.
+    Value *v = parse(&gc, "0x1e");
+    ck_assert_ptr_nonnull(v);
+    ck_assert_int_eq(v->type, TYPE_INT);
+    ck_assert_int_eq(v->data.as_int, 30);
+    // Float overflow is an error, as there is no inf literal.
+    ck_assert_ptr_null(parse(&gc, "1e39"));
+    ck_assert_ptr_null(parse(&gc, "-1e999"));
+    gc_free_all(&gc);
+}
+END_TEST
+
+START_TEST(test_parse_malformed_numbers_are_errors)
+{
+    GC gc;
+    gc_init(&gc);
+    const char *bad[] = {
+        "0x", "0o", "0b", "-0x", "0b2", "0o8", "0xG", "0xfg", "0X1F", "0B1", "0O7",
+        "1e", "1e+", "1e-", "1e5x", "1E", "12abc", "1_000", "0x_1", "1.2.3", "1e2.5",
+        "0x1.8", "0b1e1", "1+", "1-", "-1x", "(a 0x)", "'0b2", "(1e)", "0x1p3",
+    };
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++)
+        ck_assert_msg(parse(&gc, bad[i]) == NULL, "%s", bad[i]);
+    // Delimiters still end the token, and symbols that merely contain digits stay symbols.
+    ck_assert_ptr_nonnull(parse(&gc, "(0xFF)"));
+    ck_assert_ptr_nonnull(parse(&gc, "(a1e5 x0x1 e5 -x - -)"));
+    ck_assert_ptr_nonnull(parse(&gc, "(1 2)"));
+    gc_free_all(&gc);
+}
+END_TEST
+
 // ---- Length-carrying input (#75) ----
 // Sources below are (bytes, length) with embedded NULs, so they're written as
 // arrays and measured with sizeof, never strlen.
@@ -555,6 +633,10 @@ Suite *parser_suite(void)
     tcase_add_test(tc_core, test_parse_int_out_of_range);
     tcase_add_test(tc_core, test_parse_nul_outside_string_is_error);
     tcase_add_test(tc_core, test_parse_nesting_too_deep_is_error);
+    tcase_add_test(tc_core, test_parse_radix_integers);
+    tcase_add_test(tc_core, test_parse_radix_out_of_range);
+    tcase_add_test(tc_core, test_parse_float_exponent);
+    tcase_add_test(tc_core, test_parse_malformed_numbers_are_errors);
     tcase_add_test(tc_core, test_parse_nul_inside_string_is_a_byte);
     tcase_add_test(tc_core, test_parse_respects_length);
     tcase_add_test(tc_core, test_parse_next_walks_forms);
