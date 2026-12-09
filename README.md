@@ -19,7 +19,7 @@ Libraries (`uthash`, `check`, `replxx`) are installed via vcpkg, which is compil
 
 ### Linux / macOS (CMake)
 
-Prerequisites: `gcc` (or clang), `cmake` (3.21+), `automake`, `autoconf`, `libtool`, plus `curl`, `zip`, `unzip`, `tar` and `pkg-config` for vcpkg.
+Prerequisites: `git`, a C and a C++ compiler (`gcc` and `g++`, or clang; replxx is C++), `cmake` (3.21+), `automake`, `autoconf`, `libtool`, plus `curl`, `zip`, `unzip` and `tar` for vcpkg. `pkg-config` is optional (some vcpkg ports use it if present).
 
 ```shell
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug   # first run bootstraps vcpkg and installs dependencies
