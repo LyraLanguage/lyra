@@ -73,11 +73,18 @@ class Invalid(Exception):
 
 
 def open_board():
-    """board.py's Board (lazy import, so the script works without the network for --dry-run)."""
-    import board
-    from lyra_github import refresh_token
-    refresh_token()
-    return board.Board()
+    """board.py's Board (lazy import, so the script works without the network for --dry-run).
+
+    Any failure (no network, expired auth, a changed board) becomes a clean error.
+    """
+    try:
+        import board
+        from lyra_github import refresh_token
+        refresh_token()
+        return board.Board()
+    except Exception as e:  # GhError, CalledProcessError, KeyError from a changed schema, ...
+        sys.exit(f"open_pr: can't reach the board: {e}\nNothing was pushed or created. "
+                 "Retry, or leave out --board and run board.py afterwards.")
 
 
 def parse_sections(text):
@@ -166,17 +173,28 @@ def merge_questions(old, new, replace=()):
     tail = (ANSWERED + tail.rstrip()) if sep else ""
     lines = [] if head.strip() == "None." else head.rstrip().split("\n")
     mine = split_questions(new)[0]
+    present_open = {(m.group(1) or "") + m.group(2)
+                    for m in re.finditer(r"^- \*\*(#\d+ )?(Q\d+)", head, re.M)}
     for key in replace:
         if key not in mine:
-            raise Invalid(f"--replace-question {key}: not in the ## Questions section")
+            raise Invalid(f"--replace-question {key}: not in the file's ## Questions section")
+        if key not in present_open:
+            raise Invalid(f"--replace-question {key}: not an open question on GitHub"
+                          + (" (it is answered)" if key in old else "") + "; nothing to replace")
 
     def span(key):  # (start, end) of an open bullet and its continuation lines
         for i, line in enumerate(lines):
             m = KEY.match(line)
             if m and (m.group(1) or "") + m.group(2) == key:
                 j = i + 1
-                while j < len(lines) and lines[j].strip() and not lines[j].startswith("- "):
-                    j += 1
+                while j < len(lines):
+                    k = j
+                    while k < len(lines) and not lines[k].strip():
+                        k += 1  # blank lines belong to the bullet only if an indented line follows
+                    if k < len(lines) and lines[k].startswith((" ", "\t")):
+                        j = k + 1
+                    else:
+                        break
                 return i, j
         return None
 
@@ -257,12 +275,13 @@ def main():
     ap.add_argument("--update", action="store_true", help="edit the current branch's PR")
     ap.add_argument("--replace-question", action="append", default=[], metavar="Qn",
                     help="with --update, overwrite GitHub's open question Qn with the file's "
-                         "(repeatable; by default existing IDs are never touched)")
+                         "(repeatable; only with --update; by default existing IDs are never touched)")
     ap.add_argument("--base", default="main")
     ap.add_argument("--draft", action="store_true")
     ap.add_argument("--label", action="store_true", help="apply the 'tier: <tier>' label")
     ap.add_argument("--board", action="store_true",
-                    help=f"add the PR to the decision board with Status '{BOARD_STATUS}' (board.py)")
+                    help=f"add the PR to the decision board, a new PR at Status '{BOARD_STATUS}' "
+                         "(with --update the status is left alone) (board.py)")
     ap.add_argument("--board-status", metavar="S", help="Status to set instead (implies --board)")
     ap.add_argument("--lean", metavar="TEXT", help="Lean text for the board item (implies --board)")
     ap.add_argument("--no-push", action="store_true", help="don't push the branch first")
@@ -282,6 +301,13 @@ def main():
             raise Invalid("need --closes N or --refs N")
         if not a.update and not a.title:
             raise Invalid("--title is required to open a PR")
+        for key in a.replace_question:
+            if not re.fullmatch(r"(#\d+ )?Q\d+", key):
+                raise Invalid(f"--replace-question {key!r}: expected an ID like Q3")
+        if a.replace_question and not a.update:
+            raise Invalid("--replace-question only applies with --update")
+        if a.replace_question and not sections.get("questions"):
+            raise Invalid("--replace-question needs a ## Questions section in the file")
     except Invalid as e:
         sys.exit(f"open_pr: {e}\nNothing was pushed or created.")
 
@@ -292,8 +318,11 @@ def main():
         if old:
             questions, reviewer = old[0], old[1]
             if questions and sections.get("questions"):
-                questions, added, replaced = merge_questions(
-                    questions, sections["questions"], a.replace_question)
+                try:
+                    questions, added, replaced = merge_questions(
+                        questions, sections["questions"], a.replace_question)
+                except Invalid as e:
+                    sys.exit(f"open_pr: {e}\nNothing was changed.")
                 print(f"open_pr: questions added: {', '.join(added) or 'none'}; "
                       f"replaced: {', '.join(replaced) or 'none'}; the rest left as on GitHub",
                       file=sys.stderr)
@@ -302,7 +331,10 @@ def main():
     board = None
     if a.board and not a.dry_run:
         board = open_board()  # before anything is created, so a bad status stops it early
-        status = board.status_name(a.board_status or BOARD_STATUS)
+        # --update must not reset a status someone moved on (Needs review, ...), so only an
+        # explicit --board-status sets one then; a new PR starts at BOARD_STATUS
+        wanted = a.board_status or (None if a.update else BOARD_STATUS)
+        status = board.status_name(wanted) if wanted else None
     body = build_body(sections, a.model, a.closes, a.refs, questions, reviewer)
     if a.dry_run:
         sys.stdout.buffer.write(body.encode("utf-8"))
@@ -326,8 +358,12 @@ def main():
     if a.label:
         run(["gh", "pr", "edit", url, "--add-label", f"tier: {tier}"])
     if board:
-        print(board.set(int(url.rstrip("/").rsplit("/", 1)[1]), status=status, lean=a.lean),
-              file=sys.stderr)
+        try:
+            print(board.set(int(url.rstrip("/").rsplit("/", 1)[1]), status=status, lean=a.lean),
+                  file=sys.stderr)
+        except (Exception, SystemExit) as e:
+            print(f"open_pr: the PR is up but the board update failed: {e}\n"
+                  f"Run: python .claude/bin/board.py {url.rsplit('/', 1)[1]}", file=sys.stderr)
     print(url)
 
 

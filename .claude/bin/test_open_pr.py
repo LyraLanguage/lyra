@@ -138,6 +138,19 @@ class UpdateMerge(unittest.TestCase):
         with self.assertRaises(op.Invalid):
             op.merge_questions(self.GITHUB, self.FILE, ["Q7"])
 
+    def test_replace_takes_the_bullets_second_paragraph_along(self):
+        gh = "- **Q1. A:** first.\n\n  second paragraph.\n\nStand-alone note.\n- **Q2. B:** b."
+        out, _, replaced = op.merge_questions(gh, "- **Q1. A:** new.", ["Q1"])
+        self.assertEqual(replaced, ["Q1"])
+        self.assertNotIn("second paragraph", out)
+        self.assertIn("- **Q1. A:** new.\n\nStand-alone note.\n- **Q2. B:** b.", out)
+
+    def test_replace_of_answered_or_absent_id_is_an_error(self):
+        for key, needle in (("Q9", "answered"), ("Q5", "not an open question")):
+            with self.assertRaises(op.Invalid) as cm:
+                op.merge_questions(self.GITHUB, self.FILE + f"\n- **{key}. X:** y.", [key])
+            self.assertIn(needle, str(cm.exception))
+
     def test_update_from_none(self):
         self.assertEqual(op.merge_questions("None.", "- **Q1. A:** b.")[0], "- **Q1. A:** b.")
 
@@ -157,7 +170,10 @@ class BoardFlag(unittest.TestCase):
             calls.append(cmd)
             if cmd[:3] == ["git", "branch", "--show-current"]:
                 return "feature"
-            return "https://github.com/LyraLanguage/lyra/pull/7" if cmd[:3] == ["gh", "pr", "create"] else ""
+            if cmd[:3] == ["gh", "pr", "view"] and cmd[-1] == ".number":
+                return "7"
+            url = "https://github.com/LyraLanguage/lyra/pull/7"
+            return url if cmd[:3] in (["gh", "pr", "create"], ["gh", "pr", "view"]) and cmd[-1] != ".body" else ""
 
         path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_test_pr_input.md")
         with open(path, "w", encoding="utf-8") as f:
@@ -186,6 +202,23 @@ class BoardFlag(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.run_main(["--board-status", "bogus"], calls)
         self.assertFalse([c for c in calls if c[:3] == ["gh", "pr", "create"]])
+
+    def test_update_board_does_not_reset_status(self):
+        fake, _ = self.run_main(["--update", "--board"])
+        fake.set.assert_called_once_with(7, status=None, lean=None)
+
+    def test_update_board_explicit_status_wins(self):
+        fake, _ = self.run_main(["--update", "--board-status", "In progress"])
+        fake.set.assert_called_once_with(7, status="In progress", lean=None)
+
+    def test_board_unreachable_is_a_clean_error_before_anything_is_created(self):
+        from unittest import mock
+        calls = []
+        with mock.patch.object(op, "refresh_token", create=True), \
+                mock.patch.dict(sys.modules, {"board": mock.Mock(Board=mock.Mock(side_effect=RuntimeError("offline")))}):
+            with self.assertRaises(SystemExit) as cm:
+                op.open_board()
+        self.assertIn("open_pr: can't reach the board: offline", str(cm.exception))
 
     def test_no_board_flag_leaves_board_alone(self):
         fake, _ = self.run_main([])
