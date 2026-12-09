@@ -110,7 +110,7 @@ Every built-in name: special forms, functions, macros and values. From a termina
 | [`panic`](process.md#panic) | function | Stop evaluation with an error message: `(panic "bad value: " (repr x))`. |
 | [`panic-with-status`](process.md#panic-with-status) | function | Like [`panic`](process.md#panic), but a script exits with `status` (an int 1-255) instead of 1. |
 | [`parse-int`](strings.md#parse-int) | function | The int written in string `s`, or [`missing`](dicts.md#missing) if it isn't one. |
-| [`print`](io.md#print) | function | Write the strings to stdout, then a newline. Returns [`nil`](lists.md#nil). |
+| [`print`](io.md#print) | function | Write the values to stdout, then a newline. Returns [`nil`](lists.md#nil). |
 | [`quasiquote`](quoting.md#quasiquote) | special form | Build a structure from a template, filling in holes. A backquote before a form is shorthand. |
 | [`quote`](quoting.md#quote) | special form | Return `form` itself, unevaluated. `'form` is shorthand. |
 | [`read`](meta.md#read) | function | Parse the first form in string `text` into data, without evaluating it. |
@@ -133,5 +133,5 @@ Every built-in name: special forms, functions, macros and values. From a termina
 | [`unquote`](quoting.md#unquote) | special form | In a [`quasiquote`](quoting.md#quasiquote) template, a hole filled with the value of `expr`. `,expr` is shorthand. |
 | [`unquote-splicing`](quoting.md#unquote-splicing) | special form | In a [`quasiquote`](quoting.md#quasiquote) template, splice the elements of the list `expr` into the surrounding list. `,@expr` is shorthand. |
 | [`values`](dicts.md#values) | function | A list of the values of dict `d`, in no particular order. |
-| [`write`](io.md#write) | function | Write the strings to stdout with no newline. Returns [`nil`](lists.md#nil). |
+| [`write`](io.md#write) | function | Write the values to stdout with no newline. Returns [`nil`](lists.md#nil). |
 | [`write-file`](io.md#write-file) | function | Write the string `text` to the file at `path`, creating or truncating it. |

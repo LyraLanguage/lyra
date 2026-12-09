@@ -100,7 +100,7 @@ Floats pass through. Floats are 32-bit, so ints beyond +-2^24 round to the neare
 
 Convert each value to a string and concatenate the results.
 
-`(string "n=" 42 " sym=" 'x)` is `"n=42 sym=x"`, and `(string)` is `""`. A string stays as is, a symbol becomes its name, an int prints in decimal and a float with six decimals (`(string 1.5)` is `"1.500000"`). Any other type (lists, booleans, dicts, ...) panics, naming the argument; use [`repr`](#repr) for those. To join many strings, [`join`](strings.md#join) is linear where repeated `string` is quadratic.
+`(string "n=" 42 " sym=" 'x)` is `"n=42 sym=x"`, and `(string)` is `""`. A string stays as is, a symbol becomes its name and an int prints in decimal. Every other type prints as [`repr`](#repr) does: `(string 1.5)` is `"1.5"`, `(string true)` is `"true"`, `(string '(1 "a"))` is `"(1 \"a\")"` (strings nested in a collection stay quoted) and `(string car)` is `"#<intrinsic>"`. Nothing panics. To join many strings, [`join`](strings.md#join) is linear where repeated `string` is quadratic.
 
 <a id="repr"></a>
 

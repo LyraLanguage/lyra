@@ -2560,22 +2560,21 @@ START_TEST(test_print)
     eval_string(&gc, closure, "(write \" world\")");
     eval_string(&gc, closure, "(write \"a\" \"b\" \"c\")");
     eval_string(&gc, closure, "(write)");
-    // Non-string arguments are type errors: panic, all-or-nothing (writes nothing)
-    ck_assert_panics(&gc, closure, "(write \"x\" 42)", "write requires string arguments");
-    ck_assert_panics(&gc, closure, "(write 42)", "write requires string arguments");
+    // Non-string arguments are converted with `string` (#173)
+    eval_string(&gc, closure, "(write \"x\" 42 'y 1.5 true '(1 \"a\"))");
 
-    // print adds a newline; (print) is just a newline; errors write nothing
+    // print adds a newline; (print) is just a newline; a non-string is converted
     eval_string(&gc, closure, "(print \"p\" \"q\")");
     eval_string(&gc, closure, "(print)");
-    ck_assert_panics(&gc, closure, "(print 1)", "print requires string arguments");
+    eval_string(&gc, closure, "(print 1)");
 
     intrinsic_set_print_stream(NULL);
     rewind(tmp);
-    char buf[64] = {0};
+    char buf[128] = {0};
     size_t n = fread(buf, 1, sizeof(buf) - 1, tmp);
     buf[n] = '\0';
     fclose(tmp);
-    ck_assert_str_eq(buf, "hello worldabcpq\n\n");
+    ck_assert_str_eq(buf, "hello worldabcx42y1.5true(1 \"a\")pq\n\n1\n");
 
 
     gc_free_all(&gc);
@@ -2667,8 +2666,6 @@ START_TEST(test_panic_programmer_errors)
     ck_assert_panics(&gc, closure, "(not)", "not expects exactly one argument, but got 0");
     ck_assert_panics(&gc, closure, "(get-var 42)", "get-var requires a symbol argument");
     ck_assert_panics(&gc, closure, "(symbol 42)", "symbol: cannot convert 42 to a symbol");
-    ck_assert_panics(&gc, closure, "(string '(1))", "string: cannot convert (1) to a string");
-    ck_assert_panics(&gc, closure, "(string \"a\" '(1) \"b\")", "string: cannot convert (1) to a string (argument 2)");
     ck_assert_panics(&gc, closure, "(expand-macro-once)",
                      "expand-macro-once requires exactly one argument (a quoted form)");
     ck_assert_panics(&gc, closure, "(load-file 42)", "load-file requires a string filename");
