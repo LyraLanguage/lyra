@@ -1,7 +1,7 @@
 """Merge an agent PR the way .claude/README.md ("Review tiers and merging") says, then tidy up.
 
   merge.py N --sha REVIEWED [--allow-tier specified|design]
-             [--check-merge-committer] [--check-merge-trees] [--dry-run]
+             [--no-check-merge-trees] [--dry-run]
   merge.py N --after-merge [--dry-run]
 
 It refuses, listing every reason at once, unless:
@@ -13,12 +13,12 @@ It refuses, listing every reason at once, unless:
     every commit since it is a merge: `git rev-list --no-merges <head>
     ^REVIEWED ^origin/main` prints nothing. Any commit it prints needs a
     re-review;
-  - with --check-merge-committer, every merge commit since REVIEWED was
-    committed by GitHub (`gh pr update-branch` or the web UI), not by hand;
-  - with --check-merge-trees, every merge commit since REVIEWED has exactly
-    the tree `git merge-tree --write-tree` gives for its parents, i.e. adds
-    nothing beyond what git merges automatically (a conflict resolution or
-    an extra edit fails, whoever committed it). Needs git 2.38 or later.
+  - every merge commit since REVIEWED has exactly the tree `git merge-tree
+    --write-tree` gives for its parents, i.e. adds nothing beyond what git
+    merges automatically: a conflict resolution or an extra edit fails,
+    whoever committed it (#198 Q3). This needs git 2.38 or later; an older
+    git is a refusal, never a silent pass. --no-check-merge-trees skips it,
+    with a warning: only for a merge someone has reviewed by other means.
 It warns, without refusing, when no reviewer review on the PR is on REVIEWED
 or names it. The interaction re-check (.claude/README.md, "Keeping PRs
 current") is a judgment, so it is not done here: do it, or decide to skip
@@ -143,14 +143,33 @@ def git_ok(*args, root=None):
     return subprocess.run(["git", "-C", root or repo_root(), *args], capture_output=True).returncode == 0
 
 
+class MergeTreeUnsupported(Exception):
+    pass
+
+
+OLD_GIT = ("this git can't run `git merge-tree --write-tree` ({detail}), so the merge-tree check "
+           "can't run: upgrade git to 2.38 or later, or pass --no-check-merge-trees")
+
+
+def merge_tree_result(returncode, stdout, stderr):
+    """The tree `git merge-tree --write-tree` printed, None on a conflict.
+
+    Raises MergeTreeUnsupported when git doesn't know --write-tree (before
+    2.38 it is a usage error, exit 129), and GhError on any other failure.
+    """
+    if returncode == 0:
+        return stdout.split("\n", 1)[0].strip()
+    if returncode == 1:
+        return None  # conflict
+    if returncode == 129 or "usage: git merge-tree" in stderr:
+        raise MergeTreeUnsupported(OLD_GIT.format(detail=stderr.strip().splitlines()[0] if stderr.strip() else f"exit {returncode}"))
+    raise GhError(f"git merge-tree --write-tree: {stderr.strip() or f'exit {returncode}'}")
+
+
 def auto_merge_tree(p1, p2, root=None):
     out = subprocess.run(["git", "-C", root or repo_root(), "merge-tree", "--write-tree", p1, p2],
                          capture_output=True, text=True)
-    if out.returncode == 1:
-        return None  # conflict
-    if out.returncode != 0:
-        raise GhError(f"git merge-tree: {out.stderr.strip()} (needs git 2.38 or later)")
-    return out.stdout.split("\n", 1)[0].strip()
+    return merge_tree_result(out.returncode, out.stdout, out.stderr)
 
 
 def fetch_problems(n, head):
@@ -163,7 +182,7 @@ def fetch_problems(n, head):
     return []
 
 
-def history_problems(head, sha, main_ref, check_committer, check_trees, root=None):
+def history_problems(head, sha, main_ref, check_trees=True, root=None):
     """Check the commits between the reviewed SHA and the head; return (problems, full reviewed SHA)."""
     reviewed = git("rev-parse", "--verify", "--quiet", f"{sha}^{{commit}}", check=False, root=root)
     if not reviewed:
@@ -176,20 +195,17 @@ def history_problems(head, sha, main_ref, check_committer, check_trees, root=Non
     extra = git("log", "--no-merges", "--format=  %h %an: %s", *since, root=root)
     if extra:
         problems.append("commits other than merges since the reviewed SHA (they need a re-review):\n" + extra)
-    if check_committer:
-        merges = git("log", "--merges", "--format=%h\t%cn\t%s", *since, root=root)
-        by_hand = [m for m in merges.splitlines() if m.split("\t")[1] != "GitHub"]
-        if by_hand:
-            problems.append("merge commits since the reviewed SHA not committed by GitHub "
-                            "(a hand-made merge needs a re-review):\n" +
-                            "\n".join("  " + m.replace("\t", " ", 2) for m in by_hand))
     if check_trees:
-        merges = []
-        for line in git("log", "--merges", "--format=%h %T %P", *since, root=root).splitlines():
-            short, tree, *parents = line.split()
-            auto = auto_merge_tree(*parents, root=root) if len(parents) == 2 else None
-            merges.append((short, len(parents), tree, auto))
-        problems += merge_tree_problems(merges)
+        try:
+            auto_merge_tree(head, head, root=root)  # probe, so an old git refuses even with no merges
+            merges = []
+            for line in git("log", "--merges", "--format=%h %T %P", *since, root=root).splitlines():
+                short, tree, *parents = line.split()
+                auto = auto_merge_tree(*parents, root=root) if len(parents) == 2 else None
+                merges.append((short, len(parents), tree, auto))
+            problems += merge_tree_problems(merges)
+        except MergeTreeUnsupported as e:
+            problems.append(str(e))
     return problems, reviewed
 
 
@@ -242,10 +258,9 @@ def main():
     ap.add_argument("--sha", help="the head SHA the reviewer passed")
     ap.add_argument("--allow-tier", action="append", default=[], choices=TIERS[1:],
                     help="also merge this tier (only once Ysanne has approved the PR); repeatable")
-    ap.add_argument("--check-merge-committer", action="store_true",
-                    help="require GitHub as committer of every merge commit since --sha")
-    ap.add_argument("--check-merge-trees", action="store_true",
-                    help="require every merge commit since --sha to equal the automatic merge of its parents")
+    ap.add_argument("--no-check-merge-trees", dest="check_merge_trees", action="store_false",
+                    help="skip checking that every merge since --sha equals the automatic merge of its "
+                         "parents (warns loudly; only when the merges were reviewed some other way)")
     ap.add_argument("--after-merge", action="store_true",
                     help="the PR is already merged: only update other PRs and the board")
     ap.add_argument("--dry-run", action="store_true", help="check and print the plan; change nothing")
@@ -262,13 +277,16 @@ def main():
             sys.exit(f"merge.py: #{n} is {pr['state'].lower()}, not merged; --after-merge is for merged PRs")
     else:
         check_origin()
+        if not args.check_merge_trees:
+            print("WARNING: --no-check-merge-trees: merge commits since the reviewed SHA are NOT checked. "
+                  "A hand-resolved conflict or an edit inside a merge would go in unreviewed.", file=sys.stderr)
         problems = gate_problems(pr, args.allow_tier)
         moved = fetch_problems(n, pr["headRefOid"])
         problems += moved
         reviewed = None
         if not moved:
             history, reviewed = history_problems(pr["headRefOid"], args.sha, "origin/main",
-                                                 args.check_merge_committer, args.check_merge_trees)
+                                                 check_trees=args.check_merge_trees)
             problems += history
         if reviewed:
             warning = review_warning(api_list(f"repos/{REPO}/pulls/{n}/reviews"), reviewed)

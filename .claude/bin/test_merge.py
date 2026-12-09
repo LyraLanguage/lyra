@@ -14,8 +14,12 @@ from datetime import datetime, timedelta, timezone
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from lyra_github import parse_since  # noqa: E402
-from merge import ci_problems, gate_problems, history_problems, merge_tree_problems, origin_matches, review_warning, tier_problems  # noqa: E402
+from unittest import mock  # noqa: E402
+
+import merge  # noqa: E402
+from lyra_github import GhError, parse_since  # noqa: E402
+from merge import (MergeTreeUnsupported, ci_problems, gate_problems, history_problems,  # noqa: E402
+                   merge_tree_problems, merge_tree_result, origin_matches, review_warning, tier_problems)
 
 
 def run_(name, conclusion="SUCCESS", status="COMPLETED"):
@@ -229,9 +233,10 @@ class History(unittest.TestCase):
         self.g("merge", "-q", "--no-edit", "main", env=env)
         return self.g("rev-parse", "HEAD")
 
-    def check(self, sha=None, committer=False, trees=False):
+    def check(self, sha=None, trees=False):
+        # trees=False by default so the non-tree tests also run on git < 2.38.
         return history_problems(self.g("rev-parse", "HEAD"), sha or self.reviewed, "main",
-                                committer, trees, root=self.root)[0]
+                                check_trees=trees, root=self.root)[0]
 
     def test_nothing_since_review(self):
         self.assertEqual(self.check(), [])
@@ -271,16 +276,28 @@ class History(unittest.TestCase):
     def test_unknown_sha_refused(self):
         self.assertIn("not a commit", self.check(sha="0123456789abcdef")[0])
 
-    def test_committer_check(self):
-        self.merge_main()
-        self.assertIn("not committed by GitHub", self.check(committer=True)[0])
-        self.g("reset", "-q", "--hard", self.reviewed)
-        self.merge_main(env=dict(self.env, GIT_COMMITTER_NAME="GitHub"))
-        self.assertEqual(self.check(committer=True), [])
+    def test_trees_on_by_default(self):
+        self.assertEqual(history_problems.__defaults__[0], True)
+
+    def test_old_git_refuses_loudly(self):
+        # Simulate git < 2.38: even with nothing since the review, the check must not pass silently.
+        def unsupported(*args, **kwargs):
+            raise MergeTreeUnsupported(merge.OLD_GIT.format(detail="usage: git merge-tree"))
+        with mock.patch.object(merge, "auto_merge_tree", unsupported):
+            p = self.check(trees=True)
+        self.assertEqual(len(p), 1)
+        self.assertIn("2.38", p[0])
+        self.assertIn("--no-check-merge-trees", p[0])
 
     @unittest.skipUnless(have_merge_tree(), "git merge-tree --write-tree needs git 2.38")
     def test_trees_pass_clean_merge(self):
         self.merge_main()
+        self.assertEqual(self.check(trees=True), [])
+
+    @unittest.skipUnless(have_merge_tree(), "git merge-tree --write-tree needs git 2.38")
+    def test_trees_pass_clean_merge_made_by_hand(self):
+        # #201's case: a merge an agent ran itself, committed as itself, with the automatic tree.
+        self.merge_main(env=dict(self.env, GIT_COMMITTER_NAME="lyra-agent-app[bot]"))
         self.assertEqual(self.check(trees=True), [])
 
     @unittest.skipUnless(have_merge_tree(), "git merge-tree --write-tree needs git 2.38")
@@ -308,6 +325,24 @@ class History(unittest.TestCase):
         self.g("add", "a.txt")
         self.g("commit", "-q", "--no-edit")
         self.assertIn("conflict", self.check(trees=True)[0])
+
+
+class MergeTreeResult(unittest.TestCase):
+    def test_tree(self):
+        self.assertEqual(merge_tree_result(0, "abc123\n", ""), "abc123")
+
+    def test_conflict(self):
+        self.assertIsNone(merge_tree_result(1, "abc123\nCONFLICT ...\n", ""))
+
+    def test_old_git_usage_error_is_unsupported(self):
+        with self.assertRaises(MergeTreeUnsupported) as cm:
+            merge_tree_result(129, "", "error: unknown option `write-tree'\nusage: git merge-tree <base> <b1> <b2>\n")
+        self.assertIn("upgrade git to 2.38", str(cm.exception))
+        self.assertIn("--no-check-merge-trees", str(cm.exception))
+
+    def test_other_failure_raises(self):
+        with self.assertRaises(GhError):
+            merge_tree_result(128, "", "fatal: not a valid object name")
 
 
 class Origin(unittest.TestCase):
