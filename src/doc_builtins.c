@@ -281,9 +281,10 @@ const BuiltinDoc builtin_docs[] = {
      "Convert each value to a string and concatenate the results.\n"
      "\n"
      "`(string \"n=\" 42 \" sym=\" 'x)` is `\"n=42 sym=x\"`, and `(string)` is `\"\"`. A string stays as "
-     "is, a symbol becomes its name, an int prints in decimal and a float with six decimals "
-     "(`(string 1.5)` is `\"1.500000\"`). Any other type (lists, booleans, dicts, ...) panics, naming the "
-     "argument; use `repr` for those. To join many strings, `join` is linear where repeated `string` "
+     "is, a symbol becomes its name and an int prints in decimal. Every other type prints as `repr` "
+     "does: `(string 1.5)` is `\"1.5\"`, `(string true)` is `\"true\"`, `(string '(1 \"a\"))` is "
+     "`\"(1 \\\"a\\\")\"` (strings nested in a collection stay quoted) and `(string car)` is `\"#<intrinsic>\"`. "
+     "Nothing panics. To join many strings, `join` is linear where repeated `string` "
      "is quadratic."},
     {"repr", "conversion", DOC_FUNCTION, "(repr x)",
      "The text form of any value, as the REPL prints it; the inverse of `read`.\n"
@@ -519,15 +520,17 @@ const BuiltinDoc builtin_docs[] = {
      "terminal, `lyra doc NAME` does the same, and `lyra doc --all` lists every built-in name."},
 
     // ---- Input and output -----------------------------------------------------
-    {"print", "io", DOC_FUNCTION, "(print *strings)",
-     "Write the strings to stdout, then a newline. Returns `nil`.\n"
+    {"print", "io", DOC_FUNCTION, "(print *values)",
+     "Write the values to stdout, then a newline. Returns `nil`.\n"
      "\n"
-     "Arguments must be strings; anything else panics before writing (convert with `string` or "
-     "`repr`). `(print \"a\" \"b\")` writes `ab`. Output is flushed after every call."},
-    {"write", "io", DOC_FUNCTION, "(write *strings)",
-     "Write the strings to stdout with no newline. Returns `nil`.\n"
+     "Arguments that aren't strings are converted as `string` does: `(print 3)` writes `3` and "
+     "`(print '(1 \"a\"))` writes `(1 \"a\")`. `(print \"a\" \"b\")` writes `ab`. Output is flushed "
+     "after every call."},
+    {"write", "io", DOC_FUNCTION, "(write *values)",
+     "Write the values to stdout with no newline. Returns `nil`.\n"
      "\n"
-     "Like `print` otherwise: arguments must be strings, and output is flushed after every call."},
+     "Like `print` otherwise: non-string arguments are converted as `string` does, and output is "
+     "flushed after every call."},
     {"read-file", "io", DOC_FUNCTION, "(read-file path)",
      "The whole contents of the file at `path` as a string, or `nil` if it can't be read.\n"
      "\n"
