@@ -1,18 +1,21 @@
 """Unit tests for merge.py's decision logic and lyra_github.parse_since.
 
-No network and no git: they exercise the pure functions only.
+No network. The History tests run git in a throwaway repo (skipped without git).
 Run: python .claude/bin/test_merge.py
 """
 
 import os
+import shutil
+import subprocess
 import sys
+import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from lyra_github import parse_since  # noqa: E402
-from merge import ci_problems, gate_problems, merge_tree_problems, origin_matches, review_warning, tier_problems  # noqa: E402
+from merge import ci_problems, gate_problems, history_problems, merge_tree_problems, origin_matches, review_warning, tier_problems  # noqa: E402
 
 
 def run_(name, conclusion="SUCCESS", status="COMPLETED"):
@@ -149,9 +152,18 @@ class Reviews(unittest.TestCase):
         r = [{"body": "**reviewer · #175 / PR #186**\n...", "commit_id": self.SHA}]
         self.assertIsNone(review_warning(r, self.SHA))
 
-    def test_review_naming_sha(self):
-        r = [{"body": "**reviewer · #175 / PR #186**, round 2\nReviewed head: `f68197f`", "commit_id": "9023146100"}]
+    def test_review_naming_sha_in_header(self):
+        r = [{"body": "**reviewer · #175 / PR #186**, round 2, head `f68197f`\nbody", "commit_id": "9023146100"}]
         self.assertIsNone(review_warning(r, self.SHA))
+
+    def test_sha_mentioned_below_header_does_not_count(self):
+        r = [{"body": "**reviewer · #175 / PR #186**, round 2, head `76f8abf`\n"
+                      "The bug came in with f68197f, see below.", "commit_id": "9023146100"}]
+        self.assertIsNotNone(review_warning(r, self.SHA))
+
+    def test_other_sha_in_header_does_not_count(self):
+        r = [{"body": "**reviewer · #175 / PR #186**, head `76f8abf`", "commit_id": "9023146100"}]
+        self.assertIsNotNone(review_warning(r, self.SHA))
 
     def test_no_matching_review_warns_with_reviewed_shas(self):
         r = [{"body": "**reviewer · x**", "commit_id": "1761d79b35aa", "submitted_at": "2026-12-09T01:00:00Z"},
@@ -162,6 +174,140 @@ class Reviews(unittest.TestCase):
 
     def test_no_reviews(self):
         self.assertIn("none", review_warning([], self.SHA))
+
+
+def have_merge_tree():
+    if not shutil.which("git"):
+        return False
+    with tempfile.TemporaryDirectory() as d:
+        subprocess.run(["git", "init", "-q", d], check=True)
+        # Unsupported option: usage error 129. Supported: fails on the bad revs with 128.
+        out = subprocess.run(["git", "-C", d, "merge-tree", "--write-tree", "HEAD", "HEAD"], capture_output=True)
+        return b"usage" not in out.stderr.lower()
+
+
+@unittest.skipUnless(shutil.which("git"), "git not on PATH")
+class History(unittest.TestCase):
+    """history_problems against a throwaway repo: main, and a PR branch reviewed at `reviewed`.
+
+    main:  base -- m1                     (m1 lands on main after the review)
+    pr:    base -- p1 = reviewed -- ...   (what each test adds after the review)
+    """
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.root = self._tmp.name
+        self.env = dict(os.environ, GIT_AUTHOR_NAME="Tester", GIT_AUTHOR_EMAIL="t@example.com",
+                        GIT_COMMITTER_NAME="Tester", GIT_COMMITTER_EMAIL="t@example.com")
+        self.env.pop("GIT_CONFIG_COUNT", None)
+        self.g("init", "-q", "-b", "main")
+        self.g("config", "commit.gpgsign", "false")
+        self.commit("a.txt", "one\ntwo\nthree\n", "base")
+        self.g("checkout", "-q", "-b", "pr")
+        self.reviewed = self.commit("b.txt", "pr work\n", "p1")
+        self.g("checkout", "-q", "main")
+        self.commit("c.txt", "main work\n", "m1")
+        self.g("checkout", "-q", "pr")
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def g(self, *args, env=None):
+        out = subprocess.run(["git", "-C", self.root, *args], capture_output=True, text=True, env=env or self.env)
+        if out.returncode != 0 and args[0] != "merge":
+            raise AssertionError(f"git {' '.join(args)}: {out.stderr}")
+        return out.stdout.strip()
+
+    def commit(self, path, text, msg, env=None):
+        with open(os.path.join(self.root, path), "w", newline="\n") as f:
+            f.write(text)
+        self.g("add", path)
+        self.g("commit", "-q", "-m", msg, env=env)
+        return self.g("rev-parse", "HEAD")
+
+    def merge_main(self, env=None):
+        self.g("merge", "-q", "--no-edit", "main", env=env)
+        return self.g("rev-parse", "HEAD")
+
+    def check(self, sha=None, committer=False, trees=False):
+        return history_problems(self.g("rev-parse", "HEAD"), sha or self.reviewed, "main",
+                                committer, trees, root=self.root)[0]
+
+    def test_nothing_since_review(self):
+        self.assertEqual(self.check(), [])
+
+    def test_clean_merge_of_main_passes(self):
+        self.merge_main()
+        self.assertEqual(self.check(), [])
+
+    def test_commit_after_review_refused(self):
+        self.commit("b.txt", "pr work, changed\n", "sneaky edit")
+        p = self.check()
+        self.assertEqual(len(p), 1)
+        self.assertIn("commits other than merges", p[0])
+        self.assertIn("sneaky edit", p[0])
+
+    def test_commit_after_review_hidden_behind_a_merge_refused(self):
+        self.commit("b.txt", "pr work, changed\n", "sneaky edit")
+        self.merge_main()
+        self.assertIn("sneaky edit", self.check()[0])
+
+    def test_commits_already_on_main_are_not_counted(self):
+        self.merge_main()
+        self.g("checkout", "-q", "main")
+        self.commit("d.txt", "more main\n", "m2")
+        self.g("checkout", "-q", "pr")
+        self.merge_main()
+        self.assertEqual(self.check(), [])
+
+    def test_sha_not_an_ancestor_refused(self):
+        self.g("checkout", "-q", "-b", "side", self.reviewed)
+        other = self.commit("e.txt", "elsewhere\n", "side")
+        self.g("checkout", "-q", "pr")
+        p = self.check(sha=other)
+        self.assertEqual(len(p), 1)
+        self.assertIn("not an ancestor", p[0])
+
+    def test_unknown_sha_refused(self):
+        self.assertIn("not a commit", self.check(sha="0123456789abcdef")[0])
+
+    def test_committer_check(self):
+        self.merge_main()
+        self.assertIn("not committed by GitHub", self.check(committer=True)[0])
+        self.g("reset", "-q", "--hard", self.reviewed)
+        self.merge_main(env=dict(self.env, GIT_COMMITTER_NAME="GitHub"))
+        self.assertEqual(self.check(committer=True), [])
+
+    @unittest.skipUnless(have_merge_tree(), "git merge-tree --write-tree needs git 2.38")
+    def test_trees_pass_clean_merge(self):
+        self.merge_main()
+        self.assertEqual(self.check(trees=True), [])
+
+    @unittest.skipUnless(have_merge_tree(), "git merge-tree --write-tree needs git 2.38")
+    def test_trees_refuse_merge_with_extra_edit(self):
+        self.g("merge", "-q", "--no-commit", "--no-ff", "main")
+        with open(os.path.join(self.root, "b.txt"), "w", newline="\n") as f:
+            f.write("edited inside the merge\n")
+        self.g("add", "b.txt")
+        self.g("commit", "-q", "--no-edit")
+        self.assertEqual(self.check(), [])  # the no-merges check alone can't see it
+        p = self.check(trees=True)
+        self.assertEqual(len(p), 1)
+        self.assertIn("tree differs", p[0])
+
+    @unittest.skipUnless(have_merge_tree(), "git merge-tree --write-tree needs git 2.38")
+    def test_trees_refuse_hand_resolved_conflict(self):
+        self.g("checkout", "-q", "main")
+        self.commit("a.txt", "one\nTWO from main\nthree\n", "m2")
+        self.g("checkout", "-q", "pr")
+        self.commit("a.txt", "one\nTWO from pr\nthree\n", "p2")
+        self.reviewed = self.g("rev-parse", "HEAD")
+        self.g("merge", "-q", "--no-edit", "main")  # conflicts
+        with open(os.path.join(self.root, "a.txt"), "w", newline="\n") as f:
+            f.write("one\nTWO resolved\nthree\n")
+        self.g("add", "a.txt")
+        self.g("commit", "-q", "--no-edit")
+        self.assertIn("conflict", self.check(trees=True)[0])
 
 
 class Origin(unittest.TestCase):

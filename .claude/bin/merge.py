@@ -115,28 +115,36 @@ def merge_tree_problems(merges):
 
 
 def review_warning(reviews, sha):
-    """None if a reviewer review is on `sha` or names it; otherwise a warning naming what was reviewed."""
+    """None if a reviewer review is on `sha` or names it in its header; otherwise a warning.
+
+    A review counts if it starts `**reviewer ·` and either GitHub recorded it on
+    `sha` (commit_id) or its first line, the header, names a prefix of `sha`.
+    A SHA mentioned further down the body doesn't count.
+    """
     mine = [r for r in reviews if (r.get("body") or "").startswith("**reviewer ·")]
     for r in mine:
-        if r.get("commit_id") == sha or any(sha.startswith(h) for h in HEX.findall(r["body"])):
+        header = r["body"].split("\n", 1)[0]
+        if r.get("commit_id") == sha or any(sha.startswith(h) for h in HEX.findall(header)):
             return None
     seen = ", ".join(f"{(r.get('commit_id') or '?')[:10]} ({(r.get('submitted_at') or '?')[:10]})" for r in mine)
-    return (f"warning: no `**reviewer ·` review on this PR is on {sha[:10]} or names it; "
+    return (f"warning: no `**reviewer ·` review on this PR is on {sha[:10]} or names it in its header; "
             f"reviewed commits: {seen or 'none'}. Check --sha is the head the reviewer passed.")
 
 
 # ---- git and gh ----
+# The git helpers take `root`, the repository to run in (default: this
+# script's clone), so test_merge.py can point them at a throwaway repo.
 
-def git(*args, check=True):
-    return run(["git", "-C", repo_root(), *args], check=check).rstrip()
-
-
-def git_ok(*args):
-    return subprocess.run(["git", "-C", repo_root(), *args], capture_output=True).returncode == 0
+def git(*args, check=True, root=None):
+    return run(["git", "-C", root or repo_root(), *args], check=check).rstrip()
 
 
-def auto_merge_tree(p1, p2):
-    out = subprocess.run(["git", "-C", repo_root(), "merge-tree", "--write-tree", p1, p2],
+def git_ok(*args, root=None):
+    return subprocess.run(["git", "-C", root or repo_root(), *args], capture_output=True).returncode == 0
+
+
+def auto_merge_tree(p1, p2, root=None):
+    out = subprocess.run(["git", "-C", root or repo_root(), "merge-tree", "--write-tree", p1, p2],
                          capture_output=True, text=True)
     if out.returncode == 1:
         return None  # conflict
@@ -145,26 +153,31 @@ def auto_merge_tree(p1, p2):
     return out.stdout.split("\n", 1)[0].strip()
 
 
-def history_problems(n, head, sha, check_committer, check_trees):
-    """Check the commits between the reviewed SHA and the head with local git."""
+def fetch_problems(n, head):
+    """Fetch origin and the PR's head; a problem if the head isn't what GitHub reported."""
     git("fetch", "--quiet", "origin")
     git("fetch", "--quiet", "origin", f"refs/pull/{n}/head")
     fetched = git("rev-parse", "FETCH_HEAD")
     if fetched != head:
-        return [f"head moved while checking: GitHub said {head[:10]}, fetch got {fetched[:10]}; run again"], None
-    reviewed = git("rev-parse", "--verify", "--quiet", f"{sha}^{{commit}}", check=False)
+        return [f"head moved while checking: GitHub said {head[:10]}, fetch got {fetched[:10]}; run again"]
+    return []
+
+
+def history_problems(head, sha, main_ref, check_committer, check_trees, root=None):
+    """Check the commits between the reviewed SHA and the head; return (problems, full reviewed SHA)."""
+    reviewed = git("rev-parse", "--verify", "--quiet", f"{sha}^{{commit}}", check=False, root=root)
     if not reviewed:
         return [f"--sha {sha} is not a commit in this repo (after fetching the PR)"], None
-    if not git_ok("merge-base", "--is-ancestor", reviewed, head):
+    if not git_ok("merge-base", "--is-ancestor", reviewed, head, root=root):
         return [f"--sha {reviewed[:10]} is not an ancestor of the head {head[:10]}: wrong SHA, "
                 "or the branch was rewritten since the review"], reviewed
-    since = (head, f"^{reviewed}", "^origin/main")
+    since = (head, f"^{reviewed}", f"^{main_ref}")
     problems = []
-    extra = git("log", "--no-merges", "--format=  %h %an: %s", *since)
+    extra = git("log", "--no-merges", "--format=  %h %an: %s", *since, root=root)
     if extra:
         problems.append("commits other than merges since the reviewed SHA (they need a re-review):\n" + extra)
     if check_committer:
-        merges = git("log", "--merges", "--format=%h\t%cn\t%s", *since)
+        merges = git("log", "--merges", "--format=%h\t%cn\t%s", *since, root=root)
         by_hand = [m for m in merges.splitlines() if m.split("\t")[1] != "GitHub"]
         if by_hand:
             problems.append("merge commits since the reviewed SHA not committed by GitHub "
@@ -172,9 +185,9 @@ def history_problems(n, head, sha, check_committer, check_trees):
                             "\n".join("  " + m.replace("\t", " ", 2) for m in by_hand))
     if check_trees:
         merges = []
-        for line in git("log", "--merges", "--format=%h %T %P", *since).splitlines():
+        for line in git("log", "--merges", "--format=%h %T %P", *since, root=root).splitlines():
             short, tree, *parents = line.split()
-            auto = auto_merge_tree(*parents) if len(parents) == 2 else None
+            auto = auto_merge_tree(*parents, root=root) if len(parents) == 2 else None
             merges.append((short, len(parents), tree, auto))
         problems += merge_tree_problems(merges)
     return problems, reviewed
@@ -250,9 +263,13 @@ def main():
     else:
         check_origin()
         problems = gate_problems(pr, args.allow_tier)
-        history, reviewed = history_problems(n, pr["headRefOid"], args.sha,
-                                             args.check_merge_committer, args.check_merge_trees)
-        problems += history
+        moved = fetch_problems(n, pr["headRefOid"])
+        problems += moved
+        reviewed = None
+        if not moved:
+            history, reviewed = history_problems(pr["headRefOid"], args.sha, "origin/main",
+                                                 args.check_merge_committer, args.check_merge_trees)
+            problems += history
         if reviewed:
             warning = review_warning(api_list(f"repos/{REPO}/pulls/{n}/reviews"), reviewed)
             if warning:
