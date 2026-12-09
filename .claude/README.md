@@ -71,7 +71,7 @@ Each agent file that writes on GitHub states this or points here (custodian and 
 
 ## Review tiers and merging
 
-Every agent PR carries one of three labels, `tier: mechanical`, `tier: specified` or `tier: design` (defined in `agents/reviewer.md`, applied by the coordinator once the reviewer has confirmed the tier). The bot merges `tier: mechanical` PRs itself, with a merge commit (`gh pr merge N --merge`), so the history keeps its "Merge pull request #N" shape. That needs the App to have write access to pull requests and contents.
+Every agent PR carries one of three labels, `tier: mechanical`, `tier: specified` or `tier: design` (defined in `agents/reviewer.md`, applied by the coordinator once the reviewer has confirmed the tier). The bot merges `tier: mechanical` PRs itself, with a merge commit pinned to the head the reviewer passed (`gh pr merge N --merge --match-head-commit <sha>`), so the history keeps its "Merge pull request #N" shape. The pin makes GitHub refuse the merge if the head moved since the review (a late push, or an `update-branch` nobody re-checked); take the SHA from the review, and re-review or re-check the interaction before merging a different one. That needs the App to have write access to pull requests and contents.
 
 The `main` ruleset requires all three CI jobs (Linux CMake, Linux Makefile, Windows MSVC) to pass before any merge, so GitHub itself refuses a merge on red CI. The coordinator still runs `gh pr checks N` before merging, as a courtesy, so it doesn't attempt a merge that would be refused. The reviewer posts its review as a plain comment review (`gh pr review N --comment`), because GitHub doesn't let an account approve or request changes on its own PR, and every agent PR is the bot's.
 

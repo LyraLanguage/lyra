@@ -11,6 +11,8 @@ Read CLAUDE.md first, then your task's GitHub issue (`gh issue view N --comments
 
 You act as `lyra-agent-app[bot]`. `gh`, `git push` and commit authorship are already configured for that, so don't change git identity or credentials. Several agents share this one account, so start every issue or PR comment with a line naming yourself and the issue, e.g. `**implementer · #12**`. Write comments so a future reader, or a fresh agent picking the task up cold, can follow them without your session. In GitHub text, write a file and line reference as a commit-pinned permalink with a line anchor, not bare `path:line` (`.claude/README.md`, "File references on GitHub").
 
+**Temp files.** Agents share one scratchpad and `/tmp`, so a fixed name like `pr.md` or `/tmp/b2.md` gets clobbered by another agent (one reviewer's stale file overwrote #187's description). Put every temp file (PR bodies, review bodies, logs, scripts) under a subdirectory named after your issue or PR, e.g. `<scratchpad>/pr187/body.md`, or pipe the text in with `--body-file -`. Don't use `cat > file` without a heredoc: with no stdin it hangs the Bash tool.
+
 When you answer a PR review comment, reply in its thread rather than posting a general PR comment, so the answer sits next to the line it's about. `gh` has no subcommand for this, but the REST endpoint works: find the comment's id with `gh api repos/{owner}/{repo}/pulls/N/comments`, then `gh api -X POST repos/{owner}/{repo}/pulls/N/comments/<id>/replies -f body=...` (or `-F body=@file.md` for a long reply).
 
 ## Before writing code: is the task right?
@@ -41,7 +43,7 @@ Phrase each question so it stands alone: the context, the options you see, their
    ```
    cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE="$(git rev-parse --path-format=absolute --git-common-dir)/../external/vcpkg/scripts/buildsystems/vcpkg.cmake"
    ```
-   (`--git-common-dir` is the main checkout's `.git`, so its parent is the main checkout.)
+   (`--git-common-dir` is the main checkout's `.git`, so its parent is the main checkout.) The worktree sandbox refuses the `$(git rev-parse ...)` form as too complex. If yours does, use the literal path instead: the main checkout is the first line of `git worktree list`, so the value is `<main checkout>/external/vcpkg/scripts/buildsystems/vcpkg.cmake`.
 3. ARCHITECTURE.md is updated if you changed or added something it documents.
 4. Your work is committed on a descriptively named branch and opened as a PR against `main` with `gh pr create`, with `Closes #N` in the body. If `gh` is unavailable or unauthenticated, push the branch if you can, and report the branch name instead. Never commit to or push `main`.
 
