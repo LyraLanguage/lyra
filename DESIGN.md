@@ -256,6 +256,8 @@ A letter before the `//` changes what the block means, as Python's string prefix
 - `r//` - raw: no escapes are expanded
 - `b//` - bytes: the block is a bytestring rather than a string (see Strings)
 
+Whether `//`, `f//` and `b//` lines expand escapes (`\n`, `\t`, ...), as Python's unprefixed strings do, is open: #146 Q2.
+
 Every line of a block carries the identical prefix, and mixing prefixes within a block is an error, worded so it offers both fixes: add the prefix to every line, or separate the two strings. Since the markers are then all the same width, the content of a prefixed block lines up just as an unprefixed one does, each line still means what it says without looking at its neighbours, and a forgotten `f` is caught rather than silently starting a second string. Decided in #146. Whether prefixes combine (Python allows `rb` and `fr`, but not `fb`) is open: #146 Q1.
 
 **Function Call Syntax:**
@@ -655,7 +657,7 @@ Lyra uses lightweight green threads (Go-style goroutines) for concurrency, not a
 - Cheap thread spawning (thousands/millions of threads)
 - M:N scheduling (many green threads on N OS threads)
 
-**Structured concurrency:** with green threads at the core, leaked tasks are a real risk. In Go, a goroutine can outlive everything that cares about it, so errors vanish and leaks are found in production. In Lyra every task's lifetime is bounded by a scope that waits for it, with cancellation propagating down and failures up (Trio nurseries, Kotlin coroutine scopes, Java's `StructuredTaskScope`). Decided in #18; the names `scope`, `spawn`, `await` and `spawn-daemon` below are placeholders.
+**Structured concurrency:** with green threads at the core, leaked tasks are a real risk. In Go, a goroutine can outlive everything that cares about it, so errors vanish and leaks are found in production. In Lyra every task's lifetime is bounded by a scope that waits for it, with cancellation propagating down and failures up (Trio nurseries, Kotlin coroutine scopes, Java's `StructuredTaskScope`). Decided in #18; the names `scope`, `spawn`, `await`, `spawn-daemon`, `with-timeout` and `checkpoint` below are placeholders.
 
 - **Tasks are spawned into an explicit scope object.** A scope can't exit until all its children have. A function that leaves work running after it returns has to be *given* a scope, so the call site shows it; otherwise, when a function returns, its work is done.
   ```scheme
@@ -850,7 +852,7 @@ let s := "hello 世界"
 Rust-style explicit sizing when performance matters:
 - `i8`, `i16`, `i32`, `i64` - signed integers
 - `u8`, `u16`, `u32`, `u64` - unsigned integers
-- `f32`, `f64` - floats
+- `f32`, `f64` - floats (whether these are NaN-free like the default `float`, and what the IEEE float type is called, is open: #17 Q1)
 - `Integer` - arbitrary precision (bigint behind the scenes)
 - `Rational` - exact rational numbers
 - `Complex` - complex numbers
@@ -863,7 +865,7 @@ Clear types, no implicit conversions, hardware-close when needed.
 
 **Floats are NaN-free by default (Erlang's model):** IEEE 754's NaN ≠ NaN breaks reflexivity, and every language that keeps NaN in its everyday float pays for it with friction (Rust can't `sort` or `max` floats), silent corruption (a NaN misorders a Python sort or loses a dict key), or two equalities that disagree (Java, Julia, Go). Lyra's default `float` can't hold NaN: an operation that would produce one panics there, with its source position, rather than surfacing later as a wrong sort or a lost key. So `float` has total equality, ordering and hashing, and `sort`, `max`, dedup, sets and dict keys just work on floats. Infinities stay, since they are ordered, and `-0.0 = 0.0`, hashing the same. A NaN coming in from outside (parsing, C interop, conversion from the IEEE type) is caught by a checked conversion.
 
-Code that wants IEEE semantics, NaN propagation included (numerics, C interop), opts into a separate IEEE float type. It implements only the partial traits, so sorting or keying on it needs an explicit total order such as IEEE 754 totalOrder. The cost of the default is a NaN check on float operations, which is invisible in the interpreter but measurable in compiled, vectorizable loops; those can use the IEEE type. Decided in #17, which revised an earlier decision that made every float partial-only.
+Code that wants IEEE semantics, NaN propagation included (numerics, C interop), opts into a separate IEEE float type. It implements only the partial traits, so sorting or keying on it needs an explicit total order such as IEEE 754 totalOrder. The cost of the default is a NaN check on float operations, which is invisible in the interpreter but measurable in compiled, vectorizable loops; those can use the IEEE type. Keeping NaN out of the default float, rather than making every float partial-only as Rust does, was decided in #17.
 
 ## Standard Library
 
