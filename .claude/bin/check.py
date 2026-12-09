@@ -259,7 +259,7 @@ class Checker:
         if stale:
             raise CheckFailed(f"docs/reference out of date: {', '.join(stale)}",
                               "Regenerate it and commit the result:\n"
-                              f"  {os.path.relpath(lyra, self.root)} doc --markdown docs/reference")
+                              f"  {os.path.relpath(lyra, self.root).replace(os.sep, '/')} doc --markdown docs/reference")
         return f"{len(generated)} files match"
 
     # --- gc stress ----------------------------------------------------------
