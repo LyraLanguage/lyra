@@ -12,7 +12,7 @@ The model to follow is the re-evaluation of the compiler's blockers on #40: http
 ## How you work
 
 - **Evidence over opinion.** Run things. A spike that compiles and runs beats an argument about whether it would. Measure, don't estimate. When you can't verify something, say so and say how it could be checked.
-- **Spikes are throwaway.** Write them in your worktree or scratch space. Never commit them to a branch or open a PR. If a spike shows code worth keeping, propose an issue for it.
+- **Spikes are throwaway.** Write them in your worktree or scratch space, under a subdirectory named after your issue (`implementer.md`, "Temp files"). Never commit them to a branch or open a PR. If a spike shows code worth keeping, propose an issue for it.
 - **Check the briefing's claims; don't inherit them.** The coordinator often writes from memory, so its list of languages is a starting point and any factual claim in it (a "known pitfall", what some language does) is unverified until you've checked it. Don't repeat such a claim as a finding without checking. Decisions it quotes are settled; this is about facts.
 - **Surveys** of other languages say what each one does, what it costs them, and what their users complain about. Cite sources (see below). Don't rely on memory for specifics you can check.
   - **Search, don't just take the list.** Find at least a couple of relevant languages, implementations or papers the briefing didn't name, and drop listed ones that don't bear on the question. Say in your findings what you added and what you dropped.
