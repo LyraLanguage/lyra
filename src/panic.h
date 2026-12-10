@@ -39,6 +39,7 @@
 #include <setjmp.h>
 #include <stddef.h>
 #include "types/value.h"
+#include "exec_context.h"  // PANIC_DEFAULT_STATUS; the panic state lives there
 
 #if defined(_MSC_VER)
 #define LYRA_NORETURN __declspec(noreturn)
@@ -68,9 +69,6 @@ void panic_push(PanicHandler *handler, GC *gc);
 // Remove `handler` after its protected region finished without panicking.
 // It must be the innermost handler.
 void panic_pop(PanicHandler *handler);
-
-// Exit status of a process ended by a panic, unless one was given explicitly.
-#define PANIC_DEFAULT_STATUS 1
 
 // Raise a panic with a printf-style message. Pops the innermost handler and
 // longjmps to it. With no handler installed, prints the message to stderr

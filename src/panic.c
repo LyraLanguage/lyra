@@ -1,55 +1,51 @@
 #include "panic.h"
+#include "exec_context.h"
 #include "gc.h"
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-// Messages longer than this are truncated. A fixed static buffer keeps the
-// panic path free of allocation (nothing to leak or free after the jump).
-#define PANIC_MESSAGE_MAX 1024
-
-static PanicHandler *innermost = NULL;
-// The message is `message_length` bytes and may contain NULs (a `(panic ...)`
-// message is the program's own bytes). A NUL always follows it, so
-// panic_message() is also a C string, cut at the first NUL.
-static char message[PANIC_MESSAGE_MAX];
-static size_t message_length = 0;
-static int exit_status = PANIC_DEFAULT_STATUS;
+// The panic state (handler chain, last message and status) lives in the
+// current ExecContext (exec_context.h), so each thread of execution unwinds
+// only to its own handlers.
 
 void panic_push(PanicHandler *handler, GC *gc) {
     handler->gc = gc;
     handler->root_depth = gc ? gc_root_depth(gc) : 0;
-    handler->prev = innermost;
-    innermost = handler;
+    ExecContext *ctx = exec_context_current();
+    handler->prev = ctx->panic_innermost;
+    ctx->panic_innermost = handler;
 }
 
 void panic_pop(PanicHandler *handler) {
     // Tolerate a mismatched pop rather than corrupting the chain; it can only
     // happen through a C-side bug, and the handler being popped is then
     // already gone.
-    if (innermost == handler) {
-        innermost = handler->prev;
+    ExecContext *ctx = exec_context_current();
+    if (ctx->panic_innermost == handler) {
+        ctx->panic_innermost = handler->prev;
     }
 }
 
 const char *panic_message(void) {
-    return message;
+    return exec_context_current()->panic_message;
 }
 
 size_t panic_message_length(void) {
-    return message_length;
+    return exec_context_current()->panic_message_length;
 }
 
 int panic_exit_status(void) {
-    return exit_status;
+    return exec_context_current()->panic_exit_status;
 }
 
 void panic_report(void) {
     fflush(stdout);
     // Every byte of the message, NULs included, as print/write do on stdout
+    ExecContext *ctx = exec_context_current();
     fputs("panic: ", stderr);
-    fwrite(message, 1, message_length, stderr);
+    fwrite(ctx->panic_message, 1, ctx->panic_message_length, stderr);
     fputc('\n', stderr);
     fflush(stderr);
 }
@@ -60,29 +56,32 @@ void lyra_exit(int status) {
     exit(status);
 }
 
-// The message is already in `message`; record the status and unwind.
+// The message is already in the current context; record the status and unwind.
 LYRA_NORETURN static void panic_raise(int status) {
-    exit_status = status;
+    ExecContext *ctx = exec_context_current();
+    ctx->panic_exit_status = status;
 
-    PanicHandler *handler = innermost;
+    PanicHandler *handler = ctx->panic_innermost;
     if (handler == NULL) {
         panic_report();
         lyra_exit(status);
     }
 
-    innermost = handler->prev;
+    ctx->panic_innermost = handler->prev;
     // Drop the roots of every frame the jump skips (see "GC safety" in panic.h)
     if (handler->gc) gc_root_restore(handler->gc, handler->root_depth);
     longjmp(handler->env, 1);
 }
 
 LYRA_NORETURN static void vpanic(int status, const char *fmt, va_list args) {
-    int n = vsnprintf(message, sizeof(message), fmt, args);
+    ExecContext *ctx = exec_context_current();
+    char *message = ctx->panic_message;
+    int n = vsnprintf(message, PANIC_MESSAGE_MAX, fmt, args);
     if (n < 0) {
         message[0] = '\0';
         n = 0;
     }
-    message_length = (size_t)n < sizeof(message) ? (size_t)n : sizeof(message) - 1;
+    ctx->panic_message_length = (size_t)n < PANIC_MESSAGE_MAX ? (size_t)n : PANIC_MESSAGE_MAX - 1;
     panic_raise(status);
 }
 
@@ -99,8 +98,10 @@ void lyra_panic_with_status(int status, const char *fmt, ...) {
 }
 
 void lyra_panic_bytes(int status, const char *bytes, size_t length) {
-    message_length = length < sizeof(message) ? length : sizeof(message) - 1;
-    memmove(message, bytes, message_length);  // bytes may be panic_message()
-    message[message_length] = '\0';
+    ExecContext *ctx = exec_context_current();
+    size_t n = length < PANIC_MESSAGE_MAX ? length : PANIC_MESSAGE_MAX - 1;
+    memmove(ctx->panic_message, bytes, n);  // bytes may be panic_message()
+    ctx->panic_message[n] = '\0';
+    ctx->panic_message_length = n;
     panic_raise(status);
 }
