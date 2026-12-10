@@ -2,7 +2,54 @@
 
 A functional-first programming language with modern ergonomics, aiming for high performance and native concurrency.
 
-**Status**: Early development - currently a basic Scheme interpreter in C with a mark-and-sweep garbage collector. See [DESIGN.md](DESIGN.md) for long-term goals and influences.
+**Status**: Early development. Today Lyra is a tree-walking interpreter in C for a Lisp-syntax core: immutable lists, persistent dicts and sets, guaranteed tail calls, pattern matching, macros, multi-file modules and built-in documentation, on a mark-and-sweep garbage collector. That interpreter is scaffolding: the language described in [DESIGN.md](DESIGN.md), with indentation-based syntax, a type system, a compiler and native concurrency, is still ahead.
+
+## A taste of Lyra
+
+Save this as `taste.lyra` in the repository root (the `import` loads the example module in [`math/`](math/)):
+
+```lisp
+(import math (square))
+
+(define words '(apple pear apple fig pear apple))
+(define counts
+  (foldl (lambda (d w) (assoc d w (+ 1 (get d w 0)))) (dict) words))
+(print "apples: " (get counts 'apple) ", figs: " (get counts 'fig))
+
+(fn sum-squares (n acc)
+  (if (= n 0) acc (sum-squares (- n 1) (+ acc (square n)))))
+(print (sum-squares 1000 0))
+```
+
+```console
+$ lyra taste.lyra
+apples: 3, figs: 1
+333833500
+```
+
+`assoc` returns a new dict and leaves the old one unchanged, and `sum-squares` is a loop: tail calls are guaranteed, so it runs in constant stack however large `n` is.
+
+## Running Lyra
+
+After [building](#building-from-source), the executable is `build/lyra` (`build\Debug\lyra.exe` on Windows). Source files use the `.lyra` extension.
+
+```shell
+lyra                       # start the REPL
+lyra file.lyra             # run a file
+lyra -c '(print (+ 1 2))'  # run code given on the command line
+lyra file.lyra a b         # pass arguments; the program reads them with (command-line-args)
+lyra doc foldl             # show the documentation of a built-in name
+lyra --help                # everything else
+```
+
+Interpreter flags go before the file; everything after the file (or after `-c CODE`) belongs to the program. See [ARCHITECTURE.md](ARCHITECTURE.md#cli-usage) for the details.
+
+## Documentation
+
+- [docs/reference/](docs/reference/index.md): every built-in name, generated from the same docs `lyra doc NAME` (or `(doc name)` in the REPL) prints.
+- [DESIGN.md](DESIGN.md): the long-term language vision (syntax, types, concurrency).
+- [ARCHITECTURE.md](ARCHITECTURE.md): how the interpreter is built (GC, evaluator, modules), plus write-ups of past bugs.
+- [PRINCIPLES.md](PRINCIPLES.md): the design principles behind past decisions.
 
 ## Building from source
 
@@ -67,4 +114,8 @@ A test binary can also be run directly: `test_eval` runs its default tier and `t
 
 ### Continuous integration
 
-GitHub Actions (`.github/workflows/ci.yml`) builds Lyra and runs both test tiers on every pull request and every push to `main`, on Linux and on Windows (CMake + MSVC). See [ARCHITECTURE.md](ARCHITECTURE.md#continuous-integration) for details.
+GitHub Actions (`.github/workflows/ci.yml`) builds Lyra and runs both test tiers on every pull request and every push to `main`, on Linux and on Windows (CMake + MSVC). A further Linux job runs them under GC stress mode, where every allocation triggers a full collection, so a value the C code forgot to keep alive fails at once instead of rarely. See [ARCHITECTURE.md](ARCHITECTURE.md#continuous-integration) for details.
+
+## Contributing
+
+Run `python .claude/bin/check.py` before pushing: it builds, runs both test builds (normal and GC stress), and checks that `docs/reference/` is up to date. Most work on Lyra is done by Claude agents under a coordinator; [CLAUDE.md](CLAUDE.md) and [.claude/](.claude/README.md) describe that workflow.
