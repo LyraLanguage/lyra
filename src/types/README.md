@@ -4,7 +4,7 @@
 
 ## Adding or changing a type
 A new type touches all of these, or they drift apart:
-- `value.h`'s `ValueType` (prefixed `TYPE_`, see "Names" below) and a constructor here.
+- `value.h`'s `ValueType` (prefixed `TYPE_`, see "Names" below and [../platform/README.md](../platform/README.md#rules)) and a constructor here.
 - `gc_trace` in gc/gc.c if it holds GC pointers.
 - `values_equal` (value.c): different types are never equal.
 - `value_hash.c`: `a = b` must imply `hash(a) == hash(b)`. A type without total equality (floats, functions, macros) must be rejected by `value_unhashable_part`.
@@ -12,7 +12,7 @@ A new type touches all of these, or they drift apart:
 - The type predicates and `doc/doc_builtins.c`.
 
 ## Rules
-- **Names:** `windows.h` defines bare `INT`, `FLOAT`, `BOOLEAN`, `STRING` and many other short words, and must be able to share a translation unit with `value.h` (tests/test_windows_headers.c checks this under MSVC). So enum constants and other globals carry a prefix (`TYPE_INT`, `GC_CONS`); never name a bare all-caps constant after a common word.
+- **Names:** enum constants and other globals carry a prefix (`TYPE_INT`, `GC_CONS`), because `value.h` must share a translation unit with `windows.h`; the rule is in [../platform/README.md](../platform/README.md#rules).
 - **Truthiness goes through `is_truthy`** (boolean.c): only `false` and `nil` are falsy. Don't test `FALSE`/`NIL` inline; this is expected to become strict booleans (#64), and one helper keeps that change in one place.
 - **Equality is `values_equal`,** used by `=`, `match` and dict/set keys alike, so they can't drift apart. Strings compare by length and bytes (NULs included), never `strcmp`.
 - **Symbols:** `as_symbol` holds the identity key. An interned symbol's key is its name; an uninterned one (`gensym`, `unique`) is `name '\0' <serial>`, so no interned name can equal it (interned names never contain NUL, which `symbol` enforces). Compare with `symbol_eq`, recognize keywords and special forms with `symbol_is(v, "quote")` (interned only), and strip a `*` variadic prefix with `symbol_key_suffix`. Don't `strcmp` symbol bodies: that compares only print names. `missing` is a static uninterned symbol with key `missing\0builtin`.

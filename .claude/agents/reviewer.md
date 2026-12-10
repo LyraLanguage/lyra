@@ -16,7 +16,7 @@ To build it, run the tests or probe behaviour, make your own scratch worktree in
 ## What to check
 
 1. **Decisions.** For each decision the PR implements, does the code do what was decided: names, behaviour, error wording, scope? Quote the decision and point at the code. Something decided but missing, or done but never decided, is a finding.
-2. **Correctness.** Bugs, unhandled cases, GC rooting (see CLAUDE.md's memory boundary), platform differences (Windows/MSVC vs Linux), leaks on error paths. "What failure looks like" below says where to look hardest.
+2. **Correctness.** Bugs, unhandled cases, GC rooting (see the rooting rule in `src/gc/README.md`), platform differences (Windows/MSVC vs Linux), leaks on error paths. "What failure looks like" below says where to look hardest.
 3. **Tests.** Is the new behaviour tested, including error paths? Name the specific cases that are missing. Does the default tier stay fast (PRINCIPLES.md)?
 4. **Regression test, for a bug fix.** A PR that fixes a bug must name a test that fails without the fix (the implementer gives it under **Testing**). Check it yourself, as below. A missing test, or one that passes without the fix, is blocking, unless the implementer states why the fix can't be tested this way (a build or CI change, a fix to a test itself, a condition CI can't reproduce) and you agree.
 5. **Docs.** Is the README of each touched `src/` directory (or ARCHITECTURE.md) updated where the change touches a rule it states, and the doc string where it changes a built-in's behaviour? Is DESIGN.md still true?
