@@ -4,16 +4,16 @@
 #include <check.h>
 #include <stdbool.h>
 #include <string.h>
-#include "../src/cli.h"
-#include "../src/eval.h"
-#include "../src/parser.h"
-#include "../src/prelude.h"
-#include "../src/closure.h"
-#include "../src/gc.h"
-#include "../src/panic.h"
-#include "../src/program_args.h"
-#include "../src/repr.h"
-#include "../src/types/value.h"
+#include "cli/cli.h"
+#include "eval/eval.h"
+#include "reader/parser.h"
+#include "builtins/prelude.h"
+#include "eval/closure.h"
+#include "gc/gc.h"
+#include "panic/panic.h"
+#include "cli/program_args.h"
+#include "types/repr.h"
+#include "types/value.h"
 
 #define PARSE(opts, ...)                                                       \
     char *argv_[] = {"lyra", __VA_ARGS__};                                     \

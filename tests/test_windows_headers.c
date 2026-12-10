@@ -7,7 +7,7 @@
 #ifdef _WIN32
 #include <windows.h>
 #endif
-#include "../src/types/value.h"
+#include "types/value.h"
 
 START_TEST(test_value_h_coexists_with_windows_h) {
     ValueType t = TYPE_INT;

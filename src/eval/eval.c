@@ -1,0 +1,556 @@
+#include "eval/eval.h"
+#include "eval/call.h"
+#include "eval/closure.h"
+#include "types/list.h"
+#include "types/symbol.h"
+#include <stdio.h>
+#include <string.h>
+#include "reader/parser.h"
+#include "panic/panic.h"
+#include "types/repr.h"
+#include "panic/stack_guard.h"
+
+// Enable debug output with -DDEBUG_QUASIQUOTE
+#ifdef DEBUG_QUASIQUOTE
+#define DEBUG_QQ_PRINT(...) fprintf(stderr, __VA_ARGS__)
+#else
+#define DEBUG_QQ_PRINT(...) ((void)0)
+#endif
+
+// Forward declaration
+Value *eval_quasiquote(GC *gc, Closure *closure, Value *expr);
+
+Value *eval_args(GC *gc, Closure *closure, Value *args) {
+    // If the args are nil, nothing to do
+    if (is_nil(args)) {
+        return args;
+    }
+
+    Value *result = NULL;
+    Value *end = NULL;
+    // `result` keeps `end` alive; `args` is the rest still to evaluate
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, closure);
+    GC_ROOT(gc, args);
+    GC_ROOT(gc, result);
+
+    // Walk the list
+    for (; !is_nil(args); args = list_tail(args)) {
+        // Evaluate the item first, then append a cell holding it (which
+        // keeps the value alive across its own allocation)
+        Value *value = eval_s_expr(gc, closure, list_head(args));
+        Value *next = gc_alloc_cons_value(gc, value, NIL);
+
+        // Add cons to end of result list
+        if (result == NULL) {
+            result = end = next;
+        } else {
+            end->data.as_cons->cdr = next;
+            end = next;
+        }
+    }
+
+    gc_root_restore(gc, roots);
+    return result;
+}
+
+// ---- Quasiquote --------------------------------------------------------------
+//
+// Templates nest, as in Common Lisp, R7RS (4.2.8) and Clojure. `depth` counts
+// the quasiquotes enclosing a subtemplate beyond the outermost one: each inner
+// `quasiquote` raises it by one, and each `unquote` or `unquote-splicing`
+// lowers it by one for its argument. Only an unquote reached at depth 0 is
+// evaluated; deeper quasiquote and unquote forms are rebuilt in the output, so
+// they are left for the inner template to fill when it is itself evaluated:
+//
+//   `(a `(b ,(c ,x)))  with x = 5  =>  (a (quasiquote (b (unquote (c 5)))))
+
+static Value *qq_template(GC *gc, Closure *closure, Value *expr, int depth);
+
+// Panic unless the quasiquote-family form `form` has exactly one argument.
+// Checked at every depth, so a malformed form is reported where it is written
+// rather than only when an inner template finally reaches it.
+static void qq_check_arity(Value *form, const char *name) {
+    int argc = list_length(form) - 1;
+    if (argc != 1) {
+        lyra_panic("%s expects exactly 1 argument, but got %d", name, argc);
+    }
+}
+
+// Evaluate the argument of the depth-0 form `(unquote-splicing expr)` and
+// return the list it gives, panicking if it is not a list.
+static Value *qq_eval_splice(GC *gc, Closure *closure, Value *splice_form) {
+    qq_check_arity(splice_form, "unquote-splicing");
+    Value *spliced_list = eval_s_expr(gc, closure, list_index(splice_form, 1));
+    if (spliced_list->type != TYPE_CONS) {
+        lyra_panic("unquote-splicing expects a list, but got %s",
+                   utstring_body(repr(gc, spliced_list)));
+    }
+    return spliced_list;
+}
+
+// True iff `v` is a non-empty list whose head is the interned symbol `name`.
+static bool qq_form_is(Value *v, const char *name) {
+    return v->type == TYPE_CONS && !is_nil(v) && symbol_is(list_head(v), name);
+}
+
+// Process the elements of `list` as subtemplates at `depth` and return the
+// rebuilt list. An element `(unquote-splicing xs)` at depth 0 is evaluated and
+// its elements are spliced in; at any other depth it is an ordinary element.
+//
+// At depth 1, an element `(unquote (unquote-splicing xs))` (`,,@xs`) or
+// `(unquote-splicing (unquote-splicing xs))` (`,@,@xs`) has a depth-0 `,@` as
+// its whole argument. As in Common Lisp (CLtL2 22.1.3), it becomes one
+// `(unquote v)` (or `(unquote-splicing v)`) per element `v` of `xs`, spliced
+// into this list, so `unquote` keeps exactly one argument and an empty `xs`
+// contributes nothing: `(a `(b ,,@xs)) with xs = (p q) gives
+// (a (quasiquote (b (unquote p) (unquote q)))).
+static Value *qq_list(GC *gc, Closure *closure, Value *list, int depth) {
+    Value *result = NIL;
+    Value *spliced_list = NIL;
+    // `list` keeps `curr` alive
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, closure);
+    GC_ROOT(gc, list);
+    GC_ROOT(gc, result);
+    GC_ROOT(gc, spliced_list);
+
+    for (Value *curr = list; !is_nil(curr); curr = list_tail(curr)) {
+        Value *elem = list_head(curr);
+
+        if (depth == 0 && qq_form_is(elem, "unquote-splicing")) {
+            spliced_list = qq_eval_splice(gc, closure, elem);
+            for (Value *splice_curr = spliced_list; !is_nil(splice_curr); splice_curr = list_tail(splice_curr)) {
+                list_push(gc, list_head(splice_curr), &result);
+            }
+            continue;
+        }
+
+        if (depth == 1 && (qq_form_is(elem, "unquote") || qq_form_is(elem, "unquote-splicing"))) {
+            Value *head = list_head(elem);
+            qq_check_arity(elem, symbol_is(head, "unquote") ? "unquote" : "unquote-splicing");
+            Value *arg = list_index(elem, 1);
+            if (qq_form_is(arg, "unquote-splicing")) {
+                spliced_list = qq_eval_splice(gc, closure, arg);
+                // `head` is reachable from `list`, and each element from `spliced_list`
+                for (Value *splice_curr = spliced_list; !is_nil(splice_curr); splice_curr = list_tail(splice_curr)) {
+                    size_t form_roots = gc_root_depth(gc);
+                    Value *form = NIL;
+                    GC_ROOT(gc, form);
+                    list_push(gc, list_head(splice_curr), &form);
+                    list_push(gc, head, &form);
+                    list_push(gc, form, &result);
+                    gc_root_restore(gc, form_roots);
+                }
+                continue;
+            }
+        }
+
+        Value *processed = qq_template(gc, closure, elem, depth);
+        list_push(gc, processed, &result);
+    }
+
+    gc_root_restore(gc, roots);
+    return list_reverse(gc, result);
+}
+
+// Process one subtemplate at `depth` (see the comment above).
+static Value *qq_template(GC *gc, Closure *closure, Value *expr, int depth) {
+    stack_guard_check();
+    DEBUG_QQ_PRINT("DEBUG QQ: template at depth %d\n", depth);
+    // Atoms, nil included, are literal
+    if (expr->type != TYPE_CONS || is_nil(expr)) {
+        return expr;
+    }
+
+    Value *head = list_head(expr);
+    int arg_depth = depth;
+    if (symbol_is(head, "quasiquote")) {
+        qq_check_arity(expr, "quasiquote");
+        arg_depth = depth + 1;
+    } else if (symbol_is(head, "unquote")) {
+        qq_check_arity(expr, "unquote");
+        if (depth == 0) {
+            DEBUG_QQ_PRINT("DEBUG QQ: evaluating unquote\n");
+            return eval_s_expr(gc, closure, list_index(expr, 1));
+        }
+        arg_depth = depth - 1;
+    } else if (symbol_is(head, "unquote-splicing")) {
+        qq_check_arity(expr, "unquote-splicing");
+        // At depth 0 the enclosing list splices it (qq_list); reaching it
+        // here means it is not in a list, e.g. `,@xs
+        if (depth == 0) {
+            lyra_panic("unquote-splicing used outside a list");
+        }
+        arg_depth = depth - 1;
+    } else {
+        return qq_list(gc, closure, expr, depth);
+    }
+
+    // A nested quasiquote-family form: keep its head and process its
+    // argument one level in or out. A depth-0 `,@` as that argument is
+    // spliced per form by the enclosing qq_list (`,,@xs`, see there); one
+    // reaching this point is not in a list, e.g. `(a `,,@xs), and panics
+    // in the recursive call.
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, head);
+    Value *rest = qq_template(gc, closure, list_index(expr, 1), arg_depth);
+    GC_ROOT(gc, rest);
+    Value *form = NIL;
+    GC_ROOT(gc, form);
+    list_push(gc, rest, &form);
+    list_push(gc, head, &form);
+    gc_root_restore(gc, roots);
+    return form;
+}
+
+// Evaluate the template of a `(quasiquote template)` form
+Value *eval_quasiquote(GC *gc, Closure *closure, Value *expr) {
+    return qq_template(gc, closure, expr, 0);
+}
+
+// ---- Proper tail calls ------------------------------------------------------
+//
+// Lyra guarantees proper tail calls (ARCHITECTURE.md "Tail Calls"): a call in
+// tail position must not grow the C stack. `run` is the evaluator proper, a
+// trampoline over one of two states:
+//
+//   - evaluate `expr` in `closure`             (callable == NULL)
+//   - apply `callable` to `args` in `closure`  (callable != NULL)
+//
+// Every tail position replaces the state and loops instead of recursing.
+// Applying a derived function evaluates all but the last body form and
+// continues with the last one in the new closure. A derived macro's expansion
+// is continued with in the caller's closure. Intrinsic special forms (`if`,
+// `begin`, `and`, `or`, `match`, `apply`) hand their tail position back by returning
+// `eval_tail(...)` / `apply_tail(...)`, which park the next state in
+// `pending` and return the TAIL_CALL marker. Only `run` ever sees the marker:
+// every intrinsic is invoked from `run`, which consumes `pending` as soon as
+// the intrinsic returns.
+//
+// GC: any allocation may collect, so `run` roots its state (closure, expr,
+// callable, args) and the callable being applied for its whole activation.
+// That also covers every intrinsic: its `closure` and `args` are run's, so
+// they and everything reachable from them stay alive while it runs. `pending`
+// is rooted by every active `run` too. Today it is written by an intrinsic's
+// last action and read back before anything can allocate, so that is only a
+// safety net, but it keeps the slot visible to a moving collector (#62). `run`
+// clears it after reading, so it never keeps a finished call's state alive.
+
+static Value tail_call_marker;
+#define TAIL_CALL (&tail_call_marker)
+
+static struct {
+    Closure *closure;
+    Value *expr;
+    Callable *callable;
+    Value *args;
+} pending;
+
+Value *eval_tail(Closure *closure, Value *expr) {
+    pending.closure = closure;
+    pending.expr = expr;
+    pending.callable = NULL;
+    pending.args = NULL;
+    return TAIL_CALL;
+}
+
+Value *apply_tail(Closure *closure, Callable *callable, Value *args) {
+    pending.closure = closure;
+    pending.expr = NULL;
+    pending.callable = callable;
+    pending.args = args;
+    return TAIL_CALL;
+}
+
+Value *eval_body_tail(GC *gc, Closure *closure, Value *body) {
+    if (is_nil(body)) {
+        return NIL;
+    }
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, closure);
+    GC_ROOT(gc, body);
+    while (!is_nil(list_tail(body))) {
+        eval_s_expr(gc, closure, list_head(body));
+        body = list_tail(body);
+    }
+    gc_root_restore(gc, roots);
+    return eval_tail(closure, list_head(body));
+}
+
+// The call frame for applying `derived` to the arguments `arg_exprs`,
+// evaluated in `caller`, bound straight into the frame's slots without
+// building an argument list first. Only for plain parameter lists (symbols,
+// optionally a final variadic) whose arity the arguments match; returns NULL
+// for anything else, before evaluating anything, and the caller takes the
+// general path (eval_args, then bind_args), which also reports the arity
+// panic exactly as before. Arguments are evaluated left to right either way.
+static Closure *bind_arg_exprs(GC *gc, Closure *caller, Derived *derived, Value *arg_exprs) {
+    size_t fixed = 0;
+    size_t slots = 0;  // the parameters that bind a name (not `_` / `*_`)
+    bool variadic = false;
+    for (Value *p = derived->params; !is_nil(p); p = list_tail(p)) {
+        Value *param = list_head(p);
+        if (param->type == TYPE_VARIADIC_MARKER) {
+            variadic = true;  // always the last parameter (process_params)
+        } else if (param->type == TYPE_SYMBOL) {
+            fixed++;
+        } else {
+            return NULL;  // destructuring
+        }
+        if (!is_throwaway_param(param)) {
+            slots++;
+        }
+    }
+    size_t given = 0;
+    for (Value *a = arg_exprs; !is_nil(a); a = list_tail(a)) {
+        given++;
+    }
+    if (variadic ? given < fixed : given != fixed) {
+        return NULL;
+    }
+
+    // `frame` is reachable only from this C local while the arguments are
+    // evaluated (like eval_args' partial list), so it's rooted. `derived`
+    // points into the callable `run` is applying, which run roots.
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, caller);
+    GC_ROOT(gc, arg_exprs);
+    Closure *frame = make_frame(gc, derived->closure, slots);
+    GC_ROOT(gc, frame);
+    Value *p = derived->params;
+    for (size_t i = 0; i < fixed; i++, p = list_tail(p), arg_exprs = list_tail(arg_exprs)) {
+        // A `_` argument is still evaluated (for its effects), then dropped.
+        Value *arg = eval_s_expr(gc, caller, list_head(arg_exprs));
+        if (!is_throwaway_param(list_head(p))) {
+            set_param(gc, frame, list_head(p)->data.as_symbol, arg);
+        }
+    }
+    if (variadic) {
+        Value *rest = eval_args(gc, caller, arg_exprs);
+        if (!is_throwaway_param(list_head(p))) {
+            set_param(gc, frame, list_head(p)->data.as_symbol, rest);
+        }
+    }
+    gc_root_restore(gc, roots);
+    return frame;
+}
+
+// Leave `run`, dropping its roots. `value` is computed before the roots go.
+#define RUN_RETURN(value)                       \
+    do {                                        \
+        Value *run_result_ = (value);           \
+        gc_root_restore(gc, run_roots);         \
+        return run_result_;                     \
+    } while (0)
+
+// `_` is a throwaway: it binds nothing, so evaluating it (as a value or as a
+// call head) is always a mistake, even if a global `_` happens to exist. A
+// runtime check because a definition-time scan can't tell a read from `_`
+// used as macro syntax, quoted data or a `match` pattern.
+static void reject_throwaway_read(Value *symbol) {
+    if (is_throwaway_param(symbol)) {
+        lyra_panic("`_` is a throwaway and cannot be read");
+    }
+}
+
+// Whether `symbol` is the name `macro` was defined under (Callable.name).
+// Compared by key, so an uninterned name matches only itself (symbol.h).
+static bool is_macro_own_name(Callable *macro, Value *symbol) {
+    UT_string *name = macro->name;
+    UT_string *key = symbol->data.as_symbol;
+    return name != NULL && utstring_len(name) == utstring_len(key) &&
+           memcmp(utstring_body(name), utstring_body(key), utstring_len(key)) == 0;
+}
+
+static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Value *args) {
+    // Once per C frame, before this frame roots anything: tail calls loop
+    // below in the same frame, so only nested (non-tail) evaluation reaches
+    // it again.
+    stack_guard_check();
+    // A derived function's call frame when the evaluate step already bound
+    // its arguments (bind_arg_exprs); NULL means bind `args` when applying.
+    Closure *frame = NULL;
+    Callable *target = NULL;  // the callable being applied
+    size_t run_roots = gc_root_depth(gc);
+    GC_ROOT(gc, closure);
+    GC_ROOT(gc, expr);
+    GC_ROOT(gc, callable);
+    GC_ROOT(gc, args);
+    GC_ROOT(gc, target);
+    GC_ROOT(gc, frame);
+    GC_ROOT(gc, pending.closure);
+    GC_ROOT(gc, pending.expr);
+    GC_ROOT(gc, pending.callable);
+    GC_ROOT(gc, pending.args);
+
+    for (;;) {
+        if (callable == NULL) {
+            // ---- Evaluate `expr` in `closure` ----
+            if (expr->type == TYPE_SYMBOL) {
+                reject_throwaway_read(expr);
+                Value *value = get_var(closure, expr->data.as_symbol);
+                if (value == NULL) {
+                    lyra_panic("undefined variable: `%s`", utstring_body(expr->data.as_symbol));
+                }
+                RUN_RETURN(value);
+            }
+            // Everything but a non-empty list evaluates to itself; () is nil.
+            if (expr->type != TYPE_CONS || is_nil(expr)) {
+                RUN_RETURN(expr);
+            }
+
+            // A derived-macro call evaluated before: carry on with its
+            // memoized expansion, in its place (#120). Checked before the head
+            // is looked up, so a call site stays expanded even if its head is
+            // later rebound, to a new macro or to anything else.
+            Value *memo = expr->data.as_cons->expansion;
+            if (memo != NULL) {
+                expr = memo;
+                continue;
+            }
+
+            Value *head = list_head(expr);
+            Value *value;
+            bool head_is_param = false;  // a symbol head bound by a parameter or pattern (set_param)
+            if (head->type == TYPE_SYMBOL) {
+                // Special form: quote
+                if (symbol_is(head, "quote")) {
+                    if (list_length(expr) != 2) {
+                        lyra_panic("quote expects exactly 1 argument, but got %d", list_length(expr) - 1);
+                    }
+                    // Just return the first argument unevaluated
+                    RUN_RETURN(list_index(expr, 1));
+                }
+
+                // Special form: quasiquote
+                if (symbol_is(head, "quasiquote")) {
+                    if (list_length(expr) != 2) {
+                        lyra_panic("quasiquote expects exactly 1 argument, but got %d",
+                                   list_length(expr) - 1);
+                    }
+                    Value *template = list_index(expr, 1);
+                    RUN_RETURN(eval_quasiquote(gc, closure, template));
+                }
+
+                // Normal function/macro lookup
+                reject_throwaway_read(head);
+                value = get_var_binding(closure, head->data.as_symbol, &head_is_param);
+                if (value == NULL) {
+                    lyra_panic("undefined variable used as function/macro: `%s`",
+                               utstring_body(head->data.as_symbol));
+                }
+            } else if (head->type == TYPE_CONS) {
+                value = eval_s_expr(gc, closure, head);
+                if (value == NULL) {
+                    lyra_panic("call head evaluated to no value: %s", utstring_body(repr(gc, head)));
+                }
+            } else {
+                lyra_panic("not callable: %s", utstring_body(repr(gc, head)));
+            }
+
+            // Call `value` with the rest of `expr`: evaluated arguments for a
+            // function, unevaluated ones for a macro.
+            if (value->type == TYPE_FUNCTION) {
+                callable = value->data.as_function;
+                if (callable->type == DERIVED_FUNCTION) {
+                    frame = bind_arg_exprs(gc, closure, &callable->data.as_derived, list_tail(expr));
+                }
+                args = frame != NULL ? NULL : eval_args(gc, closure, list_tail(expr));
+            } else if (value->type == TYPE_MACRO) {
+                Callable *macro = value->data.as_macro;
+                // A macro is compile-time syntax, used by its own name
+                // (#120). One reached by evaluating a head expression,
+                // through a run-time binding (a lambda or `let` parameter, a
+                // `match` variable: `f` inside `map`, whatever it's called),
+                // or through a `define` under another name (an alias) is a
+                // run-time value: panic before expanding, so no memo lands on
+                // code that other calls share.
+                if (head->type != TYPE_SYMBOL || head_is_param || !is_macro_own_name(macro, head)) {
+                    panic_macro_as_value("", macro);
+                }
+                if (macro->type == DERIVED_MACRO) {
+                    // Expand this call site once and memoize the expansion
+                    // on it (Cons.expansion, value.h), then evaluate the
+                    // expansion in the CALLER's closure, in the macro call's
+                    // own (tail) position. expand_derived_macro roots the
+                    // macro's parts; `expr` is rooted above.
+                    Value *expansion = expand_derived_macro(gc, macro->data.as_derived, list_tail(expr));
+                    if (expansion == NULL) {
+                        RUN_RETURN(NULL);
+                    }
+                    expr->data.as_cons->expansion = expansion;
+                    expr = expansion;
+                    continue;
+                }
+                callable = macro;  // a special form: applied to its unevaluated arguments
+                args = list_tail(expr);
+            } else {
+                lyra_panic("not callable: %s", utstring_body(repr(gc, value)));
+            }
+            continue;
+        }
+
+        // ---- Apply `callable` to `args` in `closure` ----
+        target = callable;
+        callable = NULL;
+        Value *result;
+        switch (target->type) {
+            case DERIVED_FUNCTION: {
+                // The body runs in a fresh child of the closure captured at
+                // definition; its last form is in tail position. The caller's
+                // closure isn't needed any more, so the new frame takes its
+                // (rooted) place.
+                Derived *derived = &target->data.as_derived;
+                closure = frame != NULL
+                        ? frame
+                        : bind_args(gc, derived->closure, derived->params, args);
+                frame = NULL;
+                result = eval_body_tail(gc, closure, derived->definition);
+                break;
+            }
+            case DERIVED_MACRO:
+                // Derived macros are expanded in the evaluate step above, and
+                // `apply` and `call` refuse macros, so this is never reached.
+                lyra_panic("internal error: a derived macro reached the apply step");
+            case INTRINSIC_FUNCTION:
+            case INTRINSIC_MACRO:
+                result = target->data.as_intrinsic(gc, closure, args);
+                break;
+            default:
+                lyra_panic("internal error: unknown callable type %d", target->type);
+        }
+
+        if (result != TAIL_CALL) {
+            RUN_RETURN(result);
+        }
+        closure = pending.closure;
+        expr = pending.expr;
+        callable = pending.callable;
+        args = pending.args;
+        pending.closure = NULL;
+        pending.expr = NULL;
+        pending.callable = NULL;
+        pending.args = NULL;
+    }
+}
+
+Value *eval_s_expr(GC *gc, Closure *closure, Value *expr) {
+    return run(gc, closure, expr, NULL, NULL);
+}
+
+Value *call(GC *gc, Closure *closure, Callable *callable, Value *args) {
+    if (callable->type == DERIVED_MACRO || callable->type == INTRINSIC_MACRO) {
+        panic_macro_as_value("", callable);  // compile-time only (#120)
+    }
+    return run(gc, closure, NULL, callable, args);
+}
+
+Value *eval(GC *gc, Closure *closure, char *lyra) {
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, closure);
+    Value *s_expr = parse(gc, lyra);
+    gc_root_restore(gc, roots);
+    Value *value = eval_s_expr(gc, closure, s_expr);
+    return value;
+}

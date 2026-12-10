@@ -7,16 +7,16 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdbool.h>
-#include "../src/doc.h"
-#include "../src/eval.h"
-#include "../src/parser.h"
-#include "../src/prelude.h"
-#include "../src/closure.h"
-#include "../src/gc.h"
-#include "../src/intrinsics.h"
-#include "../src/panic.h"
-#include "../src/types/value.h"
-#include "../src/types/list.h"
+#include "doc/doc.h"
+#include "eval/eval.h"
+#include "reader/parser.h"
+#include "builtins/prelude.h"
+#include "eval/closure.h"
+#include "gc/gc.h"
+#include "builtins/intrinsics.h"
+#include "panic/panic.h"
+#include "types/value.h"
+#include "types/list.h"
 #ifdef _WIN32
 #include <direct.h>
 #else
