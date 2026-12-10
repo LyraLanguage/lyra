@@ -26,7 +26,8 @@ const DocGroup doc_groups[] = {
      "everything else, including `0` and `\"\"`, is truthy."},
     {"arithmetic", "Arithmetic",
      "Integer and float arithmetic. Operands must all be ints or all floats: there is no implicit "
-     "conversion, so use `float` or `int` to convert."},
+     "conversion, so use `float` or `int` to convert. Floats are 32-bit and never NaN: an operation "
+     "whose result would be NaN, such as `inf` minus `inf`, panics. Infinities are allowed."},
     {"comparison", "Equality and comparison",
      "`=` compares any two values; `<`, `<=`, `>` and `>=` order two numbers of the same type or two "
      "strings."},
@@ -40,8 +41,9 @@ const DocGroup doc_groups[] = {
     {"functions", "Calling functions", "Calling a function on a computed list of arguments, and recursion helpers."},
     {"dicts", "Dicts and sets",
      "Persistent (immutable) hash maps and sets: every operation returns a new value and leaves its "
-     "arguments unchanged. Keys and members must have total equality, so floats, functions and macros "
-     "(also nested inside a list) are rejected."},
+     "arguments unchanged. Keys and members must have total equality, so functions and macros "
+     "(also nested inside a list) are rejected. Floats are fine, since they are never NaN; `0.0` and "
+     "`-0.0` are the same key, and `1` and `1.0` are different keys."},
     {"strings", "Strings",
      "UTF-8 text addressed by byte offset. There is no character type: a byte is an int 0-255. "
      "Failures that aren't type errors return `missing` instead of panicking. See also `count`, "
@@ -207,23 +209,24 @@ const BuiltinDoc builtin_docs[] = {
      "Sum of the numbers. `(+)` is `0`.\n"
      "\n"
      "All operands must be ints or all floats; mixing them panics. Int arithmetic wraps around on "
-     "overflow (two's complement)."},
+     "overflow (two's complement). A float sum that would be NaN (`inf` plus `-inf`) panics."},
     {"-", "arithmetic", DOC_FUNCTION, "(- x)\n(- x *numbers)",
      "Subtract the rest of the numbers from `x`, or negate `x` if it is alone.\n"
      "\n"
      "`(- 10 3 2)` is `5` and `(- 5)` is `-5`. All operands must be ints or all floats. Int arithmetic "
-     "wraps around on overflow. `(-)` panics."},
+     "wraps around on overflow. A float result that would be NaN (`inf` minus `inf`) panics, as does "
+     "`(-)`."},
     {"*", "arithmetic", DOC_FUNCTION, "(* *numbers)",
      "Product of the numbers. `(*)` is `1`.\n"
      "\n"
      "All operands must be ints or all floats; mixing them panics. Int arithmetic wraps around on "
-     "overflow."},
+     "overflow. A float product that would be NaN (`0.0` times `inf`) panics."},
     {"/", "arithmetic", DOC_FUNCTION, "(/ x)\n(/ x *numbers)",
      "Divide `x` by the rest of the numbers, always giving a float; alone, the reciprocal `1/x`.\n"
      "\n"
      "Ints are converted to float first, as in Python 3: `(/ 7 2)` is `3.5` and `(/ 4)` is `0.25`. "
-     "Floats are 32-bit, so ints above 2^24 lose precision. Mixing an int and a float panics, as does "
-     "division by zero and `(/)`. For integer division use `divmod`."},
+     "Floats are 32-bit, so ints above 2^24 lose precision. Mixing an int and a float panics, as do "
+     "division by zero, a result that would be NaN (`inf` divided by `inf`) and `(/)`. For integer division use `divmod`."},
     {"divmod", "arithmetic", DOC_FUNCTION, "(divmod a b)",
      "Integer quotient and remainder of `a` by `b`, as the list `(quotient remainder)`.\n"
      "\n"
@@ -400,11 +403,11 @@ const BuiltinDoc builtin_docs[] = {
      "A dict built from `(key value)` pairs, both parts evaluated: `(dict ('a 1) ('b (+ 1 1)))`.\n"
      "\n"
      "A repeated key keeps its last value. `(dict)` is the empty dict. Anything other than a "
-     "two-element list panics, as does a key without total equality (a float, function or macro)."},
+     "two-element list panics, as does a key without total equality (a function or macro)."},
     {"set", "dicts", DOC_FUNCTION, "(set *members)",
      "A set of the given members: `(set 'a 'b 'c)`. Duplicates collapse.\n"
      "\n"
-     "`(set)` is the empty set. A member without total equality (a float, function or macro) panics."},
+     "`(set)` is the empty set. A member without total equality (a function or macro) panics."},
     {"get", "dicts", DOC_FUNCTION, "(get d key)\n(get d key default)",
      "The value stored under `key` in dict `d`, or `missing` (or `default`, if given) when absent.\n"
      "\n"

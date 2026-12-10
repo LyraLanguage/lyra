@@ -145,15 +145,12 @@ static Value *gen_int(GC *gc) {
     }
 }
 
-// Floats are unhashable (#17), so a dict key or set member can't hold one. gen_key turns
-// this on while it builds.
-static bool no_floats;
-
 // A value `read` alone gives back: no true/false, dicts or sets anywhere inside.
+// Floats can be dict keys and set members too, since they are never NaN (#218).
 static Value *gen_plain(GC *gc, int depth) {
     switch (rng_below(depth > 0 ? 6 : 4)) {
         case 0: return gen_int(gc);
-        case 1: return no_floats ? gen_int(gc) : make_float(gc, gen_float_value());
+        case 1: return make_float(gc, gen_float_value());
         case 2: return gen_string(gc);
         case 3: return gen_symbol(gc);
         default: {
@@ -168,11 +165,7 @@ static Value *gen_plain(GC *gc, int depth) {
 }
 
 static Value *gen_key(GC *gc, int depth) {
-    bool saved = no_floats;
-    no_floats = true;
-    Value *k = gen_plain(gc, depth);
-    no_floats = saved;
-    return k;
+    return gen_plain(gc, depth);
 }
 
 // A value whose printed text must be evaluated to rebuild it: true/false, dicts and
@@ -185,11 +178,8 @@ static Value *gen_evaluable(GC *gc, int depth) {
         int n = (int)rng_below(7);
         for (int i = 0; i < n; i++) {
             Value *k;
-            if (rng_below(4) == 0 && depth > 0) {  // a dict or set as a member: no floats anywhere inside
-                bool saved = no_floats;
-                no_floats = true;
+            if (rng_below(4) == 0 && depth > 0) {  // a dict or set as a member
                 k = gen_evaluable(gc, depth - 1);
-                no_floats = saved;
             } else {
                 k = gen_key(gc, 1);
             }

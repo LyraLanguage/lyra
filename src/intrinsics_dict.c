@@ -56,7 +56,6 @@ static Value *expect_dict_or_set(GC *gc, const char *name, Value *v) {
 
 static const char *kind_name(Value *v) {
     switch (v->type) {
-        case TYPE_FLOAT: return "a float";
         case TYPE_FUNCTION: return "a function";
         case TYPE_MACRO: return "a macro";
         case TYPE_EVAL_ENV: return "an evaluation context";

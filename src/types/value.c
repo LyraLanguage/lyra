@@ -38,6 +38,8 @@ bool values_equal(Value *a, Value *b) {
         case TYPE_INT:
             return a->data.as_int == b->data.as_int;
         case TYPE_FLOAT:
+            // Total, since floats are never NaN (#218). -0.0 equals 0.0, and
+            // value_hash agrees.
             return a->data.as_float == b->data.as_float;
         case TYPE_BOOLEAN:
             return a->data.as_boolean == b->data.as_boolean;

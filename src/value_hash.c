@@ -16,6 +16,7 @@ enum {
     HASH_TAG_SYMBOL = 5,
     HASH_TAG_DICT = 6,
     HASH_TAG_SET = 7,
+    HASH_TAG_FLOAT = 8,
 };
 
 static void hash_into(Hasher *h, Value *v);
@@ -47,6 +48,17 @@ static void hash_into(Hasher *h, Value *v) {
             hasher_write_u8(h, HASH_TAG_INT);
             hasher_write_u64(h, (uint64_t)(int64_t)v->data.as_int);
             break;
+        case TYPE_FLOAT: {
+            // -0.0 and 0.0 are equal (values_equal uses C's ==), so they hash
+            // alike. Floats are never NaN, so every other float's bits are
+            // its own.
+            float f = v->data.as_float;
+            uint32_t bits = 0;
+            if (f != 0.0f) memcpy(&bits, &f, sizeof bits);
+            hasher_write_u8(h, HASH_TAG_FLOAT);
+            hasher_write_u64(h, (uint64_t)bits);
+            break;
+        }
         case TYPE_BOOLEAN:
             hasher_write_u8(h, HASH_TAG_BOOLEAN);
             hasher_write_u8(h, v->data.as_boolean ? 1 : 0);
@@ -100,6 +112,7 @@ Value *value_unhashable_part(Value *v) {
     stack_guard_check();
     switch (v->type) {
         case TYPE_INT:
+        case TYPE_FLOAT:
         case TYPE_BOOLEAN:
         case TYPE_STRING:
         case TYPE_SYMBOL:
@@ -117,7 +130,7 @@ Value *value_unhashable_part(Value *v) {
             champ_foreach(v->data.as_champ, check_dict_value, &acc);
             return acc.found;
         }
-        default:  // TYPE_FLOAT, TYPE_FUNCTION, TYPE_MACRO, TYPE_VARIADIC_MARKER, TYPE_EVAL_ENV
+        default:  // TYPE_FUNCTION, TYPE_MACRO, TYPE_VARIADIC_MARKER, TYPE_EVAL_ENV
             return v;
     }
 }
