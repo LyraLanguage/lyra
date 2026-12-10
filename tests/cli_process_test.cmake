@@ -354,13 +354,13 @@ file(WRITE "${WORK}/bom-bad.lyra" "﻿)\n")
 file(MAKE_DIRECTORY "${WORK}/bommod")
 file(WRITE "${WORK}/bommod/m.lyra" "﻿(module bommod (export bom-val) (define bom-val 42))\n")
 file(WRITE "${WORK}/bom-import.lyra" "﻿(import bommod (bom-val))\n(print (repr bom-val))\n")
-file(WRITE "${WORK}/bom-load.lyra" "(%eval-string (load-file \"bom.lyra\"))\n(print (repr (count (read-file \"bom.lyra\"))))\n")
+file(WRITE "${WORK}/bom-load.lyra" "(%eval-string (load-file \"bom.lyra\"))\n(print (repr (> (count (read-file \"bom.lyra\")) (count (load-file \"bom.lyra\")))))\n")
 run("file: a leading ﻿ is skipped" EXPECT_STATUS 0 EXPECT_OUT "bom ok" ARGS bom.lyra)
 run("file: positions do not count the ﻿" EXPECT_STATUS 1
     EXPECT_ERR_CONTAINS "Syntax error: unmatched ')' (line 1, column 1)" ARGS bom-bad.lyra)
 run("file: an imported module may start with a ﻿" EXPECT_STATUS 0 EXPECT_OUT "42" ARGS bom-import.lyra)
 run("file: load-file skips a ﻿, read-file keeps it" EXPECT_STATUS 0 EXPECT_OUT "bom ok
-21" ARGS bom-load.lyra)
+true" ARGS bom-load.lyra)
 run("file: a ﻿ in the middle is not stripped" EXPECT_STATUS 1 EXPECT_OUT "a"
     EXPECT_ERR_CONTAINS "undefined variable" ARGS bom-mid.lyra)
 run("-c: a leading ﻿ is not stripped" EXPECT_STATUS 1
