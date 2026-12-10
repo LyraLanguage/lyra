@@ -124,6 +124,13 @@ class UnderReview(unittest.TestCase):
         self.assertEqual([a for i, a in enumerate(args) if i and args[i - 1] == "--remove-label"],
                          ["under-review", "ready-to-merge"])
 
+    def test_label_failure_is_reported_not_raised(self):
+        p = dict(pr(), number=7, labels=labels("under-review"))
+        with mock.patch.object(merge, "gh", side_effect=GhError("gh pr edit: boom")):
+            with mock.patch("builtins.print") as pr_:
+                merge.drop_review_labels(p, dry_run=False)
+        self.assertIn("NOT removed", pr_.call_args[0][0])
+
     def test_no_labels_no_call(self):
         with mock.patch.object(merge, "gh") as g:
             merge.drop_review_labels(dict(pr(), number=7), dry_run=False)

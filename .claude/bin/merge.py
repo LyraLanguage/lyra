@@ -249,7 +249,12 @@ def drop_review_labels(pr, dry_run):
     if dry_run:
         print(f"would remove label(s) {', '.join(present)} from #{pr['number']}")
         return
-    gh("pr", "edit", str(pr["number"]), "-R", REPO, *[a for n in present for a in ("--remove-label", n)])
+    try:
+        gh("pr", "edit", str(pr["number"]), "-R", REPO, *[a for n in present for a in ("--remove-label", n)])
+    except GhError as e:  # the merge already happened: don't skip the board step
+        msg = str(e).split(": ", 1)[-1].replace("\n", " ")
+        print(f"#{pr['number']} labels {', '.join(present)} NOT removed: {msg}")
+        return
     print(f"removed label(s) {', '.join(present)} from #{pr['number']}")
 
 

@@ -19,7 +19,7 @@ A review takes minutes, and a PR that looks idle has been merged mid-review (it 
 ```
 mkdir -p <scratchpad>/prN
 gh pr comment N --body "**reviewer** · ⏳ Under review (round R, at <head sha>). Please don't merge yet."   # prints the comment's URL
-gh pr edit N --add-label under-review
+gh pr edit N --add-label under-review --remove-label ready-to-merge   # a new review withdraws any earlier ready-to-merge
 ```
 Keep the comment's id (the number after `issuecomment-` in the URL). `R` is the round you are about to post (see "Rounds"; write "interaction re-check against #K" in place of "round R" for one of those), and `<head sha>` is the head you are reviewing. `merge.py` refuses a PR carrying `under-review`.
 
