@@ -4,8 +4,8 @@
 #include <stddef.h>
 #include "types/value.h"
 
-// Mark-and-sweep collector with precise roots (ARCHITECTURE.md "Memory
-// Management"). Any allocation may run a collection, so every GC object a C
+// Mark-and-sweep collector with precise roots (gc/README.md, "The
+// rooting rule"). Any allocation may run a collection, so every GC object a C
 // frame still needs after a call that may allocate must be reachable from a
 // root: the shadow stack below, or the closure passed to gc_collect.
 

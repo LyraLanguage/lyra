@@ -1,6 +1,6 @@
-// Tests for the hasher (src/hash.c), value hashing (src/value_hash.c), the
+// Tests for the hasher (src/types/hash.c), value hashing (src/types/value_hash.c), the
 // CHAMP tries behind dict and set (src/types/champ.c) and their intrinsics
-// (src/intrinsics_dict.c).
+// (src/builtins/intrinsics_dict.c).
 #include <check.h>
 #include <stdlib.h>
 #include <stdio.h>

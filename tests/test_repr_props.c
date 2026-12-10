@@ -3,7 +3,7 @@
 //  1. Round trip:  reading `repr v` gives back a value equal to v. Floats come back
 //     bit for bit. Plain values (ints, floats, strings, symbols, nested lists) are
 //     compared straight after `read`. true/false, dicts and sets are documented
-//     exceptions (ARCHITECTURE.md, `repr`): `read` doesn't evaluate, so they come back as
+//     exceptions (src/types/README.md, printing): `read` doesn't evaluate, so they come back as
 //     the symbols and `(dict ...)`/`(set ...)` lists, and the printed text has to be
 //     evaluated to rebuild them. Those are generated as top-level values or nested in
 //     other dicts and sets only, never inside a list (a quoted list can't hold them).

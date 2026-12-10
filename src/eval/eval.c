@@ -211,7 +211,7 @@ Value *eval_quasiquote(GC *gc, Closure *closure, Value *expr) {
 
 // ---- Proper tail calls ------------------------------------------------------
 //
-// Lyra guarantees proper tail calls (ARCHITECTURE.md "Tail Calls"): a call in
+// Lyra guarantees proper tail calls (eval/README.md): a call in
 // tail position must not grow the C stack. `run` is the evaluator proper, a
 // trampoline over one of two states:
 //

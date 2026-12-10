@@ -6,7 +6,7 @@
 
 Value *eval_s_expr(GC *gc, Closure *closure, Value *expr);
 
-// Proper tail calls (see ARCHITECTURE.md "Tail Calls"). An intrinsic special
+// Proper tail calls (see eval/README.md). An intrinsic special
 // form whose result is the value of evaluating `expr` in `closure`, or of
 // applying `callable` to `args`, returns `eval_tail(...)` / `apply_tail(...)`
 // instead of evaluating it itself. The evaluator then continues with that

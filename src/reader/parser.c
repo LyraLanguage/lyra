@@ -200,7 +200,7 @@ static bool is_digit_at(Lexer *lex, size_t offset) {
 }
 
 // The radix for a 0x / 0o / 0b prefix character, or 0 if c is none of them.
-// Prefixes are lower-case only: one spelling (see ARCHITECTURE.md).
+// Prefixes are lower-case only: one spelling (see reader/README.md).
 static int radix_of_prefix(int c) {
     return c == 'x' ? 16 : c == 'o' ? 8 : c == 'b' ? 2 : 0;
 }
@@ -642,7 +642,7 @@ static Value* parse_expr(GC *gc, Lexer *lex, Token *current) {
     // The parser can't panic (manual tokens), so it fails like any other
     // parse error: this level frees its token, and every enclosing level
     // frees its own on the way out. (An iterative parser would bound nesting
-    // by memory instead; see ARCHITECTURE.md.)
+    // by memory instead, #54.)
     if (stack_guard_exhausted()) {
         parse_diag("Parse error: nesting too deep (line %zu, column %zu)\n",
                    current->line, current->column);

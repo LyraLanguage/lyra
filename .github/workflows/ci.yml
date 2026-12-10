@@ -27,7 +27,7 @@ jobs:
           - name: Windows (CMake, MSVC)
             os: windows-latest
             build: cmake
-          # GC stress mode (src/gc.c): every allocation runs a full
+          # GC stress mode (src/gc/): every allocation runs a full
           # collection and freed blocks are poisoned, so a Value* that C code
           # holds unrooted across an allocating call crashes or misbehaves at
           # once instead of rarely. Runs both tiers, like the other jobs.

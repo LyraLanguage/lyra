@@ -1,4 +1,4 @@
-// Tests for the string intrinsics (src/intrinsics_string.c), plus the string
+// Tests for the string intrinsics (src/builtins/intrinsics_string.c), plus the string
 // parts of `count`, `<`/`>` ordering, `=` and hashing.
 //
 // Multi-byte text is written as C hex escapes, split into separate literals so

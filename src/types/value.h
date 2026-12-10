@@ -209,5 +209,5 @@ struct Value {
 };
 
 /// @brief The one equality, shared by `=` and `match` (defined in value.c).
-/// Different types are never equal; see "Intrinsic Functions" in ARCHITECTURE.md.
+/// Different types are never equal; see types/README.md.
 bool values_equal(Value *a, Value *b);

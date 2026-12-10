@@ -1278,7 +1278,7 @@ START_TEST(test_gensym_in_macro)
 }
 END_TEST
 
-// --- Macro expansion (internal helpers in src/call.c) ---
+// --- Macro expansion (internal helpers in src/eval/call.c) ---
 
 static const char *expand_repr(GC *gc, Closure *closure, const char *src, bool all_steps, bool *expanded) {
     Value *form = parse(gc, src);

@@ -1,4 +1,4 @@
-// Tests for `read` and `read-many` (src/intrinsics_read.c).
+// Tests for `read` and `read-many` (src/builtins/intrinsics_read.c).
 #include <check.h>
 #include <stdlib.h>
 #include <stdio.h>

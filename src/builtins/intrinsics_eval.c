@@ -12,7 +12,7 @@
 // and redefining a prelude name rebinds it only in the context. Because the
 // context has its own root, the module system's root-level state
 // (`*module-exports*`, and the `*module-loaded-<name>*` markers `import`
-// defines) is per context as well. See ARCHITECTURE.md "Evaluation contexts".
+// defines) is per context as well. See builtins/README.md, "Evaluation contexts".
 
 #include "builtins/intrinsics.h"
 #include "eval/eval.h"

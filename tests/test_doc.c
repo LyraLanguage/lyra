@@ -1,4 +1,4 @@
-// Tests for built-in documentation (src/doc.h, src/doc_builtins.c): the
+// Tests for built-in documentation (src/doc/doc.h, src/doc/doc_builtins.c): the
 // builtin table's completeness and consistency, lookup, the terminal output
 // of `lyra doc` and `(doc name)`, and the Markdown reference. Whether the
 // committed docs/reference/ is up to date is checked by cli_process_test.
@@ -143,12 +143,12 @@ static bool is_global_binding(Closure *global, const char *name, UT_string **key
 
 // Every global the prelude defines has an entry: adding a built-in without
 // documenting it fails here. Internal `%` names are the exception: they must
-// not have one (they're hidden from the user; ARCHITECTURE.md documents them).
+// not have one (they're hidden from the user; src/builtins/README.md describes them).
 static void check_documented(const char *name) {
     if (doc_is_internal(name)) {
-        ck_assert_msg(doc_builtin(name) == NULL, "internal `%s` has an entry in src/doc_builtins.c", name);
+        ck_assert_msg(doc_builtin(name) == NULL, "internal `%s` has an entry in src/doc/doc_builtins.c", name);
     } else {
-        ck_assert_msg(doc_builtin(name) != NULL, "`%s` has no entry in src/doc_builtins.c", name);
+        ck_assert_msg(doc_builtin(name) != NULL, "`%s` has no entry in src/doc/doc_builtins.c", name);
     }
 }
 

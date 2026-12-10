@@ -229,7 +229,7 @@ const BuiltinDoc builtin_docs[] = {
      "\n"
      "Floors, like Python's `divmod`: the quotient rounds toward negative infinity and the remainder "
      "takes the divisor's sign. `(divmod 17 5)` is `(3 2)`, `(divmod -7 2)` is `(-4 1)`. Division by "
-     "zero panics."},
+     "zero panics. Overflow wraps, as in `*`: `(divmod -2147483648 -1)` is `(-2147483648 0)`."},
 
     // ---- Equality and comparison ----------------------------------------------
     {"=", "comparison", DOC_FUNCTION, "(= a b)",
@@ -297,7 +297,8 @@ const BuiltinDoc builtin_docs[] = {
      "\n"
      "`(repr \"a\")` is `\"\\\"a\\\"\"`, while `(string \"a\")` is `\"a\"`. `(read (repr x))` equals `x` for "
      "ints, floats, strings, symbols and lists. Floats print the shortest text that reads back "
-     "exactly (`0.1`, `3.0`). Uninterned symbols print as `#:name`, dicts and sets in constructor form "
+     "exactly (`0.1`, `3.0`), never with an exponent (`1e10` prints as `10000000000.0`); infinities and "
+     "NaN print as `inf`, `-inf` and `nan`, which don't read back. Uninterned symbols print as `#:name`, dicts and sets in constructor form "
      "`(dict ('a 1))`, and functions and macros as `#<function>`, `#<macro>`, `#<intrinsic>` or "
      "`#<intrinsic-macro>`, which don't read back. Exactly one argument."},
     {"symbol", "conversion", DOC_FUNCTION, "(symbol name)",
