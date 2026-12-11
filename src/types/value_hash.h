@@ -6,6 +6,8 @@
 // (1 vs "1") don't collide by construction.
 //
 //   int      tag, the value as a 64-bit word
+//   float    tag, the 32 bits as a 64-bit word, with -0.0 as 0.0 (they're
+//            equal). Floats are never NaN (#218), so this is total.
 //   boolean  tag, one byte
 //   string   tag, all the bytes, NULs included (values_equal compares
 //            by length and memcmp), then a 0xFF terminator, so ("ab" "c") and ("a" "bc")
@@ -19,7 +21,7 @@
 //            entry (key and value, or member): order-independent, since equal
 //            dicts can hold their entries in different orders
 //
-// Floats, functions and macros have no total equality and no hash. Neither
+// Functions and macros have no total equality and no hash. Neither
 // does a list or dict that contains one anywhere (a dict through its values;
 // keys and set members were checked on the way in).
 
