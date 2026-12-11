@@ -1,4 +1,4 @@
-#include "cons.h"
+#include "types/cons.h"
 
 Cons *make_cons(GC *gc, Value *car, Value *cdr) {
     size_t roots = gc_root_depth(gc);

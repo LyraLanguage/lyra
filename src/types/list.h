@@ -1,7 +1,7 @@
 #pragma once
 
-#include "value.h"
-#include "../gc.h"
+#include "types/value.h"
+#include "gc/gc.h"
 #include <stdbool.h>
 
 extern Value NIL_VALUE;

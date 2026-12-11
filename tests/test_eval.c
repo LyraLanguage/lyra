@@ -1,24 +1,24 @@
 #include <check.h>
 #include <stdlib.h>
-#include "../src/eval.h"
-#include "../src/parser.h"
-#include "../src/prelude.h"
-#include "../src/closure.h"
-#include "../src/types/value.h"
-#include "../src/types/list.h"
-#include "../src/types/int.h"
-#include "../src/types/boolean.h"
-#include "../src/gc.h"
-#include "../src/intrinsics.h"
+#include "eval/eval.h"
+#include "reader/parser.h"
+#include "builtins/prelude.h"
+#include "eval/closure.h"
+#include "types/value.h"
+#include "types/list.h"
+#include "types/int.h"
+#include "types/boolean.h"
+#include "gc/gc.h"
+#include "builtins/intrinsics.h"
 #include <stdio.h>
-#include "../src/call.h"
-#include "../src/repr.h"
-#include "../src/panic.h"
-#include "../src/platform_file.h"
-#include "../src/stack_guard.h"
+#include "eval/call.h"
+#include "types/repr.h"
+#include "panic/panic.h"
+#include "platform/platform_file.h"
+#include "panic/stack_guard.h"
 #include "test_support.h"
-#include "../src/value_hash.h"
-#include "../src/types/value.h"
+#include "types/value_hash.h"
+#include "types/value.h"
 #include <stdbool.h>
 #include <string.h>
 #include <wchar.h>
@@ -1313,7 +1313,7 @@ START_TEST(test_gensym_in_macro)
 }
 END_TEST
 
-// --- Macro expansion (internal helpers in src/call.c) ---
+// --- Macro expansion (internal helpers in src/eval/call.c) ---
 
 static const char *expand_repr(GC *gc, Closure *closure, const char *src, bool all_steps, bool *expanded) {
     Value *form = parse(gc, src);

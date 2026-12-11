@@ -42,13 +42,13 @@ lyra doc foldl             # show the documentation of a built-in name
 lyra --help                # everything else
 ```
 
-Interpreter flags go before the file; everything after the file (or after `-c CODE`) belongs to the program. See [ARCHITECTURE.md](ARCHITECTURE.md#cli-usage) for the details.
+Interpreter flags go before the file; everything after the file (or after `-c CODE`) belongs to the program. `lyra --help` lists the flags; [src/cli/README.md](src/cli/README.md) has the splitting rules.
 
 ## Documentation
 
 - [docs/reference/](docs/reference/index.md): every built-in name, generated from the same docs `lyra doc NAME` (or `(doc name)` in the REPL) prints.
 - [DESIGN.md](DESIGN.md): the long-term language vision (syntax, types, concurrency).
-- [ARCHITECTURE.md](ARCHITECTURE.md): how the interpreter is built (GC, evaluator, modules), plus write-ups of past bugs.
+- [ARCHITECTURE.md](ARCHITECTURE.md): a map of how the interpreter is built, with a `README.md` in each `src/` directory holding the rules for changing that code.
 - [PRINCIPLES.md](PRINCIPLES.md): the design principles behind past decisions.
 
 ## Building from source
