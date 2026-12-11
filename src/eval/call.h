@@ -31,8 +31,8 @@ Closure *bind_args(GC *gc, Closure *parent, Value *params, Value *args);
 // the call `form` in a child of its definition closure and return the
 // expansion, without evaluating it. If `form` has a source position, the
 // expansion gets an expansion record (types/srcpos.h), the transformer runs
-// with it as srcpos_expanding, and whatever the expansion holds without a
-// position gets the call's.
+// with it as srcpos_expanding, and the expansion's unpositioned lists and
+// symbols are replaced by copies positioned at the call (srcpos_stamp_expansion).
 Value *expand_derived_macro(GC *gc, Callable *macro, Value *form);
 
 // Expand `form` one step if its head is a symbol bound (in `closure`) to a

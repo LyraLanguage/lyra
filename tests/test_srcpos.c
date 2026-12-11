@@ -340,6 +340,36 @@ START_TEST(test_panic_location_in_macro_expansions)
 }
 END_TEST
 
+// The call-site fallback must not stamp shared values in place: the first
+// call's position would stick to them and be reported for every later one
+// (#266 review).
+START_TEST(test_fallback_does_not_stamp_shared_values)
+{
+    Interp in; interp_init(&in);
+    // A macro returning a list held in a global (built at run time, so
+    // without a position), called at two places
+    run(&in, "(define code (list 'car 5))\n(define-macro from-global (lambda () code))");
+    ck_assert_panic_at(&in, NULL, "(from-global)", "car expects a list, but got 5",
+                       "  at line 1, column 1\n"
+                       "  in expansion of `from-global` at line 1, column 1");
+    ck_assert_panic_at(&in, NULL, "\n\n  (from-global)", "car expects a list, but got 5",
+                       "  at line 3, column 3\n"
+                       "  in expansion of `from-global` at line 3, column 3");
+    ck_assert_str_eq(run_repr(&in, "(%source-position code)"), "()");
+
+    // `let`'s template symbols (the prelude has no positions) are shared by
+    // every expansion: each expansion's `lambda` has its own call's position
+    run(&in, "(define e1 (expand-macro '(let ((x 1)) x)))");
+    run(&in, "\n\n(define e2 (expand-macro '(let ((y 2)) y)))");
+    ck_assert_str_eq(run_repr(&in, "(%source-position (car (car e1)))"), "(1 27)");
+    ck_assert_str_eq(run_repr(&in, "(%source-position (car (car e2)))"), "(3 27)");
+    ck_assert_str_eq(run_repr(&in, "(car (car e2))"), "lambda");
+    // The user's own parts keep theirs
+    ck_assert_str_eq(run_repr(&in, "(%source-position (car (cdr (cdr (car e2)))))"), "(3 40)");
+    interp_free(&in);
+}
+END_TEST
+
 START_TEST(test_long_expansion_chains_are_cut)
 {
     Interp in; interp_init(&in);
@@ -465,6 +495,7 @@ static Suite *srcpos_suite(void) {
     tcase_add_test(tc, test_panic_location_plain);
     tcase_add_test(tc, test_panic_location_in_function_bodies);
     tcase_add_test(tc, test_panic_location_in_macro_expansions);
+    tcase_add_test(tc, test_fallback_does_not_stamp_shared_values);
     tcase_add_test(tc, test_long_expansion_chains_are_cut);
     tcase_add_test(tc, test_location_state_is_restored);
     tcase_add_test(tc, test_eval_keeps_positions);

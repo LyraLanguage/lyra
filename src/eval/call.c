@@ -169,7 +169,7 @@ Value *expand_derived_macro(GC *gc, Callable *macro, Value *form) {
     }
     srcpos_expanding = saved_expanding;
     if (expansion != NULL) {
-        srcpos_stamp_expansion(expansion, fallback);
+        expansion = srcpos_stamp_expansion(gc, expansion, fallback);
     }
 
 #ifdef DEBUG_MACRO

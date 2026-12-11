@@ -133,22 +133,46 @@ static const Expansion *expansion_record(uint32_t id) {
     return id != 0 && id < expansions_count ? expansions[id] : NULL;
 }
 
-void srcpos_stamp_expansion(Value *expansion, SrcLoc loc) {
-    // Recursion follows the nesting of lists the transformer built, which
-    // the program controls.
+// Copies rather than stamps in place: an unpositioned value in an expansion
+// may be shared (a list held in a global, a symbol in a prelude macro's
+// template), and stamping it would give every later expansion this call's
+// position, since only values without one are stamped (#266 review).
+Value *srcpos_stamp_expansion(GC *gc, Value *expansion, SrcLoc loc) {
+    // Recursion follows the nesting of the expansion, which the program
+    // controls.
     stack_guard_check();
-    if (loc.pos == 0 || expansion->pos != 0 || gc_is_static_value(expansion)) return;
-    srcpos_set(expansion, loc);
-    if (expansion->type != TYPE_CONS) return;
-    // Along the list: stop at a cell that already has a position (a tail the
-    // transformer took from elsewhere), and stamp each element.
-    for (Value *cell = expansion; !is_nil(cell) && cell->type == TYPE_CONS; cell = list_tail(cell)) {
-        if (cell != expansion) {
-            if (cell->pos != 0) break;
-            srcpos_set(cell, loc);
-        }
-        srcpos_stamp_expansion(list_head(cell), loc);
+    if (loc.pos == 0 || expansion->pos != 0 || gc_is_static_value(expansion)) return expansion;
+    if (expansion->type == TYPE_SYMBOL) {
+        Value *copy = gc_alloc_value(gc, TYPE_SYMBOL, expansion->data);
+        srcpos_set(copy, loc);
+        return copy;
     }
+    if (expansion->type != TYPE_CONS) return expansion;  // other atoms: shared, unpositioned
+
+    // Copy the spine up to the first cell that has a position (a tail taken
+    // from elsewhere), which is shared, like a nil or dotted end. `expansion`
+    // keeps every cell still to be copied alive, `result` the copy.
+    Value *result = NULL;
+    Value *end = NULL;
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, expansion);
+    GC_ROOT(gc, result);
+    Value *cell = expansion;
+    while (cell->type == TYPE_CONS && !is_nil(cell) && (cell == expansion || cell->pos == 0)) {
+        Value *item = srcpos_stamp_expansion(gc, list_head(cell), loc);
+        Value *copy = gc_alloc_cons_value(gc, item, NIL);  // keeps item alive
+        srcpos_set(copy, loc);
+        if (result == NULL) {
+            result = copy;
+        } else {
+            end->data.as_cons->cdr = copy;
+        }
+        end = copy;
+        cell = list_tail(cell);
+    }
+    end->data.as_cons->cdr = cell;
+    gc_root_restore(gc, roots);
+    return result;
 }
 
 // ---- Formatting ----------------------------------------------------------------

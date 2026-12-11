@@ -21,7 +21,7 @@ Lyra guarantees proper tail calls, as Scheme does (#48). It's a semantic promise
 ## Source positions (#66)
 See [../types/README.md](../types/README.md#source-positions-srcposc-66) for what a position is.
 - **`run` tracks where a panic would be** in `srcpos_current`: it sets it when it starts evaluating a positioned list (before the memo check, so a memoized expansion then replaces it with the template's position), keeps it through unpositioned code, and restores its caller's value in `RUN_RETURN`. An undefined variable (and a read of `_`) is reported at the symbol instead. A new path out of `run` must restore it too.
-- **`expand_derived_macro` opens an expansion record** for a positioned call, runs the transformer with it as `srcpos_expanding` (quasiquote stamps its output with it), and afterwards stamps whatever in the expansion has no position with the call's. `macroexpand_1` (so `expand-macro`) goes through the same path.
+- **`expand_derived_macro` opens an expansion record** for a positioned call, runs the transformer with it as `srcpos_expanding` (quasiquote stamps its output with it), and afterwards replaces the expansion's unpositioned lists and symbols with copies carrying the call's position (copies, since they may be shared). `macroexpand_1` (so `expand-macro`) goes through the same path.
 - **Quasiquote** gives each list it builds its template's position, and inside a transformer copies each positioned template symbol so the copy carries the expansion. Other atoms are shared.
 
 ## Quasiquote templates nest (#183)

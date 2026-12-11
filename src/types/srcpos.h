@@ -21,10 +21,13 @@
 //   - Quasiquote gives each list it builds its template's position, and
 //     inside a macro's transformer, copies each positioned template symbol,
 //     so the copy carries the current expansion (eval/eval.c).
-//   - When a transformer returns, expand_derived_macro stamps whatever in
-//     the expansion still has no position with the call's position and the
-//     new expansion id (srcpos_stamp_expansion), so code a macro builds with
-//     `cons`/`list` falls back to the call site.
+//   - When a transformer returns, expand_derived_macro replaces the parts of
+//     the expansion that have no position (lists and symbols) with copies
+//     carrying the call's position and the new expansion id
+//     (srcpos_stamp_expansion), so code a macro builds with `cons`/`list`
+//     falls back to the call site. Copies, not in-place stamps: those parts
+//     may be shared with other code or data, which must not pick up this
+//     call's position.
 //   - `%eval`'s copy keeps positions. Other list operations make values
 //     without one.
 //
@@ -102,11 +105,14 @@ const char *srcpos_source_name(uint16_t id);
 // (`%eval` of the same form in a loop) doesn't grow the table.
 uint32_t srcpos_open_expansion(const char *name, SrcLoc call_site);
 
-// Give every value in `expansion` that has no position the position
-// `loc`, walking into lists. Stops at values that already have one (the
-// caller's arguments, template output), so the walk covers only what the
-// transformer built itself.
-void srcpos_stamp_expansion(Value *expansion, SrcLoc loc);
+// `expansion` with every list cell and symbol that has no position replaced
+// by a copy positioned at `loc`, walking into lists. Values that already
+// have a position (the caller's arguments, template output) are kept and not
+// walked into; other unpositioned atoms are kept as they are. Never changes
+// an existing value, because an unpositioned one may be shared: a list held
+// in a global, a symbol in a prelude macro's template. Returns `expansion`
+// itself if nothing needed a position (or `loc` has none). Allocates.
+Value *srcpos_stamp_expansion(GC *gc, Value *expansion, SrcLoc loc);
 
 // ---- Dynamic state, for panic locations ----
 
