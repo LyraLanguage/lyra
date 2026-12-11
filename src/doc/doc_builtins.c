@@ -264,22 +264,22 @@ const BuiltinDoc builtin_docs[] = {
     {"int", "conversion", DOC_FUNCTION, "(int x)",
      "Convert a number to an int, truncating a float toward zero.\n"
      "\n"
-     "`(int 2.7)` is `2` and `(int -2.7)` is `-2`. Ints pass through. NaN, infinity and out-of-range "
+     "`(int 2.7)` is `2` and `(int -2.7)` is `-2`. Ints pass through. Infinite and out-of-range "
      "floats panic, as does a non-number. To parse a string, use `parse-int`. Same as `truncate`."},
     {"truncate", "conversion", DOC_FUNCTION, "(truncate x)",
      "Convert a number to an int, rounding toward zero. Same as `int`."},
     {"floor", "conversion", DOC_FUNCTION, "(floor x)",
      "Convert a number to an int, rounding toward negative infinity.\n"
      "\n"
-     "`(floor -1.5)` is `-2`. Ints pass through; NaN, infinity and out-of-range floats panic."},
+     "`(floor -1.5)` is `-2`. Ints pass through; infinite and out-of-range floats panic."},
     {"ceiling", "conversion", DOC_FUNCTION, "(ceiling x)",
      "Convert a number to an int, rounding toward positive infinity.\n"
      "\n"
-     "`(ceiling 1.2)` is `2`. Ints pass through; NaN, infinity and out-of-range floats panic."},
+     "`(ceiling 1.2)` is `2`. Ints pass through; infinite and out-of-range floats panic."},
     {"round", "conversion", DOC_FUNCTION, "(round x)",
      "Convert a number to the nearest int, ties away from zero.\n"
      "\n"
-     "`(round 2.5)` is `3` and `(round -2.5)` is `-3`. Ints pass through; NaN, infinity and "
+     "`(round 2.5)` is `3` and `(round -2.5)` is `-3`. Ints pass through; infinite and "
      "out-of-range floats panic."},
     {"float", "conversion", DOC_FUNCTION, "(float x)",
      "Convert a number to a float.\n"
@@ -300,8 +300,8 @@ const BuiltinDoc builtin_docs[] = {
      "\n"
      "`(repr \"a\")` is `\"\\\"a\\\"\"`, while `(string \"a\")` is `\"a\"`. `(read (repr x))` equals `x` for "
      "ints, floats, strings, symbols and lists. Floats print the shortest text that reads back "
-     "exactly (`0.1`, `3.0`), never with an exponent (`1e10` prints as `10000000000.0`); infinities and "
-     "NaN print as `inf`, `-inf` and `nan`, which don't read back. Uninterned symbols print as `#:name`, dicts and sets in constructor form "
+     "exactly (`0.1`, `3.0`), never with an exponent (`1e10` prints as `10000000000.0`); infinities "
+     "print as `inf` and `-inf`, which don't read back. Uninterned symbols print as `#:name`, dicts and sets in constructor form "
      "`(dict ('a 1))`, and functions and macros as `#<function>`, `#<macro>`, `#<intrinsic>` or "
      "`#<intrinsic-macro>`, which don't read back. Exactly one argument."},
     {"symbol", "conversion", DOC_FUNCTION, "(symbol name)",
