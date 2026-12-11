@@ -165,7 +165,7 @@ class BoardFlag(unittest.TestCase):
         guard.start()
         self.addCleanup(guard.stop)
 
-    def run_main(self, argv, calls=None, statuses=("Needs review", "In progress"),
+    def run_main(self, argv, calls=None, statuses=("Needs attention", "In progress"),
                  on_board=True, set_error=None):
         from unittest import mock
         fake = mock.Mock()
@@ -204,8 +204,8 @@ class BoardFlag(unittest.TestCase):
         self.assertFalse([c for c in calls if "project" in c])  # no shelling out to gh project
 
     def test_board_status_and_lean_imply_board(self):
-        fake, _ = self.run_main(["--board-status", "needs review", "--lean", "ship it"])
-        fake.set.assert_called_once_with(7, status="Needs review", lean="ship it")
+        fake, _ = self.run_main(["--board-status", "needs attention", "--lean", "ship it"])
+        fake.set.assert_called_once_with(7, status="Needs attention", lean="ship it")
 
     def test_bad_status_stops_before_creating_the_pr(self):
         calls = []

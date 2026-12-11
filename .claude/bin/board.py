@@ -5,7 +5,7 @@
 
 Status names come from the project itself, so a new option works without
 editing this script; matching ignores case, and `-`/`_` count as spaces
-(`needs-attention` is "Needs review"). `--lean ""` clears the Lean field.
+(`needs-attention` is "Needs attention"). `--lean ""` clears the Lean field.
 
 Setting Status also keeps the mirrored labels in step: `needs-decision` and
 `needs-attention` are added for those two statuses and removed for any other.
@@ -21,7 +21,7 @@ sys.dont_write_bytecode = True  # no __pycache__ in .claude/bin
 from lyra_github import GhError, ORG, PROJECT_NUMBER, REPO, REPO_NAME, gh, graphql, refresh_token, setup_stdout
 
 # Statuses mirrored by a label, so the repo's issue lists show them too.
-STATUS_LABELS = {"Needs decision": "needs-decision", "Needs review": "needs-attention"}
+STATUS_LABELS = {"Needs decision": "needs-decision", "Needs attention": "needs-attention"}
 
 PROJECT_QUERY = """
 query($org: String!, $num: Int!) {
