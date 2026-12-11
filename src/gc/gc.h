@@ -29,6 +29,10 @@ UT_string *gc_alloc_string(GC *gc);
 // A dict/set trie node with room for `nslots` slots.
 ChampNode *gc_alloc_champ_node(GC *gc, size_t nslots);
 
+// Whether `v` is one of the static Values (nil, true, false, missing), which
+// have no GCObject header and are shared by everything.
+bool gc_is_static_value(const Value *v);
+
 // Sweep phase: free all unmarked objects
 void gc_sweep(GC *gc);
 

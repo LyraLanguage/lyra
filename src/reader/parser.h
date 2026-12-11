@@ -3,6 +3,7 @@
 #include <utstring.h>
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 #include "types/value.h"
 
 // Token types
@@ -34,12 +35,19 @@ typedef struct {
 // byte offset of the next unread byte; `line`/`column` (1-based, columns in
 // bytes) are its position, carried across forms so diagnostics name the
 // right line in multi-form input. The lexer's state is the same struct.
+//
+// Every value read is stamped with its line and column (types/srcpos.h,
+// #66), in the source named by `source_id` (0, unnamed, unless the caller
+// sets it with srcpos_source_id). `positions` false reads without positions
+// (the prelude does, so errors in its code are reported at the user's call).
 typedef struct ParseSource {
     const char *input;
     size_t length;
     size_t pos;
     size_t line;
     size_t column;
+    uint16_t source_id;  // GCObject.source for every value read
+    bool positions;      // stamp positions (true after parse_source_init)
 } ParseSource;
 typedef ParseSource Lexer;
 

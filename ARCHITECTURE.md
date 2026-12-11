@@ -53,6 +53,7 @@ Where things are tested:
 | `test_reader_fuzz.c` | seeded fuzz of the reader against a small reference model |
 | `test_number_fuzz.c` | seeded fuzz of number literals |
 | `test_read.c` | `read`/`read-many`: round trips with `repr`, failures as `missing`, NUL bytes, nesting depth |
+| `test_srcpos.c` | source positions (#66): what the reader stamps, quasiquote and macro expansion keeping them, `%source-position`, panic locations and expansion chains, state after a panic, the expansion table staying bounded |
 | `test_repr_props.c` | property tests of printing: `repr`/`read` round trip, unreadable values staying unreadable, `string` vs `repr`, `print`/`write` |
 | `test_string.c` | the string intrinsics, and NUL bytes through equality, hashing, printing, symbols, paths and panics |
 | `test_dict.c` | SipHash vectors, value hashing, CHAMP persistence, collisions and `champ_validate`, dict and set intrinsics |
