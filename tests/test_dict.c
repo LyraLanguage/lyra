@@ -173,6 +173,12 @@ START_TEST(test_equal_values_hash_equal)
         {"(dict ('a 1) ('b '(2 3)))", "(dict ('b '(2 3)) ('a 1))"},
         {"(set 1 2 3 4 5)", "(set 5 4 3 2 1)"},
         {"(set (dict ('k (set 1))))", "(set (assoc (dict) 'k (set-add (set) 1)))"},
+        // Floats (#218): -0.0 = 0.0, so they must hash alike
+        {"2.5", "(+ 1.25 1.25)"},
+        {"0.0", "-0.0"},
+        {"0.0", "(- 0.0)"},
+        {"'(1.5 -0.0)", "(list 1.5 0.0)"},
+        {"(* 1e30 1e30)", "(* 1e20 1e20 1e20)"},
     };
     Value *a = NULL;
     GC_ROOT(&in.gc, a);  // held while `b` is evaluated
@@ -200,6 +206,11 @@ START_TEST(test_distinct_values_hash_apart)
     ck_assert(hash_of(&in, "(set 1)") != hash_of(&in, "'(1)"));
     ck_assert(hash_of(&in, "(set)") != hash_of(&in, "(dict)"));
     ck_assert(hash_of(&in, "(dict (1 2))") != hash_of(&in, "(dict (2 1))"));
+    // An int and the float of the same number are different values
+    ck_assert(hash_of(&in, "1") != hash_of(&in, "1.0"));
+    ck_assert(hash_of(&in, "0") != hash_of(&in, "0.0"));
+    ck_assert(hash_of(&in, "1.0") != hash_of(&in, "-1.0"));
+    ck_assert(hash_of(&in, "1e39") != hash_of(&in, "-1e39"));
     // Uninterned symbols hash by identity, not name
     ck_assert(hash_of(&in, "(unique 'x)") != hash_of(&in, "(unique 'x)"));
     ck_assert(hash_of(&in, "(unique 'x)") != hash_of(&in, "'x"));
@@ -548,28 +559,77 @@ START_TEST(test_unhashable_keys_rejected)
 {
     Interp in;
     interp_init(&in);
-    ck_assert_panics(&in, "(dict (1.5 'x))",
-                     "dict: a dict key must have total equality, but 1.5 is a float");
-    ck_assert_panics(&in, "(set 1 2.0)",
-                     "set: a set member must have total equality, but 2.0 is a float");
-    ck_assert_panics(&in, "(assoc (dict) '(1 2.5) 'x)",
-                     "assoc: a dict key must have total equality, but (1 2.5) contains a float, 2.5");
-    ck_assert_panics(&in, "(get (dict ('a 1)) 0.5)",
-                     "get: a dict key must have total equality, but 0.5 is a float");
-    ck_assert_panics(&in, "(contains (set 1) 0.5)",
-                     "contains: a set member must have total equality, but 0.5 is a float");
-    ck_assert_panics(&in, "(set-add (set) 0.5)",
-                     "set-add: a set member must have total equality, but 0.5 is a float");
     // Functions and macros
     ck_assert(eval_panics(&in, "(set car)"));
     ck_assert(strstr(panic_message(), "is a function") != NULL);
     ck_assert(eval_panics(&in, "(dict (if 1))"));
     ck_assert(strstr(panic_message(), "is a macro") != NULL);
+    ck_assert(eval_panics(&in, "(assoc (dict) (list 1 car) 'x)"));
+    ck_assert(strstr(panic_message(), "contains a function") != NULL);
+    ck_assert(eval_panics(&in, "(get (dict ('a 1)) car)"));
+    ck_assert(strstr(panic_message(), "get: a dict key must have total equality") != NULL);
+    ck_assert(eval_panics(&in, "(contains (set 1) car)"));
+    ck_assert(strstr(panic_message(), "contains: a set member must have total equality") != NULL);
     // A dict whose *values* aren't hashable can't be a key either
-    ck_assert(eval_panics(&in, "(set (dict ('a 1.5)))"));
-    ck_assert(strstr(panic_message(), "contains a float, 1.5") != NULL);
-    // ... but a float as a value is fine
-    ck_assert_str_eq(run_repr(&in, "(get (dict ('a 1.5)) 'a)"), "1.5");
+    ck_assert(eval_panics(&in, "(set (dict ('a car)))"));
+    ck_assert(strstr(panic_message(), "contains a function") != NULL);
+    // ... but a function as a value is fine
+    ck_assert(run_true(&in, "(= (get (dict ('a car)) 'a) car)"));
+    interp_free(&in);
+}
+END_TEST
+
+// Floats are never NaN (#218), so they have total equality and can be keys
+// and members, nested in list keys and dict-valued keys too.
+START_TEST(test_float_keys)
+{
+    Interp in;
+    interp_init(&in);
+    ck_assert_str_eq(run_repr(&in, "(get (dict (1.5 'x)) 1.5)"), "x");
+    ck_assert_str_eq(run_repr(&in, "(get (dict (2.5 'a)) (+ 1.25 1.25))"), "a");
+    ck_assert(run_true(&in, "(contains (set 1 2.0) 2.0)"));
+    ck_assert(run_true(&in, "(contains (set-add (set) 0.5) 0.5)"));
+    ck_assert_str_eq(run_repr(&in, "(get (assoc (dict) '(1 2.5) 'x) '(1 2.5))"), "x");
+    ck_assert(run_true(&in, "(contains (set (dict ('a 1.5))) (dict ('a 1.5)))"));
+    ck_assert_int_eq(run_int(&in, "(count (dissoc (dict (0.5 1) (0.25 2)) 0.5))"), 1);
+    // 0.0 and -0.0 are equal under =, so they are the same key
+    ck_assert(run_true(&in, "(= 0.0 -0.0)"));
+    ck_assert_int_eq(run_int(&in, "(count (set 0.0 -0.0))"), 1);
+    ck_assert_str_eq(run_repr(&in, "(get (dict (0.0 'zero)) -0.0)"), "zero");
+    ck_assert_str_eq(run_repr(&in, "(get (dict (-0.0 'zero)) 0.0)"), "zero");
+    ck_assert_str_eq(run_repr(&in, "(get (dict ('(0.0) 'z)) '(-0.0))"), "z");
+    ck_assert_int_eq(run_int(&in, "(get (assoc (dict (0.0 1)) -0.0 2) 0.0)"), 2);
+    ck_assert_int_eq(run_int(&in, "(count (assoc (dict (0.0 1)) -0.0 2))"), 1);
+    // ... but 1 and 1.0 are not equal under =, so they are different keys
+    ck_assert(!run_true(&in, "(= 1 1.0)"));
+    ck_assert_int_eq(run_int(&in, "(count (set 1 1.0))"), 2);
+    ck_assert(!run_true(&in, "(contains (set 1) 1.0)"));
+    ck_assert_str_eq(run_repr(&in, "(get (dict (1 'int) (1.0 'float)) 1.0)"), "float");
+    ck_assert_str_eq(run_repr(&in, "(get (dict (1 'int) (1.0 'float)) 1)"), "int");
+    // Infinities are keys like any other float
+    ck_assert_str_eq(run_repr(&in, "(get (dict (1e39 'pos) (-1e39 'neg)) (* 1e30 1e30))"), "pos");
+    ck_assert_str_eq(run_repr(&in, "(get (dict (1e39 'pos) (-1e39 'neg)) (- (* 1e30 1e30)))"), "neg");
+    ck_assert_int_eq(run_int(&in, "(count (set 1e39 (* 1e20 1e20) -1e39))"), 2);
+    // Dicts and sets holding floats compare equal regardless of order or zero sign
+    ck_assert(run_true(&in, "(= (set 0.5 1.5 -0.0) (set 0.0 1.5 0.5))"));
+    ck_assert(run_true(&in, "(= (dict (0.5 'a)) (assoc (dict) (/ 1.0 2.0) 'a))"));
+    interp_free(&in);
+}
+END_TEST
+
+// Many float keys: every one is found again, and equal floats collapse.
+START_TEST(test_many_float_keys)
+{
+    Interp in;
+    interp_init(&in);
+    // 0.0, 0.5, ..., 499.5 as keys of a set, then each looked up
+    run(&in, "(define build (lambda (s i) (if (= i 1000) s (build (set-add s (/ (float i) 2.0)) (+ i 1)))))");
+    run(&in, "(define s (build (set) 0))");
+    run(&in, "(define all-in (lambda (i) (if (= i 1000) true (if (contains s (* (float i) 0.5)) (all-in (+ i 1)) false))))");
+    ck_assert_int_eq(run_int(&in, "(count s)"), 1000);
+    ck_assert(run_true(&in, "(all-in 0)"));
+    ck_assert(!run_true(&in, "(contains s 0.25)"));
+    ck_assert(run_true(&in, "(contains s -0.0)"));
     interp_free(&in);
 }
 END_TEST
@@ -815,6 +875,8 @@ Suite *dict_suite(void) {
     tcase_add_test(tc_lyra, test_dict_persistence);
     tcase_add_test(tc_lyra, test_dict_equality);
     tcase_add_test(tc_lyra, test_unhashable_keys_rejected);
+    tcase_add_test(tc_lyra, test_float_keys);
+    tcase_add_test(tc_lyra, test_many_float_keys);
     tcase_add_test(tc_lyra, test_dict_bad_arguments);
     tcase_add_test(tc_lyra, test_dict_printing);
     tcase_add_test(tc_lyra, test_dict_listing);
