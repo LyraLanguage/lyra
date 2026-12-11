@@ -383,6 +383,16 @@ LYRA_NORETURN static void panic_with_reprs(GC *gc, const char *fmt, const char *
     lyra_panic(fmt, name, utstring_body(a_repr), utstring_body(b_repr));
 }
 
+// Lyra floats are never NaN (#17, #218): a float operation whose result would
+// be NaN panics instead, naming its operands. `lhs` is the running result
+// before the step and `rhs` the operand it met.
+static void check_float_result(GC *gc, const char *name, float result, float lhs, Value *rhs) {
+    if (!isnan(result)) return;
+    Value *lhs_value = make_float(gc, lhs);
+    GC_ROOT(gc, lhs_value);
+    panic_with_reprs(gc, "%s cannot combine %s and %s: the result is not a number (NaN)", name, lhs_value, rhs);
+}
+
 // Two's-complement negation computed in unsigned arithmetic (no signed-overflow
 // UB). Converting unsigned back to int is implementation-defined before C23, but
 // wraps (as we need) on gcc, clang and MSVC.
@@ -395,6 +405,7 @@ static int wrapping_negate(int n) {
 // implicit conversions (use `int` / `float` to convert explicitly).
 // For - the first argument is the starting value instead of being subtracted.
 // The empty fold is the int identity (0 for +, 1 for *); (-) panics.
+// A float step whose result would be NaN (inf - inf, 0.0 * inf) panics.
 // With a single argument, - negates it.
 // Int arithmetic wraps around in two's complement. It is computed in unsigned
 // arithmetic (well-defined modulo 2^N) so signed-overflow UB never happens.
@@ -426,11 +437,13 @@ static Value *arith_fold(GC *gc, const char *name, ArithOp op, Value *args) {
 
         if (arg->type == TYPE_FLOAT) {
             float operand = arg->data.as_float;
+            float before = float_result;
             switch (op) {
                 case ARITH_ADD: float_result += operand; break;
                 case ARITH_SUB: float_result -= operand; break;
                 case ARITH_MUL: float_result *= operand; break;
             }
+            check_float_result(gc, name, float_result, before, arg);
         } else {
             unsigned int operand = (unsigned int)arg->data.as_int;
             switch (op) {
@@ -502,7 +515,9 @@ Value *intrinsic_div(GC *gc, Closure *closure, Value *args) {
         if (divisor == 0.0f) {
             lyra_panic("division by zero");
         }
+        float before = float_result;
         float_result /= divisor;
+        check_float_result(gc, "/", float_result, before, arg);
     }
 
     return make_float(gc, float_result);
