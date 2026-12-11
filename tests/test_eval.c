@@ -628,6 +628,43 @@ START_TEST(test_eval_quasiquote_nested_depth)
 }
 END_TEST
 
+// A stray unquote has its own message (#197). It is only an error where
+// nothing is bound to the name: a user's own `unquote` still works.
+START_TEST(test_eval_stray_unquote)
+{
+    GC gc;
+    gc_init(&gc);
+    Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
+    prelude(&gc, closure);
+
+    const char *uq = "unquote (,) used outside a quasiquote template";
+    const char *uqs = "unquote-splicing (,@) used outside a quasiquote template";
+    eval_string(&gc, closure, "(define x 1)");
+    eval_string(&gc, closure, "(define xs '(1 2))");
+    ck_assert_panics(&gc, closure, ",x", uq);
+    ck_assert_panics(&gc, closure, ",@xs", uqs);
+    ck_assert_panics(&gc, closure, "(unquote x)", uq);
+    ck_assert_panics(&gc, closure, "(unquote-splicing xs)", uqs);
+    // Inside a function body
+    ck_assert_panics(&gc, closure, "((lambda (y) ,y) 1)", uq);
+    ck_assert_panics(&gc, closure, "((lambda (y) (list 1 ,@y)) xs)", uqs);
+    // A quoted list is not evaluated, so its unquote is just data
+    assert_eval_repr(&gc, closure, "'(,x)", "((unquote x))");
+    // Left over from a too-deep unquote, it is data until evaluated by itself
+    assert_eval_repr(&gc, closure, "`(a `(b ,x))", "(a (quasiquote (b (unquote x))))");
+    // An unquote inside an unquote's argument is not in a template
+    ck_assert_panics(&gc, closure, "`(a ,(list ,x))", uq);
+    // As a plain variable (not a call head) the name is just undefined
+    ck_assert_panics(&gc, closure, "(list unquote)", "undefined variable: `unquote`");
+    // A user definition of the name takes precedence
+    eval_string(&gc, closure, "(define unquote (lambda (v) (+ v 100)))");
+    assert_eval_result_repr(&gc, closure, "(unquote 1)", "101");
+
+    gc_free_all(&gc);
+}
+END_TEST
+
 // R7RS 4.2.8's quasiquote examples, in Lyra syntax. Lyra prints the forms
 // long-hand, so `(b ,x) is (quasiquote (b (unquote x))).
 START_TEST(test_eval_quasiquote_r7rs_examples)
@@ -4839,6 +4876,7 @@ Suite *eval_suite(void)
     tcase_add_test(tc_core, test_eval_unquote_splicing);
     tcase_add_test(tc_core, test_eval_quasiquote_nested_depth);
     tcase_add_test(tc_core, test_eval_quasiquote_r7rs_examples);
+    tcase_add_test(tc_core, test_eval_stray_unquote);
     tcase_add_test(tc_core, test_eval_quasiquote_nested_splicing);
     tcase_add_test(tc_core, test_eval_quasiquote_nested_arity);
     tcase_add_test(tc_core, test_eval_macro_defining_macro);
