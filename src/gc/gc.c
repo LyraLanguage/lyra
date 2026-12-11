@@ -17,6 +17,17 @@
 #include "builtins/intrinsics.h"
 #include "gc/gc_stats.h"
 
+// Source positions live in padding (types/srcpos.h, #66): Value.pos between
+// `type` and `data`, and GCObject.expansion/.source after the header's
+// `type`. On 64-bit targets that costs nothing, and these checks keep it so:
+// a layout change that grows either struct fails to compile instead of
+// silently adding bytes to every object. (A 32-bit target has no such
+// padding and pays 4 bytes per Value and 4 per header.)
+#if UINTPTR_MAX == UINT64_MAX
+_Static_assert(sizeof(Value) == 16, "Value must stay 16 bytes on 64-bit targets (gc/README.md, Object layout)");
+_Static_assert(sizeof(GCObject) == 32, "GCObject must stay 32 bytes on 64-bit targets (gc/README.md, Object layout)");
+#endif
+
 #define GC_INITIAL_THRESHOLD 1000
 #define GC_INITIAL_ROOTS 64
 
@@ -114,6 +125,8 @@ static void *gc_alloc_block_nocollect(GC *gc, size_t size, GCObjectType type) {
     obj->marked = false;
     obj->size = size;
     obj->type = type;
+    obj->expansion = 0;  // no source position yet (srcpos.h)
+    obj->source = 0;
     memset(obj + 1, 0, size);
     gc->head = obj;
     gc->num_objects++;
@@ -227,6 +240,10 @@ ChampNode *gc_alloc_champ_node(GC *gc, size_t nslots) {
 // nil, true, false and `missing`. They reference no GC objects.
 static bool is_static_value(const Value *v) {
     return v == NIL || v == TRUE || v == FALSE || v == MISSING;
+}
+
+bool gc_is_static_value(const Value *v) {
+    return is_static_value(v);
 }
 
 // Mark `p` (a GC object, never a static) and queue it for tracing, unless it

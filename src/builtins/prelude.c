@@ -7,6 +7,8 @@
 #include "types/function.h"
 #include "eval/eval.h"
 #include "doc/doc.h"
+#include "reader/parser.h"
+#include <string.h>
 
 void define_intrinsic_value(GC *gc, Closure *closure, char *key, Value *value) {
     size_t roots = gc_root_depth(gc);
@@ -30,6 +32,21 @@ void define_intrinsic_macro(GC *gc, Closure *closure, char *key, Intrinsic intri
 void define_intrinsic_function(GC *gc, Closure *closure, char *key, Intrinsic intrinsic_function) {
     Value *value = make_intrinsic_function(gc, intrinsic_function);
     define_intrinsic_value(gc, closure, key, value);
+}
+
+// Evaluate one form of the prelude's Lyra source. It is read without source
+// positions (types/srcpos.h, #66): a position inside the prelude's text
+// means nothing to a user, and code without positions leaves an error
+// reported at the user's own call (into `map`, or of a macro such as `let`).
+static Value *prelude_eval(GC *gc, Closure *closure, const char *code) {
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, closure);
+    ParseSource src;
+    parse_source_init(&src, code, strlen(code));
+    src.positions = false;
+    Value *form = parse_next(gc, &src, NULL, false);
+    gc_root_restore(gc, roots);
+    return eval_s_expr(gc, closure, form);
 }
 
 void prelude(GC *gc, Closure *closure) {
@@ -86,6 +103,7 @@ void prelude(GC *gc, Closure *closure) {
     define_intrinsic_function(gc, closure, "%eval", &intrinsic_eval);
     define_intrinsic_function(gc, closure, "read", &intrinsic_read);  // Parse one form from a string
     define_intrinsic_function(gc, closure, "read-many", &intrinsic_read_many);  // Parse all forms
+    define_intrinsic_function(gc, closure, "%source-position", &intrinsic_source_position);  // the compiler's (#66)
     define_intrinsic_function(gc, closure, "print", &intrinsic_print);  // Writes to stdout, with newline
     define_intrinsic_function(gc, closure, "write", &intrinsic_write);  // Writes to stdout, no newline
     define_intrinsic_function(gc, closure, "panic", &intrinsic_panic);  // Aborts evaluation
@@ -158,9 +176,9 @@ void prelude(GC *gc, Closure *closure) {
     define_intrinsic_function(gc, closure, "list-directory", &intrinsic_list_directory);
 
     // Initialize module registry
-    eval(gc, closure, "(define *module-exports* nil)");
+    prelude_eval(gc, closure, "(define *module-exports* nil)");
 
-    eval(gc, closure,
+    prelude_eval(gc, closure,
         "(define Z (lambda (f) "
         "  ((lambda (x) (f (lambda (*args) (apply (x x) args)))) "
         "   (lambda (x) (f (lambda (*args) (apply (x x) args)))))))"
@@ -174,36 +192,36 @@ void prelude(GC *gc, Closure *closure) {
     // (Until #61 this used the Z combinator, which cost two fresh lambdas and
     // three extra frames per recursive call; `Z` itself stays defined above.)
     // NOTE: Hygienic - all symbols in template are user-provided (name, params, body)
-    eval(gc, closure,
+    prelude_eval(gc, closure,
         "(define-macro fn (lambda (name params body) "
         "  `(define ,name ((lambda () (define ,name (lambda ,params ,body)) ,name)))))"
     );
 
-    eval(gc, closure,
+    prelude_eval(gc, closure,
         "(fn foldl (f acc lst) "
         "  (if (is-nil lst) "
         "    acc "
         "    (foldl f (f acc (car lst)) (cdr lst))))"
     );
 
-    eval(gc, closure,
+    prelude_eval(gc, closure,
         "(fn foldr (f acc lst) "
         "  (if (is-nil lst) "
         "    acc "
         "    (f (car lst) (foldr f acc (cdr lst)))))"
     );
 
-    eval(gc, closure,
+    prelude_eval(gc, closure,
         "(fn reverse (lst)"
         "  (foldl (lambda (acc item) (cons item acc)) nil lst))"
     );
 
-    eval(gc, closure,
+    prelude_eval(gc, closure,
         "(fn map (f lst) "
         "  (reverse (foldl (lambda (acc item) (cons (f item) acc)) nil lst)))"
     );
 
-    eval(gc, closure,
+    prelude_eval(gc, closure,
         "(fn filter (f lst)"
         "  (reverse (foldl (lambda (acc item) (if (f item) (cons item acc) acc)) nil lst)))"
     );
@@ -211,7 +229,7 @@ void prelude(GC *gc, Closure *closure) {
     // Define let macro: (let ((x 1) (y 2)) body...) => ((lambda (x y) body...) 1 2)
     // NOTE: Hygienic - vars/vals only used during expansion, not in generated code
     // Supports implicit progn: multiple body expressions
-    eval(gc, closure,
+    prelude_eval(gc, closure,
         "(define-macro let (lambda (bindings *body) "
         "  (define vars (map car bindings)) "
         "  (define vals (map (lambda (b) (car (cdr b))) bindings)) "
@@ -219,18 +237,19 @@ void prelude(GC *gc, Closure *closure) {
     );
 
     // Helper: recursively load files from a list
-    eval(gc, closure,
+    prelude_eval(gc, closure,
         "(fn load-files (module-str files-list) "
         "  (if (is-nil files-list) "
         "    nil "
         "    (begin "
         "      (define file (car files-list)) "
-        "      (%eval-string (load-file (string module-str \"/\" file))) "
+        "      (define path (string module-str \"/\" file)) "
+        "      (%eval-string (load-file path) path) "
         "      (load-files module-str (cdr files-list)))))"
     );
 
     // Helper: load all module files from directory
-    eval(gc, closure,
+    prelude_eval(gc, closure,
         "(define load-module-dir "
         "  (lambda (module-str) "
         "    (define files (list-directory module-str)) "
@@ -241,7 +260,7 @@ void prelude(GC *gc, Closure *closure) {
     // Hoisted out of import's expansion so import adds no helper names to the
     // importer's scope (#144). Registry entries are (module-name exports),
     // exports being a list of (symbol value) pairs.
-    eval(gc, closure,
+    prelude_eval(gc, closure,
         "(define %find-export "
         "  (lambda (sym exports) "
         "    (if (is-nil exports) "
@@ -250,7 +269,7 @@ void prelude(GC *gc, Closure *closure) {
         "        (car (cdr (car exports))) "
         "        (%find-export sym (cdr exports))))))"
     );
-    eval(gc, closure,
+    prelude_eval(gc, closure,
         "(define %module-lookup "
         "  (lambda (module-name sym registry) "
         "    (if (is-nil registry) "
@@ -263,7 +282,7 @@ void prelude(GC *gc, Closure *closure) {
     // Import macro: (import module-name (sym1 sym2 ...))
     // Supports multi-file modules (math/*.lyra) with (module ...) declarations
     // The macro expands to code that loads the module and imports requested symbols
-    eval(gc, closure,
+    prelude_eval(gc, closure,
         "(define-macro import (lambda (module-name symbols) "
         "  (define module-str (string module-name)) "
         "  (define marker-name (symbol "

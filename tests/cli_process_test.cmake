@@ -395,6 +395,29 @@ run("-c: a leading BOM is not stripped" EXPECT_STATUS 1
 run("read: a BOM in the string is not stripped" EXPECT_STATUS 1
     EXPECT_ERR_CONTAINS "undefined variable" ARGS -c "(eval (read \"﻿x\"))")
 
+# ---- panics say where they happened (#66) ----
+file(WRITE "${WORK}/pos-macro.lyra" "(define-macro add-one (lambda (x)\n  `(+ ,x one)))\n\n(define-macro twice (lambda (x)\n  `(begin (add-one ,x) (add-one ,x))))\n\n(twice 5)\n")
+run("file: a panic in a macro expansion names the template and the calls" EXPECT_STATUS 1
+    EXPECT_ERR_CONTAINS "panic: undefined variable: `one`
+  at pos-macro.lyra:2:10
+  in expansion of `add-one` at pos-macro.lyra:5:11
+  in expansion of `twice` at pos-macro.lyra:7:1" ARGS pos-macro.lyra)
+run("-c: a panic location has no file name" EXPECT_STATUS 1
+    EXPECT_ERR_CONTAINS "panic: car expects a list, but got 5
+  at line 2, column 3" ARGS -c "(print 1)\n  (car 5)")
+run("REPL: lines count from the start of each entry" EXPECT_STATUS 0
+    EXPECT_ERR_CONTAINS "panic: car expects a list, but got 5
+  at line 1, column 5" STDIN "(print 1)\n1 2 (car 5)\n")
+file(MAKE_DIRECTORY "${WORK}/posmod")
+file(WRITE "${WORK}/posmod/m.lyra" "(module posmod (export bad)\n  (define bad (lambda (x)\n    (car x))))\n")
+file(WRITE "${WORK}/pos-import.lyra" "(import posmod (bad))\n(bad 5)\n")
+run("file: a panic in an imported module names the module file" EXPECT_STATUS 1
+    EXPECT_ERR_CONTAINS "panic: car expects a list, but got 5
+  at posmod/m.lyra:3:5" ARGS pos-import.lyra)
+run("file: an error in a prelude function is reported at the user's call" EXPECT_STATUS 1
+    EXPECT_ERR_CONTAINS "panic: car expects a list, but got 1
+  at line 1, column 1" ARGS -c "(map car (list 1 2))")
+
 if(failures GREATER 0)
     message(FATAL_ERROR "${failures} CLI process test(s) failed")
 endif()

@@ -13,6 +13,7 @@
 #include "types/macro.h"
 #include "types/symbol.h"
 #include "types/string.h"
+#include "types/srcpos.h"
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
@@ -955,7 +956,9 @@ Value *intrinsic_write_file(GC *gc, Closure *closure, Value *args) {
 }
 
 Value *intrinsic_eval_string(GC *gc, Closure *closure, Value *args) {
-    // (%eval-string "code"): internal, the module loader's (DESIGN.md "Naming")
+    // (%eval-string "code" ["name"]): internal, the module loader's (DESIGN.md
+    // "Naming"). `name`, a file path, names the source in panic locations
+    // (types/srcpos.h, #66); without it the code's positions are unnamed.
     if (list_length(args) < 1) {
         lyra_panic("%%eval-string requires a string argument");
     }
@@ -964,6 +967,16 @@ Value *intrinsic_eval_string(GC *gc, Closure *closure, Value *args) {
     if (code_val->type != TYPE_STRING) {
         lyra_panic("%%eval-string requires a string argument");
     }
+    uint16_t source_id = 0;
+    if (list_length(args) >= 2) {
+        Value *name_val = list_index(args, 1);
+        if (name_val->type != TYPE_STRING) {
+            lyra_panic("%%eval-string expects a string source name, but got %s",
+                       utstring_body(repr(gc, name_val)));
+        }
+        // utstring_body stops at a NUL; a path can't contain one anyway
+        source_id = srcpos_source_id(utstring_body(name_val->data.as_string));
+    }
 
     // The source points into the string's buffer, which `args` (rooted by the
     // evaluator) keeps alive. All of its bytes are read, NULs included (a NUL
@@ -971,6 +984,7 @@ Value *intrinsic_eval_string(GC *gc, Closure *closure, Value *args) {
     UT_string *code = code_val->data.as_string;
     ParseSource src;
     parse_source_init(&src, utstring_body(code), utstring_len(code));
+    src.source_id = source_id;
 
     // Evaluate all expressions in the string
     Value *result = NIL;
