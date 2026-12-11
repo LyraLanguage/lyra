@@ -1,6 +1,6 @@
 #pragma once
 
-#include "value.h"
+#include "types/value.h"
 
 extern Value TRUE_VALUE;
 extern Value FALSE_VALUE;

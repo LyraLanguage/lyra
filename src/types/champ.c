@@ -1,5 +1,5 @@
-#include "champ.h"
-#include "../value_hash.h"
+#include "types/champ.h"
+#include "types/value_hash.h"
 #include <assert.h>
 #include <string.h>
 

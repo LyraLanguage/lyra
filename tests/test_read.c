@@ -1,20 +1,20 @@
-// Tests for `read` and `read-many` (src/intrinsics_read.c).
+// Tests for `read` and `read-many` (src/builtins/intrinsics_read.c).
 #include <check.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdbool.h>
-#include "../src/eval.h"
-#include "../src/parser.h"
-#include "../src/prelude.h"
-#include "../src/closure.h"
-#include "../src/gc.h"
-#include "../src/intrinsics.h"
-#include "../src/repr.h"
-#include "../src/panic.h"
-#include "../src/types/value.h"
-#include "../src/types/list.h"
-#include "../src/types/string.h"
+#include "eval/eval.h"
+#include "reader/parser.h"
+#include "builtins/prelude.h"
+#include "eval/closure.h"
+#include "gc/gc.h"
+#include "builtins/intrinsics.h"
+#include "types/repr.h"
+#include "panic/panic.h"
+#include "types/value.h"
+#include "types/list.h"
+#include "types/string.h"
 #include "test_support.h"
 
 typedef struct Interp {

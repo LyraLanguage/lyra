@@ -1,0 +1,35 @@
+# types/: values, equality, hashing and printing
+
+`value.h` defines `Value` and every type tag; one file per type holds its constructors and accessors. Also here: `champ.c` (the dict/set trie), `hash.c` (SipHash), `value_hash.c` (what each type hashes), and `repr.c` (printing). Values are GC objects: see [../gc/README.md](../gc/README.md) before allocating one.
+
+## Adding or changing a type
+A new type touches all of these, or they drift apart:
+- `value.h`'s `ValueType` (prefixed `TYPE_`, see "Names" below and [../platform/README.md](../platform/README.md#rules)) and a constructor here.
+- `gc_trace` in gc/gc.c if it holds GC pointers.
+- `values_equal` (value.c): different types are never equal.
+- `value_hash.c`: `a = b` must imply `hash(a) == hash(b)`. A type without total equality (floats, functions, macros) must be rejected by `value_unhashable_part`.
+- `repr.c`, and `append_string_form` in builtins/intrinsics.c if `string` should convert it differently.
+- The type predicates and `doc/doc_builtins.c`.
+
+## Rules
+- **Names:** enum constants and other globals carry a prefix (`TYPE_INT`, `GC_CONS`), because `value.h` must share a translation unit with `windows.h`; the rule is in [../platform/README.md](../platform/README.md#rules).
+- **Truthiness goes through `is_truthy`** (boolean.c): only `false` and `nil` are falsy. Don't test `FALSE`/`NIL` inline; this is expected to become strict booleans (#64), and one helper keeps that change in one place.
+- **Equality is `values_equal`,** used by `=`, `match` and dict/set keys alike, so they can't drift apart. Strings compare by length and bytes (NULs included), never `strcmp`.
+- **Symbols:** `as_symbol` holds the identity key. An interned symbol's key is its name; an uninterned one (`gensym`, `unique`) is `name '\0' <serial>`, so no interned name can equal it (interned names never contain NUL, which `symbol` enforces). Compare with `symbol_eq`, recognize keywords and special forms with `symbol_is(v, "quote")` (interned only), and strip a `*` variadic prefix with `symbol_key_suffix`. Don't `strcmp` symbol bodies: that compares only print names. `missing` is a static uninterned symbol with key `missing\0builtin`.
+- **Strings** are length-tracked `UT_string`s and may contain NUL bytes. Every string operation works by length.
+
+## Dicts and sets (champ.c, #31, #33)
+- Persistent CHAMP tries: every update returns a new root sharing untouched nodes. There is no mutable dict, and no transient bulk construction yet.
+- **Canonical form:** a non-root node always holds two or more entries; a removal that leaves a child with one entry inlines it into the parent. So a trie's shape depends only on its contents, and `champ_equal` is a parallel walk. Keep this invariant: `champ_validate` checks it, and the tests call it often.
+- The trie takes each key's hash from its caller and rehashes stored keys only when pushing an entry down. `champ_set_hash_function` is a test hook for forcing collisions and deep paths.
+- Empty tries are two statics (`champ_empty`), not GC objects.
+- Iteration order follows the hash, so it is unspecified and differs between runs. Don't make small dicts keep insertion order by accident.
+
+## Hashing
+`hash.c` is the only file that knows the algorithm (streaming SipHash-1-3, tested against CPython's reference values); `value_hash.c` decides what each type feeds it: a type tag byte first, then the content (strings with a `0xFF` terminator, symbols by identity key, never by pointer; dicts and sets as an order-independent sum). The key is random per process (`platform_random_bytes`), drawn on the first hash; `LYRA_HASH_SEED=<decimal>` fixes it for reproducible runs.
+
+## Printing (repr.c)
+- `repr` is the **serializing** form, the one the REPL and panic messages use, and the inverse of `read` for ints, floats, strings, symbols and lists (tests/test_repr_props.c checks it). Keep that round trip. `true`/`false`, dicts and sets come back from `read` as symbols and `(dict ...)`/`(set ...)` lists, since `read` doesn't evaluate; evaluating the text rebuilds them.
+- Floats print as the shortest decimal that reads back to the identical 32-bit float, always with a `.0` on whole numbers and never with an exponent. `inf`, `-inf` and `nan` print as those words and don't read back.
+- Values with no readable form print as `#<function>`, `#<macro>`, `#<intrinsic>`, `#<intrinsic-macro>`, `#<eval-env>`, with no address so output is stable.
+- `string`, `print`, `write` and `panic` convert with `append_string_form` (builtins/intrinsics.c), which differs from `repr` only for a top-level string (unquoted) and a top-level symbol (bare name).
