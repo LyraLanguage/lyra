@@ -19,12 +19,13 @@ static UT_string *repr_internal(Value *val, UT_string *out);
 // prints plain decimal: the digits are laid out positionally (never an
 // exponent), and a whole number keeps a ".0" so it reads back as a float, not
 // an int. The digits come from "%.*e" and are
-// collected by hand, so the C locale's decimal point never matters. inf and
-// nan have no reader syntax; they print as "inf", "-inf" and "nan" on every
-// platform (the C library spells NaN differently per platform).
+// collected by hand, so the C locale's decimal point never matters. inf has
+// no reader syntax; it prints as "inf" and "-inf" on every platform. Lyra
+// floats are never NaN (#218; make_float asserts it), but should one slip
+// through it prints as "nan" rather than the platform's "-nan(ind)" or "-nan".
 static void repr_float(float f, UT_string *out) {
     if (isnan(f)) {
-        utstring_printf(out, "nan");  // not "-nan(ind)" or "-nan": the sign and spelling vary by platform
+        utstring_printf(out, "nan");
         return;
     }
     if (isinf(f)) {

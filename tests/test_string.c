@@ -636,10 +636,9 @@ START_TEST(test_string_every_type)
     ASSERT_STR(&in, "(string (/ 1.0 3.0))", "0.33333334");
     ASSERT_STR(&in, "(string (/ 1.0 100000000.0))", "0.00000001");
     ASSERT_STR(&in, "(string 123456789.0)", "123456790.0");
-    // inf and nan are spelled the same on every platform
+    // inf is spelled the same on every platform (floats are never NaN, #218)
     ASSERT_STR(&in, "(string (* 100000000000000000000000000000000000000.0 100000000000000000000000000000000000000.0))", "inf");
     ASSERT_STR(&in, "(string (- (* 100000000000000000000000000000000000000.0 100000000000000000000000000000000000000.0)))", "-inf");
-    ASSERT_STR(&in, "(string (- (* 100000000000000000000000000000000000000.0 100000000000000000000000000000000000000.0) (* 100000000000000000000000000000000000000.0 100000000000000000000000000000000000000.0)))", "nan");
     // booleans, nil, missing
     ASSERT_STR(&in, "(string true false)", "truefalse");
     ASSERT_STR(&in, "(string nil)", "()");

@@ -22,6 +22,9 @@
 #include <stdbool.h>
 #include <string.h>
 #include <wchar.h>
+#include <math.h>
+#include <float.h>
+#include <stdint.h>
 #ifdef _WIN32
 #include <direct.h>
 #else
@@ -2821,6 +2824,178 @@ START_TEST(test_loud_arithmetic)
 }
 END_TEST
 
+// Floats are never NaN (#17, #218): an operation whose result would be NaN
+// panics there, naming the operands it met. Infinities are fine. (1e39 reads
+// as inf: float literals overflow to inf, #186.)
+START_TEST(test_float_nan_panics)
+{
+    GC gc;
+    gc_init(&gc);
+    Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
+    prelude(&gc, closure);
+
+    const char *nan_msg = ": the result is not a number (NaN)";
+    char want[200];
+#define ASSERT_NAN_PANIC(src, op, lhs, rhs)                                            \
+    do {                                                                               \
+        snprintf(want, sizeof want, "%s cannot combine %s and %s%s", op, lhs, rhs, nan_msg); \
+        ck_assert_panics(&gc, closure, src, want);                                     \
+    } while (0)
+
+    ASSERT_NAN_PANIC("(- 1e39 1e39)", "-", "inf", "inf");
+    ASSERT_NAN_PANIC("(+ 1e39 -1e39)", "+", "inf", "-inf");
+    ASSERT_NAN_PANIC("(+ -1e39 1e39)", "+", "-inf", "inf");
+    ASSERT_NAN_PANIC("(- -1e39 -1e39)", "-", "-inf", "-inf");
+    ASSERT_NAN_PANIC("(* 0.0 1e39)", "*", "0.0", "inf");
+    ASSERT_NAN_PANIC("(* 1e39 0.0)", "*", "inf", "0.0");
+    ASSERT_NAN_PANIC("(* -0.0 -1e39)", "*", "-0.0", "-inf");
+    ASSERT_NAN_PANIC("(/ 1e39 1e39)", "/", "inf", "inf");
+    ASSERT_NAN_PANIC("(/ -1e39 1e39)", "/", "-inf", "inf");
+    // The running result can be what meets the operand: here the sum
+    // overflowed to inf before -inf arrived, and the product was 0.0
+    ASSERT_NAN_PANIC("(+ 3e38 3e38 -1e39)", "+", "inf", "-inf");
+    ASSERT_NAN_PANIC("(* 1e39 2.0 0.0)", "*", "inf", "0.0");
+    ASSERT_NAN_PANIC("(* 1e-30 1e-30 1e39)", "*", "0.0", "inf");
+    ASSERT_NAN_PANIC("(/ 1e30 1e-30 1e39)", "/", "inf", "inf");
+    // Computed operands, not just literals
+    ASSERT_NAN_PANIC("(- (* 1e30 1e30) (* 1e20 1e20))", "-", "inf", "inf");
+    // 0.0 / 0.0 is division by zero, checked first
+    ck_assert_panics(&gc, closure, "(/ 0.0 0.0)", "division by zero");
+    ck_assert_panics(&gc, closure, "(/ 1e39 0.0)", "division by zero");
+#undef ASSERT_NAN_PANIC
+
+    // Infinity itself is allowed, and so is everything near a NaN that isn't one
+    ck_assert_str_eq(eval_repr(&gc, closure, "(+ 1e39 1e39)"), "inf");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(- 1e39 -1e39)"), "inf");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(* 1e39 -1e39)"), "-inf");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(* 1e39 -2.0)"), "-inf");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(+ 1e39 1.0)"), "inf");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(- 1e39)"), "-inf");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(/ 1e39)"), "0.0");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(/ -1e39)"), "-0.0");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(/ 1.0 1e39)"), "0.0");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(/ 1e39 2.0)"), "inf");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(* 0.0 1e38)"), "0.0");
+    ck_assert(eval_string(&gc, closure, "(= 1e39 (* 1e30 1e30))") == TRUE);
+    ck_assert(eval_string(&gc, closure, "(< -1e39 -3e38)") == TRUE);
+    // Float to int conversions of inf still panic
+    ck_assert_panics(&gc, closure, "(int 1e39)", "int cannot convert inf: out of range");
+
+    // Nothing reads as NaN: `nan` is a symbol, and float literals overflow to inf
+    ck_assert_panics(&gc, closure, "nan", "undefined variable: `nan`");
+    ck_assert(eval_string(&gc, closure, "(is-symbol (read \"nan\"))") == TRUE);
+    ck_assert(eval_string(&gc, closure, "(is-symbol (read \"-nan\"))") == TRUE);
+    ck_assert(eval_string(&gc, closure, "(is-symbol (read \"inf\"))") == TRUE);
+    ck_assert_str_eq(eval_repr(&gc, closure, "(read \"1e99999\")"), "inf");
+
+    gc_free_all(&gc);
+}
+END_TEST
+
+// Property (#218): float + - * / either give exactly the IEEE result, which is
+// never NaN, or panic because the IEEE result would be NaN (or for division by
+// zero). The operands are drawn from the edge cases (+-inf, +-0.0, +-max,
+// subnormals) and random bit patterns, folded left as the intrinsics do.
+static uint64_t nan_prop_rng = 0x5EED218ULL;
+
+static uint32_t nan_prop_next(void) {
+    nan_prop_rng ^= nan_prop_rng << 13;
+    nan_prop_rng ^= nan_prop_rng >> 7;
+    nan_prop_rng ^= nan_prop_rng << 17;
+    return (uint32_t)(nan_prop_rng >> 16);
+}
+
+static float nan_prop_operand(void) {
+    static const float edges[] = {0.0f, -0.0f, 1.0f, -1.0f, 0.5f, 2.0f, FLT_MAX, -FLT_MAX, FLT_MIN,
+                                  -FLT_MIN, FLT_TRUE_MIN, 1e30f, 1e-30f, 3.1415927f};
+    uint32_t pick = nan_prop_next() % 8;
+    if (pick == 0) return (nan_prop_next() & 1) ? INFINITY : -INFINITY;
+    if (pick <= 4) return edges[nan_prop_next() % (sizeof edges / sizeof *edges)];
+    for (;;) {
+        uint32_t bits = nan_prop_next();
+        float f;
+        memcpy(&f, &bits, sizeof f);
+        if (!isnan(f)) return f;
+    }
+}
+
+// Text that reads back as exactly `f`: 9 significant digits always suffice
+// for a float32, and the "." and exponent keep -0.0 a float.
+static void nan_prop_literal(char *buf, size_t cap, float f) {
+    if (isinf(f)) snprintf(buf, cap, f > 0 ? "1e39" : "-1e39");
+    else snprintf(buf, cap, "%.8e", (double)f);
+}
+
+START_TEST(test_float_arithmetic_never_nan)
+{
+    GC gc;
+    gc_init(&gc);
+    Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
+    prelude(&gc, closure);
+
+    int iterations = 3000;
+#ifdef LYRA_GC_STRESS
+    iterations = 300;
+#endif
+    const char *ops = "+-*/";
+    int panicked_nan = 0, gave_inf = 0;
+    for (int it = 0; it < iterations; it++) {
+        char op = ops[nan_prop_next() % 4];
+        int n = 2 + (int)(nan_prop_next() % 3);
+        char src[400];
+        size_t len = (size_t)snprintf(src, sizeof src, "(%c", op);
+        float acc = 0.0f;
+        bool expect_nan = false, expect_div_zero = false;
+        for (int i = 0; i < n; i++) {
+            float x = nan_prop_operand();
+            char lit[40];
+            nan_prop_literal(lit, sizeof lit, x);
+            len += (size_t)snprintf(src + len, sizeof src - len, " %s", lit);
+            if (expect_nan || expect_div_zero) continue;  // the intrinsic stops at the first panic
+            volatile float r;
+            if (i == 0) {
+                r = (op == '+') ? 0.0f + x : (op == '*') ? 1.0f * x : x;
+            } else if (op == '/' && x == 0.0f) {
+                expect_div_zero = true;
+                continue;
+            } else {
+                r = op == '+' ? acc + x : op == '-' ? acc - x : op == '*' ? acc * x : acc / x;
+            }
+            if (isnan(r)) expect_nan = true;
+            acc = r;
+        }
+        snprintf(src + len, sizeof src - len, ")");
+
+        Value *result = NULL;
+        bool panicked = eval_panics(&gc, closure, src, &result);
+        if (expect_div_zero) {
+            ck_assert_msg(panicked && strcmp(panic_message(), "division by zero") == 0,
+                          "iter %d: %s should panic with division by zero", it, src);
+        } else if (expect_nan) {
+            ck_assert_msg(panicked, "iter %d: %s should panic: its IEEE result is NaN", it, src);
+            ck_assert_msg(strstr(panic_message(), "the result is not a number (NaN)") != NULL,
+                          "iter %d: %s panicked with: %s", it, src, panic_message());
+            panicked_nan++;
+        } else {
+            ck_assert_msg(!panicked, "iter %d: %s panicked: %s", it, src, panic_message());
+            ck_assert_msg(result->type == TYPE_FLOAT, "iter %d: %s is not a float", it, src);
+            float got = result->data.as_float;
+            ck_assert_msg(!isnan(got), "iter %d: %s gave NaN", it, src);
+            ck_assert_msg(memcmp(&got, (const void *)&acc, sizeof got) == 0,
+                          "iter %d: %s gave %.9g, but IEEE gives %.9g", it, src, (double)got, (double)acc);
+            if (isinf(got)) gave_inf++;
+        }
+    }
+    // The generator must reach both edges, or the property is vacuous
+    ck_assert_int_gt(panicked_nan, 0);
+    ck_assert_int_gt(gave_inf, 0);
+
+    gc_free_all(&gc);
+}
+END_TEST
+
 START_TEST(test_no_implicit_promotion)
 {
     GC gc;
@@ -4836,6 +5011,8 @@ Suite *eval_suite(void)
     tcase_add_test(tc_core, test_panic_programmer_errors);
     tcase_add_test(tc_core, test_loud_list_ops);
     tcase_add_test(tc_core, test_loud_arithmetic);
+    tcase_add_test(tc_core, test_float_nan_panics);
+    tcase_add_test(tc_core, test_float_arithmetic_never_nan);
     tcase_add_test(tc_core, test_loud_comparison);
     tcase_add_test(tc_core, test_no_implicit_promotion);
     tcase_add_test(tc_core, test_int_float_conversion);
