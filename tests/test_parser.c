@@ -4,10 +4,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <limits.h>
-#include "../src/parser.h"
-#include "../src/types/value.h"
-#include "../src/types/list.h"
-#include "../src/gc.h"
+#include "reader/parser.h"
+#include "types/value.h"
+#include "types/list.h"
+#include "gc/gc.h"
 #include "test_support.h"
 
 START_TEST(test_parse_integer)

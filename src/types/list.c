@@ -1,7 +1,7 @@
-#include "list.h"
-#include "cons.h"
-#include "value.h"
-#include "../gc.h"
+#include "types/list.h"
+#include "types/cons.h"
+#include "types/value.h"
+#include "gc/gc.h"
 
 Value NIL_VALUE = {.type = TYPE_CONS, .data = {.as_cons = NULL}};
 Value *NIL = &NIL_VALUE;

@@ -1,5 +1,5 @@
-#include "symbol.h"
-#include "../gc.h"
+#include "types/symbol.h"
+#include "gc/gc.h"
 #include <string.h>
 
 /// @brief Allocate a new symbol.

@@ -19,10 +19,10 @@
 #include <string.h>
 #include <time.h>
 
-#include "eval.h"
-#include "gc.h"
-#include "closure.h"
-#include "prelude.h"
+#include "eval/eval.h"
+#include "gc/gc.h"
+#include "eval/closure.h"
+#include "builtins/prelude.h"
 #include "bench_mem.h"
 
 typedef struct {

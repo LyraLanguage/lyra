@@ -1,6 +1,6 @@
 #pragma once
 
-#include "value.h"
-#include "../gc.h"
+#include "types/value.h"
+#include "gc/gc.h"
 
 Cons *make_cons(GC *gc, Value *car, Value *cdr);

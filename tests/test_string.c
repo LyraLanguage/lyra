@@ -1,4 +1,4 @@
-// Tests for the string intrinsics (src/intrinsics_string.c), plus the string
+// Tests for the string intrinsics (src/builtins/intrinsics_string.c), plus the string
 // parts of `count`, `<`/`>` ordering, `=` and hashing.
 //
 // Multi-byte text is written as C hex escapes, split into separate literals so
@@ -9,18 +9,18 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdbool.h>
-#include "../src/eval.h"
-#include "../src/parser.h"
-#include "../src/prelude.h"
-#include "../src/closure.h"
-#include "../src/gc.h"
-#include "../src/intrinsics.h"
-#include "../src/repr.h"
-#include "../src/panic.h"
-#include "../src/types/value.h"
-#include "../src/types/list.h"
-#include "../src/types/int.h"
-#include "../src/types/string.h"
+#include "eval/eval.h"
+#include "reader/parser.h"
+#include "builtins/prelude.h"
+#include "eval/closure.h"
+#include "gc/gc.h"
+#include "builtins/intrinsics.h"
+#include "types/repr.h"
+#include "panic/panic.h"
+#include "types/value.h"
+#include "types/list.h"
+#include "types/int.h"
+#include "types/string.h"
 
 typedef struct Interp {
     GC gc;

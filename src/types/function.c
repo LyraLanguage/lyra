@@ -1,6 +1,6 @@
-#include "function.h"
-#include "value.h"
-#include "../gc.h"
+#include "types/function.h"
+#include "types/value.h"
+#include "gc/gc.h"
 
 Value *make_function(GC *gc, Callable *function) {
     // gc_alloc_value keeps `function` alive across the allocation
