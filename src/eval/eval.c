@@ -437,6 +437,14 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
                 reject_throwaway_read(head);
                 value = get_var_binding(closure, head->data.as_symbol, &head_is_param);
                 if (value == NULL) {
+                    // Only reached when nothing is bound to the name, so a user
+                    // definition of `unquote` still works as a function
+                    if (symbol_is(head, "unquote")) {
+                        lyra_panic("unquote (,) used outside a quasiquote template");
+                    }
+                    if (symbol_is(head, "unquote-splicing")) {
+                        lyra_panic("unquote-splicing (,@) used outside a quasiquote template");
+                    }
                     lyra_panic("undefined variable used as function/macro: `%s`",
                                utstring_body(head->data.as_symbol));
                 }
