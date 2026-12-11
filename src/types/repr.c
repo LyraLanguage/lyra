@@ -149,7 +149,9 @@ static void repr_uninterned(UT_string *key, UT_string *out) {
     size_t name_len = strlen(name);
     const char *suffix = name + name_len + 1;
     size_t suffix_len = utstring_len(key) - name_len - 1;
-    utstring_printf(out, "<unique %s", name);
+    // `(unique "")` has an empty name: no space for it, so `<unique 5>`
+    utstring_printf(out, "<unique");
+    if (name_len > 0) utstring_printf(out, " %s", name);
     if (suffix_len > 0 && isdigit((unsigned char)suffix[0])) {
         utstring_printf(out, " ");
         utstring_bincpy(out, suffix, suffix_len);

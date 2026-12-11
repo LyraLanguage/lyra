@@ -511,6 +511,11 @@ START_TEST(test_repr_uninterned)
                   utstring_body(rg->data.as_string));
     // `string` of a top-level symbol is still its bare name
     ASSERT_STR(&in, "(string a)", "x");
+    // An empty name prints no extra space: `<unique 5>`
+    Value *re = run(&in, "(repr (unique \"\"))");
+    const char *e_text = utstring_body(re->data.as_string);
+    unsigned se = 0;
+    ck_assert_msg(sscanf(e_text, "<unique %u%c", &se, &end) == 2 && end == '>' && e_text[8] != ' ', "%s", e_text);
     interp_free(&in);
 }
 END_TEST

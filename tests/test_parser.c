@@ -543,6 +543,11 @@ START_TEST(test_angle_letter_is_an_error)
                             "<unique missing>", "(list <macro> 1)", "'<f", "<a", "<Z>"};
     for (size_t i = 0; i < sizeof errors / sizeof *errors; i++) {
         ck_assert_msg(strcmp(forms_text(&gc, errors[i], out, sizeof out), "ERROR") == 0, "%s", errors[i]);
+        ParseSource src;
+        parse_source_init(&src, errors[i], strlen(errors[i]));
+        ParseStatus st = PARSE_OK;
+        while (parse_next(&gc, &src, &st, true) != NULL) {}
+        ck_assert_msg(st == PARSE_ERROR, "%s: an error, not incomplete", errors[i]);
     }
     ck_assert_str_eq(forms_text(&gc, "(< <= << <- <<= <1 <_ <>)", out, sizeof out), "(< <= << <- <<= <1 <_ <>)");
     ck_assert_str_eq(forms_text(&gc, "(a<b x<y>)", out, sizeof out), "(a<b x<y>)");  // only at a token's start

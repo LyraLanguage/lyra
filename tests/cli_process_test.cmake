@@ -185,6 +185,15 @@ run("file: ; is a syntax error that points to #" EXPECT_STATUS 1 EXPECT_OUT "1"
 run("-c: a printed function can't be read back" EXPECT_STATUS 1
     EXPECT_ERR_CONTAINS "Syntax error: <function> is a printed value that can't be read back (line 1, column 7): functions, macros, unique symbols and other values with no source form print as <...>, so no symbol may start with '<' and a letter"
     ARGS -c "(list <function> 1)")
+# A long <letter token is cut to 37 bytes plus "...", and never inside a UTF-8
+# sequence: in the second, the cut would split the é, so it backs off to 36.
+string(REPEAT "a" 59 a59)
+string(REPEAT "a" 36 a36)
+string(REPEAT "a" 35 a35)
+run("-c: a long <letter token is cut in the message" EXPECT_STATUS 1
+    EXPECT_ERR_CONTAINS "Syntax error: <${a36}... is a printed value" ARGS -c "<${a59}")
+run("-c: the cut doesn't split a UTF-8 character" EXPECT_STATUS 1
+    EXPECT_ERR_CONTAINS "Syntax error: <${a35}... is a printed value" ARGS -c "<${a35}é${a36}")
 run("REPL: an unreadable value echoes in <...> form" EXPECT_STATUS 0 EXPECT_OUT "<intrinsic>
 <unique missing>"
     STDIN "car\nmissing\n")
