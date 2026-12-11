@@ -21,6 +21,8 @@ Lyra guarantees proper tail calls, as Scheme does (#48). It's a semantic promise
 ## Quasiquote templates nest (#183)
 `qq_template`/`qq_list` carry a depth: each inner `quasiquote` raises it, each `unquote`/`unquote-splicing` lowers it, and only an unquote at depth 0 is evaluated. Arity is checked at every depth. **Any other walker of code (a macro expander, the compiler) must track the same depth,** or it will evaluate inner templates' holes too early.
 
+**A stray `,` or `,@`** (outside any template, e.g. `,x` at top level or in a function body; `'(,x)` is just quoted data) panics with `unquote (,) used outside a quasiquote template` (or `unquote-splicing (,@) ...`, #197). `unquote` is not a special form: the evaluator emits this only in the "nothing bound to the call head" path, so a user's own `(define unquote (lambda (v) ...))` still works as an ordinary function.
+
 ## Closures (frames)
 - A frame is one GC block: `parent`, a fixed number of inline `Binding` slots sized at creation, and a uthash `defs` table allocated only when a binding doesn't fit (#61). A key lives in exactly one of the two. Keys are the symbol's identity key, compared by length and bytes, so uninterned symbols are their own variables.
 - `make_frame(gc, parent, n)` sizes a frame; a call's frame is sized by `count_param_slots` (throwaway `_`/`*_` take none). `set_var` (`define`) replaces, appends to a slot, or spills to the table, and clears `is_param`; `set_param` (argument and pattern binding) sets it. `get_var` walks the parent chain.
