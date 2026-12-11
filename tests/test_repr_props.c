@@ -3,7 +3,7 @@
 //  1. Round trip:  reading `repr v` gives back a value equal to v. Floats come back
 //     bit for bit. Plain values (ints, floats, strings, symbols, nested lists) are
 //     compared straight after `read`. true/false, dicts and sets are documented
-//     exceptions (ARCHITECTURE.md, `repr`): `read` doesn't evaluate, so they come back as
+//     exceptions (src/types/README.md, printing): `read` doesn't evaluate, so they come back as
 //     the symbols and `(dict ...)`/`(set ...)` lists, and the printed text has to be
 //     evaluated to rebuild them. Those are generated as top-level values or nested in
 //     other dicts and sets only, never inside a list (a quoted list can't hold them).
@@ -26,22 +26,22 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
-#include "../src/eval.h"
-#include "../src/parser.h"
-#include "../src/prelude.h"
-#include "../src/closure.h"
-#include "../src/gc.h"
-#include "../src/intrinsics.h"
-#include "../src/repr.h"
-#include "../src/types/value.h"
-#include "../src/types/list.h"
-#include "../src/types/cons.h"
-#include "../src/types/int.h"
-#include "../src/types/float.h"
-#include "../src/types/string.h"
-#include "../src/types/symbol.h"
-#include "../src/types/boolean.h"
-#include "../src/types/champ.h"
+#include "eval/eval.h"
+#include "reader/parser.h"
+#include "builtins/prelude.h"
+#include "eval/closure.h"
+#include "gc/gc.h"
+#include "builtins/intrinsics.h"
+#include "types/repr.h"
+#include "types/value.h"
+#include "types/list.h"
+#include "types/cons.h"
+#include "types/int.h"
+#include "types/float.h"
+#include "types/string.h"
+#include "types/symbol.h"
+#include "types/boolean.h"
+#include "types/champ.h"
 #include "test_support.h"
 
 // ---- xorshift64* PRNG ----

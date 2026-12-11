@@ -1,8 +1,8 @@
 #include <check.h>
 #include <stdlib.h>
-#include "../src/types/list.h"
-#include "../src/types/value.h"
-#include "../src/gc.h"
+#include "types/list.h"
+#include "types/value.h"
+#include "gc/gc.h"
 
 // These tests drive the list primitives directly and hold their results in
 // unrooted C locals, so each one turns off collection during allocation.

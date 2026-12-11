@@ -1,5 +1,5 @@
 // Tests for evaluation contexts, `%make-eval-env` and `%eval`
-// (src/intrinsics_eval.c, #46), and for the `%eval-string` rename.
+// (src/builtins/intrinsics_eval.c, #46), and for the `%eval-string` rename.
 #include <check.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -11,15 +11,15 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
-#include "../src/eval.h"
-#include "../src/parser.h"
-#include "../src/prelude.h"
-#include "../src/closure.h"
-#include "../src/gc.h"
-#include "../src/repr.h"
-#include "../src/panic.h"
-#include "../src/stack_guard.h"
-#include "../src/types/value.h"
+#include "eval/eval.h"
+#include "reader/parser.h"
+#include "builtins/prelude.h"
+#include "eval/closure.h"
+#include "gc/gc.h"
+#include "types/repr.h"
+#include "panic/panic.h"
+#include "panic/stack_guard.h"
+#include "types/value.h"
 #include "test_support.h"
 
 typedef struct Interp {
