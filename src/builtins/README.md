@@ -31,5 +31,5 @@ What each built-in does is in its doc string ([../doc/doc_builtins.c](../doc/doc
 For the self-hosted compiler (#40), which must run user macro definitions without them clobbering its own.
 - A context is a fresh root closure with its own run of `prelude()`, so it sees the prelude and nothing of the caller, and its definitions persist across `%eval` calls on it. Module state (`*module-exports*`, load markers) is per context.
 - `%eval` evaluates a **copy** of the form's conses (`copy_code`), so the caller's data never carries macro memos, and evaluates it in tail position.
-- `TYPE_EVAL_ENV` is opaque: identity equality, unhashable, prints `#<eval-env>`. `gc_trace` keeps the whole environment alive through it.
+- `TYPE_EVAL_ENV` is opaque: identity equality, unhashable, prints `<eval-env>`. `gc_trace` keeps the whole environment alive through it.
 - One `gensym` counter per interpreter (`GC`), so symbols made inside and outside contexts never collide.

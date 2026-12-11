@@ -1481,6 +1481,12 @@ static const char *eval_repr(GC *gc, Closure *closure, const char *src) {
     return utstring_body(repr(gc, result));
 }
 
+// A printed value with its uninterned symbols' serials dropped (test_support.h),
+// for tests that check a gensym's name but not how many uninterned symbols
+// exist. One buffer: use it once per assertion.
+static char no_serials_buf[1024];
+#define NO_SERIALS(s) without_serials((s), no_serials_buf, sizeof no_serials_buf)
+
 // --- macro bodies run in the lexical scope of the macro's definition ---
 
 START_TEST(test_macro_body_is_lexically_scoped)
@@ -1643,10 +1649,17 @@ START_TEST(test_expand_macro_shows_gensym)
         "  `(let ((,tmp-sym ,x)) (+ ,tmp-sym ,tmp-sym))))");
 
     // The hygiene machinery is visible in the expansion
-    ck_assert_str_eq(eval_repr(&gc, closure, "(expand-macro-once '(safe-double 21))"),
-                     "(let ((#:G__0 21)) (+ #:G__0 #:G__0))");
+    const char *expansion = eval_repr(&gc, closure, "(expand-macro-once '(safe-double 21))");
+    ck_assert_str_eq(NO_SERIALS(expansion), "(let ((<unique G__0> 21)) (+ <unique G__0> <unique G__0>))");
+    // ...and all three are the same symbol, so they print the same serial
+    unsigned serial = 0;
+    ck_assert_int_eq(sscanf(expansion, "(let ((<unique G__0 %u> 21))", &serial), 1);
+    char same[128];
+    snprintf(same, sizeof same, "(let ((<unique G__0 %u> 21)) (+ <unique G__0 %u> <unique G__0 %u>))",
+             serial, serial, serial);
+    ck_assert_str_eq(expansion, same);
     // ...and expanding really ran the body: the gensym counter moved
-    ck_assert_str_eq(eval_repr(&gc, closure, "(gensym)"), "#:G__1");
+    ck_assert_str_eq(NO_SERIALS(eval_repr(&gc, closure, "(gensym)")), "<unique G__1>");
 
 
     gc_free_all(&gc);
@@ -3912,7 +3925,7 @@ START_TEST(test_unique_identity)
 
     // Printing marks it; converting to a string keeps only the name,
     // and going back through `symbol` yields the interned symbol
-    ck_assert_str_eq(eval_repr(&gc, closure, "file-not-found"), "#:file-not-found");
+    ck_assert_str_eq(NO_SERIALS(eval_repr(&gc, closure, "file-not-found")), "<unique file-not-found>");
     ck_assert_str_eq(eval_repr(&gc, closure, "(string file-not-found)"), "\"file-not-found\"");
     ck_assert(!eval_bool(&gc, closure, "(= (symbol (string file-not-found)) file-not-found)"));
     ck_assert(eval_bool(&gc, closure, "(= (symbol (string file-not-found)) 'file-not-found)"));
@@ -3924,9 +3937,9 @@ START_TEST(test_unique_identity)
     ck_assert(!eval_bool(&gc, closure, "(= 'a 'b)"));
 
     // The name may be a string, or left out
-    ck_assert_str_eq(eval_repr(&gc, closure, "(unique \"file-not-found\")"), "#:file-not-found");
+    ck_assert_str_eq(NO_SERIALS(eval_repr(&gc, closure, "(unique \"file-not-found\")")), "<unique file-not-found>");
     ck_assert(!eval_bool(&gc, closure, "(= (unique \"file-not-found\") file-not-found)"));
-    ck_assert_str_eq(eval_repr(&gc, closure, "(unique)"), "#:unique");
+    ck_assert_str_eq(NO_SERIALS(eval_repr(&gc, closure, "(unique)")), "<unique unique>");
     ck_assert(!eval_bool(&gc, closure, "(= (unique) (unique))"));
     ck_assert(!eval_bool(&gc, closure, "(= (unique) 'unique)"));
 
@@ -3947,7 +3960,7 @@ START_TEST(test_gensym_cannot_be_forged)
     prelude(&gc, closure);
 
     eval_string(&gc, closure, "(define g (gensym))");
-    ck_assert_str_eq(eval_repr(&gc, closure, "g"), "#:G__0");
+    ck_assert_str_eq(NO_SERIALS(eval_repr(&gc, closure, "g")), "<unique G__0>");
     ck_assert(eval_bool(&gc, closure, "(is-symbol g)"));
     ck_assert(eval_bool(&gc, closure, "(= g g)"));
     // Typing the printed name no longer produces an equal symbol
@@ -4088,7 +4101,7 @@ START_TEST(test_match_value_patterns)
 
     // Value patterns are only evaluated when their clause is tried
     eval_string(&gc, closure, "(match 1 (1 'one) (,(gensym) 'never))");
-    ck_assert_str_eq(eval_repr(&gc, closure, "(gensym)"), "#:G__0");
+    ck_assert_str_eq(NO_SERIALS(eval_repr(&gc, closure, "(gensym)")), "<unique G__0>");
 
     // A macro can emit a value pattern by building the (unquote ...) form
     eval_string(&gc, closure,
@@ -4812,11 +4825,11 @@ START_TEST(test_macro_expands_each_call_site_once)
     MACRO_RUN(&in, "(fn f (n) (my-let1 n 1))");
     ck_assert_str_eq(MACRO_REPR(&in, "(map f '(1 2 3 4 5))"), "(2 3 4 5 6)");
     // One expansion: the macro made G__0, so the next gensym is G__1
-    ck_assert_str_eq(MACRO_REPR(&in, "(gensym)"), "#:G__1");
+    ck_assert_str_eq(NO_SERIALS(MACRO_REPR(&in, "(gensym)")), "<unique G__1>");
     // A second call site is a second expansion
     MACRO_RUN(&in, "(fn g (n) (my-let1 n 2))");
     ck_assert_str_eq(MACRO_REPR(&in, "(map g '(1 2 3))"), "(3 4 5)");
-    ck_assert_str_eq(MACRO_REPR(&in, "(gensym)"), "#:G__3");
+    ck_assert_str_eq(NO_SERIALS(MACRO_REPR(&in, "(gensym)")), "<unique G__3>");
     gc_free_all(&in.gc);
 }
 END_TEST
@@ -4941,7 +4954,7 @@ START_TEST(test_imported_macro_is_memoized)
     MACRO_RUN(&in, "(fn g (n) (dbl n))");
     ck_assert_str_eq(MACRO_REPR(&in, "(map g '(1 2 3 4))"), "(2 4 6 8)");
     // One expansion for g's call site: the transformer made one gensym
-    ck_assert_str_eq(MACRO_REPR(&in, "(gensym)"), "#:G__1");
+    ck_assert_str_eq(NO_SERIALS(MACRO_REPR(&in, "(gensym)")), "<unique G__1>");
     ck_assert_str_eq(MACRO_REPR(&in, "(dbl 5)"), "10");
     // Redefining it doesn't reach g
     MACRO_RUN(&in, "(define-macro dbl (lambda (x) `(* 3 ,x)))");

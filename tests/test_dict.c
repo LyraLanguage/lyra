@@ -491,11 +491,11 @@ START_TEST(test_missing_vs_nil)
     ck_assert_int_eq(run_int(&in, "(get d 'absent 7)"), 7);
     ck_assert(run_true(&in, "(is-nil (get d 'present 7))"));
     // `missing` is an uninterned symbol: not the interned 'missing, not a
-    // fresh (unique 'missing), and printed as #:missing
+    // fresh (unique 'missing), and printed as <unique missing>
     ck_assert(run_true(&in, "(is-symbol missing)"));
     ck_assert(!run_true(&in, "(= missing 'missing)"));
     ck_assert(!run_true(&in, "(= missing (unique 'missing))"));
-    ck_assert_str_eq(run_repr(&in, "missing"), "#:missing");
+    ck_assert_str_eq(run_repr(&in, "missing"), "<unique missing>");
     ck_assert_str_eq(run_repr(&in, "(string missing)"), "\"missing\"");
     interp_free(&in);
 }

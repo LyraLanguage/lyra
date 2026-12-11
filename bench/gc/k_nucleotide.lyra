@@ -1,16 +1,16 @@
-; k-nucleotide (Computer Language Benchmarks Game), with its input generated
-; in-process the way fasta does (the Game's linear congruential generator and
-; the homo sapiens nucleotide frequencies), 20,000 nucleotides. Dict-heavy:
-; every k-mer of each length is a fresh string, counted in a persistent dict
-; by path-copying assoc. Prints the counts the Game asks for, unsorted.
+# k-nucleotide (Computer Language Benchmarks Game), with its input generated
+# in-process the way fasta does (the Game's linear congruential generator and
+# the homo sapiens nucleotide frequencies), 20,000 nucleotides. Dict-heavy:
+# every k-mer of each length is a fresh string, counted in a persistent dict
+# by path-copying assoc. Prints the counts the Game asks for, unsorted.
 
 (define len 20000)
 
-; fasta's generator: seed = (seed * 3877 + 29573) mod 139968. Cumulative
-; frequencies of a, c, g, t scaled to 139968.
+# fasta's generator: seed = (seed * 3877 + 29573) mod 139968. Cumulative
+# frequencies of a, c, g, t scaled to 139968.
 (fn next-seed (s) (car (cdr (divmod (+ (* s 3877) 29573) 139968))))
 (fn nucleotide (r)
-  (if (< r 42396) 65 (if (< r 70110) 67 (if (< r 97754) 71 84))))   ; A C G T
+  (if (< r 42396) 65 (if (< r 70110) 67 (if (< r 97754) 71 84))))   # A C G T
 
 (fn gen (k seed acc)
   (if (= k 0)
@@ -21,7 +21,7 @@
 
 (define dna (from-bytes (gen len 42 nil)))
 
-; Counts of every k-mer in dna.
+# Counts of every k-mer in dna.
 (fn frequencies (k)
   (begin
     (fn walk (i counts)

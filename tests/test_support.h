@@ -34,6 +34,33 @@ static int depth_to_exhaust_stack(void) {
     return depth > TEST_MAX_DEPTH ? TEST_MAX_DEPTH : (int)depth;
 }
 
+// --- Printed uninterned symbols ---
+//
+// repr prints an uninterned symbol as `<unique NAME SERIAL>` (#103), and the
+// serial counts every uninterned symbol the process made, the prelude's
+// included. A test that shouldn't depend on that count compares the text with
+// the serials dropped: `(<unique G__0 7> <unique x 8>)` becomes
+// `(<unique G__0> <unique x>)`. Returns `out`, truncated to `cap`.
+static const char *without_serials(const char *s, char *out, size_t cap) {
+    size_t o = 0;
+    while (*s && o + 1 < cap) {
+        if (strncmp(s, "<unique ", 8) == 0) {
+            const char *end = strchr(s, '>');
+            if (end) {
+                const char *cut = end;  // drop a trailing " <digits>"
+                while (cut > s && cut[-1] >= '0' && cut[-1] <= '9') cut--;
+                if (cut < end && cut > s && cut[-1] == ' ') cut--; else cut = end;
+                while (s < cut && o + 1 < cap) out[o++] = *s++;
+                s = end;
+                continue;
+            }
+        }
+        out[o++] = *s++;
+    }
+    out[o] = '\0';
+    return out;
+}
+
 // --- Test tiers ---
 //
 // The default tier is everything run by plain `ctest` and must

@@ -104,6 +104,18 @@ static void advance_into(Lexer *lex, UT_string *buf) {
     buffer_append(buf, &c, 1);
 }
 
+// Longest source excerpt a diagnostic prints, in bytes.
+#define EXCERPT_MAX 40
+
+// Whether `c` (a peek result) ends a number or symbol token: the end of
+// input, a NUL (which next_token then reports), whitespace, a paren, `"`,
+// `#` (which starts a comment, #103) and `;` (an error, #103 Q12). So a
+// symbol never contains `#` or `;`: `a#b` is the symbol `a` and a comment.
+static bool is_delimiter(int c) {
+    return c == LEX_EOF || c == '\0' || isspace(c) || c == '(' || c == ')' ||
+           c == '"' || c == '#' || c == ';';
+}
+
 // Skip whitespace and comments. A NUL ends a comment early, so that
 // next_token reports it (it's outside a string literal).
 static void skip_whitespace(Lexer* lex) {
@@ -111,8 +123,9 @@ static void skip_whitespace(Lexer* lex) {
         int c = peek(lex);
         if (c != LEX_EOF && isspace(c)) {
             advance(lex);
-        } else if (c == ';') {
-            // Line comment - skip until a line break (LF or CR, #179)
+        } else if (c == '#') {
+            // Line comment (#103): skip until a line break (LF or CR, #179).
+            // A `##` doc comment is lexed the same way for now (#252).
             while (peek(lex) != LEX_EOF && peek(lex) != '\n' && peek(lex) != '\r' && peek(lex) != '\0') {
                 advance(lex);
             }
@@ -284,9 +297,9 @@ static const char *number_shape_error(const char *t, char *buf, size_t buf_size)
 }
 
 // Lex a number. The token runs to the next delimiter (the same ones that end
-// a symbol: whitespace, parens, `"` and `;`, which starts a comment, #200) and must then be a well-formed number: `0x`, `0b2`, `1e`, `1e5x`
-// and `12abc` are errors, never a number followed by a symbol, nor a symbol
-// (#175, #85).
+// a symbol, is_delimiter; #200) and must then be a well-formed number: `0x`,
+// `0b2`, `1e`, `1e5x` and `12abc` are errors, never a number followed by a
+// symbol, nor a symbol (#175, #85).
 static Token lex_number(Lexer* lex) {
     size_t start_line = lex->line;
     size_t start_col = lex->column;
@@ -294,8 +307,7 @@ static Token lex_number(Lexer* lex) {
     UT_string *buffer;
     utstring_new(buffer);
 
-    while (peek(lex) != LEX_EOF && peek(lex) != '\0' && !isspace(peek(lex)) &&
-           peek(lex) != '(' && peek(lex) != ')' && peek(lex) != '"' && peek(lex) != ';') {
+    while (!is_delimiter(peek(lex))) {
         advance_into(lex, buffer);
     }
 
@@ -321,9 +333,8 @@ static Token lex_symbol(Lexer* lex) {
 
     // Symbols can contain letters, digits, and special chars like +, -, *, /, etc.
     // A NUL ends the symbol, so that next_token reports it: symbol names never
-    // contain NUL (see symbol.h).
-    while (peek(lex) != LEX_EOF && peek(lex) != '\0' && !isspace(peek(lex)) &&
-           peek(lex) != '(' && peek(lex) != ')' && peek(lex) != '"' && peek(lex) != ';') {
+    // contain NUL (see symbol.h), `#` or `;` (is_delimiter).
+    while (!is_delimiter(peek(lex))) {
         advance_into(lex, buffer);
     }
 
@@ -364,6 +375,36 @@ static Token next_token(Lexer* lex) {
 
     if (c == '"') {
         return lex_string(lex);
+    }
+
+    if (c == ';') {
+        // Not a comment (#103 Q12): Lyra comments start with `#`. An error
+        // rather than a symbol character, so a `;` comment from another Lisp
+        // is caught instead of being read as code.
+        parse_diag("Syntax error: ';' is not a comment (line %zu, column %zu): "
+                   "Lyra comments start with '#'\n", line, col);
+        return make_token(TOKEN_ERROR, NULL, line, col);
+    }
+
+    if (c == '<' && peek_at(lex, 1) != LEX_EOF && isalpha(peek_at(lex, 1))) {
+        // `<` and a letter starts no token (#103 Q10). It is how repr prints
+        // a value that has no source form, `<function>` or `<unique G__0 3>`,
+        // so pasting one back in is an error, never a symbol. `<`, `<=`,
+        // `<<` and `<-` are unaffected.
+        Token tok = lex_symbol(lex);
+        const char *text = utstring_body(tok.value);
+        int shown = (int)utstring_len(tok.value);
+        if (shown > EXCERPT_MAX) {
+            shown = EXCERPT_MAX - 3;
+            // Don't cut a UTF-8 sequence in half
+            while (shown > 1 && ((unsigned char)text[shown] & 0xC0) == 0x80) shown--;
+        }
+        parse_diag("Syntax error: %.*s%s is a printed value that can't be read back (line %zu, column %zu): "
+                   "functions, macros, unique symbols and other values with no source form print as "
+                   "<...>, so no symbol may start with '<' and a letter\n",
+                   shown, text, shown < (int)utstring_len(tok.value) ? "..." : "", line, col);
+        free_token(&tok);
+        return make_token(TOKEN_ERROR, NULL, line, col);
     }
 
     // Number: starts with digit or negative sign followed by digit
@@ -407,9 +448,6 @@ static ParseSource form_start;
 typedef struct {
     size_t pos, line, column;
 } OpenParen;
-
-// Longest head excerpt printed, in bytes.
-#define EXCERPT_MAX 40
 
 // Print the head of the list whose '(' is at `open`: the paren plus up to two
 // atoms that follow it on the same line, e.g. `(fn sum-checks`, or

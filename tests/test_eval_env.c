@@ -82,7 +82,7 @@ START_TEST(test_eval_basics)
     ASSERT_TRUE(&in, "(= (%eval `(* 6 7) e) 42)");
     ASSERT_TRUE(&in, "(= (%eval (read \"(+ 1 (* 2 3))\") e) 7)");
     // Opaque: prints like a function, equal only to itself, not a function
-    ASSERT_TRUE(&in, "(= (repr e) \"#<eval-env>\")");
+    ASSERT_TRUE(&in, "(= (repr e) \"<eval-env>\")");
     ASSERT_TRUE(&in, "(= e e)");
     ASSERT_TRUE(&in, "(not (= e (%make-eval-env)))");
     ASSERT_TRUE(&in, "(not (is-function e))");
@@ -199,7 +199,7 @@ START_TEST(test_eval_errors_and_panics)
     Interp in; interp_init(&in);
     run(&in, "(define e (%make-eval-env))");
     ASSERT_PANICS(&in, "(%eval 1 2)", "%eval expects an evaluation context, but got 2");
-    ASSERT_PANICS(&in, "(%eval 1 (lambda () 1))", "%eval expects an evaluation context, but got #<function>");
+    ASSERT_PANICS(&in, "(%eval 1 (lambda () 1))", "%eval expects an evaluation context, but got <function>");
     ASSERT_PANICS(&in, "(%eval 1)", "%eval expects exactly 2 arguments, but got 1");
     ASSERT_PANICS(&in, "(%eval 1 e e)", "%eval expects exactly 2 arguments, but got 3");
     ASSERT_PANICS(&in, "(%make-eval-env 1)", "%make-eval-env expects exactly 0 arguments, but got 1");
