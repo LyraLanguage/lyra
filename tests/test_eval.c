@@ -655,6 +655,8 @@ START_TEST(test_eval_stray_unquote)
     assert_eval_repr(&gc, closure, "`(a `(b ,x))", "(a (quasiquote (b (unquote x))))");
     // An unquote inside an unquote's argument is not in a template
     ck_assert_panics(&gc, closure, "`(a ,(list ,x))", uq);
+    // As a plain variable (not a call head) the name is just undefined
+    ck_assert_panics(&gc, closure, "(list unquote)", "undefined variable: `unquote`");
     // A user definition of the name takes precedence
     eval_string(&gc, closure, "(define unquote (lambda (v) (+ v 100)))");
     assert_eval_result_repr(&gc, closure, "(unquote 1)", "101");
