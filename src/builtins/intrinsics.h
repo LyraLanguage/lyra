@@ -101,6 +101,7 @@ Value *intrinsic_match(GC *gc, Closure *closure, Value *args);
 // Reader (intrinsics_read.c): the parser as data-returning functions
 Value *intrinsic_read(GC *gc, Closure *closure, Value *args);
 Value *intrinsic_read_many(GC *gc, Closure *closure, Value *args);
+Value *intrinsic_source_position(GC *gc, Closure *closure, Value *args);  // %source-position
 
 // Evaluation contexts (intrinsics_eval.c): `%make-eval-env`, `%eval`
 Value *intrinsic_make_eval_env(GC *gc, Closure *closure, Value *args);

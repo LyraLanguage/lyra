@@ -5,6 +5,7 @@
 #include "gc/gc.h"
 #include "types/repr.h"
 #include "panic/panic.h"
+#include "types/srcpos.h"
 
 // Enable debug output with -DDEBUG_MACRO
 #ifdef DEBUG_MACRO
@@ -132,22 +133,43 @@ void assign_args(GC *gc, Closure *closure, Value *params, Value *args) {
     gc_root_restore(gc, roots);
 }
 
-Value *expand_derived_macro(GC *gc, Derived callable, Value *args) {
+Value *expand_derived_macro(GC *gc, Callable *macro, Value *form) {
     // The macro body runs lexically: in a fresh child of the closure captured
-    // where the macro was defined, not the caller's.
+    // where the macro was defined, not the caller's. `macro` keeps its
+    // closure, parameters and body alive, and `form` its arguments.
     size_t roots = gc_root_depth(gc);
-    GC_ROOT(gc, callable.closure);
-    GC_ROOT(gc, callable.params);
-    GC_ROOT(gc, callable.definition);
-    Closure *new_closure = bind_args(gc, callable.closure, callable.params, args);
+    GC_ROOT(gc, macro);
+    GC_ROOT(gc, form);
+    Derived *callable = &macro->data.as_derived;
+
+    // Positions (#66): a positioned call gets an expansion record, which the
+    // transformer runs under (quasiquote stamps its output with it) and which
+    // the unpositioned parts of the result fall back to.
+    SrcLoc call_site = srcpos_of(form);
+    SrcLoc fallback = {0, 0, 0};
+    uint32_t saved_expanding = srcpos_expanding;
+    if (call_site.pos != 0) {
+        // utstring_body stops at an uninterned name's NUL: the print name
+        const char *name = macro->name != NULL ? utstring_body(macro->name) : "?";
+        fallback.pos = call_site.pos;
+        fallback.source = call_site.source;
+        fallback.expansion = srcpos_open_expansion(name, call_site);
+        srcpos_expanding = fallback.expansion;
+    }
+
+    Closure *new_closure = bind_args(gc, callable->closure, callable->params, list_tail(form));
     GC_ROOT(gc, new_closure);
 
-    // Evaluate body to get expansion (`callable.definition` keeps `body` alive)
+    // Evaluate body to get expansion (`macro` keeps `body` alive)
     Value *expansion = NIL;
-    Value *body = callable.definition;
+    Value *body = callable->definition;
     while (!is_nil(body)) {
         expansion = eval_s_expr(gc, new_closure, list_head(body));
         body = list_tail(body);
+    }
+    srcpos_expanding = saved_expanding;
+    if (expansion != NULL) {
+        srcpos_stamp_expansion(expansion, fallback);
     }
 
 #ifdef DEBUG_MACRO
@@ -203,7 +225,7 @@ Value *macroexpand_1(GC *gc, Closure *closure, Value *form, bool *expanded) {
         return form;
     }
 
-    Value *expansion = expand_derived_macro(gc, macro->data.as_derived, list_tail(form));
+    Value *expansion = expand_derived_macro(gc, macro, form);
     if (expansion != NULL && expanded != NULL) {
         *expanded = true;
     }

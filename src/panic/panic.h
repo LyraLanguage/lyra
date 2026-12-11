@@ -39,6 +39,7 @@
 #include <setjmp.h>
 #include <stddef.h>
 #include "types/value.h"
+#include "types/srcpos.h"
 
 #if defined(_MSC_VER)
 #define LYRA_NORETURN __declspec(noreturn)
@@ -59,6 +60,12 @@ typedef struct PanicHandler {
     struct PanicHandler *prev;
     GC *gc;             // whose shadow stack a panic restores (may be NULL)
     size_t root_depth;  // its depth when the handler was installed
+    // The evaluator's position state when the handler was installed
+    // (srcpos_current and srcpos_expanding, types/srcpos.h), restored by a
+    // panic like the shadow stack, since the jump skips the code that would
+    // have restored them.
+    SrcLoc saved_loc;
+    uint32_t saved_expanding;
 } PanicHandler;
 
 // Install `handler` as the innermost panic handler. A panic that reaches it
@@ -100,6 +107,18 @@ size_t panic_message_length(void);
 // The exit status requested by the most recent panic.
 int panic_exit_status(void);
 
-// Print the most recent panic's message in the user-facing format. Flushes
-// stdout first so the message lands after any output the program produced.
+// Where the most recent panic happened (#66): the source position of the
+// innermost form being evaluated, and the macro expansions it came from, as
+// lines such as
+//     at line 3, column 12
+//     in expansion of `add-one` at line 6, column 3
+// separated by '\n', with no newline after the last. Empty if nothing is
+// known (code with no positions, such as the prelude, or a panic outside
+// evaluation). Kept apart from panic_message() so the message stays the
+// same wherever the code is.
+const char *panic_location(void);
+
+// Print the most recent panic's message in the user-facing format, followed
+// by its location lines, if any. Flushes stdout first so the message lands
+// after any output the program produced.
 void panic_report(void);

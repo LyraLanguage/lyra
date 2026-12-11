@@ -16,10 +16,16 @@ static PanicHandler *innermost = NULL;
 static char message[PANIC_MESSAGE_MAX];
 static size_t message_length = 0;
 static int exit_status = PANIC_DEFAULT_STATUS;
+// The panic's location lines (panic_location), formatted when it is raised,
+// before the handler resets the position state.
+#define PANIC_LOCATION_MAX 2048
+static char location[PANIC_LOCATION_MAX];
 
 void panic_push(PanicHandler *handler, GC *gc) {
     handler->gc = gc;
     handler->root_depth = gc ? gc_root_depth(gc) : 0;
+    handler->saved_loc = srcpos_current;
+    handler->saved_expanding = srcpos_expanding;
     handler->prev = innermost;
     innermost = handler;
 }
@@ -45,12 +51,20 @@ int panic_exit_status(void) {
     return exit_status;
 }
 
+const char *panic_location(void) {
+    return location;
+}
+
 void panic_report(void) {
     fflush(stdout);
     // Every byte of the message, NULs included, as print/write do on stdout
     fputs("panic: ", stderr);
     fwrite(message, 1, message_length, stderr);
     fputc('\n', stderr);
+    if (location[0] != '\0') {
+        fputs(location, stderr);
+        fputc('\n', stderr);
+    }
     fflush(stderr);
 }
 
@@ -63,6 +77,8 @@ void lyra_exit(int status) {
 // The message is already in `message`; record the status and unwind.
 LYRA_NORETURN static void panic_raise(int status) {
     exit_status = status;
+    // Where it happened, while the evaluator's state still says (#66)
+    srcpos_format_location(location, sizeof location);
 
     PanicHandler *handler = innermost;
     if (handler == NULL) {
@@ -73,6 +89,9 @@ LYRA_NORETURN static void panic_raise(int status) {
     innermost = handler->prev;
     // Drop the roots of every frame the jump skips (see "GC safety" in panic.h)
     if (handler->gc) gc_root_restore(handler->gc, handler->root_depth);
+    // Likewise the position state the skipped frames would have restored
+    srcpos_current = handler->saved_loc;
+    srcpos_expanding = handler->saved_expanding;
     longjmp(handler->env, 1);
 }
 

@@ -5,6 +5,8 @@
 #include "types/string.h"
 #include "types/symbol.h"
 #include "panic/stack_guard.h"
+#include "types/srcpos.h"
+#include "gc/gc.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -550,10 +552,18 @@ static void report_unclosed(void) {
 
 // Forward declarations for parser
 static Value* parse_expr(GC *gc, Lexer* lex, Token* current);
-static Value* parse_list(GC *gc, Lexer* lex);
+static Value* parse_list(GC *gc, Lexer* lex, size_t line, size_t column);
+
+// Give `v`, just read at `line`/`column` of `lex`'s source, its position
+// (types/srcpos.h, #66), unless the source is read without positions.
+static void stamp(Lexer *lex, Value *v, size_t line, size_t column) {
+    if (!lex->positions) return;
+    SrcLoc loc = {srcpos_make(line, column), 0, lex->source_id};
+    srcpos_set(v, loc);
+}
 
 // Parse an atom (number, string, or symbol)
-static Value* parse_atom(GC *gc, Token* tok) {
+static Value* parse_atom(GC *gc, Lexer *lex, Token* tok) {
     Value* val = NULL;
 
     switch (tok->type) {
@@ -624,18 +634,25 @@ static Value* parse_atom(GC *gc, Token* tok) {
             break;
     }
 
+    if (val) stamp(lex, val, tok->line, tok->column);
     return val;
 }
 
-// Parse a list: ( expr1 expr2 ... )
-static Value* parse_list(GC *gc, Lexer* lex) {
-    // We've already seen the '(', build a list of values then reverse it
+// Parse a list: ( expr1 expr2 ... ), whose '(' was at `line`/`column`.
+// The first cell has the list's position (the '('), each later cell its
+// element's, so a tail such as (cdr form) points at its first element.
+static Value* parse_list(GC *gc, Lexer* lex, size_t line, size_t column) {
+    // We've already seen the '('. Built front to back: `result` keeps `end`,
+    // the last cell so far, alive, and each new cell is linked to its cdr.
     Value* result = NIL;
+    Value *end = NULL;
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, result);
 
     while (true) {
         Token tok = next_token(lex);
+        size_t elem_line = tok.line;
+        size_t elem_column = tok.column;
 
         if (tok.type == TOKEN_RPAREN) {
             free_token(&tok);
@@ -656,21 +673,36 @@ static Value* parse_list(GC *gc, Lexer* lex) {
             return NULL;
         }
 
-        list_push(gc, elem, &result);
+        Value *cell = gc_alloc_cons_value(gc, elem, NIL);  // keeps elem alive
+        if (end == NULL) {
+            result = cell;
+            stamp(lex, cell, line, column);
+        } else {
+            end->data.as_cons->cdr = cell;
+            stamp(lex, cell, elem_line, elem_column);
+        }
+        end = cell;
     }
 
     gc_root_restore(gc, roots);
-    return list_reverse(gc, result);
+    return result;
 }
 
-// The two-element list (head expr), for the reader's quote shorthands.
-static Value *wrap_form(GC *gc, char *head, Value *expr) {
+// The two-element list (head expr), for the reader's quote shorthands, all
+// positioned at the shorthand (`line`/`column`) except `expr` itself.
+static Value *wrap_form(GC *gc, Lexer *lex, char *head, Value *expr, size_t line, size_t column) {
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, expr);
     Value *symbol = symbol_from_char(gc, head);
     GC_ROOT(gc, symbol);
-    Value *result = list_append(gc, symbol, list_append(gc, expr, NIL));
+    Value *tail = list_append(gc, expr, NIL);
+    GC_ROOT(gc, tail);
+    Value *result = list_append(gc, symbol, tail);
     gc_root_restore(gc, roots);
+    stamp(lex, symbol, line, column);
+    stamp(lex, result, line, column);
+    SrcLoc expr_loc = srcpos_of(expr);
+    if (expr_loc.pos != 0) srcpos_set(tail, expr_loc);
     return result;
 }
 
@@ -690,7 +722,7 @@ static Value* parse_expr(GC *gc, Lexer *lex, Token *current) {
 
     if (current->type == TOKEN_LPAREN) {
         free_token(current);
-        return parse_list(gc, lex);
+        return parse_list(gc, lex, current->line, current->column);
     }
 
     char *wrapper = NULL;
@@ -720,10 +752,10 @@ static Value* parse_expr(GC *gc, Lexer *lex, Token *current) {
         if (!expr) {
             return NULL;
         }
-        return wrap_form(gc, wrapper, expr);
+        return wrap_form(gc, lex, wrapper, expr, current->line, current->column);
     }
 
-    Value* val = parse_atom(gc, current);
+    Value* val = parse_atom(gc, lex, current);
     free_token(current);
     return val;
 }
@@ -734,6 +766,8 @@ void parse_source_init(ParseSource *src, const char *data, size_t length) {
     src->pos = 0;
     src->line = 1;
     src->column = 1;
+    src->source_id = 0;
+    src->positions = true;
 }
 
 static Value *parse_next_impl(GC *gc, ParseSource *src, ParseStatus *status) {

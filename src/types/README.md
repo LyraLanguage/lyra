@@ -1,6 +1,6 @@
 # types/: values, equality, hashing and printing
 
-`value.h` defines `Value` and every type tag; one file per type holds its constructors and accessors. Also here: `champ.c` (the dict/set trie), `hash.c` (SipHash), `value_hash.c` (what each type hashes), and `repr.c` (printing). Values are GC objects: see [../gc/README.md](../gc/README.md) before allocating one.
+`value.h` defines `Value` and every type tag; one file per type holds its constructors and accessors. Also here: `champ.c` (the dict/set trie), `hash.c` (SipHash), `value_hash.c` (what each type hashes), `repr.c` (printing), and `srcpos.c` (source positions). Values are GC objects: see [../gc/README.md](../gc/README.md) before allocating one.
 
 ## Adding or changing a type
 A new type touches all of these, or they drift apart:
@@ -28,6 +28,13 @@ A new type touches all of these, or they drift apart:
 
 ## Hashing
 `hash.c` is the only file that knows the algorithm (streaming SipHash-1-3, tested against CPython's reference values); `value_hash.c` decides what each type feeds it: a type tag byte first, then the content (strings with a `0xFF` terminator, symbols by identity key, never by pointer; floats by their 32 bits, with `-0.0` hashed as `0.0`; dicts and sets as an order-independent sum). The key is random per process (`platform_random_bytes`), drawn on the first hash; `LYRA_HASH_SEED=<decimal>` fixes it for reproducible runs.
+
+## Source positions (srcpos.c, #66)
+- Every Value may carry where it was written: `Value.pos` (line and column packed into 32 bits, 0 = none) plus, in its GC header, a source name id and a macro expansion id. Both live in struct padding, so they cost nothing on 64-bit targets ([../gc/README.md](../gc/README.md), "Object layout"). `srcpos_of`/`srcpos_set` read and write all three; `srcpos_set` ignores the statics.
+- **A position is never part of a value.** `values_equal`, hashing and `repr` must ignore it, so `(read "(a b)")` is `=` to `'(a b)` and prints the same. Don't make a new operation depend on it either.
+- **Who stamps them:** the reader (every value, except the prelude's, which is read without positions so errors in it are reported at the user's call), quasiquote (each output list gets its template's position; inside a transformer, positioned template symbols are copied so they carry the expansion), macro expansion (whatever the transformer built without a position gets the call's, `srcpos_stamp_expansion`) and `%eval`'s copy. Everything else makes values with no position, which is correct: the evaluator then keeps reporting the enclosing positioned form.
+- **The expansion table** records each expansion of a positioned call (macro name, call position, enclosing expansion) and deduplicates identical records, so it grows with distinct call sites, not with evaluations: re-expanding the same code (`%eval` of one form in a loop, which copies it and so loses the memo) reuses the record. The name table (source paths, macro names) is deduplicated too. Neither holds GC pointers, and both live for the process.
+- Lines past 1,048,575 get no position, and columns past 4095 are stored as 4095.
 
 ## Printing (repr.c)
 - `repr` is the **serializing** form, the one the REPL and panic messages use, and the inverse of `read` for ints, floats, strings, symbols and lists (tests/test_repr_props.c checks it). Keep that round trip. `true`/`false`, dicts and sets come back from `read` as symbols and `(dict ...)`/`(set ...)` lists, since `read` doesn't evaluate; evaluating the text rebuilds them.

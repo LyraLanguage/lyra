@@ -27,9 +27,13 @@ size_t count_param_slots(Value *params);
 // (assign_args).
 Closure *bind_args(GC *gc, Closure *parent, Value *params, Value *args);
 
-// Run a derived macro's body against (unevaluated) args in a child of
-// `closure` and return the expansion, without evaluating it.
-Value *expand_derived_macro(GC *gc, Derived callable, Value *args);
+// Run derived macro `macro`'s body against the (unevaluated) arguments of
+// the call `form` in a child of its definition closure and return the
+// expansion, without evaluating it. If `form` has a source position, the
+// expansion gets an expansion record (types/srcpos.h), the transformer runs
+// with it as srcpos_expanding, and whatever the expansion holds without a
+// position gets the call's.
+Value *expand_derived_macro(GC *gc, Callable *macro, Value *form);
 
 // Expand `form` one step if its head is a symbol bound (in `closure`) to a
 // derived macro. Anything else -- atoms, nil, non-macro heads, intrinsic

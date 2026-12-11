@@ -1,6 +1,6 @@
 # builtins/: intrinsics and the prelude
 
-Every name a Lyra program starts with. `prelude.c` binds them: C intrinsics (functions and special forms) and definitions written in Lyra (`fn`, `let`, `map`, `import`, ...). The C side is split by area: `intrinsics.c` (core forms, arithmetic, lists, I/O, `match`, `module`), `intrinsics_dict.c`, `intrinsics_string.c`, `intrinsics_read.c` (`read`/`read-many`) and `intrinsics_eval.c` (`%make-eval-env`/`%eval`).
+Every name a Lyra program starts with. `prelude.c` binds them: C intrinsics (functions and special forms) and definitions written in Lyra (`fn`, `let`, `map`, `import`, ...). The C side is split by area: `intrinsics.c` (core forms, arithmetic, lists, I/O, `match`, `module`), `intrinsics_dict.c`, `intrinsics_string.c`, `intrinsics_read.c` (`read`/`read-many`, and `%source-position`, the compiler's view of where a form was written, #66) and `intrinsics_eval.c` (`%make-eval-env`/`%eval`).
 
 What each built-in does is in its doc string ([../doc/doc_builtins.c](../doc/doc_builtins.c)) and the generated [docs/reference/](../../docs/reference/index.md). This file is about writing them.
 
@@ -23,7 +23,7 @@ What each built-in does is in its doc string ([../doc/doc_builtins.c](../doc/doc
 ## Modules
 - `module` is an intrinsic special form (`intrinsic_module`): it evaluates its body in the current closure, then merges the listed exports into `*module-exports*` in the **root** closure (it walks up the parent chain), shaped `((name ((sym val) ...)) ...)`. Several files may declare the same module; their exports merge.
 - `import` is a Lyra macro in `prelude.c`: unless `*module-loaded-<name>*` is defined, it loads every file in the `name/` directory (`load-module-dir` → `load-files` → `list-directory`, `load-file`, `%eval-string`), then `define`s each requested name in the importer's scope.
-- `%eval-string` evaluates in the **caller's** scope; the loader relies on that.
+- `%eval-string` evaluates in the **caller's** scope; the loader relies on that. Its optional second argument names the source (the file's path), so a panic in a module says which file (#66).
 - Module names are `/`-separated segments matching `[a-zA-Z][a-zA-Z0-9_]*` (`web/http/client`): underscores, not hyphens (which may be infix minus in a future syntax), and `/`, not `.` (reserved for record access). Nothing enforces this yet.
 - Known limits: a module's free names resolve in the importer's scope (#143, #122), there's no namespace isolation, re-export or qualified access, and the directory must exist.
 
