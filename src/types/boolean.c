@@ -1,7 +1,7 @@
-#include "boolean.h"
+#include "types/boolean.h"
 #include <stdbool.h>
-#include "value.h"
-#include "list.h"
+#include "types/value.h"
+#include "types/list.h"
 
 Value TRUE_VALUE = {.type = TYPE_BOOLEAN, .data = {.as_boolean = true}};
 Value FALSE_VALUE = {.type = TYPE_BOOLEAN, .data = {.as_boolean = false}};

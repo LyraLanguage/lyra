@@ -10,9 +10,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
-#include "../src/parser.h"
-#include "../src/types/value.h"
-#include "../src/gc.h"
+#include "reader/parser.h"
+#include "types/value.h"
+#include "gc/gc.h"
 #include "test_support.h"
 
 // ---- xorshift64* PRNG ----

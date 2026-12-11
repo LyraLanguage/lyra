@@ -1,9 +1,9 @@
-#include "value.h"
-#include "../gc.h"
-#include "list.h"
-#include "symbol.h"
-#include "champ.h"
-#include "../stack_guard.h"
+#include "types/value.h"
+#include "gc/gc.h"
+#include "types/list.h"
+#include "types/symbol.h"
+#include "types/champ.h"
+#include "panic/stack_guard.h"
 #include <string.h>
 
 // The one equality: used by `=`, literal patterns and ,expr value patterns

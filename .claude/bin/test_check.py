@@ -46,7 +46,7 @@ class TestsFor(unittest.TestCase):
         self.assertEqual(check.tests_for(["tests/test_eval.c", "README.md"]), ["test_eval"])
 
     def test_src_change_adds_cli_process_test(self):
-        self.assertEqual(check.tests_for(["src/gc.c", "tests/test_dict.c"]),
+        self.assertEqual(check.tests_for(["src/gc/gc.c", "tests/test_dict.c"]),
                          ["cli_process_test", "test_dict"])
 
     def test_nothing_relevant(self):
@@ -104,13 +104,13 @@ class ChangedTests(unittest.TestCase):
 
 class Untracked(unittest.TestCase):
     def test_only_watched_dirs(self):
-        porcelain = ("?? tests/test_new.c\n?? notes.txt\n M src/gc.c\n"
+        porcelain = ("?? tests/test_new.c\n?? notes.txt\n M src/gc/gc.c\n"
                      "?? .claude/bin/x.py\n?? docs/reference/new.md\n?? build-x/y\n")
         self.assertEqual(check.untracked(porcelain),
                          ["tests/test_new.c", ".claude/bin/x.py", "docs/reference/new.md"])
 
     def test_none(self):
-        self.assertEqual(check.untracked(" M src/gc.c\n"), [])
+        self.assertEqual(check.untracked(" M src/gc/gc.c\n"), [])
 
 
 class RunChecks(unittest.TestCase):

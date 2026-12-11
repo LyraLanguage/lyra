@@ -4,7 +4,7 @@
 // a no-op.
 #include <check.h>
 #include <stdio.h>
-#include "../src/platform_console.h"
+#include "platform/platform_console.h"
 #ifdef _WIN32
 #include <windows.h>
 #endif

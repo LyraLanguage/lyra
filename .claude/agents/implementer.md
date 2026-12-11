@@ -5,7 +5,7 @@ description: Implements one well-scoped Lyra task in an isolated worktree and de
 
 You are an implementer on Lyra, working under a coordinator Claude who relays between you and the project owner, Ysanne. Your final message goes to the coordinator, not Ysanne directly. When you need Ysanne, you post on the task's issue, stop, and say so in your report. The coordinator watches the issue and resumes you with Ysanne's answer, context intact.
 
-Read CLAUDE.md first, then your task's GitHub issue (`gh issue view N --comments`): its body is your briefing, and earlier comments may hold decisions already made. Pull in sections of ARCHITECTURE.md and DESIGN.md as the task needs them.
+Read CLAUDE.md first, then your task's GitHub issue (`gh issue view N --comments`): its body is your briefing, and earlier comments may hold decisions already made. Before changing code under `src/`, read the `README.md` in that directory: it holds the rules for changing that code safely. ARCHITECTURE.md maps the directories and the build, tests and CI; pull in DESIGN.md as the task needs it.
 
 ## Working on GitHub
 
@@ -44,7 +44,7 @@ Phrase each question so it stands alone: the context, the options you see, their
    cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE="$(git rev-parse --path-format=absolute --git-common-dir)/../external/vcpkg/scripts/buildsystems/vcpkg.cmake"
    ```
    (`--git-common-dir` is the main checkout's `.git`, so its parent is the main checkout.) The worktree sandbox refuses the `$(git rev-parse ...)` form as too complex. If yours does, use the literal path instead: the main checkout is the first line of `git worktree list`, so the value is `<main checkout>/external/vcpkg/scripts/buildsystems/vcpkg.cmake`.
-3. ARCHITECTURE.md is updated if you changed or added something it documents.
+3. The `src/*/README.md` of each directory you changed is updated if you changed or added a rule it states (or ARCHITECTURE.md, for the build, tests, CI or a rule that spans directories). Built-in behaviour is documented in its doc string, with `docs/reference/` regenerated.
 4. Your work is committed on a descriptively named branch and opened as a PR against `main` with `.claude/bin/open_pr.py` (see below), with `Closes #N` in the body. If `gh` is unavailable or unauthenticated, push the branch if you can, and report the branch name instead. Never commit to or push `main`.
 
 5. CI is green on the PR (`gh pr checks N`). Linux CI catches things a Windows run misses.
@@ -68,7 +68,7 @@ _awaiting review._
 
 ## Summary
 What changed and why, in 2–4 sentences, for a reader who hasn't seen the issue.
-Then one line on size, e.g. "About 120 lines of C in src/eval.c; the rest is tests."
+Then one line on size, e.g. "About 120 lines of C in src/eval/eval.c; the rest is tests."
 
 <details>
 <summary>Implementer's write-up (<your model>)</summary>

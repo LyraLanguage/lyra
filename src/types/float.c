@@ -1,5 +1,5 @@
-#include "float.h"
-#include "../gc.h"
+#include "types/float.h"
+#include "gc/gc.h"
 #include <assert.h>
 #include <math.h>
 

@@ -1,26 +1,26 @@
-// Tests for the hasher (src/hash.c), value hashing (src/value_hash.c), the
+// Tests for the hasher (src/types/hash.c), value hashing (src/types/value_hash.c), the
 // CHAMP tries behind dict and set (src/types/champ.c) and their intrinsics
-// (src/intrinsics_dict.c).
+// (src/builtins/intrinsics_dict.c).
 #include <check.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdbool.h>
-#include "../src/eval.h"
-#include "../src/parser.h"
-#include "../src/prelude.h"
-#include "../src/closure.h"
-#include "../src/gc.h"
-#include "../src/intrinsics.h"
-#include "../src/repr.h"
-#include "../src/panic.h"
-#include "../src/hash.h"
-#include "../src/value_hash.h"
-#include "../src/types/value.h"
-#include "../src/types/list.h"
-#include "../src/types/int.h"
-#include "../src/types/symbol.h"
-#include "../src/types/champ.h"
+#include "eval/eval.h"
+#include "reader/parser.h"
+#include "builtins/prelude.h"
+#include "eval/closure.h"
+#include "gc/gc.h"
+#include "builtins/intrinsics.h"
+#include "types/repr.h"
+#include "panic/panic.h"
+#include "types/hash.h"
+#include "types/value_hash.h"
+#include "types/value.h"
+#include "types/list.h"
+#include "types/int.h"
+#include "types/symbol.h"
+#include "types/champ.h"
 
 // ---- Helpers ----------------------------------------------------------------
 

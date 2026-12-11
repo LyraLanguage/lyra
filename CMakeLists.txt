@@ -45,20 +45,20 @@ find_package(replxx CONFIG REQUIRED)
 find_package(check CONFIG REQUIRED)
 set(CHECK_LIBRARY $<IF:$<TARGET_EXISTS:Check::check>,Check::check,Check::checkShared>)
 
-# GC measurement instrumentation (src/gc_stats.h, bench/gc/). Off by default.
+# GC measurement instrumentation (src/gc/gc_stats.h, bench/gc/). Off by default.
 option(LYRA_GC_STATS "Build with GC measurement instrumentation" OFF)
 if(LYRA_GC_STATS)
     add_compile_definitions(LYRA_GC_STATS)
 endif()
 
 file(GLOB_RECURSE LYRA_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/*.c")
-list(REMOVE_ITEM LYRA_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/main.c")
+list(REMOVE_ITEM LYRA_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/main.c")
 
 # Core interpreter, shared by the CLI executable and the test binaries.
 add_library(lyra_core STATIC ${LYRA_SOURCES})
 target_include_directories(lyra_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src" ${UTHASH_INCLUDE_DIR})
 
-add_executable(lyra src/main.c)
+add_executable(lyra src/cli/main.c)
 target_link_libraries(lyra PRIVATE lyra_core replxx::replxx)
 # replxx is a C++ library and vcpkg builds it static, but its exported target
 # doesn't declare a dependency on the C++ standard library. Linking with the
@@ -70,12 +70,12 @@ if(MSVC)
     # works on both. Only the CLI gets it: the unit tests size their deep inputs
     # from the real stack (depth_to_exhaust_stack), so an 8x stack would make
     # them ~8x slower for no extra coverage. The stack guard reads the real size
-    # at run time (src/platform_stack.c); cli_process_test covers it on this exe.
+    # at run time (src/platform/platform_stack.c); cli_process_test covers it on this exe.
     target_link_options(lyra PRIVATE /STACK:8388608)
 endif()
 
 if(WIN32)
-    # BCryptGenRandom, for the per-process hash key (src/platform_random.c)
+    # BCryptGenRandom, for the per-process hash key (src/platform/platform_random.c)
     target_link_libraries(lyra_core PUBLIC bcrypt)
 else()
     target_link_libraries(lyra_core PUBLIC m)
@@ -100,6 +100,13 @@ foreach(TEST_SRC ${TEST_SOURCES})
     add_test(NAME ${TEST_NAME} COMMAND ${TEST_NAME})
     if(LYRA_TEST_ENV)
         set_tests_properties(${TEST_NAME} PROPERTIES ENVIRONMENT "${LYRA_TEST_ENV}")
+    endif()
+    # The console code page belongs to the console, not the process: every
+    # `lyra` process switches it to UTF-8 and back (src/main.c), so this test
+    # races any concurrently running test that spawns lyra. RUN_SERIAL keeps
+    # it from running alongside any other test under ctest --parallel.
+    if(TEST_NAME STREQUAL "test_platform_console")
+        set_tests_properties(${TEST_NAME} PROPERTIES RUN_SERIAL TRUE)
     endif()
     # Heavy tier (tests/test_support.h): a test whose source uses
     # TEST_TIER_HEAVY also gets a `<name>_heavy` entry running its heavy
