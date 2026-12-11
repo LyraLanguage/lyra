@@ -3534,6 +3534,7 @@ static struct {
     PanicHandler *main_innermost_after;
     bool past_task_panic, past_task_panic_at_landing;
     int outer_landings;
+    bool fresh_location_empty, main_location_kept;
     char landing_message[32];
 } ctx_seen;
 
@@ -3553,6 +3554,10 @@ START_TEST(test_exec_context_isolates_panic_state)
     PanicHandler outer;
     panic_push(&outer, &gc);
     if (setjmp(outer.env) == 0) {
+        // A marker no real location looks like: the task's panic must
+        // format its location into its own context, not over this
+        static const char main_location_before[] = "main context's location";
+        snprintf(main_ctx->panic_location, sizeof main_ctx->panic_location, "%s", main_location_before);
         ExecContext task;
         exec_context_init(&task);
         ctx_seen.main_limit_before = main_ctx->stack_guard_limit;
@@ -3564,6 +3569,7 @@ START_TEST(test_exec_context_isolates_panic_state)
         ctx_seen.fresh_status = panic_exit_status();
         ctx_seen.fresh_innermost = task.panic_innermost;
         ctx_seen.fresh_limit = task.stack_guard_limit;
+        ctx_seen.fresh_location_empty = panic_location()[0] == '\0';
         stack_guard_check();  // initializes this context's limit only
         ctx_seen.task_limit = task.stack_guard_limit;
 
@@ -3582,6 +3588,8 @@ START_TEST(test_exec_context_isolates_panic_state)
         ctx_seen.main_status_after = panic_exit_status();
         ctx_seen.main_innermost_after = main_ctx->panic_innermost;
         ctx_seen.main_limit_after = main_ctx->stack_guard_limit;
+        ctx_seen.main_location_kept = panic_location() == main_ctx->panic_location &&
+                                      strcmp(main_ctx->panic_location, main_location_before) == 0;
 
         // and the outer handler still catches the main context's panics
         lyra_panic("to outer");
@@ -3616,6 +3624,8 @@ START_TEST(test_exec_context_isolates_panic_state)
     ck_assert_int_eq(ctx_seen.main_status_after, PANIC_DEFAULT_STATUS);
     ck_assert_ptr_eq(ctx_seen.main_innermost_after, &outer);
     ck_assert(ctx_seen.main_limit_after == ctx_seen.main_limit_before);
+    ck_assert(ctx_seen.fresh_location_empty);
+    ck_assert(ctx_seen.main_location_kept);
     gc_free_all(&gc);
 }
 END_TEST

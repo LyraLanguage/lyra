@@ -6,14 +6,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-// The panic state (handler chain, last message and status) lives in the
-// current ExecContext (exec_context.h), so each thread of execution unwinds
-// only to its own handlers.
-
-// The panic's location lines (panic_location), formatted when it is raised,
-// before the handler resets the position state.
-#define PANIC_LOCATION_MAX 2048
-static char location[PANIC_LOCATION_MAX];
+// The panic state (handler chain, last message, location and status) lives
+// in the current ExecContext (exec_context.h), so each thread of execution
+// unwinds only to its own handlers.
 
 void panic_push(PanicHandler *handler, GC *gc) {
     handler->gc = gc;
@@ -48,7 +43,7 @@ int panic_exit_status(void) {
 }
 
 const char *panic_location(void) {
-    return location;
+    return exec_context_current()->panic_location;
 }
 
 void panic_report(void) {
@@ -58,8 +53,8 @@ void panic_report(void) {
     fputs("panic: ", stderr);
     fwrite(ctx->panic_message, 1, ctx->panic_message_length, stderr);
     fputc('\n', stderr);
-    if (location[0] != '\0') {
-        fputs(location, stderr);
+    if (ctx->panic_location[0] != '\0') {
+        fputs(ctx->panic_location, stderr);
         fputc('\n', stderr);
     }
     fflush(stderr);
@@ -76,7 +71,7 @@ LYRA_NORETURN static void panic_raise(int status) {
     ExecContext *ctx = exec_context_current();
     ctx->panic_exit_status = status;
     // Where it happened, while the evaluator's state still says (#66)
-    srcpos_format_location(location, sizeof location);
+    srcpos_format_location(ctx->panic_location, sizeof ctx->panic_location);
 
     PanicHandler *handler = ctx->panic_innermost;
     if (handler == NULL) {

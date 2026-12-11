@@ -2,7 +2,7 @@
 
 // Execution context: the interpreter state that belongs to one thread of Lyra
 // execution rather than to the process -- the panic handler chain and the
-// last panic's message and status (panic.c), and the stack guard's limit
+// last panic's message, location and status (panic.c), and the stack guard's limit
 // (stack_guard.h).
 //
 // Today Lyra runs on one OS thread and there is one context, the main one.
@@ -32,6 +32,10 @@
 // free of allocation (nothing to leak or free after the jump).
 #define PANIC_MESSAGE_MAX 1024
 
+// Capacity of a panic's location lines (panic_location); longer ones are
+// truncated.
+#define PANIC_LOCATION_MAX 2048
+
 // Exit status of a process ended by a panic, unless one was given explicitly.
 #define PANIC_DEFAULT_STATUS 1
 
@@ -45,6 +49,10 @@ typedef struct ExecContext {
     // always followed by a NUL so it is also a C string, cut at the first NUL.
     char panic_message[PANIC_MESSAGE_MAX];
     size_t panic_message_length;
+    // The most recent panic's location lines (panic_location), formatted when
+    // it was raised, before the handler reset the position state. A C string,
+    // empty if nothing was known.
+    char panic_location[PANIC_LOCATION_MAX];
     // The exit status the most recent panic asked for.
     int panic_exit_status;
     // Lowest stack address still allowed on this context's stack. UINTPTR_MAX
@@ -57,8 +65,8 @@ typedef struct ExecContext {
 extern LYRA_THREAD_LOCAL ExecContext *exec_context_current_ptr;
 
 // Initialize `ctx` to the state of a context that has never panicked or
-// checked its stack: no handlers, an empty message, PANIC_DEFAULT_STATUS, and
-// a stack guard limit computed on first use.
+// checked its stack: no handlers, an empty message and location,
+// PANIC_DEFAULT_STATUS, and a stack guard limit computed on first use.
 void exec_context_init(ExecContext *ctx);
 
 // The context of the thread (in future, the task) now running. Never NULL.
