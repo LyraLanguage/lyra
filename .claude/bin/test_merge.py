@@ -79,10 +79,10 @@ class CI(unittest.TestCase):
 
 class Tier(unittest.TestCase):
     def test_mechanical_passes(self):
-        self.assertEqual(tier_problems(labels("tier: mechanical", "needs-review"), []), [])
+        self.assertEqual(tier_problems(labels("tier: mechanical", "needs-attention"), []), [])
 
     def test_no_tier_refused_even_with_allow(self):
-        self.assertTrue(tier_problems(labels("needs-review"), []))
+        self.assertTrue(tier_problems(labels("needs-attention"), []))
         self.assertTrue(tier_problems(labels(), ["specified", "design"]))
 
     def test_mixed_tiers_refused_without_flag(self):
