@@ -862,7 +862,10 @@ Value *intrinsic_load_file(GC *gc, Closure *closure, Value *args) {
     // Create a GC-managed string with every byte read: a NUL in the file is
     // kept (%eval-string then reports it as a syntax error), not a truncation.
     UT_string *contents = gc_alloc_string(gc);
-    utstring_bincpy(contents, buffer, read_size);
+    // load-file loads source, so one leading UTF-8 BOM is skipped (read-file
+    // returns the raw bytes).
+    size_t bom = source_bom_length(buffer, read_size);
+    utstring_bincpy(contents, buffer + bom, read_size - bom);
     free(buffer);
 
     return make_string(gc, contents);
