@@ -355,17 +355,17 @@ file(MAKE_DIRECTORY "${WORK}/bommod")
 file(WRITE "${WORK}/bommod/m.lyra" "﻿(module bommod (export bom-val) (define bom-val 42))\n")
 file(WRITE "${WORK}/bom-import.lyra" "﻿(import bommod (bom-val))\n(print (repr bom-val))\n")
 file(WRITE "${WORK}/bom-load.lyra" "(%eval-string (load-file \"bom.lyra\"))\n(print (repr (> (count (read-file \"bom.lyra\")) (count (load-file \"bom.lyra\")))))\n")
-run("file: a leading ﻿ is skipped" EXPECT_STATUS 0 EXPECT_OUT "bom ok" ARGS bom.lyra)
-run("file: positions do not count the ﻿" EXPECT_STATUS 1
+run("file: a leading BOM is skipped" EXPECT_STATUS 0 EXPECT_OUT "bom ok" ARGS bom.lyra)
+run("file: positions do not count the BOM" EXPECT_STATUS 1
     EXPECT_ERR_CONTAINS "Syntax error: unmatched ')' (line 1, column 1)" ARGS bom-bad.lyra)
-run("file: an imported module may start with a ﻿" EXPECT_STATUS 0 EXPECT_OUT "42" ARGS bom-import.lyra)
-run("file: load-file skips a ﻿, read-file keeps it" EXPECT_STATUS 0 EXPECT_OUT "bom ok
+run("file: an imported module may start with a BOM" EXPECT_STATUS 0 EXPECT_OUT "42" ARGS bom-import.lyra)
+run("file: load-file skips a BOM, read-file keeps it" EXPECT_STATUS 0 EXPECT_OUT "bom ok
 true" ARGS bom-load.lyra)
-run("file: a ﻿ in the middle is not stripped" EXPECT_STATUS 1 EXPECT_OUT "a"
+run("file: a BOM in the middle is not stripped" EXPECT_STATUS 1 EXPECT_OUT "a"
     EXPECT_ERR_CONTAINS "undefined variable" ARGS bom-mid.lyra)
-run("-c: a leading ﻿ is not stripped" EXPECT_STATUS 1
+run("-c: a leading BOM is not stripped" EXPECT_STATUS 1
     EXPECT_ERR_CONTAINS "undefined variable" ARGS -c "﻿(print 1)")
-run("read: a ﻿ in the string is not stripped" EXPECT_STATUS 1
+run("read: a BOM in the string is not stripped" EXPECT_STATUS 1
     EXPECT_ERR_CONTAINS "undefined variable" ARGS -c "(eval (read \"﻿x\"))")
 
 if(failures GREATER 0)
