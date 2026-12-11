@@ -10,6 +10,7 @@
   - File and `-c` mode: prints `panic: <message>` and exits with `panic_exit_status()` (1 unless `panic-with-status` set it).
   - Every exit goes through `lyra_exit`, which flushes stdout and stderr.
 - **Only the REPL echoes values** (#172). File and `-c` runs print just what the program prints.
+- **GC:** `main` roots the global closure for the whole run; anything else held across an allocating call follows the rooting rule in [../gc/README.md](../gc/README.md#the-rooting-rule).
 - **The GC collects** after each REPL entry and after a file or `-c` run, on top of collecting during evaluation.
 
 ## The REPL

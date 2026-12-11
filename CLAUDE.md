@@ -47,6 +47,9 @@ Always configure CMake out-of-source (`cmake -S . -B build`), never `cmake .` fr
 ### Rules live next to the code
 Each directory under `src/` has a short `README.md` with the rules for changing that code safely. Read it before you change code there, and update it in the same PR when you change or add a rule. State rules, not history: git and the issues hold the history.
 
+### GC rooting
+Any C code that allocates `Value`s must follow the GC rooting rule in [src/gc/README.md](src/gc/README.md#the-rooting-rule).
+
 ### Macro hygiene
 Any symbol written literally inside a `quasiquote` template that isn't supplied by the macro's caller needs `gensym`, or it risks capturing/colliding with the caller's own variables. Symbols used only during macro *expansion* (before the template) are safe as-is.
 
