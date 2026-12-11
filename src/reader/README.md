@@ -13,6 +13,7 @@
 
 ## What the reader accepts
 - **Line breaks** are LF, a lone CR, or CRLF counted once (#179). A `;` comment ends at any of them, and `advance` counts each one for line and column.
+- **Byte order mark** (#180): the reader never sees one. One leading UTF-8 BOM (EF BB BF) is skipped by the *file* loaders, `run_file` in `src/cli/main.c` and `load-file` (so imported modules), via `source_bom_length` in `src/platform/platform_file.c`; the parser gets a pointer past it, so line 1, column 1 is the first real character. `read-file`, `read` and `-c` code keep it, and a BOM anywhere else lexes as a symbol character. Tests are in `tests/cli_process_test.cmake`.
 - **Comments:** `;` to end of line. A comment may start straight after any token (`1;c`, `a;b`). Trailing whitespace and comments are end of input.
 - **NUL bytes** are a syntax error outside a string literal (including in a comment and right after a symbol), and an ordinary byte inside one (#75).
 - **String literals** can't span lines: a raw LF or CR inside one is a syntax error (#149). Escapes are `\n \t \r \\ \" \0`; any other is an error, so a meaning can be added later. An unterminated literal is `PARSE_ERROR`, never `PARSE_INCOMPLETE`.
