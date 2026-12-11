@@ -172,13 +172,14 @@ const BuiltinDoc builtin_docs[] = {
      "In a `quasiquote` template, a hole filled with the value of `expr`. `,expr` is shorthand.\n"
      "\n"
      "In a `match` pattern, `,expr` is a value pattern instead. Anywhere else it is not defined, and "
-     "calling it panics."},
+     "evaluating it panics with `unquote (,) used outside a quasiquote template`."},
     {"unquote-splicing", "quoting", DOC_SPECIAL_FORM, "(unquote-splicing expr)",
      "In a `quasiquote` template, splice the elements of the list `expr` into the surrounding list. "
      "`,@expr` is shorthand.\n"
      "\n"
      "Panics if `expr` isn't a list, or if it isn't directly inside a list in the template (one in a "
-     "nested template is kept as written instead). Not allowed in `match` patterns."},
+     "nested template is kept as written instead). Not allowed in `match` patterns. Outside a template "
+     "it panics with `unquote-splicing (,@) used outside a quasiquote template`."},
 
     // ---- Booleans and logic ---------------------------------------------------
     {"true", "logic", DOC_VALUE, NULL,
