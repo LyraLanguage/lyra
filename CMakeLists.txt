@@ -101,6 +101,13 @@ foreach(TEST_SRC ${TEST_SOURCES})
     if(LYRA_TEST_ENV)
         set_tests_properties(${TEST_NAME} PROPERTIES ENVIRONMENT "${LYRA_TEST_ENV}")
     endif()
+    # The console code page belongs to the console, not the process: every
+    # `lyra` process switches it to UTF-8 and back (src/main.c), so this test
+    # races any concurrently running test that spawns lyra. RUN_SERIAL keeps
+    # it from running alongside any other test under ctest --parallel.
+    if(TEST_NAME STREQUAL "test_platform_console")
+        set_tests_properties(${TEST_NAME} PROPERTIES RUN_SERIAL TRUE)
+    endif()
     # Heavy tier (tests/test_support.h): a test whose source uses
     # TEST_TIER_HEAVY also gets a `<name>_heavy` entry running its heavy
     # TCases, labelled `heavy`. Off by default so plain `ctest` stays fast;
