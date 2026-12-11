@@ -1,7 +1,7 @@
-; binary-trees (Computer Language Benchmarks Game), the canonical GC stress
-; test: allocate and walk many short-lived complete binary trees while one
-; long-lived tree stays live. A node is the list (left right); a leaf is
-; (nil nil). Max depth 10 here (the Game uses 21).
+# binary-trees (Computer Language Benchmarks Game), the canonical GC stress
+# test: allocate and walk many short-lived complete binary trees while one
+# long-lived tree stays live. A node is the list (left right); a leaf is
+# (nil nil). Max depth 10 here (the Game uses 21).
 
 (define min-depth 4)
 (define max-depth 10)

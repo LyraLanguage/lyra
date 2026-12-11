@@ -1,13 +1,13 @@
-; tiny.lyra: a very small Lisp, written in Lyra, for fun.
-;
-; Globals live in a persistent dict that is threaded through evaluation:
-; a top-level `define` returns a new globals dict instead of mutating one.
-; Closures capture only their local frame and see the globals as they are
-; at *call* time, which is what makes recursion work without mutation.
+# tiny.lyra: a very small Lisp, written in Lyra, for fun.
+#
+# Globals live in a persistent dict that is threaded through evaluation:
+# a top-level `define` returns a new globals dict instead of mutating one.
+# Closures capture only their local frame and see the globals as they are
+# at *call* time, which is what makes recursion work without mutation.
 
 (define list (lambda (*xs) xs))
 
-; local env: a dict; lookup falls back to globals
+# local env: a dict; lookup falls back to globals
 (define lookup
   (lambda (sym local globals)
     (match (get local sym)
@@ -40,7 +40,7 @@
       (('closure params body env) (t-eval body (bind params args env) globals))
       (prim (apply prim args)))))
 
-; top level: (define name expr) extends globals; anything else is printed
+# top level: (define name expr) extends globals; anything else is printed
 (fn run (forms globals)
   (match forms
     (() globals)

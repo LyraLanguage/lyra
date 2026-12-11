@@ -1,5 +1,5 @@
 // Reader fuzzing against a reference model: random strings of the bytes that
-// matter to string literals, `;` comments and parens, run through parse_next
+// matter to string literals, `#` comments and parens, run through parse_next
 // and compared with an independent, much simpler recogniser (#149 rules: a raw
 // LF or CR inside a string literal is a syntax error, an unterminated literal
 // is a PARSE_ERROR, never PARSE_INCOMPLETE). Seeded; the seed and the input
@@ -25,8 +25,9 @@ static uint32_t rng_next(void) {
 }
 
 // ---- the reference model ----
-// Grammar subset: whitespace, `;` comments, parens, quote `'`, symbols made of
-// letters (and any byte that isn't a delimiter), and string literals.
+// Grammar subset: whitespace, `#` comments, parens, quote `'`, symbols made of
+// letters (and any byte that isn't a delimiter), and string literals. A `;`, or
+// a `<` followed by a letter, at the start of a token is an error (#103).
 typedef struct { const unsigned char *s; size_t n, pos; } Ref;
 
 static int ref_peek(Ref *r) { return r->pos < r->n ? r->s[r->pos] : -1; }
@@ -36,8 +37,8 @@ static void ref_skip(Ref *r) {
     for (;;) {
         int c = ref_peek(r);
         if (ref_is_ws(c)) r->pos++;
-        // A `;` comment ends at LF or a lone CR (#179), or at NUL (which is then an error).
-        else if (c == ';') { while (ref_peek(r) != -1 && ref_peek(r) != '\n' && ref_peek(r) != '\r' && ref_peek(r) != 0) r->pos++; }
+        // A `#` comment ends at LF or a lone CR (#179), or at NUL (which is then an error).
+        else if (c == '#') { while (ref_peek(r) != -1 && ref_peek(r) != '\n' && ref_peek(r) != '\r' && ref_peek(r) != 0) r->pos++; }
         else return;
     }
 }
@@ -49,6 +50,10 @@ static ParseStatus ref_form(Ref *r, bool top) {
     int c = ref_peek(r);
     if (c == -1) return top ? PARSE_EOF : PARSE_INCOMPLETE;
     if (c == 0 || c == ')') return PARSE_ERROR;
+    if (c == ';') return PARSE_ERROR;  // not a comment (#103 Q12)
+    // `<` then a letter is a printed unreadable value (#103 Q10)
+    if (c == '<' && r->pos + 1 < r->n && ((r->s[r->pos + 1] | 0x20) >= 'a' && (r->s[r->pos + 1] | 0x20) <= 'z'))
+        return PARSE_ERROR;
     if (c == '(') {
         r->pos++;
         for (;;) {
@@ -87,7 +92,8 @@ static ParseStatus ref_form(Ref *r, bool top) {
     }
     // symbol
     while (ref_peek(r) != -1 && ref_peek(r) != 0 && !ref_is_ws(ref_peek(r)) &&
-           ref_peek(r) != '(' && ref_peek(r) != ')' && ref_peek(r) != '"' && ref_peek(r) != ';') r->pos++;  // `;` ends a symbol (#200)
+           ref_peek(r) != '(' && ref_peek(r) != ')' && ref_peek(r) != '"' && ref_peek(r) != '#' &&
+           ref_peek(r) != ';') r->pos++;  // `#` and `;` end a symbol (#200, #103)
     return PARSE_OK;
 }
 
@@ -95,8 +101,8 @@ static ParseStatus ref_form(Ref *r, bool top) {
 // Weighted fragments chosen to hit every string/comment boundary.
 static const char *const FRAGMENTS[] = {
     "(", ")", "\"", "\"", "\\", "\\n", "\\\"", "\\0", "\\q", "\n", "\r", "\r\n",
-    "\x01", ";", ";", "'", " ", "a", "b", "ab", "\"x\"", "\"a\\nb\"", "\xc3\xa9", "\xff", "\x80",
-    "\t", "(a ", "\"ab", ";c\n",
+    "\x01", "#", ";", "'", " ", "a", "b", "ab", "\"x\"", "\"a\\nb\"", "\xc3\xa9", "\xff", "\x80",
+    "\t", "(a ", "\"ab", "#c\n", "#", "<f>", "<=", "<",
 };
 #define NFRAG (sizeof FRAGMENTS / sizeof FRAGMENTS[0])
 
@@ -208,7 +214,7 @@ START_TEST(test_every_byte_in_every_string_position)
 {
     GC gc;
     gc_init(&gc);
-    const char *prefixes[] = {"", "\"", "\"\\", "(", "'", ";", "a"};
+    const char *prefixes[] = {"", "\"", "\"\\", "(", "'", "#", "a", ";", "<"};
     for (size_t p = 0; p < sizeof prefixes / sizeof *prefixes; p++) {
         for (int b = 0; b < 256; b++) {
             unsigned char buf[8];
