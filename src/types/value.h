@@ -1,6 +1,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stdint.h>
 #include <utstring.h>
 #include <uthash.h>
 #include <utarray.h>
@@ -49,14 +50,23 @@ typedef enum GCObjectType {
 
 // GC object header. Lives immediately before the object it describes (one
 // malloc block), so an object's header is `(GCObject *)object - 1`.
+//
+// Layout constraint (gc/README.md, "Object layout"): on 64-bit targets the
+// header is exactly 32 bytes, and `expansion` and `source` sit in what would
+// otherwise be padding after `type`. They belong to a Value's source
+// position (types/srcpos.h, #66) and stay 0 in every other object. A field
+// added here must keep sizeof(GCObject) at 32 (gc.c asserts it), or every
+// object grows.
 typedef struct GCObject {
     struct GCObject *next;
+    size_t size;
+    GCObjectType type;
+    uint32_t expansion;  // a Value's macro expansion id (srcpos.h); 0 if none
+    uint16_t source;     // a Value's source name id (srcpos.h); 0 if unnamed
     bool marked;
 #ifdef LYRA_GC_STATS
     unsigned epoch;  // measurement only (gc_stats.h): collections completed when allocated
 #endif
-    size_t size;
-    GCObjectType type;
 } GCObject;
 
 // GC state
@@ -202,9 +212,16 @@ typedef union ValueData {
     Closure *as_eval_env;  // TYPE_EVAL_ENV: the context's own root closure
 } ValueData;
 
-/// @brief 
+/// @brief A Lyra value: a type tag and its data.
+///
+/// `pos` is where the value was written (types/srcpos.h, #66): line and
+/// column packed into 32 bits, 0 if unknown. It fills the padding between
+/// `type` and `data` on 64-bit targets, so it costs no memory there
+/// (gc.c asserts sizeof(Value) == 16). Not part of the value: `=`, hashing
+/// and `repr` ignore it. The statics (nil, true, false, missing) keep 0.
 struct Value {
     ValueType type;
+    uint32_t pos;
     ValueData data;
 };
 

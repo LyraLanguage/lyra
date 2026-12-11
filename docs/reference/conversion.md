@@ -18,7 +18,7 @@ Turning one type into another. Conversions are named after the type they produce
 
 Convert a number to an int, truncating a float toward zero.
 
-`(int 2.7)` is `2` and `(int -2.7)` is `-2`. Ints pass through. NaN, infinity and out-of-range floats panic, as does a non-number. To parse a string, use [`parse-int`](strings.md#parse-int). Same as [`truncate`](#truncate).
+`(int 2.7)` is `2` and `(int -2.7)` is `-2`. Ints pass through. Infinite and out-of-range floats panic, as does a non-number. To parse a string, use [`parse-int`](strings.md#parse-int). Same as [`truncate`](#truncate).
 
 <a id="truncate"></a>
 
@@ -44,7 +44,7 @@ Convert a number to an int, rounding toward zero. Same as [`int`](#int).
 
 Convert a number to an int, rounding toward negative infinity.
 
-`(floor -1.5)` is `-2`. Ints pass through; NaN, infinity and out-of-range floats panic.
+`(floor -1.5)` is `-2`. Ints pass through; infinite and out-of-range floats panic.
 
 <a id="ceiling"></a>
 
@@ -58,7 +58,7 @@ Convert a number to an int, rounding toward negative infinity.
 
 Convert a number to an int, rounding toward positive infinity.
 
-`(ceiling 1.2)` is `2`. Ints pass through; NaN, infinity and out-of-range floats panic.
+`(ceiling 1.2)` is `2`. Ints pass through; infinite and out-of-range floats panic.
 
 <a id="round"></a>
 
@@ -72,7 +72,7 @@ Convert a number to an int, rounding toward positive infinity.
 
 Convert a number to the nearest int, ties away from zero.
 
-`(round 2.5)` is `3` and `(round -2.5)` is `-3`. Ints pass through; NaN, infinity and out-of-range floats panic.
+`(round 2.5)` is `3` and `(round -2.5)` is `-3`. Ints pass through; infinite and out-of-range floats panic.
 
 <a id="float"></a>
 
@@ -100,7 +100,7 @@ Floats pass through. Floats are 32-bit, so ints beyond +-2^24 round to the neare
 
 Convert each value to a string and concatenate the results.
 
-`(string "n=" 42 " sym=" 'x)` is `"n=42 sym=x"`, and `(string)` is `""`. A string stays as is, a symbol becomes its name and an int prints in decimal. Every other type prints as [`repr`](#repr) does: `(string 1.5)` is `"1.5"`, `(string true)` is `"true"`, `(string '(1 "a"))` is `"(1 \"a\")"` (strings nested in a collection stay quoted) and `(string car)` is `"#<intrinsic>"`. Nothing panics. To join many strings, [`join`](strings.md#join) is linear where repeated `string` is quadratic.
+`(string "n=" 42 " sym=" 'x)` is `"n=42 sym=x"`, and `(string)` is `""`. A string stays as is, a symbol becomes its name and an int prints in decimal. Every other type prints as [`repr`](#repr) does: `(string 1.5)` is `"1.5"`, `(string true)` is `"true"`, `(string '(1 "a"))` is `"(1 \"a\")"` (strings nested in a collection stay quoted) and `(string car)` is `"<intrinsic>"`. Nothing panics. To join many strings, [`join`](strings.md#join) is linear where repeated `string` is quadratic.
 
 <a id="repr"></a>
 
@@ -114,7 +114,9 @@ Convert each value to a string and concatenate the results.
 
 The text form of any value, as the REPL prints it; the inverse of [`read`](meta.md#read).
 
-`(repr "a")` is `"\"a\""`, while `(string "a")` is `"a"`. `(read (repr x))` equals `x` for ints, floats, strings, symbols and lists. Floats print the shortest text that reads back exactly (`0.1`, `3.0`), never with an exponent (`1e10` prints as `10000000000.0`); infinities and NaN print as `inf`, `-inf` and `nan`, which don't read back. Uninterned symbols print as `#:name`, dicts and sets in constructor form `(dict ('a 1))`, and functions and macros as `#<function>`, `#<macro>`, `#<intrinsic>` or `#<intrinsic-macro>`, which don't read back. Exactly one argument.
+`(repr "a")` is `"\"a\""`, while `(string "a")` is `"a"`. `(read (repr x))` equals `x` for ints, floats, strings, symbols and lists. Floats print the shortest text that reads back exactly (`0.1`, `3.0`), never with an exponent (`1e10` prints as `10000000000.0`); infinities print as `inf` and `-inf`, which don't read back. Dicts and sets print in constructor form, `(dict ('a 1))`. Exactly one argument.
+
+Values with no source form print in angle brackets: functions and macros as `<function>`, `<macro>`, `<intrinsic>` or `<intrinsic-macro>`, an evaluation context as `<eval-env>`, and an uninterned symbol as `<unique name serial>`, such as `<unique G__0 3>`. The serial tells apart two uninterned symbols with the same name; [`missing`](dicts.md#missing) has none and prints as `<unique missing>`. The reader rejects [`<`](comparison.md#lt) followed by a letter, so none of these reads back as anything.
 
 <a id="symbol"></a>
 

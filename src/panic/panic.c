@@ -10,9 +10,16 @@
 // current ExecContext (exec_context.h), so each thread of execution unwinds
 // only to its own handlers.
 
+// The panic's location lines (panic_location), formatted when it is raised,
+// before the handler resets the position state.
+#define PANIC_LOCATION_MAX 2048
+static char location[PANIC_LOCATION_MAX];
+
 void panic_push(PanicHandler *handler, GC *gc) {
     handler->gc = gc;
     handler->root_depth = gc ? gc_root_depth(gc) : 0;
+    handler->saved_loc = srcpos_current;
+    handler->saved_expanding = srcpos_expanding;
     ExecContext *ctx = exec_context_current();
     handler->prev = ctx->panic_innermost;
     ctx->panic_innermost = handler;
@@ -40,6 +47,10 @@ int panic_exit_status(void) {
     return exec_context_current()->panic_exit_status;
 }
 
+const char *panic_location(void) {
+    return location;
+}
+
 void panic_report(void) {
     fflush(stdout);
     // Every byte of the message, NULs included, as print/write do on stdout
@@ -47,6 +58,10 @@ void panic_report(void) {
     fputs("panic: ", stderr);
     fwrite(ctx->panic_message, 1, ctx->panic_message_length, stderr);
     fputc('\n', stderr);
+    if (location[0] != '\0') {
+        fputs(location, stderr);
+        fputc('\n', stderr);
+    }
     fflush(stderr);
 }
 
@@ -60,6 +75,8 @@ void lyra_exit(int status) {
 LYRA_NORETURN static void panic_raise(int status) {
     ExecContext *ctx = exec_context_current();
     ctx->panic_exit_status = status;
+    // Where it happened, while the evaluator's state still says (#66)
+    srcpos_format_location(location, sizeof location);
 
     PanicHandler *handler = ctx->panic_innermost;
     if (handler == NULL) {
@@ -70,6 +87,9 @@ LYRA_NORETURN static void panic_raise(int status) {
     ctx->panic_innermost = handler->prev;
     // Drop the roots of every frame the jump skips (see "GC safety" in panic.h)
     if (handler->gc) gc_root_restore(handler->gc, handler->root_depth);
+    // Likewise the position state the skipped frames would have restored
+    srcpos_current = handler->saved_loc;
+    srcpos_expanding = handler->saved_expanding;
     longjmp(handler->env, 1);
 }
 

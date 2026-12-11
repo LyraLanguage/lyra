@@ -22,6 +22,7 @@
 #include "panic/stack_guard.h"
 #include "types/eval_env.h"
 #include "types/list.h"
+#include "types/srcpos.h"
 
 Value *intrinsic_make_eval_env(GC *gc, Closure *closure, Value *args) {
     (void)closure;
@@ -57,6 +58,7 @@ static Value *copy_code(GC *gc, Value *form) {
     for (; form->type == TYPE_CONS && !is_nil(form); form = list_tail(form)) {
         Value *item = copy_code(gc, list_head(form));
         Value *cell = gc_alloc_cons_value(gc, item, NIL);
+        srcpos_set(cell, srcpos_of(form));  // the copy keeps positions (#66)
         if (result == NULL) {
             result = cell;
         } else {

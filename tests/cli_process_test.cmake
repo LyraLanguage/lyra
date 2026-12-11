@@ -117,7 +117,7 @@ run("REPL: a form across several lines evaluates once" EXPECT_STATUS 0 EXPECT_OU
    2
 )
 ")
-run("REPL: indented body lines and blank lines inside a form" EXPECT_STATUS 0 EXPECT_OUT "#<function>
+run("REPL: indented body lines and blank lines inside a form" EXPECT_STATUS 0 EXPECT_OUT "<function>
 6"
     STDIN "(fn f (x)
 
@@ -169,9 +169,36 @@ run("file args are UTF-8" EXPECT_STATUS 0 EXPECT_OUT "6" ARGS utf8.lyra "héllo"
 run("-c code is UTF-8" EXPECT_STATUS 0 EXPECT_OUT "6" ARGS -c "(print (repr (count \"héllo\")))")
 
 # ---- source is read with its length, not as a C string (#75) ----
-run("-c: a trailing comment is not a parse error" EXPECT_STATUS 0 EXPECT_OUT "3" ARGS -c "(print (repr (+ 1 2))) ; done")
-file(WRITE "${WORK}/comment.lyra" "(print (repr (+ 1 2)))\n; trailing comment")
+run("-c: a trailing comment is not a parse error" EXPECT_STATUS 0 EXPECT_OUT "3" ARGS -c "(print (repr (+ 1 2))) # done")
+file(WRITE "${WORK}/comment.lyra" "(print (repr (+ 1 2)))\n# trailing comment")
 run("file: a trailing comment is not a parse error" EXPECT_STATUS 0 EXPECT_OUT "3" ARGS comment.lyra)
+
+# ---- comments are #, and ; is an error (#103) ----
+# A `;` can't go in ARGS or EXPECT_* (CMake splits lists at it), so the
+# sources with one are files and the expected texts stop short of it.
+file(WRITE "${WORK}/hash.lyra" "# a whole-line comment\n(print (repr (quote (1# straight after a number\n  2 # inside a list\n  a#b c\n))))\n")
+run("file: # comments in every position" EXPECT_STATUS 0 EXPECT_OUT "(1 2 a)" ARGS hash.lyra)
+file(WRITE "${WORK}/semicolon.lyra" "(print 1)\n(+ 1 2) ; an old-style comment\n(print 2)\n")
+run("file: ; is a syntax error that points to #" EXPECT_STATUS 1 EXPECT_OUT "1"
+    EXPECT_ERR_CONTAINS "is not a comment (line 2, column 9): Lyra comments start with '#'"
+    ARGS semicolon.lyra)
+run("-c: a printed function can't be read back" EXPECT_STATUS 1
+    EXPECT_ERR_CONTAINS "Syntax error: <function> is a printed value that can't be read back (line 1, column 7): functions, macros, unique symbols and other values with no source form print as <...>, so no symbol may start with '<' and a letter"
+    ARGS -c "(list <function> 1)")
+# A long <letter token is cut to 37 bytes plus "...", and never inside a UTF-8
+# sequence: in the second, the cut would split the é, so it backs off to 36.
+string(REPEAT "a" 59 a59)
+string(REPEAT "a" 36 a36)
+string(REPEAT "a" 35 a35)
+run("-c: a long <letter token is cut in the message" EXPECT_STATUS 1
+    EXPECT_ERR_CONTAINS "Syntax error: <${a36}... is a printed value" ARGS -c "<${a59}")
+run("-c: the cut doesn't split a UTF-8 character" EXPECT_STATUS 1
+    EXPECT_ERR_CONTAINS "Syntax error: <${a35}... is a printed value" ARGS -c "<${a35}é${a36}")
+run("REPL: an unreadable value echoes in <...> form" EXPECT_STATUS 0 EXPECT_OUT "<intrinsic>
+<unique missing>"
+    STDIN "car\nmissing\n")
+run("-c: < and <= are still symbols" EXPECT_STATUS 0 EXPECT_OUT "true true"
+    ARGS -c "(print (< 1 2) \" \" (<= 2 2))")
 # CMake strings can't hold a NUL, so lyra writes the file itself (\0 escape).
 run("write a source file containing a NUL" EXPECT_STATUS 0
     ARGS -c "(write-file \"nul.lyra\" \"(write \\\"a\\\")\\n(write \\\"b\\\") \\0 (write \\\"c\\\")\")")
@@ -346,6 +373,50 @@ else()
         message("ok: docs/reference is up to date")
     endif()
 endif()
+
+# ---- a leading UTF-8 ﻿ in a source file is skipped (#180) ----
+file(WRITE "${WORK}/bom.lyra" "﻿(print \"bom ok\")\n")
+file(WRITE "${WORK}/bom-mid.lyra" "(print \"a\")\n﻿(print \"b\")\n")
+file(WRITE "${WORK}/bom-bad.lyra" "﻿)\n")
+file(MAKE_DIRECTORY "${WORK}/bommod")
+file(WRITE "${WORK}/bommod/m.lyra" "﻿(module bommod (export bom-val) (define bom-val 42))\n")
+file(WRITE "${WORK}/bom-import.lyra" "﻿(import bommod (bom-val))\n(print (repr bom-val))\n")
+file(WRITE "${WORK}/bom-load.lyra" "(%eval-string (load-file \"bom.lyra\"))\n(print (repr (> (count (read-file \"bom.lyra\")) (count (load-file \"bom.lyra\")))))\n")
+run("file: a leading BOM is skipped" EXPECT_STATUS 0 EXPECT_OUT "bom ok" ARGS bom.lyra)
+run("file: positions do not count the BOM" EXPECT_STATUS 1
+    EXPECT_ERR_CONTAINS "Syntax error: unmatched ')' (line 1, column 1)" ARGS bom-bad.lyra)
+run("file: an imported module may start with a BOM" EXPECT_STATUS 0 EXPECT_OUT "42" ARGS bom-import.lyra)
+run("file: load-file skips a BOM, read-file keeps it" EXPECT_STATUS 0 EXPECT_OUT "bom ok
+true" ARGS bom-load.lyra)
+run("file: a BOM in the middle is not stripped" EXPECT_STATUS 1 EXPECT_OUT "a"
+    EXPECT_ERR_CONTAINS "undefined variable" ARGS bom-mid.lyra)
+run("-c: a leading BOM is not stripped" EXPECT_STATUS 1
+    EXPECT_ERR_CONTAINS "undefined variable" ARGS -c "﻿(print 1)")
+run("read: a BOM in the string is not stripped" EXPECT_STATUS 1
+    EXPECT_ERR_CONTAINS "undefined variable" ARGS -c "(eval (read \"﻿x\"))")
+
+# ---- panics say where they happened (#66) ----
+file(WRITE "${WORK}/pos-macro.lyra" "(define-macro add-one (lambda (x)\n  `(+ ,x one)))\n\n(define-macro twice (lambda (x)\n  `(begin (add-one ,x) (add-one ,x))))\n\n(twice 5)\n")
+run("file: a panic in a macro expansion names the template and the calls" EXPECT_STATUS 1
+    EXPECT_ERR_CONTAINS "panic: undefined variable: `one`
+  at pos-macro.lyra:2:10
+  in expansion of `add-one` at pos-macro.lyra:5:11
+  in expansion of `twice` at pos-macro.lyra:7:1" ARGS pos-macro.lyra)
+run("-c: a panic location has no file name" EXPECT_STATUS 1
+    EXPECT_ERR_CONTAINS "panic: car expects a list, but got 5
+  at line 2, column 3" ARGS -c "(print 1)\n  (car 5)")
+run("REPL: lines count from the start of each entry" EXPECT_STATUS 0
+    EXPECT_ERR_CONTAINS "panic: car expects a list, but got 5
+  at line 1, column 5" STDIN "(print 1)\n1 2 (car 5)\n")
+file(MAKE_DIRECTORY "${WORK}/posmod")
+file(WRITE "${WORK}/posmod/m.lyra" "(module posmod (export bad)\n  (define bad (lambda (x)\n    (car x))))\n")
+file(WRITE "${WORK}/pos-import.lyra" "(import posmod (bad))\n(bad 5)\n")
+run("file: a panic in an imported module names the module file" EXPECT_STATUS 1
+    EXPECT_ERR_CONTAINS "panic: car expects a list, but got 5
+  at posmod/m.lyra:3:5" ARGS pos-import.lyra)
+run("file: an error in a prelude function is reported at the user's call" EXPECT_STATUS 1
+    EXPECT_ERR_CONTAINS "panic: car expects a list, but got 1
+  at line 1, column 1" ARGS -c "(map car (list 1 2))")
 
 if(failures GREATER 0)
     message(FATAL_ERROR "${failures} CLI process test(s) failed")

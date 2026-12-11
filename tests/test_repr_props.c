@@ -12,7 +12,10 @@
 //     nested in a collection. Strings, symbols and ints keep their bare text.
 //  3. `print` and `write` of mixed arguments write exactly the concatenation of the
 //     arguments' `string`s (captured from a temp-file print stream).
-//  4. Large and deep structures print, round-trip and convert under LYRA_GC_STRESS
+//  4. Unreadable values stay unreadable: a function, macro, eval-env or uninterned
+//     symbol anywhere inside a plain value makes its printed text a read error
+//     (PARSE_ERROR), never a different value (#103).
+//  5. Large and deep structures print, round-trip and convert under LYRA_GC_STRESS
 //     (collect before every allocation) without touching a freed object.
 //
 // Seeded; every failure prints the seed, the iteration and the offending text.
@@ -81,7 +84,7 @@ static Value *mk_string(GC *gc, const unsigned char *bytes, size_t n) {
 }
 
 static Value *gen_string(GC *gc) {
-    static const unsigned char SPECIAL[] = {'\n', '\r', '\t', '\\', '"', 0, 1, 0x1f, 0x7f, ';', '(', ')', '\'', ' '};
+    static const unsigned char SPECIAL[] = {'\n', '\r', '\t', '\\', '"', 0, 1, 0x1f, 0x7f, ';', '#', '<', '(', ')', '\'', ' '};
     size_t n = rng_below(8) == 0 ? rng_below(200) : rng_below(20);
     unsigned char buf[256];
     for (size_t i = 0; i < n; i++) {
@@ -102,7 +105,7 @@ static Value *gen_string(GC *gc) {
 // Symbols a reader reads back as themselves: a letter, then letters, digits and the usual
 // punctuation; and the operator names. Odd names (spaces, a leading digit) are #85's.
 static Value *gen_symbol(GC *gc) {
-    static const char *OPS[] = {"+", "-", "*", "/", "<=", ">=", "->", "=", "x"};
+    static const char *OPS[] = {"+", "-", "*", "/", "<", "<=", "<<", "<-", ">=", "->", "=", "x"};
     static const char REST[] = "abcdefghijklmnopqrstuvwxyz0123456789-_+*/<>=!?%&$.:~^";
     char name[16];
     if (rng_below(6) == 0) {
@@ -145,15 +148,12 @@ static Value *gen_int(GC *gc) {
     }
 }
 
-// Floats are unhashable (#17), so a dict key or set member can't hold one. gen_key turns
-// this on while it builds.
-static bool no_floats;
-
 // A value `read` alone gives back: no true/false, dicts or sets anywhere inside.
+// Floats can be dict keys and set members too, since they are never NaN (#218).
 static Value *gen_plain(GC *gc, int depth) {
     switch (rng_below(depth > 0 ? 6 : 4)) {
         case 0: return gen_int(gc);
-        case 1: return no_floats ? gen_int(gc) : make_float(gc, gen_float_value());
+        case 1: return make_float(gc, gen_float_value());
         case 2: return gen_string(gc);
         case 3: return gen_symbol(gc);
         default: {
@@ -168,11 +168,7 @@ static Value *gen_plain(GC *gc, int depth) {
 }
 
 static Value *gen_key(GC *gc, int depth) {
-    bool saved = no_floats;
-    no_floats = true;
-    Value *k = gen_plain(gc, depth);
-    no_floats = saved;
-    return k;
+    return gen_plain(gc, depth);
 }
 
 // A value whose printed text must be evaluated to rebuild it: true/false, dicts and
@@ -185,11 +181,8 @@ static Value *gen_evaluable(GC *gc, int depth) {
         int n = (int)rng_below(7);
         for (int i = 0; i < n; i++) {
             Value *k;
-            if (rng_below(4) == 0 && depth > 0) {  // a dict or set as a member: no floats anywhere inside
-                bool saved = no_floats;
-                no_floats = true;
+            if (rng_below(4) == 0 && depth > 0) {  // a dict or set as a member
                 k = gen_evaluable(gc, depth - 1);
-                no_floats = saved;
             } else {
                 k = gen_key(gc, 1);
             }
@@ -364,6 +357,71 @@ static void check_print_matches(GC *gc, FILE *f, long *offset, uint64_t seed, in
     gc_root_restore(gc, roots);
 }
 
+// ---- property 4: unreadable values stay unreadable ----
+// A function, macro, eval-env or uninterned symbol prints in `<...>` form
+// (#103), and `<` then a letter is a read error. So any plain value with one
+// inside it, at any depth, must print as text that fails to read with
+// PARSE_ERROR: never a different value, never a comment that swallows the
+// rest, never "incomplete".
+
+// The unreadable values, made once per run and kept rooted by the caller.
+static Value *make_unreadables(Interp *in) {
+    Value *code = parse(&in->gc,
+        "(begin (define-macro props-m (lambda (x) x)) "
+        "(list (lambda (x) x) car if props-m (%make-eval-env) (unique 'x) (gensym) missing (unique \"a b\")))");
+    ck_assert_ptr_nonnull(code);
+    return eval_s_expr(&in->gc, in->global, code);
+}
+
+// `v` with `u` put in at a random place: as the value itself, or as an
+// element of a list somewhere inside it (wrapping `v` in a list if needed).
+static Value *with_unreadable(GC *gc, Value *v, Value *u) {
+    if (rng_below(4) == 0) return u;
+    Value *list = NIL;
+    if (v->type == TYPE_CONS && !is_nil(v) && rng_below(2)) {
+        // Rebuild v's spine with u put in at a random position, recursing into an element sometimes
+        int n = list_length(v), at = (int)rng_below((uint32_t)n + 1);
+        Value *items[64];
+        int k = 0;
+        for (Value *p = v; !is_nil(p) && k < 63; p = list_tail(p)) items[k++] = list_head(p);
+        if (at >= k) list_push(gc, u, &list);  // at the end
+        for (int i = k - 1; i >= 0; i--) {
+            Value *item = items[i];
+            if (i == at && item->type == TYPE_CONS && rng_below(2)) {
+                list_push(gc, with_unreadable(gc, item, u), &list);  // deeper instead
+            } else {
+                list_push(gc, item, &list);
+                if (i == at) list_push(gc, u, &list);  // just before element `at`
+            }
+        }
+        return list;
+    }
+    // (u v) or (v u)
+    bool u_first = rng_below(2);
+    list_push(gc, u_first ? v : u, &list);
+    list_push(gc, u_first ? u : v, &list);
+    return list;
+}
+
+static uint64_t tally_unreadable;
+
+static void check_unreadable(GC *gc, uint64_t seed, int it, Value *v) {
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, v);
+    UT_string *text = repr(gc, v);
+    GC_ROOT(gc, text);
+    char shown[1200];
+    escaped(shown, sizeof shown, utstring_body(text), utstring_len(text));
+    ParseSource src;
+    parse_source_init(&src, utstring_body(text), utstring_len(text));
+    ParseStatus st;
+    Value *back = parse_next(gc, &src, &st, true);
+    ck_assert_msg(back == NULL && st == PARSE_ERROR,
+                  SEEDMSG ": text with an unreadable value read with status %d: %s", SEEDARGS, (int)st, shown);
+    tally_unreadable++;
+    gc_root_restore(gc, roots);
+}
+
 // ---- the driver ----
 
 static void run_properties(uint64_t seed, int iterations) {
@@ -375,6 +433,10 @@ static void run_properties(uint64_t seed, int iterations) {
     ck_assert_ptr_nonnull(f);
     intrinsic_set_print_stream(f);
     long offset = 0;
+    Value *unreadables = make_unreadables(&in);
+    ck_assert_ptr_nonnull(unreadables);
+    GC_ROOT(gc, unreadables);
+    int n_unreadables = list_length(unreadables);
 
     for (int it = 0; it < iterations; it++) {
         // Build this iteration's values with collection off, hold them in one rooted list.
@@ -392,6 +454,9 @@ static void run_properties(uint64_t seed, int iterations) {
         list_push(gc, gen_plain(gc, 2), &nested);
         list_push(gc, gen_string(gc), &nested);
         list_push(gc, gen_symbol(gc), &nested);
+        Value *with_u = with_unreadable(gc, gen_plain(gc, 3),
+                                        list_index(unreadables, (int)rng_below((uint32_t)n_unreadables)));
+        GC_ROOT(gc, with_u);
         GC_ROOT(gc, plain);
         GC_ROOT(gc, evaluable);
         GC_ROOT(gc, mixed);
@@ -404,6 +469,7 @@ static void run_properties(uint64_t seed, int iterations) {
         check_string_agrees(gc, seed, it, evaluable);
         check_string_agrees(gc, seed, it, nested);
         check_print_matches(gc, f, &offset, seed, it, mixed);
+        check_unreadable(gc, seed, it, with_u);
         gc_root_restore(gc, roots);
     }
     intrinsic_set_print_stream(NULL);
@@ -425,6 +491,7 @@ START_TEST(test_value_printing_properties)
     // The generator must reach both kinds of round trip, or the checks prove nothing
     ck_assert_uint_gt(tally_plain, 0);
     ck_assert_uint_gt(tally_evaluable, 0);
+    ck_assert_uint_gt(tally_unreadable, 0);
 }
 END_TEST
 

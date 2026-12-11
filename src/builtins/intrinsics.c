@@ -13,6 +13,7 @@
 #include "types/macro.h"
 #include "types/symbol.h"
 #include "types/string.h"
+#include "types/srcpos.h"
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
@@ -383,6 +384,16 @@ LYRA_NORETURN static void panic_with_reprs(GC *gc, const char *fmt, const char *
     lyra_panic(fmt, name, utstring_body(a_repr), utstring_body(b_repr));
 }
 
+// Lyra floats are never NaN (#17, #218): a float operation whose result would
+// be NaN panics instead, naming its operands. `lhs` is the running result
+// before the step and `rhs` the operand it met.
+static void check_float_result(GC *gc, const char *name, float result, float lhs, Value *rhs) {
+    if (!isnan(result)) return;
+    Value *lhs_value = make_float(gc, lhs);
+    GC_ROOT(gc, lhs_value);
+    panic_with_reprs(gc, "%s cannot combine %s and %s: the result is not a number (NaN)", name, lhs_value, rhs);
+}
+
 // Two's-complement negation computed in unsigned arithmetic (no signed-overflow
 // UB). Converting unsigned back to int is implementation-defined before C23, but
 // wraps (as we need) on gcc, clang and MSVC.
@@ -395,6 +406,7 @@ static int wrapping_negate(int n) {
 // implicit conversions (use `int` / `float` to convert explicitly).
 // For - the first argument is the starting value instead of being subtracted.
 // The empty fold is the int identity (0 for +, 1 for *); (-) panics.
+// A float step whose result would be NaN (inf - inf, 0.0 * inf) panics.
 // With a single argument, - negates it.
 // Int arithmetic wraps around in two's complement. It is computed in unsigned
 // arithmetic (well-defined modulo 2^N) so signed-overflow UB never happens.
@@ -426,11 +438,13 @@ static Value *arith_fold(GC *gc, const char *name, ArithOp op, Value *args) {
 
         if (arg->type == TYPE_FLOAT) {
             float operand = arg->data.as_float;
+            float before = float_result;
             switch (op) {
                 case ARITH_ADD: float_result += operand; break;
                 case ARITH_SUB: float_result -= operand; break;
                 case ARITH_MUL: float_result *= operand; break;
             }
+            check_float_result(gc, name, float_result, before, arg);
         } else {
             unsigned int operand = (unsigned int)arg->data.as_int;
             switch (op) {
@@ -502,7 +516,9 @@ Value *intrinsic_div(GC *gc, Closure *closure, Value *args) {
         if (divisor == 0.0f) {
             lyra_panic("division by zero");
         }
+        float before = float_result;
         float_result /= divisor;
+        check_float_result(gc, "/", float_result, before, arg);
     }
 
     return make_float(gc, float_result);
@@ -847,7 +863,10 @@ Value *intrinsic_load_file(GC *gc, Closure *closure, Value *args) {
     // Create a GC-managed string with every byte read: a NUL in the file is
     // kept (%eval-string then reports it as a syntax error), not a truncation.
     UT_string *contents = gc_alloc_string(gc);
-    utstring_bincpy(contents, buffer, read_size);
+    // load-file loads source, so one leading UTF-8 BOM is skipped (read-file
+    // returns the raw bytes).
+    size_t bom = source_bom_length(buffer, read_size);
+    utstring_bincpy(contents, buffer + bom, read_size - bom);
     free(buffer);
 
     return make_string(gc, contents);
@@ -937,7 +956,9 @@ Value *intrinsic_write_file(GC *gc, Closure *closure, Value *args) {
 }
 
 Value *intrinsic_eval_string(GC *gc, Closure *closure, Value *args) {
-    // (%eval-string "code"): internal, the module loader's (DESIGN.md "Naming")
+    // (%eval-string "code" ["name"]): internal, the module loader's (DESIGN.md
+    // "Naming"). `name`, a file path, names the source in panic locations
+    // (types/srcpos.h, #66); without it the code's positions are unnamed.
     if (list_length(args) < 1) {
         lyra_panic("%%eval-string requires a string argument");
     }
@@ -946,6 +967,16 @@ Value *intrinsic_eval_string(GC *gc, Closure *closure, Value *args) {
     if (code_val->type != TYPE_STRING) {
         lyra_panic("%%eval-string requires a string argument");
     }
+    uint16_t source_id = 0;
+    if (list_length(args) >= 2) {
+        Value *name_val = list_index(args, 1);
+        if (name_val->type != TYPE_STRING) {
+            lyra_panic("%%eval-string expects a string source name, but got %s",
+                       utstring_body(repr(gc, name_val)));
+        }
+        // utstring_body stops at a NUL; a path can't contain one anyway
+        source_id = srcpos_source_id(utstring_body(name_val->data.as_string));
+    }
 
     // The source points into the string's buffer, which `args` (rooted by the
     // evaluator) keeps alive. All of its bytes are read, NULs included (a NUL
@@ -953,6 +984,7 @@ Value *intrinsic_eval_string(GC *gc, Closure *closure, Value *args) {
     UT_string *code = code_val->data.as_string;
     ParseSource src;
     parse_source_init(&src, utstring_body(code), utstring_len(code));
+    src.source_id = source_id;
 
     // Evaluate all expressions in the string
     Value *result = NIL;

@@ -1,5 +1,5 @@
-; Dict/set-heavy: repeatedly build a 2,000-entry dict and a set by
-; path-copying inserts, look every key up, and keep only the latest version.
+# Dict/set-heavy: repeatedly build a 2,000-entry dict and a set by
+# path-copying inserts, look every key up, and keep only the latest version.
 (define fill
   (lambda (i d s)
     (if (= i 0)

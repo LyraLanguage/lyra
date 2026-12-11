@@ -1,5 +1,5 @@
-; List building with map/foldl/filter over a list that stays live.
-; The 2,000-element source list survives; each pass's results are garbage.
+# List building with map/foldl/filter over a list that stays live.
+# The 2,000-element source list survives; each pass's results are garbage.
 (define build
   (lambda (n acc)
     (if (= n 0) acc (build (- n 1) (cons n acc)))))

@@ -11,6 +11,7 @@
 #include "builtins/prelude.h"
 #include "gc/gc.h"
 #include "panic/panic.h"
+#include "types/srcpos.h"
 #include "types/list.h"
 #include "cli/cli.h"
 #include "cli/program_args.h"
@@ -194,6 +195,9 @@ static void eval_source(GC *gc, Closure *global, const char *source, size_t leng
                         const char *context, char *owned) {
     ParseSource src;
     parse_source_init(&src, source, length);
+    if (context) {
+        src.source_id = srcpos_source_id(context);  // panic locations name the file (#66)
+    }
     for (;;) {
         ParseStatus status;
         Value *ast = parse_next(gc, &src, &status, false);
@@ -265,7 +269,9 @@ void run_file(GC *gc, Closure *global, const char *filename) {
     size_t length = fsize > 0 ? fread(string, 1, (size_t)fsize, f) : 0;
     fclose(f);
 
-    run_source(gc, global, string, length, filename, string);
+    // Skip a leading UTF-8 BOM so positions start at the first real character.
+    size_t bom = source_bom_length(string, length);
+    run_source(gc, global, string + bom, length - bom, filename, string);
 }
 
 void print_help(const char *program_name) {

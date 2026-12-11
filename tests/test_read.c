@@ -128,7 +128,7 @@ END_TEST
 START_TEST(test_read_comments)
 {
     Interp in; interp_init(&in);
-    ASSERT_TRUE(&in, "(= (read \"; leading\\n(1 ; inner\\n 2)\") '(1 2))");
+    ASSERT_TRUE(&in, "(= (read \"# leading\\n(1 # inner\\n 2)\") '(1 2))");
     interp_free(&in);
 }
 END_TEST
@@ -182,18 +182,23 @@ START_TEST(test_read_many)
     ASSERT_TRUE(&in, "(= (read-many \"1 (a b) \\\"s\\\" 'q\") '(1 (a b) \"s\" (quote q)))");
     ASSERT_TRUE(&in, "(= (read-many \"\") nil)");
     ASSERT_TRUE(&in, "(= (read-many \"  \\n\\t \") nil)");
-    ASSERT_TRUE(&in, "(= (read-many \"; only a comment\\n\") nil)");
-    ASSERT_TRUE(&in, "(= (read-many \"(a) ; c\\n(b) ; trailing\") '((a) (b)))");
+    ASSERT_TRUE(&in, "(= (read-many \"# only a comment\\n\") nil)");
+    ASSERT_TRUE(&in, "(= (read-many \"(a) # c\\n(b) # trailing\") '((a) (b)))");
     interp_free(&in);
 }
 END_TEST
 
 START_TEST(test_read_uninterned_syntax)
 {
-    // `#:name` isn't special to the reader: it's an ordinary interned symbol
-    // whose name is "#:name", never the uninterned symbol it was printed from.
+    // An uninterned symbol prints as `<unique G__0 3>`, which is a read error
+    // (#103): `read` fails, returning `missing`, rather than make a symbol
+    // that only looks like the one printed.
     Interp in; interp_init(&in);
-    ASSERT_TRUE(&in, "(= (read \"#:G__0\") (symbol \"#:G__0\"))");
+    ASSERT_TRUE(&in, "(= (read \"<unique G__0 3>\") missing)");
+    ASSERT_TRUE(&in, "(= (read \"(a <unique G__0 3>)\") missing)");
+    // The old `#:name` spelling is now a comment, so nothing is read
+    ASSERT_TRUE(&in, "(= (read \"#:G__0\") missing)");
+    ASSERT_TRUE(&in, "(= (read-many \"#:G__0\") nil)");
     Value *g = run(&in, "(gensym)");
     GC_ROOT(&in.gc, g);
     Value *printed = make_string(&in.gc, gc_alloc_string(&in.gc));
@@ -205,7 +210,7 @@ START_TEST(test_read_uninterned_syntax)
     list_push(&in.gc, printed, &args);
     Value *back = intrinsic_read(&in.gc, in.global, args);
     ck_assert(!values_equal(g, back));
-    ASSERT_TRUE(&in, "(= (string (read \"#:foo\")) \"#:foo\")");
+    ck_assert(back == MISSING);
     interp_free(&in);
 }
 END_TEST
@@ -240,7 +245,7 @@ START_TEST(test_read_nul_bytes)
     ASSERT_MISSING(&in, "(read \"\\0\")");
     ASSERT_MISSING(&in, "(read \"(1 \\0 2)\")");
     ASSERT_MISSING(&in, "(read-many \"1 \\0 2\")");
-    ASSERT_MISSING(&in, "(read-many \"1 ; c\\0\")");
+    ASSERT_MISSING(&in, "(read-many \"1 # c\\0\")");
     // Inside a string literal: an ordinary byte
     ASSERT_TRUE(&in, "(= (read \"\\\"a\\0b\\\"\") \"a\\0b\")");
     ASSERT_TRUE(&in, "(= (count (read \"\\\"a\\0b\\\"\")) 3)");
@@ -256,8 +261,8 @@ START_TEST(test_eval_string_nul_bytes)
     ck_assert(eval_panics(&in, "(%eval-string \"1 \\0 2\")"));
     ASSERT_TRUE(&in, "(= (%eval-string \"\\\"x\\0y\\\"\") \"x\\0y\")");
     // A trailing comment after the last form is fine (it used to be a parse error)
-    ASSERT_TRUE(&in, "(= (%eval-string \"(+ 1 2) ; done\") 3)");
-    ASSERT_TRUE(&in, "(= (%eval-string \"; only a comment\") nil)");
+    ASSERT_TRUE(&in, "(= (%eval-string \"(+ 1 2) # done\") 3)");
+    ASSERT_TRUE(&in, "(= (%eval-string \"# only a comment\") nil)");
     interp_free(&in);
 }
 END_TEST

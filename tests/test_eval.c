@@ -23,6 +23,9 @@
 #include <stdbool.h>
 #include <string.h>
 #include <wchar.h>
+#include <math.h>
+#include <float.h>
+#include <stdint.h>
 #ifdef _WIN32
 #include <direct.h>
 #else
@@ -624,6 +627,43 @@ START_TEST(test_eval_quasiquote_nested_depth)
     // Long-form spellings behave the same as the shorthand
     assert_eval_repr(&gc, closure, "(quasiquote (a (quasiquote (b (unquote (c (unquote x)))))))",
                      "(a (quasiquote (b (unquote (c 5)))))");
+
+    gc_free_all(&gc);
+}
+END_TEST
+
+// A stray unquote has its own message (#197). It is only an error where
+// nothing is bound to the name: a user's own `unquote` still works.
+START_TEST(test_eval_stray_unquote)
+{
+    GC gc;
+    gc_init(&gc);
+    Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
+    prelude(&gc, closure);
+
+    const char *uq = "unquote (,) used outside a quasiquote template";
+    const char *uqs = "unquote-splicing (,@) used outside a quasiquote template";
+    eval_string(&gc, closure, "(define x 1)");
+    eval_string(&gc, closure, "(define xs '(1 2))");
+    ck_assert_panics(&gc, closure, ",x", uq);
+    ck_assert_panics(&gc, closure, ",@xs", uqs);
+    ck_assert_panics(&gc, closure, "(unquote x)", uq);
+    ck_assert_panics(&gc, closure, "(unquote-splicing xs)", uqs);
+    // Inside a function body
+    ck_assert_panics(&gc, closure, "((lambda (y) ,y) 1)", uq);
+    ck_assert_panics(&gc, closure, "((lambda (y) (list 1 ,@y)) xs)", uqs);
+    // A quoted list is not evaluated, so its unquote is just data
+    assert_eval_repr(&gc, closure, "'(,x)", "((unquote x))");
+    // Left over from a too-deep unquote, it is data until evaluated by itself
+    assert_eval_repr(&gc, closure, "`(a `(b ,x))", "(a (quasiquote (b (unquote x))))");
+    // An unquote inside an unquote's argument is not in a template
+    ck_assert_panics(&gc, closure, "`(a ,(list ,x))", uq);
+    // As a plain variable (not a call head) the name is just undefined
+    ck_assert_panics(&gc, closure, "(list unquote)", "undefined variable: `unquote`");
+    // A user definition of the name takes precedence
+    eval_string(&gc, closure, "(define unquote (lambda (v) (+ v 100)))");
+    assert_eval_result_repr(&gc, closure, "(unquote 1)", "101");
 
     gc_free_all(&gc);
 }
@@ -1441,6 +1481,12 @@ static const char *eval_repr(GC *gc, Closure *closure, const char *src) {
     return utstring_body(repr(gc, result));
 }
 
+// A printed value with its uninterned symbols' serials dropped (test_support.h),
+// for tests that check a gensym's name but not how many uninterned symbols
+// exist. One buffer: use it once per assertion.
+static char no_serials_buf[1024];
+#define NO_SERIALS(s) without_serials((s), no_serials_buf, sizeof no_serials_buf)
+
 // --- macro bodies run in the lexical scope of the macro's definition ---
 
 START_TEST(test_macro_body_is_lexically_scoped)
@@ -1603,10 +1649,17 @@ START_TEST(test_expand_macro_shows_gensym)
         "  `(let ((,tmp-sym ,x)) (+ ,tmp-sym ,tmp-sym))))");
 
     // The hygiene machinery is visible in the expansion
-    ck_assert_str_eq(eval_repr(&gc, closure, "(expand-macro-once '(safe-double 21))"),
-                     "(let ((#:G__0 21)) (+ #:G__0 #:G__0))");
+    const char *expansion = eval_repr(&gc, closure, "(expand-macro-once '(safe-double 21))");
+    ck_assert_str_eq(NO_SERIALS(expansion), "(let ((<unique G__0> 21)) (+ <unique G__0> <unique G__0>))");
+    // ...and all three are the same symbol, so they print the same serial
+    unsigned serial = 0;
+    ck_assert_int_eq(sscanf(expansion, "(let ((<unique G__0 %u> 21))", &serial), 1);
+    char same[128];
+    snprintf(same, sizeof same, "(let ((<unique G__0 %u> 21)) (+ <unique G__0 %u> <unique G__0 %u>))",
+             serial, serial, serial);
+    ck_assert_str_eq(expansion, same);
     // ...and expanding really ran the body: the gensym counter moved
-    ck_assert_str_eq(eval_repr(&gc, closure, "(gensym)"), "#:G__1");
+    ck_assert_str_eq(NO_SERIALS(eval_repr(&gc, closure, "(gensym)")), "<unique G__1>");
 
 
     gc_free_all(&gc);
@@ -2772,6 +2825,178 @@ START_TEST(test_loud_arithmetic)
 }
 END_TEST
 
+// Floats are never NaN (#17, #218): an operation whose result would be NaN
+// panics there, naming the operands it met. Infinities are fine. (1e39 reads
+// as inf: float literals overflow to inf, #186.)
+START_TEST(test_float_nan_panics)
+{
+    GC gc;
+    gc_init(&gc);
+    Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
+    prelude(&gc, closure);
+
+    const char *nan_msg = ": the result is not a number (NaN)";
+    char want[200];
+#define ASSERT_NAN_PANIC(src, op, lhs, rhs)                                            \
+    do {                                                                               \
+        snprintf(want, sizeof want, "%s cannot combine %s and %s%s", op, lhs, rhs, nan_msg); \
+        ck_assert_panics(&gc, closure, src, want);                                     \
+    } while (0)
+
+    ASSERT_NAN_PANIC("(- 1e39 1e39)", "-", "inf", "inf");
+    ASSERT_NAN_PANIC("(+ 1e39 -1e39)", "+", "inf", "-inf");
+    ASSERT_NAN_PANIC("(+ -1e39 1e39)", "+", "-inf", "inf");
+    ASSERT_NAN_PANIC("(- -1e39 -1e39)", "-", "-inf", "-inf");
+    ASSERT_NAN_PANIC("(* 0.0 1e39)", "*", "0.0", "inf");
+    ASSERT_NAN_PANIC("(* 1e39 0.0)", "*", "inf", "0.0");
+    ASSERT_NAN_PANIC("(* -0.0 -1e39)", "*", "-0.0", "-inf");
+    ASSERT_NAN_PANIC("(/ 1e39 1e39)", "/", "inf", "inf");
+    ASSERT_NAN_PANIC("(/ -1e39 1e39)", "/", "-inf", "inf");
+    // The running result can be what meets the operand: here the sum
+    // overflowed to inf before -inf arrived, and the product was 0.0
+    ASSERT_NAN_PANIC("(+ 3e38 3e38 -1e39)", "+", "inf", "-inf");
+    ASSERT_NAN_PANIC("(* 1e39 2.0 0.0)", "*", "inf", "0.0");
+    ASSERT_NAN_PANIC("(* 1e-30 1e-30 1e39)", "*", "0.0", "inf");
+    ASSERT_NAN_PANIC("(/ 1e30 1e-30 1e39)", "/", "inf", "inf");
+    // Computed operands, not just literals
+    ASSERT_NAN_PANIC("(- (* 1e30 1e30) (* 1e20 1e20))", "-", "inf", "inf");
+    // 0.0 / 0.0 is division by zero, checked first
+    ck_assert_panics(&gc, closure, "(/ 0.0 0.0)", "division by zero");
+    ck_assert_panics(&gc, closure, "(/ 1e39 0.0)", "division by zero");
+#undef ASSERT_NAN_PANIC
+
+    // Infinity itself is allowed, and so is everything near a NaN that isn't one
+    ck_assert_str_eq(eval_repr(&gc, closure, "(+ 1e39 1e39)"), "inf");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(- 1e39 -1e39)"), "inf");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(* 1e39 -1e39)"), "-inf");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(* 1e39 -2.0)"), "-inf");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(+ 1e39 1.0)"), "inf");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(- 1e39)"), "-inf");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(/ 1e39)"), "0.0");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(/ -1e39)"), "-0.0");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(/ 1.0 1e39)"), "0.0");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(/ 1e39 2.0)"), "inf");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(* 0.0 1e38)"), "0.0");
+    ck_assert(eval_string(&gc, closure, "(= 1e39 (* 1e30 1e30))") == TRUE);
+    ck_assert(eval_string(&gc, closure, "(< -1e39 -3e38)") == TRUE);
+    // Float to int conversions of inf still panic
+    ck_assert_panics(&gc, closure, "(int 1e39)", "int cannot convert inf: out of range");
+
+    // Nothing reads as NaN: `nan` is a symbol, and float literals overflow to inf
+    ck_assert_panics(&gc, closure, "nan", "undefined variable: `nan`");
+    ck_assert(eval_string(&gc, closure, "(is-symbol (read \"nan\"))") == TRUE);
+    ck_assert(eval_string(&gc, closure, "(is-symbol (read \"-nan\"))") == TRUE);
+    ck_assert(eval_string(&gc, closure, "(is-symbol (read \"inf\"))") == TRUE);
+    ck_assert_str_eq(eval_repr(&gc, closure, "(read \"1e99999\")"), "inf");
+
+    gc_free_all(&gc);
+}
+END_TEST
+
+// Property (#218): float + - * / either give exactly the IEEE result, which is
+// never NaN, or panic because the IEEE result would be NaN (or for division by
+// zero). The operands are drawn from the edge cases (+-inf, +-0.0, +-max,
+// subnormals) and random bit patterns, folded left as the intrinsics do.
+static uint64_t nan_prop_rng = 0x5EED218ULL;
+
+static uint32_t nan_prop_next(void) {
+    nan_prop_rng ^= nan_prop_rng << 13;
+    nan_prop_rng ^= nan_prop_rng >> 7;
+    nan_prop_rng ^= nan_prop_rng << 17;
+    return (uint32_t)(nan_prop_rng >> 16);
+}
+
+static float nan_prop_operand(void) {
+    static const float edges[] = {0.0f, -0.0f, 1.0f, -1.0f, 0.5f, 2.0f, FLT_MAX, -FLT_MAX, FLT_MIN,
+                                  -FLT_MIN, FLT_TRUE_MIN, 1e30f, 1e-30f, 3.1415927f};
+    uint32_t pick = nan_prop_next() % 8;
+    if (pick == 0) return (nan_prop_next() & 1) ? INFINITY : -INFINITY;
+    if (pick <= 4) return edges[nan_prop_next() % (sizeof edges / sizeof *edges)];
+    for (;;) {
+        uint32_t bits = nan_prop_next();
+        float f;
+        memcpy(&f, &bits, sizeof f);
+        if (!isnan(f)) return f;
+    }
+}
+
+// Text that reads back as exactly `f`: 9 significant digits always suffice
+// for a float32, and the "." and exponent keep -0.0 a float.
+static void nan_prop_literal(char *buf, size_t cap, float f) {
+    if (isinf(f)) snprintf(buf, cap, f > 0 ? "1e39" : "-1e39");
+    else snprintf(buf, cap, "%.8e", (double)f);
+}
+
+START_TEST(test_float_arithmetic_never_nan)
+{
+    GC gc;
+    gc_init(&gc);
+    Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
+    prelude(&gc, closure);
+
+    int iterations = 3000;
+#ifdef LYRA_GC_STRESS
+    iterations = 300;
+#endif
+    const char *ops = "+-*/";
+    int panicked_nan = 0, gave_inf = 0;
+    for (int it = 0; it < iterations; it++) {
+        char op = ops[nan_prop_next() % 4];
+        int n = 2 + (int)(nan_prop_next() % 3);
+        char src[400];
+        size_t len = (size_t)snprintf(src, sizeof src, "(%c", op);
+        float acc = 0.0f;
+        bool expect_nan = false, expect_div_zero = false;
+        for (int i = 0; i < n; i++) {
+            float x = nan_prop_operand();
+            char lit[40];
+            nan_prop_literal(lit, sizeof lit, x);
+            len += (size_t)snprintf(src + len, sizeof src - len, " %s", lit);
+            if (expect_nan || expect_div_zero) continue;  // the intrinsic stops at the first panic
+            volatile float r;
+            if (i == 0) {
+                r = (op == '+') ? 0.0f + x : (op == '*') ? 1.0f * x : x;
+            } else if (op == '/' && x == 0.0f) {
+                expect_div_zero = true;
+                continue;
+            } else {
+                r = op == '+' ? acc + x : op == '-' ? acc - x : op == '*' ? acc * x : acc / x;
+            }
+            if (isnan(r)) expect_nan = true;
+            acc = r;
+        }
+        snprintf(src + len, sizeof src - len, ")");
+
+        Value *result = NULL;
+        bool panicked = eval_panics(&gc, closure, src, &result);
+        if (expect_div_zero) {
+            ck_assert_msg(panicked && strcmp(panic_message(), "division by zero") == 0,
+                          "iter %d: %s should panic with division by zero", it, src);
+        } else if (expect_nan) {
+            ck_assert_msg(panicked, "iter %d: %s should panic: its IEEE result is NaN", it, src);
+            ck_assert_msg(strstr(panic_message(), "the result is not a number (NaN)") != NULL,
+                          "iter %d: %s panicked with: %s", it, src, panic_message());
+            panicked_nan++;
+        } else {
+            ck_assert_msg(!panicked, "iter %d: %s panicked: %s", it, src, panic_message());
+            ck_assert_msg(result->type == TYPE_FLOAT, "iter %d: %s is not a float", it, src);
+            float got = result->data.as_float;
+            ck_assert_msg(!isnan(got), "iter %d: %s gave NaN", it, src);
+            ck_assert_msg(memcmp(&got, (const void *)&acc, sizeof got) == 0,
+                          "iter %d: %s gave %.9g, but IEEE gives %.9g", it, src, (double)got, (double)acc);
+            if (isinf(got)) gave_inf++;
+        }
+    }
+    // The generator must reach both edges, or the property is vacuous
+    ck_assert_int_gt(panicked_nan, 0);
+    ck_assert_int_gt(gave_inf, 0);
+
+    gc_free_all(&gc);
+}
+END_TEST
+
 START_TEST(test_no_implicit_promotion)
 {
     GC gc;
@@ -3700,7 +3925,7 @@ START_TEST(test_unique_identity)
 
     // Printing marks it; converting to a string keeps only the name,
     // and going back through `symbol` yields the interned symbol
-    ck_assert_str_eq(eval_repr(&gc, closure, "file-not-found"), "#:file-not-found");
+    ck_assert_str_eq(NO_SERIALS(eval_repr(&gc, closure, "file-not-found")), "<unique file-not-found>");
     ck_assert_str_eq(eval_repr(&gc, closure, "(string file-not-found)"), "\"file-not-found\"");
     ck_assert(!eval_bool(&gc, closure, "(= (symbol (string file-not-found)) file-not-found)"));
     ck_assert(eval_bool(&gc, closure, "(= (symbol (string file-not-found)) 'file-not-found)"));
@@ -3712,9 +3937,9 @@ START_TEST(test_unique_identity)
     ck_assert(!eval_bool(&gc, closure, "(= 'a 'b)"));
 
     // The name may be a string, or left out
-    ck_assert_str_eq(eval_repr(&gc, closure, "(unique \"file-not-found\")"), "#:file-not-found");
+    ck_assert_str_eq(NO_SERIALS(eval_repr(&gc, closure, "(unique \"file-not-found\")")), "<unique file-not-found>");
     ck_assert(!eval_bool(&gc, closure, "(= (unique \"file-not-found\") file-not-found)"));
-    ck_assert_str_eq(eval_repr(&gc, closure, "(unique)"), "#:unique");
+    ck_assert_str_eq(NO_SERIALS(eval_repr(&gc, closure, "(unique)")), "<unique unique>");
     ck_assert(!eval_bool(&gc, closure, "(= (unique) (unique))"));
     ck_assert(!eval_bool(&gc, closure, "(= (unique) 'unique)"));
 
@@ -3735,7 +3960,7 @@ START_TEST(test_gensym_cannot_be_forged)
     prelude(&gc, closure);
 
     eval_string(&gc, closure, "(define g (gensym))");
-    ck_assert_str_eq(eval_repr(&gc, closure, "g"), "#:G__0");
+    ck_assert_str_eq(NO_SERIALS(eval_repr(&gc, closure, "g")), "<unique G__0>");
     ck_assert(eval_bool(&gc, closure, "(is-symbol g)"));
     ck_assert(eval_bool(&gc, closure, "(= g g)"));
     // Typing the printed name no longer produces an equal symbol
@@ -3876,7 +4101,7 @@ START_TEST(test_match_value_patterns)
 
     // Value patterns are only evaluated when their clause is tried
     eval_string(&gc, closure, "(match 1 (1 'one) (,(gensym) 'never))");
-    ck_assert_str_eq(eval_repr(&gc, closure, "(gensym)"), "#:G__0");
+    ck_assert_str_eq(NO_SERIALS(eval_repr(&gc, closure, "(gensym)")), "<unique G__0>");
 
     // A macro can emit a value pattern by building the (unquote ...) form
     eval_string(&gc, closure,
@@ -4600,11 +4825,11 @@ START_TEST(test_macro_expands_each_call_site_once)
     MACRO_RUN(&in, "(fn f (n) (my-let1 n 1))");
     ck_assert_str_eq(MACRO_REPR(&in, "(map f '(1 2 3 4 5))"), "(2 3 4 5 6)");
     // One expansion: the macro made G__0, so the next gensym is G__1
-    ck_assert_str_eq(MACRO_REPR(&in, "(gensym)"), "#:G__1");
+    ck_assert_str_eq(NO_SERIALS(MACRO_REPR(&in, "(gensym)")), "<unique G__1>");
     // A second call site is a second expansion
     MACRO_RUN(&in, "(fn g (n) (my-let1 n 2))");
     ck_assert_str_eq(MACRO_REPR(&in, "(map g '(1 2 3))"), "(3 4 5)");
-    ck_assert_str_eq(MACRO_REPR(&in, "(gensym)"), "#:G__3");
+    ck_assert_str_eq(NO_SERIALS(MACRO_REPR(&in, "(gensym)")), "<unique G__3>");
     gc_free_all(&in.gc);
 }
 END_TEST
@@ -4729,7 +4954,7 @@ START_TEST(test_imported_macro_is_memoized)
     MACRO_RUN(&in, "(fn g (n) (dbl n))");
     ck_assert_str_eq(MACRO_REPR(&in, "(map g '(1 2 3 4))"), "(2 4 6 8)");
     // One expansion for g's call site: the transformer made one gensym
-    ck_assert_str_eq(MACRO_REPR(&in, "(gensym)"), "#:G__1");
+    ck_assert_str_eq(NO_SERIALS(MACRO_REPR(&in, "(gensym)")), "<unique G__1>");
     ck_assert_str_eq(MACRO_REPR(&in, "(dbl 5)"), "10");
     // Redefining it doesn't reach g
     MACRO_RUN(&in, "(define-macro dbl (lambda (x) `(* 3 ,x)))");
@@ -4908,6 +5133,8 @@ Suite *eval_suite(void)
     tcase_add_test(tc_core, test_panic_programmer_errors);
     tcase_add_test(tc_core, test_loud_list_ops);
     tcase_add_test(tc_core, test_loud_arithmetic);
+    tcase_add_test(tc_core, test_float_nan_panics);
+    tcase_add_test(tc_core, test_float_arithmetic_never_nan);
     tcase_add_test(tc_core, test_loud_comparison);
     tcase_add_test(tc_core, test_no_implicit_promotion);
     tcase_add_test(tc_core, test_int_float_conversion);
@@ -4962,6 +5189,7 @@ Suite *eval_suite(void)
     tcase_add_test(tc_core, test_eval_unquote_splicing);
     tcase_add_test(tc_core, test_eval_quasiquote_nested_depth);
     tcase_add_test(tc_core, test_eval_quasiquote_r7rs_examples);
+    tcase_add_test(tc_core, test_eval_stray_unquote);
     tcase_add_test(tc_core, test_eval_quasiquote_nested_splicing);
     tcase_add_test(tc_core, test_eval_quasiquote_nested_arity);
     tcase_add_test(tc_core, test_eval_macro_defining_macro);

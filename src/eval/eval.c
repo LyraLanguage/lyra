@@ -9,6 +9,7 @@
 #include "panic/panic.h"
 #include "types/repr.h"
 #include "panic/stack_guard.h"
+#include "types/srcpos.h"
 
 // Enable debug output with -DDEBUG_QUASIQUOTE
 #ifdef DEBUG_QUASIQUOTE
@@ -89,6 +90,28 @@ static Value *qq_eval_splice(GC *gc, Closure *closure, Value *splice_form) {
     return spliced_list;
 }
 
+// Source positions (#66): template output carries the template's position,
+// and, inside a macro's transformer, the expansion being built
+// (srcpos_expanding), so an error in the expanded code points into the
+// macro's template and lists the expansions it came from.
+
+// The position template output made from `template` gets.
+static SrcLoc qq_output_loc(Value *template) {
+    SrcLoc loc = srcpos_of(template);
+    if (loc.pos != 0) loc.expansion = srcpos_expanding;
+    return loc;
+}
+
+// Give every cell of the freshly built list `result` the position of the
+// template list it was made from (nothing if the template has none).
+static void qq_stamp_cells(Value *result, Value *template) {
+    SrcLoc loc = qq_output_loc(template);
+    if (loc.pos == 0) return;
+    for (Value *cell = result; !is_nil(cell); cell = list_tail(cell)) {
+        srcpos_set(cell, loc);
+    }
+}
+
 // True iff `v` is a non-empty list whose head is the interned symbol `name`.
 static bool qq_form_is(Value *v, const char *name) {
     return v->type == TYPE_CONS && !is_nil(v) && symbol_is(list_head(v), name);
@@ -151,15 +174,27 @@ static Value *qq_list(GC *gc, Closure *closure, Value *list, int depth) {
     }
 
     gc_root_restore(gc, roots);
-    return list_reverse(gc, result);
+    result = list_reverse(gc, result);
+    qq_stamp_cells(result, list);
+    return result;
 }
 
 // Process one subtemplate at `depth` (see the comment above).
 static Value *qq_template(GC *gc, Closure *closure, Value *expr, int depth) {
     stack_guard_check();
     DEBUG_QQ_PRINT("DEBUG QQ: template at depth %d\n", depth);
-    // Atoms, nil included, are literal
+    // Atoms, nil included, are literal. Inside a transformer, a positioned
+    // symbol is copied so the copy can carry the expansion: an undefined
+    // variable written in a macro's template is then reported with the
+    // expansion chain, not just the template position. (Other atoms are
+    // shared; an error about one is reported at its enclosing list.)
     if (expr->type != TYPE_CONS || is_nil(expr)) {
+        if (srcpos_expanding != 0 && expr->type == TYPE_SYMBOL && expr->pos != 0) {
+            SrcLoc loc = qq_output_loc(expr);
+            Value *copy = gc_alloc_value(gc, TYPE_SYMBOL, expr->data);
+            srcpos_set(copy, loc);
+            return copy;
+        }
         return expr;
     }
 
@@ -201,6 +236,7 @@ static Value *qq_template(GC *gc, Closure *closure, Value *expr, int depth) {
     list_push(gc, rest, &form);
     list_push(gc, head, &form);
     gc_root_restore(gc, roots);
+    qq_stamp_cells(form, expr);
     return form;
 }
 
@@ -336,13 +372,29 @@ static Closure *bind_arg_exprs(GC *gc, Closure *caller, Derived *derived, Value 
     return frame;
 }
 
-// Leave `run`, dropping its roots. `value` is computed before the roots go.
+// Leave `run`, dropping its roots and restoring the caller's position (see
+// "Source positions" below). `value` is computed before the roots go.
 #define RUN_RETURN(value)                       \
     do {                                        \
         Value *run_result_ = (value);           \
         gc_root_restore(gc, run_roots);         \
+        srcpos_current = run_saved_loc;         \
         return run_result_;                     \
     } while (0)
+
+// ---- Source positions (#66) --------------------------------------------------
+//
+// `srcpos_current` (types/srcpos.h) is the position of the innermost
+// positioned form being evaluated, which is where a panic says it happened.
+// `run` sets it when it starts evaluating a positioned list, keeps it while
+// evaluating unpositioned code (so an error in a prelude function, which has
+// no positions, is reported at the user's call), and restores its caller's
+// value when it returns. A panic restores it through its handler instead.
+
+// Report a panic about `symbol` at the symbol itself, if it has a position.
+static void note_symbol_position(Value *symbol) {
+    if (symbol->pos != 0) srcpos_current = srcpos_of(symbol);
+}
 
 // `_` is a throwaway: it binds nothing, so evaluating it (as a value or as a
 // call head) is always a mistake, even if a global `_` happens to exist. A
@@ -350,6 +402,7 @@ static Closure *bind_arg_exprs(GC *gc, Closure *caller, Derived *derived, Value 
 // used as macro syntax, quoted data or a `match` pattern.
 static void reject_throwaway_read(Value *symbol) {
     if (is_throwaway_param(symbol)) {
+        note_symbol_position(symbol);
         lyra_panic("`_` is a throwaway and cannot be read");
     }
 }
@@ -373,6 +426,7 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
     Closure *frame = NULL;
     Callable *target = NULL;  // the callable being applied
     size_t run_roots = gc_root_depth(gc);
+    SrcLoc run_saved_loc = srcpos_current;  // restored by RUN_RETURN
     GC_ROOT(gc, closure);
     GC_ROOT(gc, expr);
     GC_ROOT(gc, callable);
@@ -391,6 +445,7 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
                 reject_throwaway_read(expr);
                 Value *value = get_var(closure, expr->data.as_symbol);
                 if (value == NULL) {
+                    note_symbol_position(expr);
                     lyra_panic("undefined variable: `%s`", utstring_body(expr->data.as_symbol));
                 }
                 RUN_RETURN(value);
@@ -398,6 +453,9 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
             // Everything but a non-empty list evaluates to itself; () is nil.
             if (expr->type != TYPE_CONS || is_nil(expr)) {
                 RUN_RETURN(expr);
+            }
+            if (expr->pos != 0) {
+                srcpos_current = srcpos_of(expr);
             }
 
             // A derived-macro call evaluated before: carry on with its
@@ -437,6 +495,14 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
                 reject_throwaway_read(head);
                 value = get_var_binding(closure, head->data.as_symbol, &head_is_param);
                 if (value == NULL) {
+                    // Only reached when nothing is bound to the name, so a user
+                    // definition of `unquote` still works as a function
+                    if (symbol_is(head, "unquote")) {
+                        lyra_panic("unquote (,) used outside a quasiquote template");
+                    }
+                    if (symbol_is(head, "unquote-splicing")) {
+                        lyra_panic("unquote-splicing (,@) used outside a quasiquote template");
+                    }
                     lyra_panic("undefined variable used as function/macro: `%s`",
                                utstring_body(head->data.as_symbol));
                 }
@@ -475,7 +541,7 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
                     // expansion in the CALLER's closure, in the macro call's
                     // own (tail) position. expand_derived_macro roots the
                     // macro's parts; `expr` is rooted above.
-                    Value *expansion = expand_derived_macro(gc, macro->data.as_derived, list_tail(expr));
+                    Value *expansion = expand_derived_macro(gc, macro, expr);
                     if (expansion == NULL) {
                         RUN_RETURN(NULL);
                     }

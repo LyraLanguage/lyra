@@ -13,7 +13,7 @@
 // their parameter list is read from the function itself.
 //
 // Part 2 of #98 moves the docs of prelude definitions written in Lyra into
-// `#| ... |#` comments in front of their definitions.
+// `##` comments in front of their definitions (#103, #252).
 #include "doc/doc.h"
 
 const DocGroup doc_groups[] = {
@@ -26,7 +26,8 @@ const DocGroup doc_groups[] = {
      "everything else, including `0` and `\"\"`, is truthy."},
     {"arithmetic", "Arithmetic",
      "Integer and float arithmetic. Operands must all be ints or all floats: there is no implicit "
-     "conversion, so use `float` or `int` to convert."},
+     "conversion, so use `float` or `int` to convert. Floats are 32-bit and never NaN: an operation "
+     "whose result would be NaN, such as `inf` minus `inf`, panics. Infinities are allowed."},
     {"comparison", "Equality and comparison",
      "`=` compares any two values; `<`, `<=`, `>` and `>=` order two numbers of the same type or two "
      "strings."},
@@ -40,8 +41,9 @@ const DocGroup doc_groups[] = {
     {"functions", "Calling functions", "Calling a function on a computed list of arguments, and recursion helpers."},
     {"dicts", "Dicts and sets",
      "Persistent (immutable) hash maps and sets: every operation returns a new value and leaves its "
-     "arguments unchanged. Keys and members must have total equality, so floats, functions and macros "
-     "(also nested inside a list) are rejected."},
+     "arguments unchanged. Keys and members must have total equality, so functions and macros "
+     "(also nested inside a list) are rejected. Floats are fine, since they are never NaN; `0.0` and "
+     "`-0.0` are the same key, and `1` and `1.0` are different keys."},
     {"strings", "Strings",
      "UTF-8 text addressed by byte offset. There is no character type: a byte is an int 0-255. "
      "Failures that aren't type errors return `missing` instead of panicking. See also `count`, "
@@ -170,13 +172,14 @@ const BuiltinDoc builtin_docs[] = {
      "In a `quasiquote` template, a hole filled with the value of `expr`. `,expr` is shorthand.\n"
      "\n"
      "In a `match` pattern, `,expr` is a value pattern instead. Anywhere else it is not defined, and "
-     "calling it panics."},
+     "evaluating it panics with `unquote (,) used outside a quasiquote template`."},
     {"unquote-splicing", "quoting", DOC_SPECIAL_FORM, "(unquote-splicing expr)",
      "In a `quasiquote` template, splice the elements of the list `expr` into the surrounding list. "
      "`,@expr` is shorthand.\n"
      "\n"
      "Panics if `expr` isn't a list, or if it isn't directly inside a list in the template (one in a "
-     "nested template is kept as written instead). Not allowed in `match` patterns."},
+     "nested template is kept as written instead). Not allowed in `match` patterns. Outside a template "
+     "it panics with `unquote-splicing (,@) used outside a quasiquote template`."},
 
     // ---- Booleans and logic ---------------------------------------------------
     {"true", "logic", DOC_VALUE, NULL,
@@ -207,23 +210,24 @@ const BuiltinDoc builtin_docs[] = {
      "Sum of the numbers. `(+)` is `0`.\n"
      "\n"
      "All operands must be ints or all floats; mixing them panics. Int arithmetic wraps around on "
-     "overflow (two's complement)."},
+     "overflow (two's complement). A float sum that would be NaN (`inf` plus `-inf`) panics."},
     {"-", "arithmetic", DOC_FUNCTION, "(- x)\n(- x *numbers)",
      "Subtract the rest of the numbers from `x`, or negate `x` if it is alone.\n"
      "\n"
      "`(- 10 3 2)` is `5` and `(- 5)` is `-5`. All operands must be ints or all floats. Int arithmetic "
-     "wraps around on overflow. `(-)` panics."},
+     "wraps around on overflow. A float result that would be NaN (`inf` minus `inf`) panics, as does "
+     "`(-)`."},
     {"*", "arithmetic", DOC_FUNCTION, "(* *numbers)",
      "Product of the numbers. `(*)` is `1`.\n"
      "\n"
      "All operands must be ints or all floats; mixing them panics. Int arithmetic wraps around on "
-     "overflow."},
+     "overflow. A float product that would be NaN (`0.0` times `inf`) panics."},
     {"/", "arithmetic", DOC_FUNCTION, "(/ x)\n(/ x *numbers)",
      "Divide `x` by the rest of the numbers, always giving a float; alone, the reciprocal `1/x`.\n"
      "\n"
      "Ints are converted to float first, as in Python 3: `(/ 7 2)` is `3.5` and `(/ 4)` is `0.25`. "
-     "Floats are 32-bit, so ints above 2^24 lose precision. Mixing an int and a float panics, as does "
-     "division by zero and `(/)`. For integer division use `divmod`."},
+     "Floats are 32-bit, so ints above 2^24 lose precision. Mixing an int and a float panics, as do "
+     "division by zero, a result that would be NaN (`inf` divided by `inf`) and `(/)`. For integer division use `divmod`."},
     {"divmod", "arithmetic", DOC_FUNCTION, "(divmod a b)",
      "Integer quotient and remainder of `a` by `b`, as the list `(quotient remainder)`.\n"
      "\n"
@@ -261,22 +265,22 @@ const BuiltinDoc builtin_docs[] = {
     {"int", "conversion", DOC_FUNCTION, "(int x)",
      "Convert a number to an int, truncating a float toward zero.\n"
      "\n"
-     "`(int 2.7)` is `2` and `(int -2.7)` is `-2`. Ints pass through. NaN, infinity and out-of-range "
+     "`(int 2.7)` is `2` and `(int -2.7)` is `-2`. Ints pass through. Infinite and out-of-range "
      "floats panic, as does a non-number. To parse a string, use `parse-int`. Same as `truncate`."},
     {"truncate", "conversion", DOC_FUNCTION, "(truncate x)",
      "Convert a number to an int, rounding toward zero. Same as `int`."},
     {"floor", "conversion", DOC_FUNCTION, "(floor x)",
      "Convert a number to an int, rounding toward negative infinity.\n"
      "\n"
-     "`(floor -1.5)` is `-2`. Ints pass through; NaN, infinity and out-of-range floats panic."},
+     "`(floor -1.5)` is `-2`. Ints pass through; infinite and out-of-range floats panic."},
     {"ceiling", "conversion", DOC_FUNCTION, "(ceiling x)",
      "Convert a number to an int, rounding toward positive infinity.\n"
      "\n"
-     "`(ceiling 1.2)` is `2`. Ints pass through; NaN, infinity and out-of-range floats panic."},
+     "`(ceiling 1.2)` is `2`. Ints pass through; infinite and out-of-range floats panic."},
     {"round", "conversion", DOC_FUNCTION, "(round x)",
      "Convert a number to the nearest int, ties away from zero.\n"
      "\n"
-     "`(round 2.5)` is `3` and `(round -2.5)` is `-3`. Ints pass through; NaN, infinity and "
+     "`(round 2.5)` is `3` and `(round -2.5)` is `-3`. Ints pass through; infinite and "
      "out-of-range floats panic."},
     {"float", "conversion", DOC_FUNCTION, "(float x)",
      "Convert a number to a float.\n"
@@ -289,7 +293,7 @@ const BuiltinDoc builtin_docs[] = {
      "`(string \"n=\" 42 \" sym=\" 'x)` is `\"n=42 sym=x\"`, and `(string)` is `\"\"`. A string stays as "
      "is, a symbol becomes its name and an int prints in decimal. Every other type prints as `repr` "
      "does: `(string 1.5)` is `\"1.5\"`, `(string true)` is `\"true\"`, `(string '(1 \"a\"))` is "
-     "`\"(1 \\\"a\\\")\"` (strings nested in a collection stay quoted) and `(string car)` is `\"#<intrinsic>\"`. "
+     "`\"(1 \\\"a\\\")\"` (strings nested in a collection stay quoted) and `(string car)` is `\"<intrinsic>\"`. "
      "Nothing panics. To join many strings, `join` is linear where repeated `string` "
      "is quadratic."},
     {"repr", "conversion", DOC_FUNCTION, "(repr x)",
@@ -297,10 +301,15 @@ const BuiltinDoc builtin_docs[] = {
      "\n"
      "`(repr \"a\")` is `\"\\\"a\\\"\"`, while `(string \"a\")` is `\"a\"`. `(read (repr x))` equals `x` for "
      "ints, floats, strings, symbols and lists. Floats print the shortest text that reads back "
-     "exactly (`0.1`, `3.0`), never with an exponent (`1e10` prints as `10000000000.0`); infinities and "
-     "NaN print as `inf`, `-inf` and `nan`, which don't read back. Uninterned symbols print as `#:name`, dicts and sets in constructor form "
-     "`(dict ('a 1))`, and functions and macros as `#<function>`, `#<macro>`, `#<intrinsic>` or "
-     "`#<intrinsic-macro>`, which don't read back. Exactly one argument."},
+     "exactly (`0.1`, `3.0`), never with an exponent (`1e10` prints as `10000000000.0`); infinities "
+     "print as `inf` and `-inf`, which don't read back. Dicts and sets print in "
+     "constructor form, `(dict ('a 1))`. Exactly one argument.\n"
+     "\n"
+     "Values with no source form print in angle brackets: functions and macros as `<function>`, "
+     "`<macro>`, `<intrinsic>` or `<intrinsic-macro>`, an evaluation context as `<eval-env>`, and an "
+     "uninterned symbol as `<unique name serial>`, such as `<unique G__0 3>`. The serial tells apart "
+     "two uninterned symbols with the same name; `missing` has none and prints as `<unique missing>`. "
+     "The reader rejects `<` followed by a letter, so none of these reads back as anything."},
     {"symbol", "conversion", DOC_FUNCTION, "(symbol name)",
      "The interned symbol named by the string `name`; a symbol passes through.\n"
      "\n"
@@ -401,11 +410,11 @@ const BuiltinDoc builtin_docs[] = {
      "A dict built from `(key value)` pairs, both parts evaluated: `(dict ('a 1) ('b (+ 1 1)))`.\n"
      "\n"
      "A repeated key keeps its last value. `(dict)` is the empty dict. Anything other than a "
-     "two-element list panics, as does a key without total equality (a float, function or macro)."},
+     "two-element list panics, as does a key without total equality (a function or macro)."},
     {"set", "dicts", DOC_FUNCTION, "(set *members)",
      "A set of the given members: `(set 'a 'b 'c)`. Duplicates collapse.\n"
      "\n"
-     "`(set)` is the empty set. A member without total equality (a float, function or macro) panics."},
+     "`(set)` is the empty set. A member without total equality (a function or macro) panics."},
     {"get", "dicts", DOC_FUNCTION, "(get d key)\n(get d key default)",
      "The value stored under `key` in dict `d`, or `missing` (or `default`, if given) when absent.\n"
      "\n"
@@ -442,7 +451,7 @@ const BuiltinDoc builtin_docs[] = {
     {"missing", "dicts", DOC_VALUE, NULL,
      "The value `get` returns for an absent key, and string functions return on failure.\n"
      "\n"
-     "Test for it with `(= x missing)`. It is an uninterned symbol (it prints as `#:missing`), so no "
+     "Test for it with `(= x missing)`. It is an uninterned symbol (it prints as `<unique missing>`), so no "
      "other value equals it, and it is distinct from a stored `nil`."},
 
     // ---- Strings --------------------------------------------------------------
@@ -483,14 +492,15 @@ const BuiltinDoc builtin_docs[] = {
     {"gensym", "meta", DOC_FUNCTION, "(gensym)",
      "A fresh uninterned symbol, for names a macro introduces.\n"
      "\n"
-     "Prints as `#:G__0`, `#:G__1`, ..., but its identity makes it unique, not its name: typing "
+     "Prints as `<unique G__0 3>`, `<unique G__1 4>`, ... (see `repr`), but its identity makes it "
+     "unique, not its name: typing "
      "`'G__0` gives a different symbol. Use it in macro templates for any binding the caller didn't "
      "supply, so it can't capture or collide with the caller's names."},
     {"unique", "meta", DOC_FUNCTION, "(unique)\n(unique name)",
      "A fresh uninterned symbol equal only to itself, with an optional print name.\n"
      "\n"
      "`name` may be a symbol or a string and only affects printing: `(unique 'not-found)` prints as "
-     "`#:not-found`, and `(= (unique 'x) (unique 'x))` is `false`. Meant for values such as error "
+     "`<unique not-found 7>` (the serial varies; see `repr`), and `(= (unique 'x) (unique 'x))` is `false`. Meant for values such as error "
      "identities that no other code can recreate. Match one with a value pattern: "
      "`(match e (,not-found ...))`."},
     {"expand-macro-once", "meta", DOC_FUNCTION, "(expand-macro-once form)",

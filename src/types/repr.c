@@ -1,7 +1,9 @@
 #include "types/repr.h"
+#include <ctype.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include "types/value.h"
 #include "types/list.h"
 #include "types/symbol.h"
@@ -17,12 +19,13 @@ static UT_string *repr_internal(Value *val, UT_string *out);
 // prints plain decimal: the digits are laid out positionally (never an
 // exponent), and a whole number keeps a ".0" so it reads back as a float, not
 // an int. The digits come from "%.*e" and are
-// collected by hand, so the C locale's decimal point never matters. inf and
-// nan have no reader syntax; they print as "inf", "-inf" and "nan" on every
-// platform (the C library spells NaN differently per platform).
+// collected by hand, so the C locale's decimal point never matters. inf has
+// no reader syntax; it prints as "inf" and "-inf" on every platform. Lyra
+// floats are never NaN (#218; make_float asserts it), but should one slip
+// through it prints as "nan" rather than the platform's "-nan(ind)" or "-nan".
 static void repr_float(float f, UT_string *out) {
     if (isnan(f)) {
-        utstring_printf(out, "nan");  // not "-nan(ind)" or "-nan": the sign and spelling vary by platform
+        utstring_printf(out, "nan");
         return;
     }
     if (isinf(f)) {
@@ -134,6 +137,28 @@ static void repr_champ_entry(void *ctx, Value *key, Value *value) {
     }
 }
 
+// An uninterned symbol prints in the unreadable `<...>` family (#103 Q11):
+// `<unique G__0 3>`, its print name and then the serial from its identity
+// key (`name '\0' serial`, symbol.h). No text can recreate its identity, so
+// it is a read error rather than a symbol; the serial keeps two symbols with
+// the same name, `(list (unique 'x) (unique 'x))`, apart on screen. `missing`
+// has the non-numeric suffix `builtin` and is the only symbol without a
+// serial, so it prints as just `<unique missing>`.
+static void repr_uninterned(UT_string *key, UT_string *out) {
+    const char *name = utstring_body(key);
+    size_t name_len = strlen(name);
+    const char *suffix = name + name_len + 1;
+    size_t suffix_len = utstring_len(key) - name_len - 1;
+    // `(unique "")` has an empty name: no space for it, so `<unique 5>`
+    utstring_printf(out, "<unique");
+    if (name_len > 0) utstring_printf(out, " %s", name);
+    if (suffix_len > 0 && isdigit((unsigned char)suffix[0])) {
+        utstring_printf(out, " ");
+        utstring_bincpy(out, suffix, suffix_len);
+    }
+    utstring_printf(out, ">");
+}
+
 static UT_string *repr_internal(Value *val, UT_string *out) {
     stack_guard_check();
     switch (val->type) {
@@ -156,26 +181,29 @@ static UT_string *repr_internal(Value *val, UT_string *out) {
             repr_string(val->data.as_string, out);
             break;
         case TYPE_SYMBOL:
-            // Print name only; uninterned symbols get a `#:` marker (see symbol.h)
-            utstring_printf(out, "%s%s", symbol_is_interned(val) ? "" : "#:",
-                            utstring_body(val->data.as_symbol));
+            if (symbol_is_interned(val)) {
+                utstring_printf(out, "%s", utstring_body(val->data.as_symbol));
+            } else {
+                repr_uninterned(val->data.as_symbol, out);
+            }
             break;
         case TYPE_BOOLEAN:
             utstring_printf(out, "%s", val->data.as_boolean ? "true" : "false");
             break;
-        // Not data: a function or macro can't be read back. `#<...>` is
-        // deliberately not valid data (and, with no address, is stable).
+        // Not data: a function or macro can't be read back. `<` and a letter
+        // is a read error (reader/README.md, #103), so `<...>` never reads
+        // back as something else. With no address, the text is stable.
         case TYPE_FUNCTION:
-            utstring_printf(out, "#<%s>", val->data.as_function->type == INTRINSIC_FUNCTION ? "intrinsic" : "function");
+            utstring_printf(out, "<%s>", val->data.as_function->type == INTRINSIC_FUNCTION ? "intrinsic" : "function");
             break;
         case TYPE_MACRO:
-            utstring_printf(out, "#<%s>", val->data.as_macro->type == INTRINSIC_MACRO ? "intrinsic-macro" : "macro");
+            utstring_printf(out, "<%s>", val->data.as_macro->type == INTRINSIC_MACRO ? "intrinsic-macro" : "macro");
             break;
         case TYPE_VARIADIC_MARKER:
             utstring_printf(out, "*%s", utstring_body(val->data.as_symbol));
             break;
         case TYPE_EVAL_ENV:  // opaque, like a function
-            utstring_printf(out, "#<eval-env>");
+            utstring_printf(out, "<eval-env>");
             break;
         default:
             break;

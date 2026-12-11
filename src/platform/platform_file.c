@@ -34,3 +34,8 @@ FILE *platform_fopen_utf8(const char *path, const char *mode) {
 }
 
 #endif
+
+size_t source_bom_length(const char *data, size_t length) {
+    return (length >= 3 && (unsigned char)data[0] == 0xEF && (unsigned char)data[1] == 0xBB &&
+            (unsigned char)data[2] == 0xBF) ? 3 : 0;
+}

@@ -4,7 +4,7 @@
 
 [Reference index](index.md)
 
-Persistent (immutable) hash maps and sets: every operation returns a new value and leaves its arguments unchanged. Keys and members must have total equality, so floats, functions and macros (also nested inside a list) are rejected.
+Persistent (immutable) hash maps and sets: every operation returns a new value and leaves its arguments unchanged. Keys and members must have total equality, so functions and macros (also nested inside a list) are rejected. Floats are fine, since they are never NaN; `0.0` and `-0.0` are the same key, and `1` and `1.0` are different keys.
 
 <a id="dict"></a>
 
@@ -18,7 +18,7 @@ Persistent (immutable) hash maps and sets: every operation returns a new value a
 
 A dict built from `(key value)` pairs, both parts evaluated: `(dict ('a 1) ('b (+ 1 1)))`.
 
-A repeated key keeps its last value. `(dict)` is the empty dict. Anything other than a two-element list panics, as does a key without total equality (a float, function or macro).
+A repeated key keeps its last value. `(dict)` is the empty dict. Anything other than a two-element list panics, as does a key without total equality (a function or macro).
 
 <a id="set"></a>
 
@@ -32,7 +32,7 @@ A repeated key keeps its last value. `(dict)` is the empty dict. Anything other 
 
 A set of the given members: `(set 'a 'b 'c)`. Duplicates collapse.
 
-`(set)` is the empty set. A member without total equality (a float, function or macro) panics.
+`(set)` is the empty set. A member without total equality (a function or macro) panics.
 
 <a id="get"></a>
 
@@ -207,5 +207,5 @@ A list of the members of set `s`, in no particular order.
 
 The value [`get`](#get) returns for an absent key, and string functions return on failure.
 
-Test for it with `(= x missing)`. It is an uninterned symbol (it prints as `#:missing`), so no other value equals it, and it is distinct from a stored [`nil`](lists.md#nil).
+Test for it with `(= x missing)`. It is an uninterned symbol (it prints as `<unique missing>`), so no other value equals it, and it is distinct from a stored [`nil`](lists.md#nil).
 
