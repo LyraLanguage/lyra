@@ -226,7 +226,8 @@ Value *intrinsic_join(GC *gc, Closure *closure, Value *args) {
 }
 
 // (repr x): the serializing text form of x, the inverse of `read`. It is not a
-// pretty-printer. Values that can't be read back print as `#<...>`.
+// pretty-printer. Values that can't be read back print as `<...>`, which the
+// reader rejects (types/repr.c).
 Value *intrinsic_repr(GC *gc, Closure *closure, Value *args) {
     (void)closure;
     expect_n_args("repr", args, 1);

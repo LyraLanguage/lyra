@@ -13,7 +13,7 @@
 // their parameter list is read from the function itself.
 //
 // Part 2 of #98 moves the docs of prelude definitions written in Lyra into
-// `#| ... |#` comments in front of their definitions.
+// `##` comments in front of their definitions (#103, #252).
 #include "doc/doc.h"
 
 const DocGroup doc_groups[] = {
@@ -293,7 +293,7 @@ const BuiltinDoc builtin_docs[] = {
      "`(string \"n=\" 42 \" sym=\" 'x)` is `\"n=42 sym=x\"`, and `(string)` is `\"\"`. A string stays as "
      "is, a symbol becomes its name and an int prints in decimal. Every other type prints as `repr` "
      "does: `(string 1.5)` is `\"1.5\"`, `(string true)` is `\"true\"`, `(string '(1 \"a\"))` is "
-     "`\"(1 \\\"a\\\")\"` (strings nested in a collection stay quoted) and `(string car)` is `\"#<intrinsic>\"`. "
+     "`\"(1 \\\"a\\\")\"` (strings nested in a collection stay quoted) and `(string car)` is `\"<intrinsic>\"`. "
      "Nothing panics. To join many strings, `join` is linear where repeated `string` "
      "is quadratic."},
     {"repr", "conversion", DOC_FUNCTION, "(repr x)",
@@ -302,9 +302,14 @@ const BuiltinDoc builtin_docs[] = {
      "`(repr \"a\")` is `\"\\\"a\\\"\"`, while `(string \"a\")` is `\"a\"`. `(read (repr x))` equals `x` for "
      "ints, floats, strings, symbols and lists. Floats print the shortest text that reads back "
      "exactly (`0.1`, `3.0`), never with an exponent (`1e10` prints as `10000000000.0`); infinities "
-     "print as `inf` and `-inf`, which don't read back. Uninterned symbols print as `#:name`, dicts and sets in constructor form "
-     "`(dict ('a 1))`, and functions and macros as `#<function>`, `#<macro>`, `#<intrinsic>` or "
-     "`#<intrinsic-macro>`, which don't read back. Exactly one argument."},
+     "print as `inf` and `-inf`, which don't read back. Dicts and sets print in "
+     "constructor form, `(dict ('a 1))`. Exactly one argument.\n"
+     "\n"
+     "Values with no source form print in angle brackets: functions and macros as `<function>`, "
+     "`<macro>`, `<intrinsic>` or `<intrinsic-macro>`, an evaluation context as `<eval-env>`, and an "
+     "uninterned symbol as `<unique name serial>`, such as `<unique G__0 3>`. The serial tells apart "
+     "two uninterned symbols with the same name; `missing` has none and prints as `<unique missing>`. "
+     "The reader rejects `<` followed by a letter, so none of these reads back as anything."},
     {"symbol", "conversion", DOC_FUNCTION, "(symbol name)",
      "The interned symbol named by the string `name`; a symbol passes through.\n"
      "\n"
@@ -446,7 +451,7 @@ const BuiltinDoc builtin_docs[] = {
     {"missing", "dicts", DOC_VALUE, NULL,
      "The value `get` returns for an absent key, and string functions return on failure.\n"
      "\n"
-     "Test for it with `(= x missing)`. It is an uninterned symbol (it prints as `#:missing`), so no "
+     "Test for it with `(= x missing)`. It is an uninterned symbol (it prints as `<unique missing>`), so no "
      "other value equals it, and it is distinct from a stored `nil`."},
 
     // ---- Strings --------------------------------------------------------------
@@ -487,14 +492,15 @@ const BuiltinDoc builtin_docs[] = {
     {"gensym", "meta", DOC_FUNCTION, "(gensym)",
      "A fresh uninterned symbol, for names a macro introduces.\n"
      "\n"
-     "Prints as `#:G__0`, `#:G__1`, ..., but its identity makes it unique, not its name: typing "
+     "Prints as `<unique G__0 3>`, `<unique G__1 4>`, ... (see `repr`), but its identity makes it "
+     "unique, not its name: typing "
      "`'G__0` gives a different symbol. Use it in macro templates for any binding the caller didn't "
      "supply, so it can't capture or collide with the caller's names."},
     {"unique", "meta", DOC_FUNCTION, "(unique)\n(unique name)",
      "A fresh uninterned symbol equal only to itself, with an optional print name.\n"
      "\n"
      "`name` may be a symbol or a string and only affects printing: `(unique 'not-found)` prints as "
-     "`#:not-found`, and `(= (unique 'x) (unique 'x))` is `false`. Meant for values such as error "
+     "`<unique not-found 7>` (the serial varies; see `repr`), and `(= (unique 'x) (unique 'x))` is `false`. Meant for values such as error "
      "identities that no other code can recreate. Match one with a value pattern: "
      "`(match e (,not-found ...))`."},
     {"expand-macro-once", "meta", DOC_FUNCTION, "(expand-macro-once form)",
