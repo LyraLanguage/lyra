@@ -16,7 +16,7 @@
 #include "panic/panic.h"
 #include "platform/platform_file.h"
 #include "panic/stack_guard.h"
-#include "exec_context.h"
+#include "panic/exec_context.h"
 #include "test_support.h"
 #include "types/value_hash.h"
 #include "types/value.h"
@@ -3307,6 +3307,9 @@ static struct {
     char main_message_after[32];
     int main_status_after;
     PanicHandler *main_innermost_after;
+    bool past_task_panic, past_task_panic_at_landing;
+    int outer_landings;
+    char landing_message[32];
 } ctx_seen;
 
 START_TEST(test_exec_context_isolates_panic_state)
@@ -3340,6 +3343,7 @@ START_TEST(test_exec_context_isolates_panic_state)
         ctx_seen.task_limit = task.stack_guard_limit;
 
         ctx_seen.caught = panic_caught_here(&gc, 7, "in task");
+        ctx_seen.past_task_panic = true;  // not set if it jumped to `outer`
         ctx_seen.task_innermost_after = task.panic_innermost;
         ctx_seen.task_length = panic_message_length();
         ctx_seen.task_status = panic_exit_status();
@@ -3356,7 +3360,17 @@ START_TEST(test_exec_context_isolates_panic_state)
 
         // and the outer handler still catches the main context's panics
         lyra_panic("to outer");
+    } else {
+        // Every landing here is recorded: the task's panic must not be one
+        ctx_seen.outer_landings++;
+        if (ctx_seen.outer_landings == 1) {
+            ctx_seen.past_task_panic_at_landing = ctx_seen.past_task_panic;
+            snprintf(ctx_seen.landing_message, sizeof ctx_seen.landing_message, "%s", panic_message());
+        }
     }
+    ck_assert_int_eq(ctx_seen.outer_landings, 1);
+    ck_assert(ctx_seen.past_task_panic_at_landing);
+    ck_assert_str_eq(ctx_seen.landing_message, "to outer");
     ck_assert_str_eq(panic_message(), "to outer");
     ck_assert_ptr_null(main_ctx->panic_innermost);
 

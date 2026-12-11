@@ -2,7 +2,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
-#include "exec_context.h"
+#include "panic/exec_context.h"
 
 // Stack-overflow guard: turns C stack exhaustion into an ordinary panic.
 //

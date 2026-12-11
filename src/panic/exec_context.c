@@ -1,4 +1,4 @@
-#include "exec_context.h"
+#include "panic/exec_context.h"
 
 static ExecContext main_context = {
     .panic_innermost = NULL,

@@ -39,7 +39,7 @@
 #include <setjmp.h>
 #include <stddef.h>
 #include "types/value.h"
-#include "exec_context.h"  // PANIC_DEFAULT_STATUS; the panic state lives there
+#include "panic/exec_context.h"  // PANIC_DEFAULT_STATUS; the panic state lives there
 
 #if defined(_MSC_VER)
 #define LYRA_NORETURN __declspec(noreturn)

@@ -1,6 +1,6 @@
 #include "panic/panic.h"
 #include "gc/gc.h"
-#include "exec_context.h"
+#include "panic/exec_context.h"
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
