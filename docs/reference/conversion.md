@@ -100,7 +100,7 @@ Floats pass through. Floats are 32-bit, so ints beyond +-2^24 round to the neare
 
 Convert each value to a string and concatenate the results.
 
-`(string "n=" 42 " sym=" 'x)` is `"n=42 sym=x"`, and `(string)` is `""`. A string stays as is, a symbol becomes its name and an int prints in decimal. Every other type prints as [`repr`](#repr) does: `(string 1.5)` is `"1.5"`, `(string true)` is `"true"`, `(string '(1 "a"))` is `"(1 \"a\")"` (strings nested in a collection stay quoted) and `(string car)` is `"#<intrinsic>"`. Nothing panics. To join many strings, [`join`](strings.md#join) is linear where repeated `string` is quadratic.
+`(string "n=" 42 " sym=" 'x)` is `"n=42 sym=x"`, and `(string)` is `""`. A string stays as is, a symbol becomes its name and an int prints in decimal. Every other type prints as [`repr`](#repr) does: `(string 1.5)` is `"1.5"`, `(string true)` is `"true"`, `(string '(1 "a"))` is `"(1 \"a\")"` (strings nested in a collection stay quoted) and `(string car)` is `"<intrinsic>"`. Nothing panics. To join many strings, [`join`](strings.md#join) is linear where repeated `string` is quadratic.
 
 <a id="repr"></a>
 
@@ -114,7 +114,9 @@ Convert each value to a string and concatenate the results.
 
 The text form of any value, as the REPL prints it; the inverse of [`read`](meta.md#read).
 
-`(repr "a")` is `"\"a\""`, while `(string "a")` is `"a"`. `(read (repr x))` equals `x` for ints, floats, strings, symbols and lists. Floats print the shortest text that reads back exactly (`0.1`, `3.0`), never with an exponent (`1e10` prints as `10000000000.0`); infinities and NaN print as `inf`, `-inf` and `nan`, which don't read back. Uninterned symbols print as `#:name`, dicts and sets in constructor form `(dict ('a 1))`, and functions and macros as `#<function>`, `#<macro>`, `#<intrinsic>` or `#<intrinsic-macro>`, which don't read back. Exactly one argument.
+`(repr "a")` is `"\"a\""`, while `(string "a")` is `"a"`. `(read (repr x))` equals `x` for ints, floats, strings, symbols and lists. Floats print the shortest text that reads back exactly (`0.1`, `3.0`), never with an exponent (`1e10` prints as `10000000000.0`); infinities and NaN print as `inf`, `-inf` and `nan`, which don't read back. Dicts and sets print in constructor form, `(dict ('a 1))`. Exactly one argument.
+
+Values with no source form print in angle brackets: functions and macros as `<function>`, `<macro>`, `<intrinsic>` or `<intrinsic-macro>`, an evaluation context as `<eval-env>`, and an uninterned symbol as `<unique name serial>`, such as `<unique G__0 3>`. The serial tells apart two uninterned symbols with the same name; [`missing`](dicts.md#missing) has none and prints as `<unique missing>`. The reader rejects [`<`](comparison.md#lt) followed by a letter, so none of these reads back as anything.
 
 <a id="symbol"></a>
 

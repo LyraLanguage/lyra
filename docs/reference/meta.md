@@ -18,7 +18,7 @@ Fresh symbols for hygienic macros, macro expansion, reading and evaluating code 
 
 A fresh uninterned symbol, for names a macro introduces.
 
-Prints as `#:G__0`, `#:G__1`, ..., but its identity makes it unique, not its name: typing `'G__0` gives a different symbol. Use it in macro templates for any binding the caller didn't supply, so it can't capture or collide with the caller's names.
+Prints as `<unique G__0 3>`, `<unique G__1 4>`, ... (see [`repr`](conversion.md#repr)), but its identity makes it unique, not its name: typing `'G__0` gives a different symbol. Use it in macro templates for any binding the caller didn't supply, so it can't capture or collide with the caller's names.
 
 <a id="unique"></a>
 
@@ -33,7 +33,7 @@ Prints as `#:G__0`, `#:G__1`, ..., but its identity makes it unique, not its nam
 
 A fresh uninterned symbol equal only to itself, with an optional print name.
 
-`name` may be a symbol or a string and only affects printing: `(unique 'not-found)` prints as `#:not-found`, and `(= (unique 'x) (unique 'x))` is [`false`](logic.md#false). Meant for values such as error identities that no other code can recreate. Match one with a value pattern: `(match e (,not-found ...))`.
+`name` may be a symbol or a string and only affects printing: `(unique 'not-found)` prints as `<unique not-found 7>` (the serial varies; see [`repr`](conversion.md#repr)), and `(= (unique 'x) (unique 'x))` is [`false`](logic.md#false). Meant for values such as error identities that no other code can recreate. Match one with a value pattern: `(match e (,not-found ...))`.
 
 <a id="expand-macro-once"></a>
 

@@ -18,9 +18,10 @@
 // diagnostic text) and the line/column it names. Seeded; the seed and the input
 // are printed on failure so it can be replayed.
 //
-// The model takes a number token to run to the next whitespace, '(', ')', '"' or
-// ';', the same delimiters as a symbol (#200). So `1;c` is `1` plus a comment, but
-// `1'a`, "1`a" and `1,a` are one malformed token (see number_delims()).
+// The model takes a number token to run to the next whitespace, '(', ')', '"', '#'
+// or ';', the same delimiters as a symbol (#200, #103). So `1#c` is `1` plus a
+// comment and `1;c` is `1` plus a syntax error at the `;`, but `1'a`, "1`a" and
+// `1,a` are one malformed token (see number_delims()).
 
 #include <check.h>
 #include <stdio.h>
@@ -210,11 +211,12 @@ static Num model_number(const char *t, size_t tn) {
 }
 
 // ---- the model: a reader over the whole input ----
-// The delimiters that end a number (or symbol) token. `;` ends it (#200: a comment
-// may follow any token); `'`, backquote and `,` do not (undecided, #85).
+// The delimiters that end a number (or symbol) token. `#` ends it (#200, #103: a
+// comment may follow any token), and so does `;`, which is then a syntax error
+// (#103 Q12); `'`, backquote and `,` do not (undecided, #85).
 static bool number_delims(int c) {
     return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f' ||
-           c == '(' || c == ')' || c == '"' || c == ';';
+           c == '(' || c == ')' || c == '"' || c == '#' || c == ';';
 }
 static bool is_ws(int c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f'; }
 
@@ -239,7 +241,7 @@ static void m_skip(Model *m) {
     for (;;) {
         int c = m_peek(m);
         if (c != -1 && is_ws(c)) m->pos++;
-        else if (c == ';') { while (m_peek(m) != -1 && m_peek(m) != '\n' && m_peek(m) != '\r') m->pos++; }  // LF or CR ends it (#179)
+        else if (c == '#') { while (m_peek(m) != -1 && m_peek(m) != '\n' && m_peek(m) != '\r') m->pos++; }  // LF or CR ends it (#179)
         else return;
     }
 }
@@ -258,6 +260,10 @@ static ParseStatus m_form(Model *m, bool top) {
     int c = m_peek(m);
     if (c == -1) return top ? PARSE_EOF : PARSE_INCOMPLETE;
     if (c == ')') { if (!m->first_err) m->first_err = K_OTHER; return PARSE_ERROR; }
+    // `;` is not a comment, and `<` then a letter is a printed unreadable value (#103)
+    bool angle_letter = c == '<' && m->pos + 1 < m->n &&
+                        ((m->s[m->pos + 1] | 0x20) >= 'a' && (m->s[m->pos + 1] | 0x20) <= 'z');
+    if (c == ';' || angle_letter) { if (!m->first_err) m->first_err = K_OTHER; return PARSE_ERROR; }
     if (c == '(') {
         m->pos++;
         for (;;) {
@@ -611,7 +617,7 @@ static size_t gen_token(char *out, size_t cap) {
 }
 
 static const char *const FILLERS[] = {
-    " ", " ", " ", "\n", "\r\n", "\t", "\r", "(", "(", ")", ")", "'", "`", ",", ",@", "\"s\"", ";c\n", ";c", "a", "-", "foo", "_1", "x1",
+    " ", " ", " ", "\n", "\r\n", "\t", "\r", "(", "(", ")", ")", "'", "`", ",", ",@", "\"s\"", "#c\n", "#c", ";", "<f>", "<", "a", "-", "foo", "_1", "x1",
     "\"1\"", "'(", "(1 ", "\n  ", "\v", "\f",
 };
 #define NFILL (sizeof FILLERS / sizeof FILLERS[0])
@@ -828,7 +834,7 @@ START_TEST(test_error_position_across_line_endings)
     GC gc;
     gc_init(&gc);
     cap_start();
-    const char *ins[] = {"1\n2\n  0x", "1\r\n2\r\n  0x", "1\r2\r  0x", "(a\r\n (b 017\r\n))", ";c\r\n\r\n   99999999999", "\n\n\n-1e"};
+    const char *ins[] = {"1\n2\n  0x", "1\r\n2\r\n  0x", "1\r2\r  0x", "(a\r\n (b 017\r\n))", "#c\r\n\r\n   99999999999", "\n\n\n-1e"};
     for (size_t i = 0; i < sizeof ins / sizeof *ins; i++) {
         char ctx[80];
         snprintf(ctx, sizeof ctx, "position input %zu", i);

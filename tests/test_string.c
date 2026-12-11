@@ -450,7 +450,7 @@ START_TEST(test_repr_values)
     assert_repr(&in, "false", "false");
     assert_repr(&in, "nil", "()");
     assert_repr(&in, "'()", "()");
-    assert_repr(&in, "missing", "#:missing");  // an uninterned symbol
+    assert_repr(&in, "missing", "<unique missing>");  // an uninterned symbol
     // repr of a string result is itself a string that repr's again
     assert_repr(&in, "(repr \"x\")", "\"\\\"x\\\"\"");
     interp_free(&in);
@@ -460,14 +460,57 @@ END_TEST
 START_TEST(test_repr_unreadable)
 {
     Interp in; interp_init(&in);
-    assert_repr(&in, "(lambda (x) x)", "#<function>");
-    assert_repr(&in, "+", "#<intrinsic>");
-    assert_repr(&in, "if", "#<intrinsic-macro>");
+    assert_repr(&in, "(lambda (x) x)", "<function>");
+    assert_repr(&in, "+", "<intrinsic>");
+    assert_repr(&in, "if", "<intrinsic-macro>");
     run(&in, "(define-macro m (lambda (x) x))");
-    assert_repr(&in, "m", "#<macro>");
-    assert_repr(&in, "(cons (lambda () 1) (cons + nil))", "(#<function> #<intrinsic>)");
-    // Uninterned symbols print with their marker (and read back interned)
-    assert_repr(&in, "(unique 'g)", "#:g");
+    assert_repr(&in, "m", "<macro>");
+    assert_repr(&in, "(cons (lambda () 1) (cons + nil))", "(<function> <intrinsic>)");
+    assert_repr(&in, "(%make-eval-env)", "<eval-env>");
+    // `missing` is the one uninterned symbol without a serial
+    assert_repr(&in, "missing", "<unique missing>");
+    // None of them reads back: `read` fails (and returns missing) on each
+    const char *unreadable[] = {"(lambda (x) x)", "+", "if", "m", "(%make-eval-env)", "(unique 'g)",
+                                "(gensym)", "(list 1 (lambda () 1))"};
+    for (size_t i = 0; i < sizeof unreadable / sizeof *unreadable; i++) {
+        char src[256];
+        snprintf(src, sizeof src, "(= (read (repr %s)) missing)", unreadable[i]);
+        ck_assert_msg(run_true(&in, src), "%s read back", unreadable[i]);
+    }
+    interp_free(&in);
+}
+END_TEST
+
+// An uninterned symbol prints as `<unique NAME SERIAL>` (#103 Q11): its name,
+// then the serial that makes it distinct, so two with the same name differ on
+// screen. The serial depends on how many uninterned symbols the process has
+// made, so the tests check its shape, not its value.
+START_TEST(test_repr_uninterned)
+{
+    Interp in; interp_init(&in);
+    run(&in, "(define a (unique 'x))");
+    run(&in, "(define b (unique 'x))");
+    Value *ra = run(&in, "(repr a)");
+    char a_text[64];
+    snprintf(a_text, sizeof a_text, "%s", utstring_body(ra->data.as_string));
+    Value *rb = run(&in, "(repr b)");
+    char b_text[64];  // copies: later evaluation may collect the strings
+    snprintf(b_text, sizeof b_text, "%s", utstring_body(rb->data.as_string));
+    unsigned sa = 0, sb = 0;
+    char end = 0;
+    ck_assert_msg(sscanf(a_text, "<unique x %u%c", &sa, &end) == 2 && end == '>', "%s", a_text);
+    ck_assert_msg(sscanf(b_text, "<unique x %u%c", &sb, &end) == 2 && end == '>', "%s", b_text);
+    ck_assert_uint_ne(sa, sb);
+    // The same symbol prints the same each time, also inside a list
+    char want[128];
+    snprintf(want, sizeof want, "(%s %s %s)", a_text, b_text, a_text);
+    assert_repr(&in, "(list a b a)", want);
+    // gensym's names count separately from the serial
+    Value *rg = run(&in, "(repr (gensym))");
+    ck_assert_msg(strncmp(utstring_body(rg->data.as_string), "<unique G__", 11) == 0, "%s",
+                  utstring_body(rg->data.as_string));
+    // `string` of a top-level symbol is still its bare name
+    ASSERT_STR(&in, "(string a)", "x");
     interp_free(&in);
 }
 END_TEST
@@ -548,12 +591,14 @@ START_TEST(test_repr_float_roundtrip)
 }
 END_TEST
 
-// Known limits, pinned so a change is noticed (open questions, #74):
-// `missing` prints as `#:missing`, and `true`/`false` read back as symbols.
+// Known limits, pinned so a change is noticed (open questions, #74, #93):
+// `missing` prints as `<unique missing>`, which doesn't read (so `read` returns
+// `missing`, its failure value, and the check below holds only by accident),
+// and `true`/`false` read back as symbols.
 START_TEST(test_repr_read_roundtrip_limits)
 {
     Interp in; interp_init(&in);
-    ck_assert(!roundtrips(&in, "missing"));
+    ck_assert(run_true(&in, "(= (read-many (repr missing)) missing)"));
     // `true`/`false` are variables, not literals: `read` gives the symbol, and
     // evaluating it gives the boolean back.
     ck_assert(!roundtrips(&in, "true"));
@@ -606,14 +651,14 @@ START_TEST(test_string_every_type)
     ASSERT_STR(&in, "(string (dict ('a \"x\")))", "(dict ('a \"x\"))");
     ASSERT_STR(&in, "(string (dict))", "(dict)");
     ASSERT_STR(&in, "(string (set 'a))", "(set 'a)");
-    // an uninterned symbol inside a list keeps its #: marker; alone it is its name
-    ASSERT_STR(&in, "(string (list (unique \"g\")))", "(#:g)");
+    // an uninterned symbol inside a list prints as repr does; alone it is its name
+    ASSERT_STR(&in, "(string (list missing))", "(<unique missing>)");
     ASSERT_STR(&in, "(string (unique \"g\"))", "g");
     // unreadable values use repr's spelling (see #103)
-    ASSERT_STR(&in, "(string car)", "#<intrinsic>");
-    ASSERT_STR(&in, "(string (lambda (x) x))", "#<function>");
-    ASSERT_STR(&in, "(string if)", "#<intrinsic-macro>");
-    ASSERT_STR(&in, "(string (%make-eval-env))", "#<eval-env>");
+    ASSERT_STR(&in, "(string car)", "<intrinsic>");
+    ASSERT_STR(&in, "(string (lambda (x) x))", "<function>");
+    ASSERT_STR(&in, "(string if)", "<intrinsic-macro>");
+    ASSERT_STR(&in, "(string (%make-eval-env))", "<eval-env>");
     // mixed
     ASSERT_STR(&in, "(string \"a\" 1 '(1) \"b\")", "a1(1)b");
     interp_free(&in);
@@ -649,7 +694,7 @@ START_TEST(test_print_converts_every_type)
         "sym\n"
         "(dict ('a 1))\n"
         "missing\n"
-        "#<intrinsic>\n"
+        "<intrinsic>\n"
         "42|"
         "plain \" string\n");
     interp_free(&in);
@@ -812,6 +857,7 @@ static Suite *string_suite(void) {
     tcase_add_test(tc, test_nul_repr_roundtrip);
     tcase_add_test(tc, test_repr_values);
     tcase_add_test(tc, test_repr_unreadable);
+    tcase_add_test(tc, test_repr_uninterned);
     tcase_add_test(tc, test_repr_errors);
     tcase_add_test(tc, test_repr_read_roundtrip);
     tcase_add_test(tc, test_repr_float_roundtrip);

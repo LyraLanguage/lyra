@@ -7,6 +7,7 @@
 #include "reader/parser.h"
 #include "types/value.h"
 #include "types/list.h"
+#include "types/repr.h"
 #include "gc/gc.h"
 #include "test_support.h"
 
@@ -191,7 +192,7 @@ START_TEST(test_parse_with_comments)
 {
     GC gc;
     gc_init(&gc);
-    Value *result = parse(&gc, "; comment\n42");
+    Value *result = parse(&gc, "# comment\n42");
     ck_assert_ptr_nonnull(result);
     ck_assert_int_eq(result->type, TYPE_INT);
     ck_assert_int_eq(result->data.as_int, 42);
@@ -401,8 +402,8 @@ static ParseStatus next_status(GC *gc, ParseSource *src) {
     return status;
 }
 
-// `;` ends a symbol or number token and starts a comment (#200).
-static void check_semicolon_form(const char *src_text, ValueType type, const char *sym, long long ival) {
+// `#` ends a symbol or number token and starts a comment (#200, #103).
+static void check_hash_form(const char *src_text, ValueType type, const char *sym, long long ival) {
     GC gc;
     gc_init(&gc);
     ParseSource src;
@@ -418,21 +419,21 @@ static void check_semicolon_form(const char *src_text, ValueType type, const cha
     gc_free_all(&gc);
 }
 
-START_TEST(test_parse_semicolon_ends_token)
+START_TEST(test_parse_hash_ends_token)
 {
-    check_semicolon_form("1;c\n", TYPE_INT, NULL, 1);
-    check_semicolon_form("a;b", TYPE_SYMBOL, "a", 0);
-    check_semicolon_form("-1;x", TYPE_INT, NULL, -1);
-    check_semicolon_form("1.5;x", TYPE_FLOAT, NULL, 0);
-    check_semicolon_form("0xFF;x", TYPE_INT, NULL, 255);
-    check_semicolon_form("1;", TYPE_INT, NULL, 1);
-    check_semicolon_form("a;", TYPE_SYMBOL, "a", 0);
-    check_semicolon_form("'a;b", TYPE_CONS, NULL, 0);
+    check_hash_form("1#c\n", TYPE_INT, NULL, 1);
+    check_hash_form("a#b", TYPE_SYMBOL, "a", 0);
+    check_hash_form("-1#x", TYPE_INT, NULL, -1);
+    check_hash_form("1.5#x", TYPE_FLOAT, NULL, 0);
+    check_hash_form("0xFF#x", TYPE_INT, NULL, 255);
+    check_hash_form("1#", TYPE_INT, NULL, 1);
+    check_hash_form("a#", TYPE_SYMBOL, "a", 0);
+    check_hash_form("'a#b", TYPE_CONS, NULL, 0);
     GC gc;
     gc_init(&gc);
     // `1;c` newline `2`: the comment ends at the newline
     ParseSource src;
-    parse_source_init(&src, BYTES("1;c\n2"));
+    parse_source_init(&src, BYTES("1#c\n2"));
     // Read each form before parsing the next: nothing roots it (GC stress)
     Value *a = parse_next(&gc, &src, NULL, true);
     ck_assert_ptr_nonnull(a);
@@ -440,7 +441,7 @@ START_TEST(test_parse_semicolon_ends_token)
     Value *b = parse_next(&gc, &src, NULL, true);
     ck_assert_ptr_nonnull(b);
     ck_assert_int_eq(b->data.as_int, 2);
-    ck_assert_ptr_nonnull(parse(&gc, "(+ 1;one\n 2)"));
+    ck_assert_ptr_nonnull(parse(&gc, "(+ 1#one\n 2)"));
     // after a number, quote, backquote and comma stay errors
     ck_assert_ptr_null(parse(&gc, "1'a"));
     ck_assert_ptr_null(parse(&gc, "1`a"));
@@ -449,6 +450,103 @@ START_TEST(test_parse_semicolon_ends_token)
     Value *q = parse(&gc, "a'b");
     ck_assert_ptr_nonnull(q);
     ck_assert_int_eq(q->type, TYPE_SYMBOL);
+    gc_free_all(&gc);
+}
+END_TEST
+
+// The forms of `text`, printed with repr and joined by spaces, or "ERROR" if
+// any form fails to parse. Uses one ParseSource, as file mode does.
+static const char *forms_text(GC *gc, const char *text, char *out, size_t cap) {
+    ParseSource src;
+    parse_source_init(&src, text, strlen(text));
+    out[0] = '\0';
+    size_t n = 0;
+    for (;;) {
+        ParseStatus st;
+        Value *v = parse_next(gc, &src, &st, true);
+        if (!v) {
+            if (st != PARSE_EOF) snprintf(out, cap, "ERROR");
+            return out;
+        }
+        UT_string *r = repr(gc, v);
+        n += (size_t)snprintf(out + n, cap - n, "%s%s", n ? " " : "", utstring_body(r));
+    }
+}
+
+// `#` comments in every position: a whole line, after a form, straight after
+// a number or symbol, inside a list, before a closing paren, a quote prefix
+// and its expression, and at the end of the input without a line break (#103).
+START_TEST(test_hash_comments_everywhere)
+{
+    GC gc;
+    gc_init(&gc);
+    char out[256];
+    ck_assert_str_eq(forms_text(&gc, "# whole line\n1", out, sizeof out), "1");
+    ck_assert_str_eq(forms_text(&gc, "1 # after a form\n2", out, sizeof out), "1 2");
+    ck_assert_str_eq(forms_text(&gc, "42# straight after a number\n", out, sizeof out), "42");
+    ck_assert_str_eq(forms_text(&gc, "(a # inside\n b # again\n)", out, sizeof out), "(a b)");
+    ck_assert_str_eq(forms_text(&gc, "(1 2 # before the paren\n)", out, sizeof out), "(1 2)");
+    ck_assert_str_eq(forms_text(&gc, "' # between quote and form\nx", out, sizeof out), "(quote x)");
+    ck_assert_str_eq(forms_text(&gc, "(f x)# no line break at the end", out, sizeof out), "(f x)");
+    ck_assert_str_eq(forms_text(&gc, "## a doc comment is a comment for now (#252)\n7", out, sizeof out), "7");
+    ck_assert_str_eq(forms_text(&gc, "#|\n1\n|#", out, sizeof out), "1 |");  // no block comments (#103 Q5)
+    // `#` ends `a` and comments out the rest of the line, ` c)` included
+    ck_assert_str_eq(forms_text(&gc, "(a#b c\n)", out, sizeof out), "(a)");
+    ck_assert_str_eq(forms_text(&gc, "(a#b c)", out, sizeof out), "ERROR");
+    gc_free_all(&gc);
+}
+END_TEST
+
+// A `#` inside a string is an ordinary character, and a comment's content
+// doesn't matter: quotes, parens and `;` in it are ignored.
+START_TEST(test_hash_in_string_and_comment_content)
+{
+    GC gc;
+    gc_init(&gc);
+    char out[256];
+    ck_assert_str_eq(forms_text(&gc, "\"a#b\" # \"unclosed ( ; anything\n", out, sizeof out), "\"a#b\"");
+    ck_assert_str_eq(forms_text(&gc, "\"# not a comment\"", out, sizeof out), "\"# not a comment\"");
+    gc_free_all(&gc);
+}
+END_TEST
+
+// `;` is not a comment, and not a symbol character either: it is a syntax
+// error wherever it appears outside a string or comment (#103 Q12).
+START_TEST(test_semicolon_is_an_error)
+{
+    GC gc;
+    gc_init(&gc);
+    char out[256];
+    const char *errors[] = {"; old comment\n1", "1 ; trailing", "(a ; inside\n b)", "a;b", "1;", "';x", ";"};
+    for (size_t i = 0; i < sizeof errors / sizeof *errors; i++) {
+        ck_assert_msg(strcmp(forms_text(&gc, errors[i], out, sizeof out), "ERROR") == 0, "%s", errors[i]);
+        ParseSource src;
+        parse_source_init(&src, errors[i], strlen(errors[i]));
+        ParseStatus st = PARSE_OK;
+        while (parse_next(&gc, &src, &st, true) != NULL) {}
+        ck_assert_msg(st == PARSE_ERROR, "%s: an error, not incomplete", errors[i]);
+    }
+    ck_assert_str_eq(forms_text(&gc, "\"a;b\"", out, sizeof out), "\"a;b\"");  // fine in a string
+    ck_assert_str_eq(forms_text(&gc, "1 # a ; in a comment\n", out, sizeof out), "1");
+    gc_free_all(&gc);
+}
+END_TEST
+
+// `<` followed by a letter starts no token: it is the printed form of an
+// unreadable value (#103 Q10). `<` with anything else is still a symbol.
+START_TEST(test_angle_letter_is_an_error)
+{
+    GC gc;
+    gc_init(&gc);
+    char out[256];
+    const char *errors[] = {"<function>", "<intrinsic-macro>", "<eval-env>", "<unique G__0 3>",
+                            "<unique missing>", "(list <macro> 1)", "'<f", "<a", "<Z>"};
+    for (size_t i = 0; i < sizeof errors / sizeof *errors; i++) {
+        ck_assert_msg(strcmp(forms_text(&gc, errors[i], out, sizeof out), "ERROR") == 0, "%s", errors[i]);
+    }
+    ck_assert_str_eq(forms_text(&gc, "(< <= << <- <<= <1 <_ <>)", out, sizeof out), "(< <= << <- <<= <1 <_ <>)");
+    ck_assert_str_eq(forms_text(&gc, "(a<b x<y>)", out, sizeof out), "(a<b x<y>)");  // only at a token's start
+    ck_assert_str_eq(forms_text(&gc, "\"<function>\"", out, sizeof out), "\"<function>\"");
     gc_free_all(&gc);
 }
 END_TEST
@@ -538,7 +636,7 @@ START_TEST(test_parse_nul_outside_string_is_error)
     ck_assert_int_eq(next_status(&gc, &src), PARSE_ERROR);
 
     // In a comment too: a comment is outside a string literal
-    parse_source_init(&src, BYTES("; x\0y\n1"));
+    parse_source_init(&src, BYTES("# x\0y\n1"));
     ck_assert_int_eq(next_status(&gc, &src), PARSE_ERROR);
 
     // The convenience entry points agree
@@ -585,7 +683,7 @@ START_TEST(test_parse_respects_length)
     ck_assert_int_eq(v->type, TYPE_SYMBOL);
     ck_assert_ptr_null(parse_bytes(&gc, "", 0));
     ParseSource src;
-    parse_source_init(&src, "  ; only a comment", 18);
+    parse_source_init(&src, "  # only a comment", 18);
     ck_assert_int_eq(next_status(&gc, &src), PARSE_EOF);
     gc_free_all(&gc);
 }
@@ -597,7 +695,7 @@ START_TEST(test_parse_next_walks_forms)
     gc_init(&gc);
     ParseSource src;
     // A trailing comment after the last form is end of input, not an error
-    parse_source_init(&src, BYTES("1 (a\n b) ; done\n; more\n"));
+    parse_source_init(&src, BYTES("1 (a\n b) # done\n# more\n"));
     ck_assert_int_eq(next_status(&gc, &src), PARSE_OK);
     ck_assert_int_eq(next_status(&gc, &src), PARSE_OK);
     ck_assert_uint_eq(src.line, 2);  // positions carry across forms
@@ -646,11 +744,11 @@ START_TEST(test_lone_cr_ends_comment)
     ParseSource src;
     char out[128];
     // The #179 reproducer: code after a comment in a CR-only file
-    forms_of(&gc, BYTES("1 ; c\r2\r3"), out, sizeof out, &src);
+    forms_of(&gc, BYTES("1 # c\r2\r3"), out, sizeof out, &src);
     ck_assert_str_eq(out, "i1 i2 i3 [1]");
     ck_assert_uint_eq(src.line, 3);
     // LF, CR and CRLF give the same forms and the same final line
-    const char *variants[] = {"1 ; c\n2\n3\n", "1 ; c\r2\r3\r", "1 ; c\r\n2\r\n3\r\n"};
+    const char *variants[] = {"1 # c\n2\n3\n", "1 # c\r2\r3\r", "1 # c\r\n2\r\n3\r\n"};
     for (int i = 0; i < 3; i++) {
         forms_of(&gc, variants[i], strlen(variants[i]), out, sizeof out, &src);
         ck_assert_str_eq(out, "i1 i2 i3 [1]");
@@ -658,23 +756,23 @@ START_TEST(test_lone_cr_ends_comment)
         ck_assert_uint_eq(src.column, 1);
     }
     // A comment ended by a CR at the very end of input, and one with no ending
-    forms_of(&gc, BYTES("1 ; c\r"), out, sizeof out, &src);
+    forms_of(&gc, BYTES("1 # c\r"), out, sizeof out, &src);
     ck_assert_str_eq(out, "i1 [1]");
     ck_assert_uint_eq(src.line, 2);
-    forms_of(&gc, BYTES("1 ;c"), out, sizeof out, &src);
+    forms_of(&gc, BYTES("1 #c"), out, sizeof out, &src);
     ck_assert_str_eq(out, "i1 [1]");
     // A bare CR at end of input, and CR-only comment lines
     forms_of(&gc, BYTES("1\r"), out, sizeof out, &src);
     ck_assert_uint_eq(src.line, 2);
-    forms_of(&gc, BYTES(";\r;\r;\r7"), out, sizeof out, &src);
+    forms_of(&gc, BYTES("#\r#\r#\r7"), out, sizeof out, &src);
     ck_assert_str_eq(out, "i7 [1]");
     ck_assert_uint_eq(src.line, 4);
     // Mixed endings: LF, CR, CRLF, CR CR, LF CR
-    forms_of(&gc, BYTES("1 ;a\n2 ;b\r3 ;c\r\n4 ;d\r\r5 ;e\n\r6"), out, sizeof out, &src);
+    forms_of(&gc, BYTES("1 #a\n2 #b\r3 #c\r\n4 #d\r\r5 #e\n\r6"), out, sizeof out, &src);
     ck_assert_str_eq(out, "i1 i2 i3 i4 i5 i6 [1]");
     ck_assert_uint_eq(src.line, 8);  // 7 breaks: LF, CR, CRLF, CR, CR, LF, CR
     // `1;c\r2`: a number, a comment ended by CR, a number
-    forms_of(&gc, BYTES("1;c\r2"), out, sizeof out, &src);
+    forms_of(&gc, BYTES("1#c\r2"), out, sizeof out, &src);
     ck_assert_str_eq(out, "i1 i2 [1]");
     gc_free_all(&gc);
 }
@@ -697,12 +795,12 @@ START_TEST(test_line_endings_positions)
         ck_assert_uint_eq(src.column, 3);
     }
     // The line after a CR-ended comment
-    parse_source_init(&src, BYTES("; hi\r\0"));
+    parse_source_init(&src, BYTES("# hi\r\0"));
     ck_assert_int_eq(next_status(&gc, &src), PARSE_ERROR);
     ck_assert_uint_eq(src.line, 2);
     ck_assert_uint_eq(src.column, 1);
     // A CR and a CRLF inside a list
-    parse_source_init(&src, BYTES("(a ; c\rb\r\nc)"));
+    parse_source_init(&src, BYTES("(a # c\rb\r\nc)"));
     ck_assert_int_eq(next_status(&gc, &src), PARSE_OK);
     ck_assert_uint_eq(src.line, 3);
     // The unclosed-paren rescan on CR-only input, with diagnostics on
@@ -742,7 +840,7 @@ START_TEST(test_parse_incomplete_vs_error)
     ck_assert_int_eq(next_status(&gc, &src), PARSE_ERROR);
 
     ck_assert_int_eq(parse_open_depth("", 0), 0);
-    ck_assert_int_eq(parse_open_depth(BYTES("(a (b) ; (((\n \"(\" (c")), 2);
+    ck_assert_int_eq(parse_open_depth(BYTES("(a (b) # (((\n \"(\" (c")), 2);
     ck_assert_int_eq(parse_open_depth(BYTES("(a))")), 0);
 }
 END_TEST
@@ -847,7 +945,11 @@ Suite *parser_suite(void)
     tcase_add_test(tc_core, test_parse_digit_separators);
     tcase_add_test(tc_core, test_parse_leading_zeros);
     tcase_add_test(tc_core, test_parse_malformed_numbers_are_errors);
-    tcase_add_test(tc_core, test_parse_semicolon_ends_token);
+    tcase_add_test(tc_core, test_parse_hash_ends_token);
+    tcase_add_test(tc_core, test_hash_comments_everywhere);
+    tcase_add_test(tc_core, test_hash_in_string_and_comment_content);
+    tcase_add_test(tc_core, test_semicolon_is_an_error);
+    tcase_add_test(tc_core, test_angle_letter_is_an_error);
     tcase_add_test(tc_core, test_parse_nul_inside_string_is_a_byte);
     tcase_add_test(tc_core, test_parse_respects_length);
     tcase_add_test(tc_core, test_parse_next_walks_forms);

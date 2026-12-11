@@ -207,5 +207,5 @@ A list of the members of set `s`, in no particular order.
 
 The value [`get`](#get) returns for an absent key, and string functions return on failure.
 
-Test for it with `(= x missing)`. It is an uninterned symbol (it prints as `#:missing`), so no other value equals it, and it is distinct from a stored [`nil`](lists.md#nil).
+Test for it with `(= x missing)`. It is an uninterned symbol (it prints as `<unique missing>`), so no other value equals it, and it is distinct from a stored [`nil`](lists.md#nil).
 

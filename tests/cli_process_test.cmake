@@ -117,7 +117,7 @@ run("REPL: a form across several lines evaluates once" EXPECT_STATUS 0 EXPECT_OU
    2
 )
 ")
-run("REPL: indented body lines and blank lines inside a form" EXPECT_STATUS 0 EXPECT_OUT "#<function>
+run("REPL: indented body lines and blank lines inside a form" EXPECT_STATUS 0 EXPECT_OUT "<function>
 6"
     STDIN "(fn f (x)
 
@@ -169,9 +169,27 @@ run("file args are UTF-8" EXPECT_STATUS 0 EXPECT_OUT "6" ARGS utf8.lyra "héllo"
 run("-c code is UTF-8" EXPECT_STATUS 0 EXPECT_OUT "6" ARGS -c "(print (repr (count \"héllo\")))")
 
 # ---- source is read with its length, not as a C string (#75) ----
-run("-c: a trailing comment is not a parse error" EXPECT_STATUS 0 EXPECT_OUT "3" ARGS -c "(print (repr (+ 1 2))) ; done")
-file(WRITE "${WORK}/comment.lyra" "(print (repr (+ 1 2)))\n; trailing comment")
+run("-c: a trailing comment is not a parse error" EXPECT_STATUS 0 EXPECT_OUT "3" ARGS -c "(print (repr (+ 1 2))) # done")
+file(WRITE "${WORK}/comment.lyra" "(print (repr (+ 1 2)))\n# trailing comment")
 run("file: a trailing comment is not a parse error" EXPECT_STATUS 0 EXPECT_OUT "3" ARGS comment.lyra)
+
+# ---- comments are #, and ; is an error (#103) ----
+# A `;` can't go in ARGS or EXPECT_* (CMake splits lists at it), so the
+# sources with one are files and the expected texts stop short of it.
+file(WRITE "${WORK}/hash.lyra" "# a whole-line comment\n(print (repr (quote (1# straight after a number\n  2 # inside a list\n  a#b c\n))))\n")
+run("file: # comments in every position" EXPECT_STATUS 0 EXPECT_OUT "(1 2 a)" ARGS hash.lyra)
+file(WRITE "${WORK}/semicolon.lyra" "(print 1)\n(+ 1 2) ; an old-style comment\n(print 2)\n")
+run("file: ; is a syntax error that points to #" EXPECT_STATUS 1 EXPECT_OUT "1"
+    EXPECT_ERR_CONTAINS "is not a comment (line 2, column 9): Lyra comments start with '#'"
+    ARGS semicolon.lyra)
+run("-c: a printed function can't be read back" EXPECT_STATUS 1
+    EXPECT_ERR_CONTAINS "Syntax error: <function> is a printed value that can't be read back (line 1, column 7): functions, macros, unique symbols and other values with no source form print as <...>, so no symbol may start with '<' and a letter"
+    ARGS -c "(list <function> 1)")
+run("REPL: an unreadable value echoes in <...> form" EXPECT_STATUS 0 EXPECT_OUT "<intrinsic>
+<unique missing>"
+    STDIN "car\nmissing\n")
+run("-c: < and <= are still symbols" EXPECT_STATUS 0 EXPECT_OUT "true true"
+    ARGS -c "(print (< 1 2) \" \" (<= 2 2))")
 # CMake strings can't hold a NUL, so lyra writes the file itself (\0 escape).
 run("write a source file containing a NUL" EXPECT_STATUS 0
     ARGS -c "(write-file \"nul.lyra\" \"(write \\\"a\\\")\\n(write \\\"b\\\") \\0 (write \\\"c\\\")\")")

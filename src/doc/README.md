@@ -16,4 +16,4 @@
 - Values (`true`, `nil`, `missing`, `*module-exports*`) and the evaluator forms have no callable, so lookup reads them from the table by name.
 - `(doc name)` is a special form: it looks `name` up in the caller's scope and prints through the `print` stream. An unknown name gets the same "did you mean" list as the CLI (edit distance, then substring).
 - The reference is one Markdown file per group plus `index.md`. Anchors spell punctuation out (`<=` is `#lt-eq`; `doc_anchor`).
-- Part 2 (after #103's block comments) will attach a comment before a definition as its doc and move the prelude's Lyra definitions' docs into such comments.
+- Part 2 will attach a `##` comment before a definition as its doc (#103 Q6; how it survives macro expansion is #252) and move the prelude's Lyra definitions' docs into such comments. Until then the reader treats `##` as an ordinary comment.
