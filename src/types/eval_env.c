@@ -1,4 +1,4 @@
-#include "eval_env.h"
+#include "types/eval_env.h"
 
 Value *make_eval_env(GC *gc, Closure *root) {
     // gc_alloc_value keeps `root` alive across the allocation

@@ -315,7 +315,7 @@ file(WRITE "${WORK}/doc" "(print (repr (+ 1 2)))\n")
 run("a script named doc runs after --" EXPECT_STATUS 0 EXPECT_OUT "3" ARGS -- doc)
 
 # The committed reference (docs/reference/) must match what the docs in
-# src/doc_builtins.c generate. If this fails, regenerate it:
+# src/doc/doc_builtins.c generate. If this fails, regenerate it:
 #     lyra doc --markdown docs/reference
 set(reference "${CMAKE_CURRENT_LIST_DIR}/../docs/reference")
 file(REMOVE_RECURSE "${WORK}/reference")

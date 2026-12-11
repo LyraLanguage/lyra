@@ -6,7 +6,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
-#include "../src/platform_stack.h"
+#include "platform/platform_stack.h"
 
 // --- Sizing "deeper than the stack" tests from the real stack ---
 //

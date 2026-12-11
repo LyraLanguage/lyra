@@ -33,8 +33,8 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-#include "value.h"
-#include "../gc.h"
+#include "types/value.h"
+#include "gc/gc.h"
 
 #ifdef _MSC_VER
 #pragma warning(push)

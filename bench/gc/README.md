@@ -33,8 +33,8 @@ are 32-bit. k-nucleotide prints its counts unsorted. Skipped for now:
 
 ## Instrumented build
 
-The counters live in `src/gc_stats.c` and are compiled in only with
-`LYRA_GC_STATS` (see the comment at the top of `src/gc_stats.h`):
+The counters live in `src/gc/gc_stats.c` and are compiled in only with
+`LYRA_GC_STATS` (see the comment at the top of `src/gc/gc_stats.h`):
 
 ```bash
 cmake -S . -B build-stats -DLYRA_GC_STATS=ON      # plus the usual toolchain flags

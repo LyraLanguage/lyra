@@ -1,4 +1,4 @@
-#include "value.h"
+#include "types/value.h"
 
 /// Symbols come in two flavours, both of type TYPE_SYMBOL:
 ///

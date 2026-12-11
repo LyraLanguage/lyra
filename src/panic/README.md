@@ -1,0 +1,25 @@
+# panic/: panics and the stack guard
+
+Lyra's error model is **panic** for programmer errors and, later, ok/err **result values** for recoverable ones (results don't exist yet). `panic.c` implements panics; `stack_guard.c` turns running out of C stack into one.
+
+## How a panic works
+- `lyra_panic(fmt, ...)` formats a message into a static buffer (1024 bytes, truncated beyond), pops the innermost `PanicHandler` and `longjmp`s to it. With no handler, it prints the message and exits 1. `lyra_panic_with_status` sets the exit status; `lyra_panic_bytes` keeps a message containing NUL bytes (for `(panic ...)`), and `panic_report` writes every byte.
+- **Only C installs handlers.** Lyra code can't catch a panic, so it always unwinds to a top-level handler: the REPL's (`repl_eval`) or file/`-c` mode's (`run_source`), both in [../cli/main.c](../cli/main.c), and the test helpers.
+- Every deliberate process exit goes through `lyra_exit` (flush stdout and stderr, then `exit`).
+
+## Rules for code that panics or installs a handler
+- **Install a handler with `panic_push(&handler, gc)`** and call `setjmp(handler.env)` yourself (see the usage block in `panic.h`). Pass the interpreter's GC: the panic restores the shadow-stack depth recorded there, since the `longjmp` skips every `gc_root_restore` in between. Pass `NULL` only where no GC is in use.
+- **setjmp hygiene:** keep functions that call `setjmp` small, so no locals change between the `setjmp` and a possible `longjmp`. A local that is changed and then read in the panic branch must be `volatile`.
+- **The panic path never allocates,** so it can't start or interrupt a collection. Whatever the aborted evaluation allocated is swept later once unreachable.
+- **No `setjmp` inside the evaluator.** A tail call must never jump over a handler.
+- **The parser never panics.** It returns `NULL`, so its manually managed tokens can't leak through a `longjmp`. Callers that turn a parse failure into a panic (`%eval-string`) do so after `parse_next` returns.
+- **Message style:** `<name> expects <what>, but got <repr>`, e.g. `car expects a list, but got 5`. Embed values with `repr`; with two values, root the first (`panic_with_reprs`).
+- **I/O failures don't panic yet:** `load-file` and `list-directory` print and return `nil` (marked `// TODO: result`), and `read-file`/`write-file` return `nil` silently. They become err results once those exist.
+- **In tests**, use `eval_panics()`/`ck_assert_panics()` (tests/test_eval.c), and keep `ck_assert` calls outside the protected region: in Check's no-fork mode (Windows) a failed assertion `longjmp`s too and would skip `panic_pop`.
+
+## The stack guard
+- **Any C function that can recurse to a depth the Lyra program controls calls `stack_guard_check()` on entry.** Today: `run` (once per C frame, so tail calls never reach it again), the quasiquote walker `qq_template`, `%eval`'s `copy_code`, `repr`, `values_equal` and the two walkers in `types/value_hash.c`. Add the check to any **new** recursion over Lyra data. Recursion bounded by the source text or a fixed structure (parameter patterns, `match` patterns, CHAMP trie walks, the scope chain) doesn't need it.
+- The check compares a local's address against a limit `STACK_GUARD_RESERVE` (128 KiB) above the bottom of the stack, read once from `platform_stack_low_limit()`. The reserve has to cover whatever unguarded code (an intrinsic, `printf`, the panic path) runs between two checks. It assumes one thread.
+- **It's an explicit check on purpose, not a SIGSEGV/SEH handler:** those fire at an arbitrary instruction, possibly inside `malloc` holding a lock, where `longjmp`ing out isn't safe.
+- **The parser** can't panic, so it asks `stack_guard_exhausted()` (same limit, no panic) and reports `Parse error: nesting too deep (line L, column C)`.
+- **Stack sizes:** the `lyra` executable links with an 8 MiB stack on MSVC (`/STACK`, in CMakeLists.txt) to match Linux's default. Test binaries keep MSVC's 1 MiB; deep tests size their input from the real stack with `depth_to_exhaust_stack()` (tests/test_support.h), so they don't depend on it.
