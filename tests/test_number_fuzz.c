@@ -85,9 +85,11 @@ static int cap_fd = -1, saved_stderr = -1;
 static char cap_path[64];
 
 static void cap_stop(void);
-// A failed assertion exits the forked test without reaching cap_stop, so this
-// restores stderr and removes the capture file then (closing it first, which
-// Windows needs before a remove).
+// A failed assertion skips cap_stop. In fork mode it exits the forked test,
+// which runs this hook; in no-fork mode it jumps back to the runner, which goes
+// on, so the next cap_start closes the leftover capture and this hook closes it
+// if no later test captures. The hook restores stderr and removes the capture
+// file (closing it first, which Windows needs before a remove).
 static void cap_cleanup_at_exit(void) {
     if (cap_fd >= 0) cap_stop();
 }

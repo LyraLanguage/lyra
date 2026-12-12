@@ -17,7 +17,7 @@ Every project `#include` is written relative to `src/` (`#include "gc/gc.h"`), i
 
 ## Rules that cross directories
 - **GC rooting.** Any C code that holds a GC object across a call that may allocate must root it ([gc](src/gc/README.md#the-rooting-rule)). It applies everywhere, not just in `gc/`, and stress mode is how you check it.
-- **Panics unwind with `longjmp`.** Only C installs handlers, never inside the evaluator, and the parser never panics ([panic](src/panic/README.md)).
+- **Panics unwind with `longjmp`.** Only C installs handlers, never inside the evaluator, and the parser never panics ([panic](src/panic/README.md)). A second OS thread shares the main `ExecContext` (handlers, message, stack limit) until it installs its own with `exec_context_set_current`.
 - **Recursion over Lyra data calls `stack_guard_check()`**, wherever it is ([panic](src/panic/README.md#the-stack-guard)).
 - **Proper tail calls are guaranteed** by the language, so a special form with a tail position must use `eval_tail`/`apply_tail` to keep it ([eval](src/eval/README.md#proper-tail-calls-are-a-guarantee)).
 - **Every built-in is documented** in `src/doc/doc_builtins.c`, and `docs/reference/` is regenerated when a doc changes ([doc](src/doc/README.md)).
