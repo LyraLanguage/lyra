@@ -65,7 +65,7 @@ A new list with `x` in front of the list `lst`.
 *function*
 
 ```lisp
-(list x ...)
+(list *items)
 ```
 
 A new list of the evaluated arguments, in order.

@@ -4,6 +4,7 @@
 
 ## Rules
 - **Every built-in needs an entry in `doc_builtins.c`:** every name the prelude binds (C intrinsics and Lyra definitions alike), plus the evaluator's own forms (`quote`, `quasiquote`, `unquote`, `unquote-splicing`). `test_doc` fails for a global binding without one, a kind that doesn't match the binding, a signature on a Lyra definition or a missing one on an intrinsic, and a summary over 120 characters or without a final period.
+- **An intrinsic function's signature states its exact arity** (#284): one line per accepted argument count, `*rest` for "any number" (so `(list *items)`, since `(list)` is valid). `test_signatures_match_arity` calls every intrinsic one argument below and above the documented range and expects an arity panic ending `but got <n>` (use `expect_arity`), and expects no arity panic inside the range. Evaluator special forms aren't checked.
 - **Internal `%` names must not have an entry.** `doc_is_internal` keeps them out of `--all`, the reference and suggestions.
 - **Regenerate the reference after changing any doc:** `lyra doc --markdown docs/reference`. `cli_process_test` and `.claude/bin/check.py` fail if the committed copy differs.
 - **Text format:** a one-line summary ending in a period, a blank line, then detail. Paragraphs are separated by blank lines, `- ` starts a list item, backticks mark code. Don't pre-wrap lines: the terminal printer wraps at 80 columns and Markdown reflows. Backticked text that exactly names a documented binding becomes a link in the reference.

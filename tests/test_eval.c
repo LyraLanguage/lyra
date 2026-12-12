@@ -2683,7 +2683,7 @@ START_TEST(test_panic_with_status)
     ck_assert_int_eq(panic_exit_status(), 1);
 
     // Argument errors are ordinary panics (status 1)
-    ck_assert_panics(&gc, closure, "(panic-with-status)", "panic-with-status requires an exit status");
+    ck_assert_panics(&gc, closure, "(panic-with-status)", "panic-with-status expects at least 1 argument, but got 0");
     ck_assert_panics(&gc, closure, "(panic-with-status \"oops\")",
                      "panic-with-status requires an int exit status, got \"oops\"");
     ck_assert_panics(&gc, closure, "(panic-with-status 0 \"ok?\")",
@@ -2725,9 +2725,14 @@ START_TEST(test_panic_programmer_errors)
     // Arity and type errors in intrinsics
     ck_assert_panics(&gc, closure, "(not)", "not expects exactly one argument, but got 0");
     ck_assert_panics(&gc, closure, "(get-var 42)", "get-var requires a symbol argument");
+    ck_assert_panics(&gc, closure, "(symbol \"a\" \"b\")", "symbol expects exactly 1 argument, but got 2");
+    ck_assert_panics(&gc, closure, "(symbol)", "symbol expects exactly 1 argument, but got 0");
+    ck_assert_panics(&gc, closure, "(gensym 1)", "gensym expects exactly 0 arguments, but got 1");
+    ck_assert_panics(&gc, closure, "(list-directory \".\" \".\")", "list-directory expects exactly 1 argument, but got 2");
+    ck_assert_panics(&gc, closure, "(load-file \"a\" \"b\")", "load-file expects exactly 1 argument, but got 2");
     ck_assert_panics(&gc, closure, "(symbol 42)", "symbol: cannot convert 42 to a symbol");
     ck_assert_panics(&gc, closure, "(expand-macro-once)",
-                     "expand-macro-once requires exactly one argument (a quoted form)");
+                     "expand-macro-once expects exactly 1 argument, but got 0");
     ck_assert_panics(&gc, closure, "(load-file 42)", "load-file requires a string filename");
     ck_assert_panics(&gc, closure, "(define-macro m 5)", "define-macro requires a function");
     ck_assert_panics(&gc, closure, "(lambda (*xs y) xs)", "variadic parameter *xs must be the last parameter");
