@@ -5,12 +5,6 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdbool.h>
-#ifdef _WIN32
-#include <direct.h>
-#else
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
 #include "eval/eval.h"
 #include "reader/parser.h"
 #include "builtins/prelude.h"
@@ -283,84 +277,62 @@ START_TEST(test_eval_env_survives_gc)
 }
 END_TEST
 
-// import inside a context: the module registry and the loaded marker are the
-// context's own, since a context has its own root closure.
-#define EVAL_ENV_MOD_DIR "lyra_evalenv_mod"
+// import inside a context: the registry of loaded modules is the context's
+// own, since a context has its own root closure, so each context loads its
+// own instance of a module.
+#define EVAL_ENV_MOD "lyra_evalenv_mod.lyra"
 START_TEST(test_eval_import_in_context)
 {
-#ifdef _WIN32
-    _mkdir(EVAL_ENV_MOD_DIR);
-#else
-    mkdir(EVAL_ENV_MOD_DIR, 0755);
-#endif
-    FILE *file = fopen(EVAL_ENV_MOD_DIR "/m.lyra", "wb");
+    FILE *file = fopen(EVAL_ENV_MOD, "wb");
     ck_assert_ptr_nonnull(file);
-    fputs("(module lyra_evalenv_mod (export em-val) (define em-val 42))\n", file);
+    fputs("(export em-val token) (define em-val 42) (define token (unique \"t\"))\n", file);
     fclose(file);
 
     Interp in; interp_init(&in);
     run(&in, "(define e (%make-eval-env))");
     run(&in, "(define f (%make-eval-env))");
-    run(&in, "(%eval '(import lyra_evalenv_mod (em-val)) e)");
+    run(&in, "(%eval '(import \"" EVAL_ENV_MOD "\" (em-val token)) e)");
     ASSERT_TRUE(&in, "(= (%eval 'em-val e) 42)");
-    // import leaks no helpers into the importing scope (#144)
-    ASSERT_TRUE(&in, "(is-nil (%eval '(get-var 'find-export) e))");
-    ASSERT_TRUE(&in, "(is-nil (%eval '(get-var 'find-mod) e))");
-    ASSERT_TRUE(&in, "(= (%eval '(get-var '*module-loaded-lyra_evalenv_mod*) e) true)");
-    ASSERT_TRUE(&in, "(not (is-nil (%eval '*module-exports* e)))");
+    ASSERT_TRUE(&in, "(not (is-nil (%eval '%modules e)))");
     // Nothing reached the caller or the other context
     ASSERT_TRUE(&in, "(is-nil (get-var 'em-val))");
-    ASSERT_TRUE(&in, "(is-nil (get-var '*module-loaded-lyra_evalenv_mod*))");
-    ASSERT_TRUE(&in, "(is-nil *module-exports*)");
-    ASSERT_TRUE(&in, "(is-nil (%eval '*module-exports* f))");
-    // The other context loads the module for itself
-    run(&in, "(%eval '(import lyra_evalenv_mod (em-val)) f)");
+    ASSERT_TRUE(&in, "(is-nil (get-var '%modules))");
+    ASSERT_TRUE(&in, "(is-nil (%eval '(get-var '%modules) f))");
+    // The other context loads the module for itself: a separate instance
+    run(&in, "(%eval '(import \"" EVAL_ENV_MOD "\" (em-val token)) f)");
     ASSERT_TRUE(&in, "(= (%eval 'em-val f) 42)");
+    ASSERT_TRUE(&in, "(not (= (%eval 'token e) (%eval 'token f)))");
+    // Importing again in the same context reuses its instance
+    run(&in, "(%eval '(define first-token token) e)");
+    run(&in, "(%eval '(import \"" EVAL_ENV_MOD "\" (token)) e)");
+    ASSERT_TRUE(&in, "(= (%eval 'token e) (%eval 'first-token e))");
     interp_free(&in);
 
-    remove(EVAL_ENV_MOD_DIR "/m.lyra");
-#ifdef _WIN32
-    _rmdir(EVAL_ENV_MOD_DIR);
-#else
-    rmdir(EVAL_ENV_MOD_DIR);
-#endif
+    remove(EVAL_ENV_MOD);
 }
 END_TEST
 
-// import's helpers are hoisted out of its expansion (#144, #145 review): a
-// user's own `find-export` survives an import, and a local binding named
-// `car` doesn't break the lookup.
-#define IMPORT_HYGIENE_DIR "lyra_import_hygiene_mod"
+// import binds the names asked for and nothing else (#144): no loader
+// helpers and none of the module's private names. A user's own names of the
+// old helpers survive.
+#define IMPORT_HYGIENE_MOD "lyra_import_hygiene_mod.lyra"
 START_TEST(test_import_is_hygienic)
 {
-#ifdef _WIN32
-    _mkdir(IMPORT_HYGIENE_DIR);
-#else
-    mkdir(IMPORT_HYGIENE_DIR, 0755);
-#endif
-    FILE *file = fopen(IMPORT_HYGIENE_DIR "/m.lyra", "wb");
+    FILE *file = fopen(IMPORT_HYGIENE_MOD, "wb");
     ck_assert_ptr_nonnull(file);
-    fputs("(module lyra_import_hygiene_mod (export hy-val) (define hy-val 42))\n", file);
+    fputs("(export hy-val) (define hy-helper 1) (define hy-val (+ hy-helper 41))\n", file);
     fclose(file);
 
     Interp in; interp_init(&in);
     run(&in, "(define find-export 7)");
-    run(&in, "(import lyra_import_hygiene_mod (hy-val))");
+    run(&in, "(import \"" IMPORT_HYGIENE_MOD "\" (hy-val))");
     ASSERT_TRUE(&in, "(= hy-val 42)");
     ASSERT_TRUE(&in, "(= find-export 7)");
+    ASSERT_TRUE(&in, "(is-nil (get-var 'hy-helper))");
+    ASSERT_TRUE(&in, "(is-nil (get-var '%module-exports))");
     interp_free(&in);
 
-    Interp in2; interp_init(&in2);
-    run(&in2, "(define f (lambda (car) (begin (import lyra_import_hygiene_mod (hy-val)) hy-val)))");
-    ASSERT_TRUE(&in2, "(= (f 0) 42)");
-    interp_free(&in2);
-
-    remove(IMPORT_HYGIENE_DIR "/m.lyra");
-#ifdef _WIN32
-    _rmdir(IMPORT_HYGIENE_DIR);
-#else
-    rmdir(IMPORT_HYGIENE_DIR);
-#endif
+    remove(IMPORT_HYGIENE_MOD);
 }
 END_TEST
 

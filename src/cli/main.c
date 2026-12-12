@@ -9,6 +9,7 @@
 #include "reader/parser.h"
 #include "types/repr.h"
 #include "builtins/prelude.h"
+#include "builtins/module.h"
 #include "gc/gc.h"
 #include "panic/panic.h"
 #include "types/srcpos.h"
@@ -268,6 +269,9 @@ void run_file(GC *gc, Closure *global, const char *filename) {
     }
     size_t length = fsize > 0 ? fread(string, 1, (size_t)fsize, f) : 0;
     fclose(f);
+
+    // Its imports are relative to it (#122)
+    module_set_entry_file(gc, global, filename);
 
     // Skip a leading UTF-8 BOM so positions start at the first real character.
     size_t bom = source_bom_length(string, length);

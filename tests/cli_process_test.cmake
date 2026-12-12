@@ -379,8 +379,8 @@ file(WRITE "${WORK}/bom.lyra" "﻿(print \"bom ok\")\n")
 file(WRITE "${WORK}/bom-mid.lyra" "(print \"a\")\n﻿(print \"b\")\n")
 file(WRITE "${WORK}/bom-bad.lyra" "﻿)\n")
 file(MAKE_DIRECTORY "${WORK}/bommod")
-file(WRITE "${WORK}/bommod/m.lyra" "﻿(module bommod (export bom-val) (define bom-val 42))\n")
-file(WRITE "${WORK}/bom-import.lyra" "﻿(import bommod (bom-val))\n(print (repr bom-val))\n")
+file(WRITE "${WORK}/bommod/m.lyra" "﻿(export bom-val) (define bom-val 42)\n")
+file(WRITE "${WORK}/bom-import.lyra" "﻿(import \"bommod/m.lyra\" (bom-val))\n(print (repr bom-val))\n")
 file(WRITE "${WORK}/bom-load.lyra" "(%eval-string (load-file \"bom.lyra\"))\n(print (repr (> (count (read-file \"bom.lyra\")) (count (load-file \"bom.lyra\")))))\n")
 run("file: a leading BOM is skipped" EXPECT_STATUS 0 EXPECT_OUT "bom ok" ARGS bom.lyra)
 run("file: positions do not count the BOM" EXPECT_STATUS 1
@@ -409,11 +409,29 @@ run("REPL: lines count from the start of each entry" EXPECT_STATUS 0
     EXPECT_ERR_CONTAINS "panic: car expects a list, but got 5
   at line 1, column 5" STDIN "(print 1)\n1 2 (car 5)\n")
 file(MAKE_DIRECTORY "${WORK}/posmod")
-file(WRITE "${WORK}/posmod/m.lyra" "(module posmod (export bad)\n  (define bad (lambda (x)\n    (car x))))\n")
-file(WRITE "${WORK}/pos-import.lyra" "(import posmod (bad))\n(bad 5)\n")
+file(WRITE "${WORK}/posmod/m.lyra" "(export bad)\n  (define bad (lambda (x)\n    (car x)))\n")
+file(WRITE "${WORK}/pos-import.lyra" "(import \"posmod/m.lyra\" (bad))\n(bad 5)\n")
 run("file: a panic in an imported module names the module file" EXPECT_STATUS 1
     EXPECT_ERR_CONTAINS "panic: car expects a list, but got 5
   at posmod/m.lyra:3:5" ARGS pos-import.lyra)
+# ---- modules are files, resolved from the importing file (#122) ----
+file(MAKE_DIRECTORY "${WORK}/modapp/util")
+file(MAKE_DIRECTORY "${WORK}/modapp/lib")
+file(WRITE "${WORK}/modapp/util/text.lyra" "(import \"../lib/shout.lyra\" (shout))\n(export greet)\n(define greet (lambda (n) (shout (string \"hello \" n))))\n")
+file(WRITE "${WORK}/modapp/lib/shout.lyra" "(export shout)\n(define shout (lambda (s) (string s \"!\")))\n")
+file(WRITE "${WORK}/modapp/lib/answer.lyra" "(export answer)\n(define answer 42)\n")
+file(WRITE "${WORK}/modapp/main.lyra" "(import \"util/text.lyra\" (greet))\n(import answer (answer))\n(print (greet \"you\") answer)\n")
+run("file: imports are relative to the importing file, libraries to lib/ beside the entry file" EXPECT_STATUS 0
+    EXPECT_OUT "hello you!42" ARGS modapp/main.lyra)
+file(WRITE "${WORK}/modapp/top.lyra" "(export x)\n(define x 1)\n\n  (print x)\n")
+file(WRITE "${WORK}/modapp/use-top.lyra" "(import \"top.lyra\" (x))\n")
+run("file: a module's non-definition is reported at its position" EXPECT_STATUS 1
+    EXPECT_ERR_CONTAINS "panic: a module may contain only definitions (define, define-macro, fn, export, import) at its top level, but got (print x)
+  at modapp/top.lyra:4:3" ARGS modapp/use-top.lyra)
+file(WRITE "${WORK}/modapp/cyc-main.lyra" "(import \"cyc-mod.lyra\" (m))\n")
+file(WRITE "${WORK}/modapp/cyc-mod.lyra" "(import \"cyc-main.lyra\" (z))\n(export m)\n(define m 1)\n")
+run("file: importing the entry file back is a cycle" EXPECT_STATUS 1
+    EXPECT_ERR_CONTAINS "panic: import cycle: modapp/cyc-main.lyra -> modapp/cyc-mod.lyra -> modapp/cyc-main.lyra" ARGS modapp/cyc-main.lyra)
 run("file: an error in a prelude function is reported at the user's call" EXPECT_STATUS 1
     EXPECT_ERR_CONTAINS "panic: car expects a list, but got 1
   at line 1, column 1" ARGS -c "(map car (list 1 2))")

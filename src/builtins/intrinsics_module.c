@@ -1,0 +1,624 @@
+// Modules: `import`, `export` and the file loader (#122).
+//
+// A module is one file. Loading it gives it a context of its own, like
+// `%make-eval-env`: a fresh root closure P with its own run of the prelude,
+// and a child frame M of P that holds the module's own definitions. Its
+// functions close over M, so a module's free names resolve in the module,
+// never in the importer (#122's t11/t12). Splitting M from P is what lets
+// `export` tell "defined in this module" (an own binding of M, which an
+// import also makes) from "seen through the prelude".
+//
+// Bookkeeping lives in hidden `%` bindings, so it costs the evaluator
+// nothing:
+//   - On a module's P: `%module-file` (its normalized path), `%module-chain`
+//     (the paths from the program's entry file down to it, for cycle
+//     reports), `%module-program` (an eval-env of the program root, below),
+//     `%module-frame` (an eval-env of M, which is how a closure is recognised
+//     as a module's top level) and `%module-exports` (the exported symbols,
+//     in order).
+//   - On a program root (the interpreter's global closure, or a
+//     `%make-eval-env` context): `%module-file` (the entry file, if the
+//     program is one; main.c sets it) and `%modules`, the registry of loaded
+//     modules, a list of (path M-env) entries. A context has its own
+//     registry, so it loads its own instances.
+//
+// A module is registered only once it has loaded completely, and the import
+// chain comes from the importer, so a panic halfway through a load leaves no
+// trace: importing it again (at the REPL) starts over.
+//
+// See builtins/README.md, "Modules", for the rules.
+
+#include "builtins/intrinsics.h"
+#include "builtins/module.h"
+#include "builtins/prelude.h"
+#include "eval/eval.h"
+#include "eval/call.h"
+#include "eval/closure.h"
+#include "panic/panic.h"
+#include "panic/stack_guard.h"
+#include "platform/platform_file.h"
+#include "reader/parser.h"
+#include "types/eval_env.h"
+#include "types/list.h"
+#include "types/repr.h"
+#include "types/srcpos.h"
+#include "types/string.h"
+#include "types/symbol.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define KEY_FILE "%module-file"
+#define KEY_CHAIN "%module-chain"
+#define KEY_PROGRAM "%module-program"
+#define KEY_FRAME "%module-frame"
+#define KEY_EXPORTS "%module-exports"
+#define KEY_REGISTRY "%modules"
+
+// The libraries a bare symbol names live in this directory, beside the
+// program's entry file (the working directory for the REPL and `-c`).
+#define LIBRARY_DIR "lib/"
+#define MODULE_EXTENSION ".lyra"
+
+static UT_string *key_of(GC *gc, const char *name) {
+    UT_string *key = gc_alloc_string(gc);
+    utstring_printf(key, "%s", name);
+    return key;
+}
+
+static Value *get_hidden(GC *gc, Closure *closure, const char *name) {
+    return get_own_var(closure, key_of(gc, name));
+}
+
+static void set_hidden(GC *gc, Closure *closure, const char *name, Value *value) {
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, closure);
+    GC_ROOT(gc, value);
+    set_var(gc, closure, key_of(gc, name), value);
+    gc_root_restore(gc, roots);
+}
+
+static Value *string_value(GC *gc, const char *text) {
+    UT_string *s = gc_alloc_string(gc);
+    utstring_printf(s, "%s", text);
+    return make_string(gc, s);
+}
+
+static const char *string_body(Value *string) {
+    return utstring_body(string->data.as_string);
+}
+
+// ---- Paths ----------------------------------------------------------------
+// Paths are normalized lexically so one file has one name, whichever module
+// reached it: `/` separators (on Windows, `\` is converted), no `.` segments,
+// and `..` folded into the segment before it where there is one. Symlinks are
+// not resolved. A relative path stays relative to the working directory.
+
+static bool is_separator(char c) {
+#ifdef _WIN32
+    return c == '/' || c == '\\';
+#else
+    return c == '/';
+#endif
+}
+
+static bool is_absolute(const char *path) {
+    if (is_separator(path[0])) return true;
+#ifdef _WIN32
+    if (((path[0] >= 'a' && path[0] <= 'z') || (path[0] >= 'A' && path[0] <= 'Z')) && path[1] == ':') {
+        return true;
+    }
+#endif
+    return false;
+}
+
+// `rel` resolved against the directory `dir` ("" or ending in a separator),
+// normalized. A GC string.
+static Value *normalize_path(GC *gc, const char *dir, const char *rel) {
+    size_t dir_len = is_absolute(rel) ? 0 : strlen(dir);
+    size_t rel_len = strlen(rel);
+    char *joined = malloc(dir_len + rel_len + 1);
+    // One segment pointer per byte is always enough
+    const char **segs = malloc(sizeof *segs * (dir_len + rel_len + 1));
+    size_t *seg_lens = malloc(sizeof *seg_lens * (dir_len + rel_len + 1));
+    char *out = malloc(dir_len + rel_len + 3);
+    if (!joined || !segs || !seg_lens || !out) {
+        free(joined); free(segs); free(seg_lens); free(out);
+        lyra_panic("import: out of memory");
+    }
+    memcpy(joined, dir, dir_len);
+    memcpy(joined + dir_len, rel, rel_len);
+    joined[dir_len + rel_len] = '\0';
+
+    // The root: "/", "C:" or "C:/" (Windows), or nothing
+    size_t o = 0;
+    const char *p = joined;
+#ifdef _WIN32
+    if (is_absolute(p) && p[1] == ':') {
+        out[o++] = p[0];
+        out[o++] = ':';
+        p += 2;
+    }
+#endif
+    bool rooted = is_separator(*p);
+    if (rooted) out[o++] = '/';
+
+    size_t nsegs = 0;
+    while (*p) {
+        while (is_separator(*p)) p++;
+        const char *start = p;
+        while (*p && !is_separator(*p)) p++;
+        size_t len = (size_t)(p - start);
+        if (len == 0 || (len == 1 && start[0] == '.')) continue;
+        if (len == 2 && start[0] == '.' && start[1] == '.') {
+            bool last_is_up = nsegs > 0 && seg_lens[nsegs - 1] == 2 && segs[nsegs - 1][0] == '.' &&
+                              segs[nsegs - 1][1] == '.';
+            if (nsegs > 0 && !last_is_up) {
+                nsegs--;
+                continue;
+            }
+            if (rooted) continue;  // "/.." is "/"
+        }
+        segs[nsegs] = start;
+        seg_lens[nsegs] = len;
+        nsegs++;
+    }
+    for (size_t i = 0; i < nsegs; i++) {
+        if (i > 0) out[o++] = '/';
+        memcpy(out + o, segs[i], seg_lens[i]);
+        o += seg_lens[i];
+    }
+    out[o] = '\0';
+
+    UT_string *s = gc_alloc_string(gc);
+    utstring_bincpy(s, out, o);
+    free(joined); free(segs); free(seg_lens); free(out);
+    return make_string(gc, s);
+}
+
+// The directory part of a normalized path, with its trailing '/' ("" if
+// none), as a GC string.
+static Value *dir_of(GC *gc, const char *path) {
+    const char *slash = strrchr(path, '/');
+    UT_string *s = gc_alloc_string(gc);
+    if (slash != NULL) {
+        utstring_bincpy(s, path, (size_t)(slash - path) + 1);
+    }
+#ifdef _WIN32
+    else if (is_absolute(path)) {
+        size_t drive = 2;  // "C:x.lyra"
+        utstring_bincpy(s, path, drive);
+    }
+#endif
+    return make_string(gc, s);
+}
+
+void module_set_entry_file(GC *gc, Closure *root, const char *path) {
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, root);
+    Value *normalized = normalize_path(gc, "", path);
+    set_hidden(gc, root, KEY_FILE, normalized);
+    gc_root_restore(gc, roots);
+}
+
+// ---- Where an import or export is ----------------------------------------
+
+// What a file's top level knows about itself.
+typedef struct TopLevel {
+    Closure *defs;     // where its definitions (and imports) go
+    Closure *program;  // the program root, which holds the registry
+    Closure *meta;     // a module's P, or NULL at a program root
+    Value *file;       // its normalized path (a string), or NULL (REPL, -c)
+    Value *chain;      // the paths from the entry file to it, outermost first
+} TopLevel;
+
+// Whether `closure` is a module's top-level frame M, and if so its P.
+static Closure *module_meta_of(GC *gc, Closure *closure) {
+    Closure *parent = closure->parent;
+    if (parent == NULL || parent->parent != NULL) return NULL;
+    Value *frame = get_hidden(gc, parent, KEY_FRAME);
+    if (frame == NULL || frame->type != TYPE_EVAL_ENV || frame->data.as_eval_env != closure) {
+        return NULL;
+    }
+    return parent;
+}
+
+// Fill `top` for `closure`, or panic as `form` if it isn't a file's top
+// level. The caller roots `top`'s values (they're reachable from `closure`,
+// except `chain` at a program root, which is made here).
+static void find_top_level(GC *gc, Closure *closure, const char *form, TopLevel *top) {
+    Closure *meta = module_meta_of(gc, closure);
+    top->defs = closure;
+    top->meta = meta;
+    if (meta != NULL) {
+        top->program = get_hidden(gc, meta, KEY_PROGRAM)->data.as_eval_env;
+        top->file = get_hidden(gc, meta, KEY_FILE);
+        top->chain = get_hidden(gc, meta, KEY_CHAIN);
+        return;
+    }
+    if (closure->parent != NULL) {
+        lyra_panic("%s is only allowed at the top level of a file, not inside a function or other scope",
+                   form);
+    }
+    top->program = closure;
+    top->file = get_hidden(gc, closure, KEY_FILE);
+    if (top->file != NULL && top->file->type != TYPE_STRING) top->file = NULL;
+    top->chain = top->file != NULL ? gc_alloc_cons_value(gc, top->file, NIL) : NIL;
+}
+
+// ---- Loading ----------------------------------------------------------------
+
+static bool chain_contains(Value *chain, Value *path) {
+    for (; !is_nil(chain); chain = list_tail(chain)) {
+        if (values_equal(list_head(chain), path)) return true;
+    }
+    return false;
+}
+
+// The registry entry (path M-env) for `path`, or NULL.
+static Value *registry_find(GC *gc, Closure *program, Value *path) {
+    Value *registry = get_hidden(gc, program, KEY_REGISTRY);
+    if (registry == NULL) return NULL;
+    for (; !is_nil(registry); registry = list_tail(registry)) {
+        Value *entry = list_head(registry);
+        if (values_equal(list_head(entry), path)) return list_index(entry, 1);
+    }
+    return NULL;
+}
+
+LYRA_NORETURN static void panic_cycle(GC *gc, Value *chain, Value *path) {
+    UT_string *text = gc_alloc_string(gc);
+    GC_ROOT(gc, text);  // the panic restores the shadow stack
+    // Start the cycle where `path` first appears; what comes before it only
+    // led there.
+    while (!values_equal(list_head(chain), path)) chain = list_tail(chain);
+    for (; !is_nil(chain); chain = list_tail(chain)) {
+        utstring_printf(text, "%s -> ", string_body(list_head(chain)));
+    }
+    utstring_printf(text, "%s", string_body(path));
+    lyra_panic("import cycle: %s", utstring_body(text));
+}
+
+static Value *read_module_file(GC *gc, Value *path, const char *library) {
+    FILE *file = platform_fopen_utf8(string_body(path), "rb");
+    if (file == NULL) {
+        if (library != NULL) {
+            lyra_panic("import: no library `%s` (looked for \"%s\")", library, string_body(path));
+        }
+        lyra_panic("import: could not open \"%s\"", string_body(path));
+    }
+    size_t capacity = 4096, length = 0;
+    char *buffer = malloc(capacity);
+    bool ok = buffer != NULL;
+    while (ok) {
+        if (length == capacity) {
+            char *grown = realloc(buffer, capacity * 2);
+            if (!grown) { ok = false; break; }
+            buffer = grown;
+            capacity *= 2;
+        }
+        size_t n = fread(buffer + length, 1, capacity - length, file);
+        length += n;
+        if (n == 0) break;
+    }
+    if (ferror(file)) ok = false;
+    fclose(file);
+    if (!ok) {
+        free(buffer);
+        lyra_panic("import: could not read \"%s\"", string_body(path));
+    }
+    UT_string *contents = gc_alloc_string(gc);
+    size_t bom = source_bom_length(buffer, length);  // a leading UTF-8 BOM is skipped
+    utstring_bincpy(contents, buffer + bom, length - bom);
+    free(buffer);
+    return make_string(gc, contents);
+}
+
+// Every form in `source` (a string named `path`), in order. Panics on a
+// parse error, after the parser has printed it.
+static Value *read_module_forms(GC *gc, Value *source, Value *path) {
+    UT_string *code = source->data.as_string;
+    ParseSource src;
+    parse_source_init(&src, utstring_body(code), utstring_len(code));
+    src.source_id = srcpos_source_id(string_body(path));
+    Value *forms = NIL;
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, source);
+    GC_ROOT(gc, forms);
+    for (;;) {
+        ParseStatus status;
+        Value *form = parse_next(gc, &src, &status, false);
+        if (status == PARSE_EOF) break;
+        if (status != PARSE_OK) {
+            lyra_panic("import: could not parse \"%s\"", string_body(path));
+        }
+        forms = gc_alloc_cons_value(gc, form, forms);
+    }
+    forms = list_reverse(gc, forms);
+    gc_root_restore(gc, roots);
+    return forms;
+}
+
+static bool is_special_form(Value *value, Intrinsic intrinsic) {
+    return value != NULL && value->type == TYPE_MACRO && value->data.as_macro->type == INTRINSIC_MACRO &&
+           value->data.as_macro->data.as_intrinsic == intrinsic;
+}
+
+// The value `form`'s head symbol is bound to in `closure`, or NULL.
+static Value *head_binding(Closure *closure, Value *form) {
+    if (form->type != TYPE_CONS || is_nil(form)) return NULL;
+    Value *head = list_head(form);
+    if (head->type != TYPE_SYMBOL) return NULL;
+    return get_var(closure, head->data.as_symbol);
+}
+
+static bool is_import_form(Closure *closure, Value *form) {
+    return is_special_form(head_binding(closure, form), &intrinsic_import);
+}
+
+// Evaluate one top-level form of a module, which must be a definition:
+// `define`, `define-macro`, `export` or `import`, a macro call that expands
+// to one (`fn`), or a `begin` of definitions, whose forms are taken one by
+// one as if written at the top level.
+static void eval_module_form(GC *gc, Closure *defs, Value *form) {
+    stack_guard_check();
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, form);
+    for (;;) {
+        Value *bound = head_binding(defs, form);
+        if (is_special_form(bound, &intrinsic_define) || is_special_form(bound, &intrinsic_define_macro) ||
+            is_special_form(bound, &intrinsic_export) || is_special_form(bound, &intrinsic_import)) {
+            eval_s_expr(gc, defs, form);
+            break;
+        }
+        if (is_special_form(bound, &intrinsic_begin)) {
+            for (Value *rest = list_tail(form); !is_nil(rest); rest = list_tail(rest)) {
+                eval_module_form(gc, defs, list_head(rest));
+            }
+            break;
+        }
+        if (bound != NULL && bound->type == TYPE_MACRO && bound->data.as_macro->type == DERIVED_MACRO) {
+            bool expanded = false;
+            Value *expansion = macroexpand_1(gc, defs, form, &expanded);
+            if (expansion != NULL && expanded) {
+                form = expansion;
+                continue;
+            }
+        }
+        SrcLoc at = srcpos_of(form);
+        if (at.pos != 0) srcpos_current = at;
+        lyra_panic("a module may contain only definitions (define, define-macro, fn, export, import) at its "
+                   "top level, but got %s",
+                   utstring_body(repr(gc, form)));
+    }
+    gc_root_restore(gc, roots);
+}
+
+// Load the module at `path` (normalized), unless `program` has it already,
+// and return its M as an eval-env. `chain` leads to the importer.
+static Value *load_module(GC *gc, Closure *program, Value *chain, Value *path, const char *library) {
+    Value *loaded = registry_find(gc, program, path);
+    if (loaded != NULL) return loaded;
+    if (chain_contains(chain, path)) panic_cycle(gc, chain, path);
+
+    Value *source = NULL, *forms = NULL, *own_chain = NULL, *program_env = NULL, *frame_env = NULL;
+    Value *entry = NULL, *registry = NULL;
+    Closure *meta = NULL, *defs = NULL;
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, program);
+    GC_ROOT(gc, chain);
+    GC_ROOT(gc, path);
+    GC_ROOT(gc, source);
+    GC_ROOT(gc, forms);
+    GC_ROOT(gc, own_chain);
+    GC_ROOT(gc, program_env);
+    GC_ROOT(gc, frame_env);
+    GC_ROOT(gc, entry);
+    GC_ROOT(gc, registry);
+    GC_ROOT(gc, meta);
+    GC_ROOT(gc, defs);
+
+    // Read and parse the whole file first, so a syntax error anywhere stops
+    // the import before any of it runs.
+    source = read_module_file(gc, path, library);
+    forms = read_module_forms(gc, source, path);
+
+    meta = make_closure(gc, NULL);
+    prelude(gc, meta);
+    defs = make_closure(gc, meta);
+    own_chain = list_reverse(gc, chain);
+    own_chain = gc_alloc_cons_value(gc, path, own_chain);
+    own_chain = list_reverse(gc, own_chain);
+    program_env = make_eval_env(gc, program);
+    frame_env = make_eval_env(gc, defs);
+    set_hidden(gc, meta, KEY_FILE, path);
+    set_hidden(gc, meta, KEY_CHAIN, own_chain);
+    set_hidden(gc, meta, KEY_PROGRAM, program_env);
+    set_hidden(gc, meta, KEY_FRAME, frame_env);
+    set_hidden(gc, meta, KEY_EXPORTS, NIL);
+
+    SrcLoc saved = srcpos_current;
+    // Imports first, wherever they are written, so every definition sees
+    // them; then the definitions, in order.
+    for (Value *rest = forms; !is_nil(rest); rest = list_tail(rest)) {
+        if (is_import_form(defs, list_head(rest))) {
+            eval_s_expr(gc, defs, list_head(rest));
+        }
+    }
+    for (Value *rest = forms; !is_nil(rest); rest = list_tail(rest)) {
+        if (!is_import_form(defs, list_head(rest))) {
+            eval_module_form(gc, defs, list_head(rest));
+        }
+    }
+
+    // Every exported name must be defined in the module (by a definition or
+    // an import), checked once the whole file has run.
+    for (Value *exports = get_hidden(gc, meta, KEY_EXPORTS); !is_nil(exports); exports = list_tail(exports)) {
+        Value *name = list_head(exports);
+        if (get_own_var(defs, name->data.as_symbol) == NULL) {
+            SrcLoc at = srcpos_of(name);
+            if (at.pos != 0) srcpos_current = at;
+            lyra_panic("export: `%s` is not defined in \"%s\"", utstring_body(name->data.as_symbol),
+                       string_body(path));
+        }
+    }
+    srcpos_current = saved;
+
+    // Registered only now that it has loaded completely
+    entry = gc_alloc_cons_value(gc, frame_env, NIL);
+    entry = gc_alloc_cons_value(gc, path, entry);
+    registry = get_hidden(gc, program, KEY_REGISTRY);
+    registry = gc_alloc_cons_value(gc, entry, registry == NULL ? NIL : registry);
+    set_hidden(gc, program, KEY_REGISTRY, registry);
+
+    gc_root_restore(gc, roots);
+    return frame_env;
+}
+
+static bool symbol_list_contains(Value *list, Value *sym) {
+    for (; !is_nil(list); list = list_tail(list)) {
+        if (symbol_eq(list_head(list), sym)) return true;
+    }
+    return false;
+}
+
+LYRA_NORETURN static void panic_not_exported(GC *gc, Value *path, Value *name, Closure *module_defs,
+                                             Value *exports) {
+    UT_string *text = gc_alloc_string(gc);
+    GC_ROOT(gc, text);  // the panic restores the shadow stack
+    if (get_own_var(module_defs, name->data.as_symbol) != NULL) {
+        utstring_printf(text, "it is defined there but not exported");
+    } else if (is_nil(exports)) {
+        utstring_printf(text, "it exports nothing");
+    } else {
+        utstring_printf(text, "it exports ");
+        for (Value *e = exports; !is_nil(e); e = list_tail(e)) {
+            utstring_printf(text, "%s`%s`", e == exports ? "" : ", ", utstring_body(list_head(e)->data.as_symbol));
+        }
+    }
+    lyra_panic("import: \"%s\" does not export `%s` (%s)", string_body(path),
+               utstring_body(name->data.as_symbol), utstring_body(text));
+}
+
+// Load the module at `path` and bind `names` from it in `top->defs`.
+// `library` is the library name for messages, NULL for a file import.
+static void import_names(GC *gc, TopLevel *top, Value *path, Value *names, const char *library) {
+    Value *module_env = load_module(gc, top->program, top->chain, path, library);
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, module_env);
+    Closure *module_defs = module_env->data.as_eval_env;
+    Value *exports = get_hidden(gc, module_defs->parent, KEY_EXPORTS);
+    for (; !is_nil(names); names = list_tail(names)) {
+        Value *name = list_head(names);
+        if (!symbol_list_contains(exports, name)) {
+            SrcLoc at = srcpos_of(name);
+            if (at.pos != 0) srcpos_current = at;
+            panic_not_exported(gc, path, name, module_defs, exports);
+        }
+        set_var(gc, top->defs, name->data.as_symbol, get_own_var(module_defs, name->data.as_symbol));
+    }
+    gc_root_restore(gc, roots);
+}
+
+#define IMPORT_USAGE "(import \"file.lyra\" (name ...)) or (import library (name ...))"
+
+Value *intrinsic_import(GC *gc, Closure *closure, Value *args) {
+    // (import "path.lyra" (name ...)) or (import library (name ...))
+    if (list_length(args) != 2) {
+        lyra_panic("import expects a module and a list of names, as " IMPORT_USAGE ", but got %d arguments",
+                   list_length(args));
+    }
+    Value *spec = list_index(args, 0);
+    Value *names = list_index(args, 1);
+    if (spec->type != TYPE_STRING && spec->type != TYPE_SYMBOL) {
+        lyra_panic("import expects a file path string or a library name, as " IMPORT_USAGE ", but got %s",
+                   utstring_body(repr(gc, spec)));
+    }
+    if (names->type != TYPE_CONS) {
+        lyra_panic("import expects a list of names to import, as " IMPORT_USAGE ", but got %s",
+                   utstring_body(repr(gc, names)));
+    }
+    for (Value *rest = names; !is_nil(rest); rest = list_tail(rest)) {
+        if (rest->type != TYPE_CONS) {
+            lyra_panic("import expects a list of names to import, but got %s", utstring_body(repr(gc, names)));
+        }
+        Value *name = list_head(rest);
+        if (name->type != TYPE_SYMBOL) {
+            lyra_panic("import expects symbols to import, but got %s", utstring_body(repr(gc, name)));
+        }
+        if (is_throwaway_param(name)) {
+            lyra_panic("import cannot import `_`: it is a throwaway and cannot be read");
+        }
+        if (symbol_list_contains(list_tail(rest), name)) {
+            lyra_panic("import: `%s` is listed twice", utstring_body(name->data.as_symbol));
+        }
+    }
+
+    TopLevel top;
+    find_top_level(gc, closure, "import", &top);
+    Value *path = NULL;
+    Value *dir = NULL;
+    UT_string *rel = NULL;
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, top.chain);
+    GC_ROOT(gc, path);
+    GC_ROOT(gc, dir);
+    GC_ROOT(gc, rel);
+    const char *library = NULL;
+    if (spec->type == TYPE_STRING) {
+        // A file, relative to the importing file's directory
+        const char *text = string_body(spec);
+        if (memchr(text, 0, utstring_len(spec->data.as_string)) != NULL) {
+            lyra_panic("import: a path cannot contain a NUL byte");
+        }
+        if (text[0] == '\0') {
+            lyra_panic("import expects a file path, but got an empty string");
+        }
+        dir = top.file != NULL ? dir_of(gc, string_body(top.file)) : string_value(gc, "");
+        path = normalize_path(gc, string_body(dir), text);
+    } else {
+        // A library: `lib/NAME.lyra` beside the program's entry file
+        library = utstring_body(spec->data.as_symbol);
+        Value *entry = get_hidden(gc, top.program, KEY_FILE);
+        dir = entry != NULL && entry->type == TYPE_STRING ? dir_of(gc, string_body(entry)) : string_value(gc, "");
+        rel = gc_alloc_string(gc);
+        utstring_printf(rel, "%s%s%s", LIBRARY_DIR, library, MODULE_EXTENSION);
+        path = normalize_path(gc, string_body(dir), utstring_body(rel));
+    }
+    import_names(gc, &top, path, names, library);
+    gc_root_restore(gc, roots);
+    return NIL;
+}
+
+Value *intrinsic_export(GC *gc, Closure *closure, Value *args) {
+    // (export name ...): record names for importers; checked at the end of
+    // the module's load
+    for (Value *rest = args; !is_nil(rest); rest = list_tail(rest)) {
+        Value *name = list_head(rest);
+        if (name->type != TYPE_SYMBOL) {
+            lyra_panic("export expects symbols, but got %s", utstring_body(repr(gc, name)));
+        }
+        if (is_throwaway_param(name)) {
+            lyra_panic("export cannot export `_`: it is a throwaway and cannot be read");
+        }
+    }
+    TopLevel top;
+    find_top_level(gc, closure, "export", &top);
+    if (top.meta == NULL) {
+        return NIL;  // the entry file, the REPL or a context: nobody imports it
+    }
+    Value *exports = get_hidden(gc, top.meta, KEY_EXPORTS);
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, exports);
+    // Kept in the order written (for messages); a repeated name is listed once
+    Value *added = list_reverse(gc, exports);
+    GC_ROOT(gc, added);
+    for (Value *rest = args; !is_nil(rest); rest = list_tail(rest)) {
+        if (!symbol_list_contains(added, list_head(rest))) {
+            added = gc_alloc_cons_value(gc, list_head(rest), added);
+        }
+    }
+    set_hidden(gc, top.meta, KEY_EXPORTS, list_reverse(gc, added));
+    gc_root_restore(gc, roots);
+    return NIL;
+}

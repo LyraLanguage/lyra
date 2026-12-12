@@ -2,11 +2,11 @@
 
 A functional-first programming language with modern ergonomics, aiming for high performance and native concurrency.
 
-**Status**: Early development. Today Lyra is a tree-walking interpreter in C for a Lisp-syntax core: immutable lists, persistent dicts and sets, guaranteed tail calls, pattern matching, macros, multi-file modules and built-in documentation, on a mark-and-sweep garbage collector. That interpreter is scaffolding: the language described in [DESIGN.md](DESIGN.md), with indentation-based syntax, a type system, a compiler and native concurrency, is still ahead.
+**Status**: Early development. Today Lyra is a tree-walking interpreter in C for a Lisp-syntax core: immutable lists, persistent dicts and sets, guaranteed tail calls, pattern matching, macros, file modules and built-in documentation, on a mark-and-sweep garbage collector. That interpreter is scaffolding: the language described in [DESIGN.md](DESIGN.md), with indentation-based syntax, a type system, a compiler and native concurrency, is still ahead.
 
 ## A taste of Lyra
 
-Save this as `taste.lyra` in the repository root (the `import` loads the example module in [`math/`](math/)):
+Save this as `taste.lyra` in the repository root (the `import` loads the example library [`lib/math.lyra`](lib/math.lyra), from the `lib` directory beside the program):
 
 ```lisp
 (import math (square))

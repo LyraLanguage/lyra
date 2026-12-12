@@ -4,67 +4,39 @@
 
 [Reference index](index.md)
 
-Multi-file modules: [`module`](#module) declares exports, [`import`](#import) loads a module's directory and binds the names asked for.
-
-<a id="module"></a>
-
-## `module`
-
-*special form*
-
-```lisp
-(module name (export *symbols) *body)
-```
-
-Declare part of module `name`: evaluate the body, then register the exported names.
-
-The body is evaluated in the current scope. Each exported symbol must be defined by then, or `module` panics. Several files may declare the same module; their exports merge. Returns the last body form's value. Example: `(module math (export square) (define square (lambda (x) (* x x))))`.
+A module is one file. It contains only definitions, says which of them other files may use with [`export`](#export), and uses other modules' exports with [`import`](#import).
 
 <a id="import"></a>
 
 ## `import`
 
-*macro*
+*special form*
 
 ```lisp
-(import module-name symbols)
+(import "path.lyra" (*names))
+(import library (*names))
 ```
 
-Load the module `module-name` and bind the listed `symbols` in the current scope.
+Load a module and bind the listed names, which it must export, in the current file.
 
-`(import math (square cube))` evaluates every file in the directory `math/` (relative to the working directory) the first time, then defines `square` and `cube` from the module's exports. A module is loaded once; [`/`](arithmetic.md#slash) in the name reaches nested directories. A name the module doesn't export is bound to [`nil`](lists.md#nil).
+`(import "util/text.lyra" (split join))` loads the file `util/text.lyra`, relative to the directory of the file the `import` is written in (the working directory at the REPL and for `-c`). `(import math (square))`, with a bare name, loads the library `lib/math.lyra` from the `lib` directory beside the program's entry file; [`/`](arithmetic.md#slash) in the name reaches subdirectories. Returns [`nil`](lists.md#nil).
 
-<a id="star-module-exports-star"></a>
+- A module is loaded once per program, the first time it is imported, and every importer shares it. Its definitions see each other and its own imports, never the importer's names, so an imported function works even if it calls one you didn't import.
+- Importing a name the module doesn't export panics, and so does an import cycle (a module that imports itself, directly or through others): the message names the cycle.
+- `import` is allowed only at the top level of a file, not inside a function. In a module, every `import` takes effect before the module's definitions run, wherever it is written; in the program's entry file and at the REPL it takes effect where it is.
+- Known gap (#122, Q9): an imported macro's expansion is evaluated in the importer, so it can only use names the importer can see, not its own module's private ones.
 
-## `*module-exports*`
+<a id="export"></a>
 
-*value*
+## `export`
 
-Internal: the registry of module exports that [`module`](#module) fills and [`import`](#import) reads.
-
-A list of `(module-name exports)` entries, where `exports` is a list of `(symbol value)` pairs.
-
-<a id="load-files"></a>
-
-## `load-files`
-
-*function*
+*special form*
 
 ```lisp
-(load-files module-str files-list)
+(export *names)
 ```
 
-Internal helper of [`import`](#import): evaluate each file named in `files-list`, relative to the directory `module-str`.
+Make names defined in this module available to files that import it.
 
-<a id="load-module-dir"></a>
-
-## `load-module-dir`
-
-*function*
-
-```lisp
-(load-module-dir module-str)
-```
-
-Internal helper of [`import`](#import): evaluate every file in the directory `module-str`.
+Allowed anywhere at a module's top level, any number of times. Each name must be defined in the module by the time it has loaded, by a definition or by an [`import`](#import) (so a module can re-export what it imports), or importing the module panics. A module may contain only definitions at its top level: [`define`](definitions.md#define), [`define-macro`](definitions.md#define-macro), [`fn`](definitions.md#fn) (or another macro that expands to definitions), `export` and [`import`](#import); anything else panics when the module is loaded. In the program's entry file and at the REPL, `export` does nothing. Returns [`nil`](lists.md#nil).
 

@@ -796,8 +796,7 @@ START_TEST(test_paths_reject_nul)
     ck_assert_panics(&in, "(write-file \"a\\0b\" \"x\")", "write-file: a path cannot contain a NUL byte");
     ck_assert_panics(&in, "(load-file \"a\\0b\")", "load-file: a path cannot contain a NUL byte");
     ck_assert_panics(&in, "(list-directory \".\\0\")", "list-directory: a path cannot contain a NUL byte");
-    // The module loader goes through load-file / list-directory
-    ck_assert_panics(&in, "(load-module-dir \"no\\0such\")", "list-directory: a path cannot contain a NUL byte");
+    ck_assert_panics(&in, "(import \"no\\0such\" (x))", "import: a path cannot contain a NUL byte");
     // A missing file without a NUL still fails the ordinary way
     ck_assert(run(&in, "(read-file \"no-such-file.tmp\")") == NIL);
     interp_free(&in);

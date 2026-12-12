@@ -1,6 +1,6 @@
 # builtins/: intrinsics and the prelude
 
-Every name a Lyra program starts with. `prelude.c` binds them: C intrinsics (functions and special forms) and definitions written in Lyra (`fn`, `let`, `map`, `import`, ...). The C side is split by area: `intrinsics.c` (core forms, arithmetic, lists, I/O, `match`, `module`), `intrinsics_dict.c`, `intrinsics_string.c`, `intrinsics_read.c` (`read`/`read-many`, and `%source-position`, the compiler's view of where a form was written, #66) and `intrinsics_eval.c` (`%make-eval-env`/`%eval`).
+Every name a Lyra program starts with. `prelude.c` binds them: C intrinsics (functions and special forms) and definitions written in Lyra (`fn`, `let`, `map`, `import`, ...). The C side is split by area: `intrinsics.c` (core forms, arithmetic, lists, I/O, `match`), `intrinsics_module.c` (`import`, `export` and the module loader), `intrinsics_dict.c`, `intrinsics_string.c`, `intrinsics_read.c` (`read`/`read-many`, and `%source-position`, the compiler's view of where a form was written, #66) and `intrinsics_eval.c` (`%make-eval-env`/`%eval`).
 
 What each built-in does is in its doc string ([../doc/doc_builtins.c](../doc/doc_builtins.c)) and the generated [docs/reference/](../../docs/reference/index.md). This file is about writing them.
 
@@ -17,19 +17,21 @@ What each built-in does is in its doc string ([../doc/doc_builtins.c](../doc/doc
 
 ## Writing prelude macros
 - **Hygiene:** a symbol written literally in a quasiquote template that the caller didn't supply needs a `gensym`, or it can capture or collide with the caller's variables. Symbols used only while expanding (before the template) are safe. In a macro-defining macro, an outer gensym reaches the inner template as `,',g` and is shared by every inner expansion; a fresh one per inner expansion needs a `gensym` call in the inner macro's body.
-- **Never build a gensym'd name as text** (`string`, `symbol`, `%eval-string`): that makes an interned symbol and loses the hygiene. `import`'s `*module-loaded-<name>*` markers are interned on purpose, because every import of a module must find the same one.
-- A prelude macro must not bind helper names in the importer's scope: hoist helpers to the prelude, as `import` does with `%module-lookup`/`%find-export` (#144).
+- **Never build a gensym'd name as text** (`string`, `symbol`, `%eval-string`): that makes an interned symbol and loses the hygiene.
+- A prelude macro must not bind helper names in the caller's scope: hoist helpers to the prelude (#144).
 
-## Modules
-- `module` is an intrinsic special form (`intrinsic_module`): it evaluates its body in the current closure, then merges the listed exports into `*module-exports*` in the **root** closure (it walks up the parent chain), shaped `((name ((sym val) ...)) ...)`. Several files may declare the same module; their exports merge.
-- `import` is a Lyra macro in `prelude.c`: unless `*module-loaded-<name>*` is defined, it loads every file in the `name/` directory (`load-module-dir` → `load-files` → `list-directory`, `load-file`, `%eval-string`), then `define`s each requested name in the importer's scope.
-- `%eval-string` evaluates in the **caller's** scope; the loader relies on that. Its optional second argument names the source (the file's path), so a panic in a module says which file (#66).
-- Module names are `/`-separated segments matching `[a-zA-Z][a-zA-Z0-9_]*` (`web/http/client`): underscores, not hyphens (which may be infix minus in a future syntax), and `/`, not `.` (reserved for record access). Nothing enforces this yet.
-- Known limits: a module's free names resolve in the importer's scope (#143, #122), there's no namespace isolation, re-export or qualified access, and the directory must exist.
+## Modules (#122)
+What a user sees is in the `import` and `export` doc strings. How the loader (`intrinsics_module.c`) keeps it true:
+- **A module is a file, loaded into a context of its own:** a fresh root closure P with its own `prelude()` run, and a child frame M of P for the module's definitions. Its functions close over M, so a module's free names never resolve in the importer. `get_own_var(M, name)` is "defined in this module" (a definition or an import), which is what `export` requires; a prelude name seen through P doesn't count.
+- **Bookkeeping is hidden `%` bindings, not evaluator state.** P holds `%module-file`, `%module-chain`, `%module-program`, `%module-exports` and `%module-frame`. A closure is a module's top level exactly when its parent is a root whose `%module-frame` is that closure; otherwise only a root closure (a program: the global closure or a `%make-eval-env` context) is a top level. `import` and `export` panic anywhere else.
+- **The registry, `%modules`, lives on the program root**, so each context loads its own instances. A module is registered only after it has loaded completely, and the cycle check walks the importer's chain, never the registry. So a panic mid-load leaves no state behind, and importing again retries. Keep both properties if you change loading.
+- **Load order:** read and parse the whole file (a parse error stops the import before anything runs), evaluate its literal top-level `import` forms, then every other form through `eval_module_form`, which accepts `define`, `define-macro`, `export`, `import`, a `begin` (its forms checked one by one) or a derived macro call that expands to one of those, and panics at anything else. Then check the exports.
+- **Paths are normalized lexically** (`/` separators, `.` and `..` folded), so a file has one name however it was reached. That name is the registry key, the cycle report's spelling and the source name in panic locations. The entry file's path comes from `module_set_entry_file` (`module.h`), which `main.c` calls; without one (REPL, `-c`, tests) paths are relative to the working directory.
+- **Known gap (Q9 on #122):** a macro's expansion is evaluated in the importer, so it can only use names the importer can see. `test_module.c` pins this until Q9 is decided.
 
 ## Evaluation contexts (`%make-eval-env`, `%eval`; #46)
 For the self-hosted compiler (#40), which must run user macro definitions without them clobbering its own.
-- A context is a fresh root closure with its own run of `prelude()`, so it sees the prelude and nothing of the caller, and its definitions persist across `%eval` calls on it. Module state (`*module-exports*`, load markers) is per context.
+- A context is a fresh root closure with its own run of `prelude()`, so it sees the prelude and nothing of the caller, and its definitions persist across `%eval` calls on it. The module registry is per context. A module's own context is built the same way.
 - `%eval` evaluates a **copy** of the form's conses (`copy_code`), so the caller's data never carries macro memos, and evaluates it in tail position.
 - `TYPE_EVAL_ENV` is opaque: identity equality, unhashable, prints `<eval-env>`. `gc_trace` keeps the whole environment alive through it.
 - One `gensym` counter per interpreter (`GC`), so symbols made inside and outside contexts never collide.

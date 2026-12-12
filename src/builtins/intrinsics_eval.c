@@ -10,9 +10,8 @@
 // sees exactly the prelude (not the caller's definitions), its definitions
 // persist across `%eval` calls on that context and are invisible outside it,
 // and redefining a prelude name rebinds it only in the context. Because the
-// context has its own root, the module system's root-level state
-// (`*module-exports*`, and the `*module-loaded-<name>*` markers `import`
-// defines) is per context as well. See builtins/README.md, "Evaluation contexts".
+// context has its own root, the registry of loaded modules (`%modules`,
+// intrinsics_module.c) is per context as well. See builtins/README.md, "Evaluation contexts".
 
 #include "builtins/intrinsics.h"
 #include "eval/eval.h"
