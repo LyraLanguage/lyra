@@ -7,7 +7,7 @@
 //   * '_' only between two digits, in every digit run
 //   * an exponent or a '.' makes a float (strtof semantics, bit for bit);
 //     float overflow is +-inf, underflow 0.0
-//   * '-' prefix allowed on every form (-0xFF is accepted; open question Q4)
+//   * '-' prefix allowed on every form (-0xFF is accepted; decided, #186 Q4)
 //   * an int outside int32 is an error; leading zeros on a decimal int are an
 //     error (00.5 is fine)
 //   * a token starting with a digit, or '-' and a digit, must be a well-formed
@@ -85,7 +85,14 @@ static int cap_fd = -1, saved_stderr = -1;
 static char cap_path[64];
 
 static void cap_stop(void);
+// A failed assertion exits the forked test without reaching cap_stop, so this
+// removes the capture file then.
+static void cap_cleanup_at_exit(void) {
+    if (cap_fd >= 0) remove(cap_path);
+}
 static void cap_start(void) {
+    static bool registered = false;
+    if (!registered) { atexit(cap_cleanup_at_exit); registered = true; }
     if (cap_fd >= 0) cap_stop();   // a failed assertion in the last test left it open
     fflush(stderr);
     // per process, so the default and heavy runs can go in parallel
@@ -733,7 +740,7 @@ START_TEST(test_table_of_literals)
         // the model agrees with the table
         Num mn = model_number(r->text, strlen(r->text));
         ck_assert_msg(mn.kind == r->kind && (r->kind != K_OK || (mn.is_float == r->is_float &&
-                      (r->is_float ? mn.fbits == r->fbits : mn.ival == r->ival))),
+                                                                 (r->is_float ? mn.fbits == r->fbits : mn.ival == r->ival))),
                       "model disagrees with the table on %s", r->text);
         // and so does the reader, alone, in a list, and with a quote
         const char *wraps[][2] = {{"", ""}, {"(", ")"}, {"'", ""}, {"(a ", " b)"}, {"", "\n"}, {"", "\r\n"}};
