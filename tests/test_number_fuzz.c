@@ -7,7 +7,7 @@
 //   * '_' only between two digits, in every digit run
 //   * an exponent or a '.' makes a float (strtof semantics, bit for bit);
 //     float overflow is +-inf, underflow 0.0
-//   * '-' prefix allowed on every form (-0xFF is accepted; open question Q4)
+//   * '-' prefix allowed on every form (-0xFF is accepted; decided, #186 Q4)
 //   * an int outside int32 is an error; leading zeros on a decimal int are an
 //     error (00.5 is fine)
 //   * a token starting with a digit, or '-' and a digit, must be a well-formed
@@ -85,7 +85,15 @@ static int cap_fd = -1, saved_stderr = -1;
 static char cap_path[64];
 
 static void cap_stop(void);
+// A failed assertion exits the forked test without reaching cap_stop, so this
+// restores stderr and removes the capture file then (closing it first, which
+// Windows needs before a remove).
+static void cap_cleanup_at_exit(void) {
+    if (cap_fd >= 0) cap_stop();
+}
 static void cap_start(void) {
+    static bool registered = false;
+    if (!registered) { atexit(cap_cleanup_at_exit); registered = true; }
     if (cap_fd >= 0) cap_stop();   // a failed assertion in the last test left it open
     fflush(stderr);
     // per process, so the default and heavy runs can go in parallel
@@ -441,8 +449,8 @@ static void check_input(GC *gc, const unsigned char *buf, size_t n, const char *
     ParseStatus got;
     size_t last_pos = 0;
     for (;;) {
-            Value *v = parse_next(gc, &src, &got, false);
-            ck_assert_msg((v != NULL) == (got == PARSE_OK), "%s: value/status mismatch on \"%s\"", ctx, shown);
+        Value *v = parse_next(gc, &src, &got, false);
+        ck_assert_msg((v != NULL) == (got == PARSE_OK), "%s: value/status mismatch on \"%s\"", ctx, shown);
         ck_assert_msg(src.pos <= n, "%s: pos past the end on \"%s\"", ctx, shown);
         if (got != PARSE_OK) break;
         ck_assert_msg(src.pos > last_pos, "%s: no progress on \"%s\"", ctx, shown);
@@ -481,7 +489,7 @@ static void check_input(GC *gc, const unsigned char *buf, size_t n, const char *
                     w.kind = K_OK;
                     if (x->type == TYPE_INT) w.ival = x->data.as_int;
                     else { w.is_float = true; memcpy(&w.fbits, &x->data.as_float, 4); }
-                                    check_round_trip(gc, x, &w, ctx);
+                    check_round_trip(gc, x, &w, ctx);
                     seen++;
                 }
             }
