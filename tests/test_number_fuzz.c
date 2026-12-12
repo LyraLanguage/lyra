@@ -85,9 +85,10 @@ static int cap_fd = -1, saved_stderr = -1;
 static char cap_path[64];
 
 static void cap_stop(void);
-// A failed assertion exits the forked test without reaching cap_stop, so this
-// restores stderr and removes the capture file then (closing it first, which
-// Windows needs before a remove).
+// A failed assertion ends the test without reaching cap_stop (it exits the
+// forked test, or in no-fork mode ends the whole run), so this restores stderr
+// and removes the capture file then (closing it first, which Windows needs
+// before a remove).
 static void cap_cleanup_at_exit(void) {
     if (cap_fd >= 0) cap_stop();
 }

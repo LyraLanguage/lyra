@@ -3550,7 +3550,9 @@ START_TEST(test_exec_context_isolates_panic_state)
     memset(&ctx_seen, 0, sizeof ctx_seen);
 
     // An outer handler stays installed in the main context while another
-    // context runs: a panic there must not reach it
+    // context runs: a panic there must not reach it. Checked below by counting
+    // landings here (exactly one, after the task's panic was caught, carrying
+    // the main context's own message).
     PanicHandler outer;
     panic_push(&outer, &gc);
     if (setjmp(outer.env) == 0) {
@@ -3594,6 +3596,9 @@ START_TEST(test_exec_context_isolates_panic_state)
         // and the outer handler still catches the main context's panics
         lyra_panic("to outer");
     } else {
+        // Back on the main context first, so a wrong landing (still inside the
+        // task context) can't leave its state installed for later tests
+        if (exec_context_current() != main_ctx) exec_context_set_current(main_ctx);
         // Every landing here is recorded: the task's panic must not be one
         ctx_seen.outer_landings++;
         if (ctx_seen.outer_landings == 1) {
