@@ -395,6 +395,11 @@ run("-c: a leading BOM is not stripped" EXPECT_STATUS 1
 run("read: a BOM in the string is not stripped" EXPECT_STATUS 1
     EXPECT_ERR_CONTAINS "undefined variable" ARGS -c "(eval (read \"﻿x\"))")
 
+# ---- a CR-only file reports positions by line (#179) ----
+file(WRITE "${WORK}/cr-only.lyra" "(print 1)\r# a comment\r)\r")
+run("file: a CR-only file counts lines in an error position" EXPECT_STATUS 1
+    EXPECT_ERR_CONTAINS "Syntax error: unmatched ')' (line 3, column 1)" ARGS cr-only.lyra)
+
 # ---- panics say where they happened (#66) ----
 file(WRITE "${WORK}/pos-macro.lyra" "(define-macro add-one (lambda (x)\n  `(+ ,x one)))\n\n(define-macro twice (lambda (x)\n  `(begin (add-one ,x) (add-one ,x))))\n\n(twice 5)\n")
 run("file: a panic in a macro expansion names the template and the calls" EXPECT_STATUS 1
