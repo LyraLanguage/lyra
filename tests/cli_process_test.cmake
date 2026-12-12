@@ -475,6 +475,42 @@ run("file: importing a script is an error" EXPECT_STATUS 1
 file(WRITE "${WORK}/kinds/macro-defs.lyra" "(define-macro defs (lambda (a b) `(begin (define ,a 1) (define ,b 2))))\n(defs p q)\n(fn main () (print (+ p q)))\n")
 run("file: a macro that expands to definitions keeps the file a module" EXPECT_STATUS 0
     EXPECT_OUT "3" ARGS kinds/macro-defs.lyra)
+# Every unit (a file, a -c string, a REPL entry) resolves its literal
+# imports before anything else runs (#122 Q25): a module run directly and the
+# same module imported see the same thing, and a bad import fails before any
+# of the unit's effects.
+file(WRITE "${WORK}/kinds/hoist-lib.lyra" "(export double)\n(define double (lambda (x) (* 2 x)))\n(define secret 1)\n")
+file(WRITE "${WORK}/kinds/hoist.lyra" "(export answer)\n(define answer (double 21))\n(import \"hoist-lib.lyra\" (double))\n(fn main () (print \"answer: \" answer))\n")
+run("hoist: a module run directly sees an import written below its use" EXPECT_STATUS 0
+    EXPECT_OUT "answer: 42" ARGS kinds/hoist.lyra)
+file(WRITE "${WORK}/kinds/hoist-user.lyra" "(import \"hoist.lyra\" (answer))\n(print \"imported: \" answer)\n")
+run("hoist: the same module imported sees it too" EXPECT_STATUS 0
+    EXPECT_OUT "imported: 42" ARGS kinds/hoist-user.lyra)
+file(WRITE "${WORK}/kinds/hoist-script.lyra" "(print \"script: \" (double 4))\n(import \"hoist-lib.lyra\" (double))\n")
+run("hoist: a script's imports come first too" EXPECT_STATUS 0
+    EXPECT_OUT "script: 8" ARGS kinds/hoist-script.lyra)
+file(WRITE "${WORK}/kinds/before-missing.lyra" "(print \"before\")\n(import \"nowhere.lyra\" (x))\n")
+run("hoist: a missing module fails before the script prints" EXPECT_STATUS 1 EXPECT_OUT ""
+    EXPECT_ERR_CONTAINS "nowhere.lyra" ARGS kinds/before-missing.lyra)
+file(WRITE "${WORK}/kinds/before-cycle.lyra" "(print \"before\")\n(import \"cycle-back.lyra\" (y))\n")
+file(WRITE "${WORK}/kinds/cycle-back.lyra" "(export y)\n(import \"before-cycle.lyra\" (z))\n(define y 1)\n")
+run("hoist: an import cycle fails before the script prints" EXPECT_STATUS 1 EXPECT_OUT ""
+    EXPECT_ERR_CONTAINS "panic: import cycle: kinds/before-cycle.lyra -> kinds/cycle-back.lyra -> kinds/before-cycle.lyra" ARGS kinds/before-cycle.lyra)
+file(WRITE "${WORK}/kinds/before-unexported.lyra" "(print \"before\")\n(import \"hoist-lib.lyra\" (secret))\n")
+run("hoist: an unexported name fails before the script prints" EXPECT_STATUS 1 EXPECT_OUT ""
+    EXPECT_ERR_CONTAINS "secret" ARGS kinds/before-unexported.lyra)
+file(WRITE "${WORK}/kinds/before-macro.lyra" "(define-macro imp (lambda () `(import \"nowhere.lyra\" (x))))\n(print \"before\")\n(imp)\n")
+run("hoist: an import a macro writes takes effect where the macro call is" EXPECT_STATUS 1 EXPECT_OUT "before"
+    EXPECT_ERR_CONTAINS "nowhere.lyra" ARGS kinds/before-macro.lyra)
+run("hoist: a -c string is a unit" EXPECT_STATUS 0 EXPECT_OUT "8"
+    ARGS -c "(print (double 4)) (import \"kinds/hoist-lib.lyra\" (double))")
+run("hoist: a bad import fails before the -c string prints" EXPECT_STATUS 1 EXPECT_OUT ""
+    EXPECT_ERR_CONTAINS "nowhere.lyra" ARGS -c "(print \"before\") (import \"kinds/nowhere.lyra\" (x))")
+run("hoist: each REPL entry is a unit" EXPECT_STATUS 0 EXPECT_OUT "()\n8"
+    STDIN "(double 4) (import \"kinds/hoist-lib.lyra\" (double))\n")
+run("hoist: a bad import fails before its REPL entry prints, and the session goes on" EXPECT_STATUS 0 EXPECT_OUT "3"
+    EXPECT_ERR_CONTAINS "nowhere.lyra" STDIN "(print \"before\") (import \"kinds/nowhere.lyra\" (x))\n(+ 1 2)\n")
+
 run("file: an error in a prelude function is reported at the user's call" EXPECT_STATUS 1
     EXPECT_ERR_CONTAINS "panic: car expects a list, but got 1
   at line 1, column 1" ARGS -c "(map car (list 1 2))")

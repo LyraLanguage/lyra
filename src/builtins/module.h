@@ -25,5 +25,13 @@ void module_set_entry_file(GC *gc, Closure *root, const char *path);
 bool module_eval_entry_form(GC *gc, Closure *root, Value *form);
 void module_finish_entry(GC *gc, Closure *root, bool is_module);
 
+// `forms` (a list of top-level forms of one unit: a file, a `-c` string or
+// a REPL entry) reordered so its literal `import` forms (a list whose head is
+// bound to the `import` special form in `closure`) come first, each group in
+// its written order (#122, Q25). An `import` a macro call expands to isn't
+// literal: it takes effect where the call is. Every unit hoists its imports
+// before anything else runs, as the compiler will.
+Value *module_hoist_imports(GC *gc, Closure *closure, Value *forms);
+
 // How many modules the program root `program` has loaded (for tests).
 size_t module_loaded_count(GC *gc, Closure *program);

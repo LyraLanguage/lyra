@@ -24,7 +24,7 @@ Load a module and bind the listed names, which it must export, in the current fi
 - A module is loaded once per program, the first time it is imported, and every importer shares it, however each spells its path. Its definitions see each other and its own imports, never the importer's names, so an imported function works even if it calls one you didn't import.
 - Importing a name the module doesn't export panics and binds none of the names, and so does an import cycle (a module that imports itself, directly or through others): the message names the cycle.
 - Only a module can be imported: importing a script (a file with top-level code that isn't a definition) panics, naming the first such form.
-- `import` is allowed only at the top level of a file, not inside a function. In a module, every `import` takes effect before the module's definitions run, wherever it is written; in a script and at the REPL it takes effect where it is.
+- `import` is allowed only at the top level of a file, not inside a function. Every `import` written in a file takes effect before anything else in it runs, wherever it is written, in a module and a script alike, so a definition can use a name imported below it, and a failed import stops the file before any of its code has run. A `-c` string and each REPL entry work the same way. An `import` that a macro call expands to is the exception: it takes effect where the call is.
 - Known gap (#122, Q9, to be fixed): an imported macro's expansion is evaluated in the importer, so it can only use names the importer can see, not its own module's private ones.
 
 <a id="export"></a>

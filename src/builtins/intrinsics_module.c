@@ -420,6 +420,31 @@ static void note_script_form(GC *gc, Closure *root, Value *form) {
     if (get_hidden(gc, root, HIDDEN(KEY_FIRST_CODE)) == NULL) set_hidden(gc, root, HIDDEN(KEY_FIRST_CODE), form);
 }
 
+Value *module_hoist_imports(GC *gc, Closure *closure, Value *forms) {
+    Value *imports = NIL, *others = NIL;
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, closure);
+    GC_ROOT(gc, forms);
+    GC_ROOT(gc, imports);
+    GC_ROOT(gc, others);
+    for (Value *rest = forms; !is_nil(rest); rest = list_tail(rest)) {
+        Value *form = list_head(rest);
+        if (is_import_form(closure, form)) {
+            imports = gc_alloc_cons_value(gc, form, imports);
+        } else {
+            others = gc_alloc_cons_value(gc, form, others);
+        }
+    }
+    // Both are reversed: put the others back in order, then push the
+    // imports onto the front, last first
+    others = list_reverse(gc, others);
+    for (; !is_nil(imports); imports = list_tail(imports)) {
+        others = gc_alloc_cons_value(gc, list_head(imports), others);
+    }
+    gc_root_restore(gc, roots);
+    return others;
+}
+
 // What a file is decides how it runs (#122, Q20 (d)): a file whose top
 // level is only definitions is a module, anything else makes it a script.
 // A definition is `define`, `define-macro`, `export` or `import`, a macro
@@ -523,15 +548,9 @@ static Value *load_module(GC *gc, Closure *program, Value *chain, Value *path, V
     SrcLoc saved = srcpos_current;
     // Imports first, wherever they are written, so every definition sees
     // them; then the definitions, in order.
+    forms = module_hoist_imports(gc, defs, forms);
     for (Value *rest = forms; !is_nil(rest); rest = list_tail(rest)) {
-        if (is_import_form(defs, list_head(rest))) {
-            eval_s_expr(gc, defs, list_head(rest));
-        }
-    }
-    for (Value *rest = forms; !is_nil(rest); rest = list_tail(rest)) {
-        if (!is_import_form(defs, list_head(rest))) {
-            eval_top_level_form(gc, defs, list_head(rest), true);
-        }
+        eval_top_level_form(gc, defs, list_head(rest), true);
     }
 
     // Every exported name must be defined in the module (by a definition or
