@@ -437,6 +437,34 @@ file(WRITE "${WORK}/modapp/cyc-main.lyra" "(import \"cyc-mod.lyra\" (m))\n")
 file(WRITE "${WORK}/modapp/cyc-mod.lyra" "(import \"cyc-main.lyra\" (z))\n(export m)\n(define m 1)\n")
 run("file: importing the entry file back is a cycle" EXPECT_STATUS 1
     EXPECT_ERR_CONTAINS "panic: import cycle: modapp/cyc-main.lyra -> modapp/cyc-mod.lyra -> modapp/cyc-main.lyra" ARGS modapp/cyc-main.lyra)
+# ---- a file's content decides its kind: module or script (#122, Q20 (d)) ----
+file(MAKE_DIRECTORY "${WORK}/kinds")
+file(WRITE "${WORK}/kinds/with-main.lyra" "(export twice)\n(define twice (lambda (x) (* 2 x)))\n(fn main () (begin (print \"main ran: \" (twice 21)) 99))\n")
+run("file: running a module calls its main with no arguments; its value is ignored" EXPECT_STATUS 0
+    EXPECT_OUT "main ran: 42" ARGS kinds/with-main.lyra)
+file(WRITE "${WORK}/kinds/no-main.lyra" "(export x)\n(define x (begin (print \"initializer\") 1))\n")
+run("file: running a module without main just loads it" EXPECT_STATUS 0 EXPECT_OUT "initializer" ARGS kinds/no-main.lyra)
+file(WRITE "${WORK}/kinds/main-panics.lyra" "(define main (lambda () (car 5)))\n")
+run("file: a panic in main exits as any panic" EXPECT_STATUS 1
+    EXPECT_ERR_CONTAINS "panic: car expects a list, but got 5" ARGS kinds/main-panics.lyra)
+file(WRITE "${WORK}/kinds/main-args.lyra" "(fn main (x) x)\n")
+run("file: main is called with no arguments" EXPECT_STATUS 1
+    EXPECT_ERR_CONTAINS "panic: wrong number of arguments: expected 1, but got 0" ARGS kinds/main-args.lyra)
+file(WRITE "${WORK}/kinds/main-value.lyra" "(define main 5)\n")
+run("file: a main that isn't a function is an error" EXPECT_STATUS 1
+    EXPECT_ERR_CONTAINS "panic: main must be a function to be run, but it is 5" ARGS kinds/main-value.lyra)
+file(WRITE "${WORK}/kinds/script.lyra" "(fn main () (print \"main ran\"))\n(print \"script ran\")\n(export main)\n")
+run("file: a script runs top to bottom, its main is not called, and export does nothing" EXPECT_STATUS 0
+    EXPECT_OUT "script ran" ARGS kinds/script.lyra)
+file(WRITE "${WORK}/kinds/macro-script.lyra" "(define-macro show (lambda (x) `(print ,x)))\n(show \"expression ran\")\n(fn main () (print \"main ran\"))\n")
+run("file: a macro that expands to an expression makes the file a script" EXPECT_STATUS 0
+    EXPECT_OUT "expression ran" ARGS kinds/macro-script.lyra)
+file(WRITE "${WORK}/kinds/import-script.lyra" "(import \"macro-script.lyra\" (main))\n")
+run("file: importing a script is an error" EXPECT_STATUS 1
+    EXPECT_ERR_CONTAINS "panic: a module may contain only definitions (define, define-macro, fn, export, import) at its top level, but got (print \"expression ran\")" ARGS kinds/import-script.lyra)
+file(WRITE "${WORK}/kinds/macro-defs.lyra" "(define-macro defs (lambda (a b) `(begin (define ,a 1) (define ,b 2))))\n(defs p q)\n(fn main () (print (+ p q)))\n")
+run("file: a macro that expands to definitions keeps the file a module" EXPECT_STATUS 0
+    EXPECT_OUT "3" ARGS kinds/macro-defs.lyra)
 run("file: an error in a prelude function is reported at the user's call" EXPECT_STATUS 1
     EXPECT_ERR_CONTAINS "panic: car expects a list, but got 1
   at line 1, column 1" ARGS -c "(map car (list 1 2))")

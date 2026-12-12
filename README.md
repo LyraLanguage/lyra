@@ -29,6 +29,8 @@ apples: 3, figs: 1
 
 `assoc` returns a new dict and leaves the old one unchanged, and `sum-squares` is a loop: tail calls are guaranteed, so it runs in constant stack however large `n` is.
 
+`taste.lyra` is a *script*: it has top-level code, and runs top to bottom. A file whose top level is only definitions is a *module*, like `lib/math.lyra`: other files can import what it `export`s, and running it directly calls its `main` function, if it has one. See [Modules](docs/reference/modules.md).
+
 ## Running Lyra
 
 After [building](#building-from-source), the executable is `build/lyra` (`build\Debug\lyra.exe` on Windows). Source files use the `.lyra` extension.

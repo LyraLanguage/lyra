@@ -9,6 +9,7 @@
   - REPL: prints `panic: <message>` to stderr and returns to the prompt. Definitions made before the panic are kept. Printing the result is inside the protected region, since printing a deep value can hit the stack guard.
   - File and `-c` mode: prints `panic: <message>` and exits with `panic_exit_status()` (1 unless `panic-with-status` set it).
   - Every exit goes through `lyra_exit`, which flushes stdout and stderr.
+- **File mode runs the entry file by its kind** (#122): `eval_source` evaluates each form through `module_eval_entry_form` and ends with `module_finish_entry`, which calls a module's `main` (see [../builtins/README.md](../builtins/README.md#modules-122)). `-c` code is always a script.
 - **Only the REPL echoes values** (#172). File and `-c` runs print just what the program prints.
 - **GC:** `main` roots the global closure for the whole run; anything else held across an allocating call follows the rooting rule in [../gc/README.md](../gc/README.md#the-rooting-rule).
 - **The GC collects** after each REPL entry and after a file or `-c` run, on top of collecting during evaluation.

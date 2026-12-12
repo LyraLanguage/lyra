@@ -20,7 +20,7 @@ Every built-in name: special forms, functions, macros and values. From a termina
 - [Symbols, macros and evaluation](meta.md): Fresh symbols for hygienic macros, macro expansion, reading and evaluating code at run time, and looking documentation up.
 - [Input and output](io.md): Printing to stdout, and reading and writing whole files.
 - [Errors and the process](process.md): Stopping with a panic, exiting, and the program's command-line arguments.
-- [Modules](modules.md): A module is one file. It contains only definitions, says which of them other files may use with [`export`](modules.md#export), and uses other modules' exports with [`import`](modules.md#import).
+- [Modules](modules.md): A file's content decides its kind. A file whose top level is only definitions is a module: other files can [`import`](modules.md#import) the names it lists with [`export`](modules.md#export). Any other top-level code makes the file a script, which runs top to bottom and can't be imported. Running a module directly (`lyra mod.lyra`) loads it and then calls its `main` with no arguments, if it defines one.
 
 ## All names
 

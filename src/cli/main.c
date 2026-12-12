@@ -190,8 +190,10 @@ void repl(GC *gc, Closure *global) {
 // Nothing is echoed: a program prints only what it prints itself (#172; the
 // REPL is the one place values are echoed). Any failure (parse error,
 // evaluation error, panic) is reported on stderr and exits with status 1. `context` (may be
-// NULL) names the source in parse/evaluation error messages. `owned` (may be
-// NULL) is freed before exiting or returning.
+// NULL) names the source in parse/evaluation error messages, and means the
+// source is the program's entry file: its content decides whether it is a
+// module, whose `main` is then called, or a script (module.h, #122). `owned`
+// (may be NULL) is freed before exiting or returning.
 static void eval_source(GC *gc, Closure *global, const char *source, size_t length,
                         const char *context, char *owned) {
     ParseSource src;
@@ -199,6 +201,7 @@ static void eval_source(GC *gc, Closure *global, const char *source, size_t leng
     if (context) {
         src.source_id = srcpos_source_id(context);  // panic locations name the file (#66)
     }
+    bool is_module = true;  // until a top-level form isn't a definition
     for (;;) {
         ParseStatus status;
         Value *ast = parse_next(gc, &src, &status, false);
@@ -216,7 +219,9 @@ static void eval_source(GC *gc, Closure *global, const char *source, size_t leng
             lyra_exit(1);
         }
 
-        if (eval_s_expr(gc, global, ast) == NULL) {
+        if (context) {
+            if (!module_eval_entry_form(gc, global, ast)) is_module = false;
+        } else if (eval_s_expr(gc, global, ast) == NULL) {
             if (context) {
                 fprintf(stderr, "Evaluation error in file '%s'\n", context);
             } else {
@@ -227,6 +232,10 @@ static void eval_source(GC *gc, Closure *global, const char *source, size_t leng
         }
     }
 
+    // Before freeing `owned`: a panic in `main` frees it in run_source
+    if (context) {
+        module_finish_entry(gc, global, is_module);
+    }
     free(owned);
 
     // Run garbage collection after evaluation

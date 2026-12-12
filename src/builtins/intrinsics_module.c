@@ -46,6 +46,7 @@
 #include "types/srcpos.h"
 #include "types/string.h"
 #include "types/symbol.h"
+#include "types/boolean.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -62,6 +63,7 @@
 #define KEY_FRAME "%\0module-frame"
 #define KEY_EXPORTS "%\0module-exports"
 #define KEY_REGISTRY "%\0modules"
+#define KEY_EXPORTED "%\0module-exported"
 #define HIDDEN(key) key, sizeof(key) - 1
 
 // The libraries a bare symbol names live in this directory, beside the
@@ -395,12 +397,19 @@ static bool is_import_form(Closure *closure, Value *form) {
     return is_special_form(head_binding(closure, form), &intrinsic_import);
 }
 
-// Evaluate one top-level form of a module, which must be a definition:
-// `define`, `define-macro`, `export` or `import`, a macro call that expands
-// to one (`fn`), or a `begin` of definitions, whose forms are taken one by
-// one as if written at the top level.
-static void eval_module_form(GC *gc, Closure *defs, Value *form) {
+// What a file is decides how it runs (#122, Q20 (d)): a file whose top
+// level is only definitions is a module, anything else makes it a script.
+// A definition is `define`, `define-macro`, `export` or `import`, a macro
+// call that expands to one (`fn`), or a `begin` whose forms are each
+// definitions (taken one by one, as if written at the top level).
+//
+// Evaluate one top-level form and return whether it was a definition. With
+// `module_only` (a file being imported) a non-definition panics; otherwise
+// (the entry file) it is evaluated like any other form and makes the file a
+// script.
+static bool eval_top_level_form(GC *gc, Closure *defs, Value *form, bool module_only) {
     stack_guard_check();
+    bool definition = true;
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, form);
     for (;;) {
@@ -412,7 +421,7 @@ static void eval_module_form(GC *gc, Closure *defs, Value *form) {
         }
         if (is_special_form(bound, &intrinsic_begin)) {
             for (Value *rest = list_tail(form); !is_nil(rest); rest = list_tail(rest)) {
-                eval_module_form(gc, defs, list_head(rest));
+                if (!eval_top_level_form(gc, defs, list_head(rest), module_only)) definition = false;
             }
             break;
         }
@@ -424,6 +433,11 @@ static void eval_module_form(GC *gc, Closure *defs, Value *form) {
                 continue;
             }
         }
+        if (!module_only) {
+            eval_s_expr(gc, defs, form);
+            definition = false;
+            break;
+        }
         SrcLoc at = srcpos_of(form);
         if (at.pos != 0) srcpos_current = at;
         lyra_panic("a module may contain only definitions (define, define-macro, fn, export, import) at its "
@@ -431,6 +445,7 @@ static void eval_module_form(GC *gc, Closure *defs, Value *form) {
                    utstring_body(repr(gc, form)));
     }
     gc_root_restore(gc, roots);
+    return definition;
 }
 
 // Load the module at `path` (normalized) whose identity is `id`, unless
@@ -491,7 +506,7 @@ static Value *load_module(GC *gc, Closure *program, Value *chain, Value *path, V
     }
     for (Value *rest = forms; !is_nil(rest); rest = list_tail(rest)) {
         if (!is_import_form(defs, list_head(rest))) {
-            eval_module_form(gc, defs, list_head(rest));
+            eval_top_level_form(gc, defs, list_head(rest), true);
         }
     }
 
@@ -657,7 +672,10 @@ Value *intrinsic_export(GC *gc, Closure *closure, Value *args) {
     TopLevel top;
     find_top_level(gc, closure, "export", &top);
     if (top.meta == NULL) {
-        return NIL;  // the entry file, the REPL or a context: nobody imports it
+        // The entry file, the REPL or a context: nobody imports it, so it does
+        // nothing (Q19), except note that it happened for module_finish_entry
+        set_hidden(gc, top.program, HIDDEN(KEY_EXPORTED), TRUE);
+        return NIL;
     }
     Value *exports = get_hidden(gc, top.meta, HIDDEN(KEY_EXPORTS));
     size_t roots = gc_root_depth(gc);
@@ -673,4 +691,40 @@ Value *intrinsic_export(GC *gc, Closure *closure, Value *args) {
     set_hidden(gc, top.meta, HIDDEN(KEY_EXPORTS), list_reverse(gc, added));
     gc_root_restore(gc, roots);
     return NIL;
+}
+
+// ---- Running a file directly ----------------------------------------------
+
+// Whether a script that uses `export` is an error (#122, Q19'). Q19 decided
+// it is a no-op: `export` does nothing when the file is run directly. Set
+// this to true to make `export` in a file with top-level effects an error
+// instead; nothing else needs to change.
+static bool script_export_is_error = false;
+
+bool module_eval_entry_form(GC *gc, Closure *root, Value *form) {
+    return eval_top_level_form(gc, root, form, false);
+}
+
+void module_finish_entry(GC *gc, Closure *root, bool is_module) {
+    if (!is_module) {
+        if (script_export_is_error && get_hidden(gc, root, HIDDEN(KEY_EXPORTED)) != NULL) {
+            lyra_panic("export: this file has top-level code that isn't a definition, so it is a script, "
+                       "and a script can't export names");
+        }
+        return;
+    }
+    // A module run directly: call its `main`, with no arguments (Q22, Q24)
+    UT_string *key = gc_alloc_string(gc);
+    utstring_printf(key, "main");
+    Value *main_value = get_own_var(root, key);
+    if (main_value == NULL) {
+        return;  // loading it was the point (it has been checked)
+    }
+    if (main_value->type != TYPE_FUNCTION) {
+        lyra_panic("main must be a function to be run, but it is %s", utstring_body(repr(gc, main_value)));
+    }
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, main_value);
+    call(gc, root, main_value->data.as_function, NIL);  // its value is ignored
+    gc_root_restore(gc, roots);
 }

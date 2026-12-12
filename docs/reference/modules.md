@@ -4,7 +4,7 @@
 
 [Reference index](index.md)
 
-A module is one file. It contains only definitions, says which of them other files may use with [`export`](#export), and uses other modules' exports with [`import`](#import).
+A file's content decides its kind. A file whose top level is only definitions is a module: other files can [`import`](#import) the names it lists with [`export`](#export). Any other top-level code makes the file a script, which runs top to bottom and can't be imported. Running a module directly (`lyra mod.lyra`) loads it and then calls its `main` with no arguments, if it defines one.
 
 <a id="import"></a>
 
@@ -19,11 +19,12 @@ A module is one file. It contains only definitions, says which of them other fil
 
 Load a module and bind the listed names, which it must export, in the current file.
 
-`(import "util/text.lyra" (split join))` loads the file `util/text.lyra`, relative to the directory of the file the `import` is written in (the working directory at the REPL and for `-c`); `..` and absolute paths work too. `(import math (square))`, with a bare name, loads the library `lib/math.lyra` from the `lib` directory beside the program's entry file; [`/`](arithmetic.md#slash) in the name reaches subdirectories. Returns [`nil`](lists.md#nil).
+`(import "util/text.lyra" (split join))` loads the file `util/text.lyra`, relative to the directory of the file the `import` is written in (the working directory at the REPL and for `-c`); `..` and absolute paths work too. `(import math (square))`, with a bare name, loads the library `lib/math.lyra` from the `lib` directory beside the program's entry file; [`/`](arithmetic.md#slash) in the name reaches subdirectories. That `lib` directory is provisional, until there is a package manager (#276). Returns [`nil`](lists.md#nil).
 
 - A module is loaded once per program, the first time it is imported, and every importer shares it, however each spells its path. Its definitions see each other and its own imports, never the importer's names, so an imported function works even if it calls one you didn't import.
 - Importing a name the module doesn't export panics and binds none of the names, and so does an import cycle (a module that imports itself, directly or through others): the message names the cycle.
-- `import` is allowed only at the top level of a file, not inside a function. In a module, every `import` takes effect before the module's definitions run, wherever it is written; in the program's entry file and at the REPL it takes effect where it is.
+- Only a module can be imported: importing a script (a file with top-level code that isn't a definition) panics, naming the first such form.
+- `import` is allowed only at the top level of a file, not inside a function. In a module, every `import` takes effect before the module's definitions run, wherever it is written; in a script and at the REPL it takes effect where it is.
 - Known gap (#122, Q9): an imported macro's expansion is evaluated in the importer, so it can only use names the importer can see, not its own module's private ones.
 
 <a id="export"></a>
@@ -38,5 +39,9 @@ Load a module and bind the listed names, which it must export, in the current fi
 
 Make names defined in this module available to files that import it.
 
-Allowed anywhere at a module's top level, any number of times. Each name must be defined in the module by the time it has loaded, by a definition or by an [`import`](#import) (so a module can re-export what it imports), or importing the module panics. A module may contain only definitions at its top level: [`define`](definitions.md#define), [`define-macro`](definitions.md#define-macro), [`fn`](definitions.md#fn) (or another macro that expands to definitions), `export` and [`import`](#import); anything else panics when the module is loaded. In the program's entry file and at the REPL, `export` does nothing. Returns [`nil`](lists.md#nil).
+Allowed anywhere at a module's top level, any number of times. Each name must be defined in the module by the time it has loaded, by a definition or by an [`import`](#import) (so a module can re-export what it imports), or importing the module panics. Returns [`nil`](lists.md#nil).
+
+A module may contain only definitions at its top level: [`define`](definitions.md#define), [`define-macro`](definitions.md#define-macro), [`fn`](definitions.md#fn) (or another macro that expands to definitions), `export` and [`import`](#import), and [`begin`](definitions.md#begin) around them. Any other top-level form makes the file a script, and importing it panics. A definition's value should be computed without effects (no printing or file I/O), since it runs when the module loads; that is allowed for now but can't be checked yet.
+
+When the file is run directly, as a module or a script, and at the REPL, `export` does nothing.
 
