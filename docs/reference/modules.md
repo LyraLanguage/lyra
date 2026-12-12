@@ -25,7 +25,7 @@ Load a module and bind the listed names, which it must export, in the current fi
 - Importing a name the module doesn't export panics and binds none of the names, and so does an import cycle (a module that imports itself, directly or through others): the message names the cycle.
 - Only a module can be imported: importing a script (a file with top-level code that isn't a definition) panics, naming the first such form.
 - `import` is allowed only at the top level of a file, not inside a function. In a module, every `import` takes effect before the module's definitions run, wherever it is written; in a script and at the REPL it takes effect where it is.
-- Known gap (#122, Q9): an imported macro's expansion is evaluated in the importer, so it can only use names the importer can see, not its own module's private ones.
+- Known gap (#122, Q9, to be fixed): an imported macro's expansion is evaluated in the importer, so it can only use names the importer can see, not its own module's private ones.
 
 <a id="export"></a>
 

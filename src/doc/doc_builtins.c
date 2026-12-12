@@ -615,7 +615,7 @@ const BuiltinDoc builtin_docs[] = {
      "- `import` is allowed only at the top level of a file, not inside a function. In a module, every "
      "`import` takes effect before the module's definitions run, wherever it is written; in a script "
      "and at the REPL it takes effect where it is.\n"
-     "- Known gap (#122, Q9): an imported macro's expansion is evaluated in the importer, so it can "
+     "- Known gap (#122, Q9, to be fixed): an imported macro's expansion is evaluated in the importer, so it can "
      "only use names the importer can see, not its own module's private ones."},
     {"export", "modules", DOC_SPECIAL_FORM, "(export *names)",
      "Make names defined in this module available to files that import it.\n"

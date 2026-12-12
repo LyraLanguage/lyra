@@ -184,8 +184,9 @@ START_TEST(test_macro_transformer_sees_its_module)
 }
 END_TEST
 
-// Known gap, kept on purpose until #122's Q9 is decided
-// (https://github.com/LyraLanguage/lyra/issues/122): a macro's *expansion* is
+// Known gap, kept on purpose: #122's Q9' is decided as (b), the template
+// remembers its module (https://github.com/LyraLanguage/lyra/issues/122#issuecomment-7643073270),
+// and a follow-up PR implements it, replacing this test. Until then a macro's *expansion* is
 // evaluated in the importer, so a private name it mentions is unbound there,
 // or worse, the importer's own binding of that name.
 START_TEST(test_macro_expansion_private_names_known_gap)
