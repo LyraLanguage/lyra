@@ -63,6 +63,7 @@ Requirements: Python 3 and an `openssl` binary (Git for Windows ships one). No p
 
 Implementers, qa and the custodian run `python .claude/bin/check.py` before every push or PR, instead of a hand-typed recipe. It runs these checks and prints one summary table, exiting non-zero if any fails:
 - **branch**: after `git fetch origin main`, HEAD contains `origin/main`;
+- **eol**: no tracked text file has CRLF in the index or the working tree (Python's text-mode writes produce it on Windows despite `.gitattributes`); binaries, `-text` files and ones that ask for `eol=crlf` are skipped. A checkout that predates `.gitattributes` may keep CRLF files: delete them and check them out again;
 - **scripts**: the unit tests for these scripts (`.claude/bin/test_*.py`);
 - **build**: CMake configure and build in `build-check/`, finding the vcpkg toolchain in the main checkout when run in a worktree;
 - **tests**: `ctest`, the default tier;
@@ -73,7 +74,7 @@ Implementers, qa and the custodian run `python .claude/bin/check.py` before ever
 
 ## File references on GitHub
 
-Ysanne reads agent text on GitHub and wants to click through to the code, so in anything an agent writes there (issue comments, PR bodies including the Reviewer's summary block, reviews, research findings), a reference to a file and line is a permalink pinned to a commit, with a line or range anchor: `https://github.com/LyraLanguage/lyra/blob/<commit_sha>/src/builtins/intrinsics.c#L785` (a range is `#L10-L15`). The link text can stay short: [`src/intrinsics.c:785`](https://github.com/LyraLanguage/lyra/blob/fdb8fae6a711968e622a139714f92a7e95ce5c23/src/intrinsics.c#L785).
+Ysanne reads agent text on GitHub and wants to click through to the code, so in anything an agent writes there (issue comments, PR bodies including the Reviewer's summary block, reviews, research findings), a reference to a file and line is a permalink pinned to a commit, with a line or range anchor: `https://github.com/LyraLanguage/lyra/blob/<commit_sha>/src/builtins/intrinsics.c#L785` (a range is `#L10-L15`). The link text can stay short: [`src/builtins/intrinsics.c:785`](https://github.com/LyraLanguage/lyra/blob/<commit_sha>/src/builtins/intrinsics.c#L785).
 
 - **Which commit:** the one you read the line number from, since line numbers shift between commits. For code on a PR, the PR's head SHA (`gh pr view N --json headRefOid -q .headRefOid`); for code on `main`, main's SHA after a `git fetch` (`git rev-parse origin/main`); for your own unpushed work, push first, then `git rev-parse HEAD`. Take the line numbers from that same commit: a worktree that isn't on it gives a link that works but points at the wrong line. A branch name in the URL is not a permalink, since it moves.
 - **Always a full SHA**, not a short one or a branch name.
@@ -85,12 +86,12 @@ Each agent file that writes on GitHub states this or points here (custodian and 
 
 `bin/open_pr.py` opens (or, with `--update`, edits) a PR from the current branch with the house body layout from `agents/implementer.md`: the reviewer-summary block with the open questions, the Summary, the collapsed implementer's write-up, `Closes #N` / `Refs #N` and the attribution footer. It exists because agents kept getting the layout slightly wrong, and because a fixed shared temp file (`/tmp/b2.md`) let one agent's body overwrite another's (#187). The body goes to `gh` on stdin as UTF-8 bytes, so there is no temp file and the footer's emoji survives Windows.
 
-The input is a Markdown file of `## Section` blocks: `Questions` (`None.`, or bullets `- **Q1. topic:** ...` with bold, increasing IDs; they continue the issue's, so the first needn't be Q1), `Summary`, `Tier` (starts with `mechanical`, `specified` or `design`), `Judgment calls`, `Testing`, and optional `Concerns` and `Ergonomics`. A missing required section, a malformed questions block or a bad tier stops it before anything is pushed. Keep the file in your scratchpad, not a fixed `/tmp` name.
+The input is a Markdown file of `## Section` blocks: `Questions` (`None.`, or bullets `- **Q1. topic:** ...` with bold, increasing IDs; they continue the issue's, so the first needn't be Q1), `Summary`, `Tier` (starts with `mechanical`, `specified` or `design`), `Judgment calls`, `Testing`, and optional `Concerns` and `Ergonomics`. A missing required section, a malformed questions block or a bad tier stops it before anything is pushed. Keep the file in a per-PR subdirectory of your scratchpad (`<scratchpad>/pr<N>/`), not a fixed `/tmp` name.
 
 ```
-python .claude/bin/open_pr.py pr.md --model "Opus" --title "..." --closes 12 --label
+python .claude/bin/open_pr.py <scratchpad>/pr<N>/pr.md --model "Opus" --title "..." --closes 12 --label
 ```
-`--refs N` instead of `--closes N` for a PR that isn't the last of its issue; `--label` applies `tier: <tier>` from the proposal (normally leave it off: the coordinator labels once the reviewer has confirmed the tier); `--board` adds the PR to the decision board through `board.py` with Status "In progress" for a new PR (with `--update` the status is left alone if the PR is already on the board, so a "Needs attention" set later survives; not "Needs attention", which is for when it waits on Ysanne; `--board-status S` and `--lean TEXT` override, see "The decision board"); `--draft`, `--dry-run` (print the body) and `--no-push` are also there. `--update` (push first) keeps the reviewer's summary as it is on GitHub and only *adds* `## Questions` entries whose Q-ID isn't on GitHub yet, leaving the reviewer's rewordings and additions and the coordinator's **Answered:** lines as they are (`--replace-question Q3`, repeatable, overwrites an open one on purpose). Tests: `python .claude/bin/test_open_pr.py`.
+`--refs N` instead of `--closes N` for a PR that isn't the last of its issue; `--label` applies `tier: <tier>` from the proposal (normally leave it off: the coordinator labels once the reviewer has confirmed the tier); `--board` adds the PR to the decision board through `board.py` with Status "In progress" for a new PR (with `--update` the status is left alone if the PR is already on the board, so a "Needs attention" set later survives; not "Needs attention", which is for when it waits on Ysanne; `--board-status S` and `--lean TEXT` override, see "The decision board"); `--draft`, `--dry-run` (print the body) and `--no-push` are also there. `--update` pushes the branch first, then checks with `git ls-remote` that origin's head is local HEAD and fails loudly if not (it once reported success with the remote behind, #268; `--no-push` skips both), keeps the reviewer's summary as it is on GitHub and only *adds* `## Questions` entries whose Q-ID isn't on GitHub yet, leaving the reviewer's rewordings and additions and the coordinator's **Answered:** lines as they are (`--replace-question Q3`, repeatable, overwrites an open one on purpose). Tests: `python .claude/bin/test_open_pr.py`.
 
 ## Review tiers and merging
 
@@ -168,7 +169,7 @@ Read each cross-reference and count it only if it reverts the mechanical PR or f
 ## The decision board
 
 The [decision board](https://github.com/orgs/LyraLanguage/projects/1) is org project #1, linked to the repo. It lists the issues and PRs that need Ysanne. Its fields:
-- **Status** (single select): Needs decision / Needs attention / Ready / In progress / Blocked / Done.
+- **Status** (single select): Needs decision / Needs attention / Ready / In progress / Blocked / Shelved / Done.
 - **Lean** (text): the coordinator's one-line recommendation for a Needs-decision item.
 
 The labels `needs-decision` and `needs-attention` mirror the two waiting statuses, so the repo's issue lists show them too. Ysanne answers in the item's own thread, not on the board.
@@ -181,6 +182,10 @@ gh project item-edit --project-id <project id> --id <item id> --field-id <Status
 gh project item-edit --project-id <project id> --id <item id> --field-id <Lean field id> --text "<one-line lean>"
 ```
 (`gh project view 1 --owner LyraLanguage --format json` gives the project id.) Keep the matching label in step whenever Status changes.
+
+## Posting comments with `comment.py`
+
+`bin/comment.py FILE --on N` posts a comment on issue or PR N from a file (`-` for stdin) and prints its URL; `comment.py FILE --edit ID` replaces the body of comment `ID` (the number after `issuecomment-`), which is how a reviewer updates its status comment. It refuses an empty or whitespace-only body and sends UTF-8 JSON, so it avoids the worktree sandbox's refusal of `gh issue comment` heredocs and the empty `--body-file` that wipes text. Tests: `python .claude/bin/test_comment.py`.
 
 ## Coordinator scripts
 
@@ -195,6 +200,10 @@ Three scripts in `bin/` replace the coordinator's longest `gh` incantations (#19
 The coordinator follows the temp-file rule in `agents/implementer.md` ("Temp files"): its scratch files go under a subdirectory named for the issue or PR, never a fixed name.
 
 The coordinator's reports to Ysanne (what merged, what waits on her, research posted) live on the pinned issue #155, "Coordinator reports (running log)", so a session restart or context reset doesn't lose them. Each report is one comment, headed `**coordinator · report, <date>**`. Decisions are not made there: a question or PR that needs Ysanne is still answered in its own thread, and the report only links to it. The poller ignores bot comments, so these comments wake nobody; Ysanne reads them when she chooses, and her replies there are picked up by the poller like any other comment by a person. They wake the coordinator only while the poller is running (it runs while anything awaits her); otherwise the coordinator sees them when the poller next starts.
+
+Each report also carries one line per task finished in the period: tokens, tool uses, the PR number and whether the PR is docs-only (from the subagent's completion notice). The custodian reads these lines for token outliers and repeated waste (`agents/custodian.md`), so a report without them leaves it nothing to measure.
+
+Small edits to an existing PR (a body fix, a relink, a typo) go through `gh pr edit` directly or a fresh Haiku agent, never a resumed implementer or reviewer: resuming reloads that agent's whole context to change a line.
 
 ## Watching for replies
 

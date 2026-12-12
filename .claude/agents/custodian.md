@@ -25,6 +25,8 @@ Read CLAUDE.md first, then `.claude/README.md`. You'll usually be told what's me
 
   The recipe, with the `gh` commands and what counts, is in `.claude/README.md` ("Tiering metrics"). Post the numbers as one comment on your run's issue, headed `**custodian · #N** · tiering metrics, <from> to <to>`, with the PR numbers behind each count so they can be checked. End it with a one-line trend against the previous report (find it on the previous `Custodian: <date>` issue). Report the counts as they are, including when the window is too small to mean much; don't interpret them beyond the trend line.
 
+- **Token outliers and repeats, every run.** Ysanne asked (#150) for recurring waste to be watched. The coordinator's reports on #155 carry a per-task line (tokens, tool uses, PR number, docs-only or not; `.claude/README.md`, "Coordinator reports"). Read the window's lines and add to your metrics comment: tasks far above the rest of their kind (with their numbers); kinds of task that cost a lot every time (a resumed big-context agent doing a small PR-body edit, a reviewer re-running the full suite on a docs-only PR, retries on the same sandbox refusal); and whether anything flagged last run recurred. Name each pattern and the PRs behind it, and propose a fix as an issue rather than in passing. If the reports lack the per-task lines, say so instead of estimating.
+
 ## What you don't do
 
 You don't make design changes in passing. If tidying something would change behaviour, an error message, a name in the public API, or a documented decision, open an issue for it (state the problem, the options you see, and your lean) and move on. If documentation and code disagree and it's not obvious which one is wrong, that's an issue too, not a fix.
