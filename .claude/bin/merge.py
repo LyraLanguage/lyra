@@ -1,7 +1,7 @@
 """Merge an agent PR the way .claude/README.md ("Review tiers and merging") says, then tidy up.
 
   merge.py N --sha REVIEWED [--allow-tier specified|design]
-             [--no-check-merge-trees] [--dry-run]
+             [--no-check-merge-trees] [--ignore-under-review] [--dry-run]
   merge.py N --after-merge [--dry-run]
 
 It refuses, listing every reason at once, unless:
@@ -9,6 +9,9 @@ It refuses, listing every reason at once, unless:
   - every CI check on the head has passed and mergeStateStatus is CLEAN;
   - it is labelled `tier: mechanical` (or a tier named by --allow-tier, for a
     PR Ysanne has approved);
+  - it does not carry the `under-review` label, which a reviewer sets while a
+    review is running (--ignore-under-review overrides, for a review that died
+    without clearing it);
   - REVIEWED (the head the reviewer passed) is an ancestor of the head, and
     every commit since it is a merge: `git rev-list --no-merges <head>
     ^REVIEWED ^origin/main` prints nothing. Any commit it prints needs a
@@ -28,6 +31,7 @@ Then it merges with a merge commit pinned to the head it checked
 (`gh pr merge N --merge --match-head-commit <head>`, so GitHub refuses if the
 head moved meanwhile), and does the after-merge steps:
   - `gh pr update-branch` on every other open PR, reporting each result;
+  - removes the `under-review` and `ready-to-merge` labels from the PR;
   - moves the PR's board item to Done (adding it if missing), and the items
     of the issues it closes, where they're on the board.
 
@@ -49,6 +53,8 @@ from board import Board
 from lyra_github import GhError, REPO, api_list, gh, gh_json, refresh_token, repo_root, run, setup_stdout
 
 GREEN = {"SUCCESS", "NEUTRAL", "SKIPPED"}
+UNDER_REVIEW = "under-review"
+STALE_AFTER_MERGE = ("under-review", "ready-to-merge")
 TIERS = ("mechanical", "specified", "design")
 PR_FIELDS = ("number,title,url,state,isDraft,baseRefName,headRefOid,mergeStateStatus,"
              "labels,statusCheckRollup,closingIssuesReferences")
@@ -81,9 +87,18 @@ def tier_problems(labels, allow_tiers):
     return []
 
 
-def gate_problems(pr, allow_tiers):
+def review_label_problems(labels):
+    if any(lab["name"] == UNDER_REVIEW for lab in labels):
+        return [f"PR carries the `{UNDER_REVIEW}` label: a review is still running (or died without "
+                "clearing it; check the PR's comments, then pass --ignore-under-review)"]
+    return []
+
+
+def gate_problems(pr, allow_tiers, ignore_under_review=False):
     """Everything decidable from the PR's JSON alone."""
     problems = []
+    if not ignore_under_review:
+        problems += review_label_problems(pr["labels"])
     if pr["state"] != "OPEN":
         problems.append(f"PR is {pr['state'].lower()}, not open" +
                         (" (use --after-merge for the after-merge steps)" if pr["state"] == "MERGED" else ""))
@@ -227,6 +242,22 @@ def update_others(n, dry_run):
             print(f"#{p['number']} NOT updated: {msg}")
 
 
+def drop_review_labels(pr, dry_run):
+    present = [lab["name"] for lab in pr["labels"] if lab["name"] in STALE_AFTER_MERGE]
+    if not present:
+        return
+    if dry_run:
+        print(f"would remove label(s) {', '.join(present)} from #{pr['number']}")
+        return
+    try:
+        gh("pr", "edit", str(pr["number"]), "-R", REPO, *[a for n in present for a in ("--remove-label", n)])
+    except GhError as e:  # the merge already happened: don't skip the board step
+        msg = str(e).split(": ", 1)[-1].replace("\n", " ")
+        print(f"#{pr['number']} labels {', '.join(present)} NOT removed: {msg}")
+        return
+    print(f"removed label(s) {', '.join(present)} from #{pr['number']}")
+
+
 def move_to_done(pr, dry_run):
     issues = [i["number"] for i in pr["closingIssuesReferences"]]
     if dry_run:
@@ -261,6 +292,9 @@ def main():
     ap.add_argument("--no-check-merge-trees", dest="check_merge_trees", action="store_false",
                     help="skip checking that every merge since --sha equals the automatic merge of its "
                          "parents (warns loudly; only when the merges were reviewed some other way)")
+    ap.add_argument("--ignore-under-review", action="store_true",
+                    help="merge even though the PR carries the `under-review` label (a review that died "
+                         "without clearing it)")
     ap.add_argument("--after-merge", action="store_true",
                     help="the PR is already merged: only update other PRs and the board")
     ap.add_argument("--dry-run", action="store_true", help="check and print the plan; change nothing")
@@ -280,7 +314,7 @@ def main():
         if not args.check_merge_trees:
             print("WARNING: --no-check-merge-trees: merge commits since the reviewed SHA are NOT checked. "
                   "A hand-resolved conflict or an edit inside a merge would go in unreviewed.", file=sys.stderr)
-        problems = gate_problems(pr, args.allow_tier)
+        problems = gate_problems(pr, args.allow_tier, args.ignore_under_review)
         moved = fetch_problems(n, pr["headRefOid"])
         problems += moved
         reviewed = None
@@ -304,6 +338,7 @@ def main():
             gh("pr", "merge", str(n), "-R", REPO, "--merge", "--match-head-commit", head)
             print(f"merged #{n} at head {head}: {pr['url']}")
     update_others(n, args.dry_run)
+    drop_review_labels(pr, args.dry_run)
     move_to_done(pr, args.dry_run)
 
 
