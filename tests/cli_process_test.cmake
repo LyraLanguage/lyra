@@ -465,7 +465,7 @@ run("file: a non-definition before export is the same error" EXPECT_STATUS 1
     EXPECT_OUT "ran first" EXPECT_ERR_CONTAINS "panic: export: this file exports names, so it is a module, but line 1 is not a definition: (print \"ran first\")
   at kinds/code-then-export.lyra:1:1" ARGS kinds/code-then-export.lyra)
 run("-c: export does nothing alongside other code" EXPECT_STATUS 0 EXPECT_OUT "ok" ARGS -c "(export x) (print \"ok\")")
-run("REPL: export does nothing alongside other code" EXPECT_STATUS 0 STDIN "(export x)\n(print \"ok\")\n")
+run("REPL: export does nothing alongside other code" EXPECT_STATUS 0 EXPECT_OUT "()\nok\n()" STDIN "(export x)\n(print \"ok\")\n")
 file(WRITE "${WORK}/kinds/macro-script.lyra" "(define-macro show (lambda (x) `(print ,x)))\n(show \"expression ran\")\n(fn main () (print \"main ran\"))\n")
 run("file: a macro that expands to an expression makes the file a script" EXPECT_STATUS 0
     EXPECT_OUT "expression ran" ARGS kinds/macro-script.lyra)

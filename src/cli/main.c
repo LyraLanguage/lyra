@@ -222,11 +222,7 @@ static void eval_source(GC *gc, Closure *global, const char *source, size_t leng
         if (context) {
             if (!module_eval_entry_form(gc, global, ast)) is_module = false;
         } else if (eval_s_expr(gc, global, ast) == NULL) {
-            if (context) {
-                fprintf(stderr, "Evaluation error in file '%s'\n", context);
-            } else {
-                fprintf(stderr, "Evaluation error\n");
-            }
+            fprintf(stderr, "Evaluation error\n");  // -c code (a file goes the other way)
             free(owned);
             lyra_exit(1);
         }
