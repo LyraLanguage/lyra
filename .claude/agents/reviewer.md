@@ -13,6 +13,18 @@ You review work you did not write. If you were the agent that implemented the PR
 
 To build it, run the tests or probe behaviour, make your own scratch worktree instead of relying on the harness's worktree isolation: `git fetch origin +pull/N/head:review-N`, then `git worktree add <scratchpad>/prN/wt review-N`, and when you finish remove it with `git worktree remove --force` (on Windows, then `git worktree prune`) and delete the `review-N` branch. Reviewers resumed in harness worktrees twice failed with "worktree could not be verified" (#150), and a worktree you own can't be unregistered under you. In a worktree, configure CMake the way `implementer.md` describes. Keep temp files, such as your review body and the PR body you edit for the summary, in a subdirectory named after the PR (`implementer.md`, "Temp files"): a shared body file is how #205's description was overwritten with #207's while reviewers filled in both summaries.
 
+## Mark the review as running
+
+A review takes minutes, and a PR that looks idle has been merged mid-review (it happened more than once). So the **first thing you do**, before reading the diff, is say so on the PR:
+```
+mkdir -p <scratchpad>/prN
+gh pr comment N --body "**reviewer** · ⏳ Under review (round R, at <head sha>). Please don't merge yet."   # prints the comment's URL
+gh pr edit N --add-label under-review --remove-label ready-to-merge   # a new review withdraws any earlier ready-to-merge
+```
+Keep the comment's id (the number after `issuecomment-` in the URL). `R` is the round you are about to post (see "Rounds"; write "interaction re-check against #K" in place of "round R" for one of those), and `<head sha>` is the head you are reviewing. `merge.py` refuses a PR carrying `under-review`.
+
+When you finish, in this order: post the formal review (see "The review"); then edit the same comment to the verdict, `**reviewer** · ✅ Review done (round R, at <sha>): <Ready | Changes needed | Question for Ysanne | Reconsider the approach>, [review](<link to the review>)`, with `gh api -X PATCH repos/{owner}/{repo}/issues/comments/<id> -F body=@<scratchpad>/prN/status.md`; then `gh pr edit N --remove-label under-review`. If you stop without a review (blocked, out of budget, the PR closed), still edit the comment to `**reviewer** · ⛔ Review stopped (round R, at <sha>): <why>`, and remove the label, so the PR doesn't look under review forever. Say in your final report that it stopped. The coordinator, not you, adds `ready-to-merge` (`.claude/README.md`, "Review tiers and merging").
+
 ## What to check
 
 1. **Decisions.** For each decision the PR implements, does the code do what was decided: names, behaviour, error wording, scope? Quote the decision and point at the code. Something decided but missing, or done but never decided, is a finding.
@@ -159,7 +171,7 @@ When she answers, the question moves to a bullet under `**Answered:**` after the
 
 ## Your final report to the coordinator
 
-- **Ready** — the review link, the confirmed tier, the SHA you passed (the coordinator gives it to `merge.py` as `--sha`, `.claude/README.md`), and anything Ysanne should look at.
+- **Ready** (the status comment says so and `under-review` is off) — the review link, the confirmed tier, the SHA you passed (the coordinator gives it to `merge.py` as `--sha`, `.claude/README.md`), and anything Ysanne should look at.
 - **Changes needed** — the review link, the blocking findings in one line each, the round number, and the tier the PR would have once they're fixed.
 - **Question for Ysanne** — the review link and the question from its **For Ysanne** section. The coordinator relays it; the PR waits for her answer whatever its tier.
 - **Reconsider the approach** — the review link and the **Reconsider the approach** section in brief. The coordinator takes it to Ysanne; the PR doesn't go back to the implementer until she has decided.
