@@ -86,9 +86,10 @@ static char cap_path[64];
 
 static void cap_stop(void);
 // A failed assertion exits the forked test without reaching cap_stop, so this
-// removes the capture file then.
+// restores stderr and removes the capture file then (closing it first, which
+// Windows needs before a remove).
 static void cap_cleanup_at_exit(void) {
-    if (cap_fd >= 0) remove(cap_path);
+    if (cap_fd >= 0) cap_stop();
 }
 static void cap_start(void) {
     static bool registered = false;
@@ -448,8 +449,8 @@ static void check_input(GC *gc, const unsigned char *buf, size_t n, const char *
     ParseStatus got;
     size_t last_pos = 0;
     for (;;) {
-            Value *v = parse_next(gc, &src, &got, false);
-            ck_assert_msg((v != NULL) == (got == PARSE_OK), "%s: value/status mismatch on \"%s\"", ctx, shown);
+        Value *v = parse_next(gc, &src, &got, false);
+        ck_assert_msg((v != NULL) == (got == PARSE_OK), "%s: value/status mismatch on \"%s\"", ctx, shown);
         ck_assert_msg(src.pos <= n, "%s: pos past the end on \"%s\"", ctx, shown);
         if (got != PARSE_OK) break;
         ck_assert_msg(src.pos > last_pos, "%s: no progress on \"%s\"", ctx, shown);
@@ -488,7 +489,7 @@ static void check_input(GC *gc, const unsigned char *buf, size_t n, const char *
                     w.kind = K_OK;
                     if (x->type == TYPE_INT) w.ival = x->data.as_int;
                     else { w.is_float = true; memcpy(&w.fbits, &x->data.as_float, 4); }
-                                    check_round_trip(gc, x, &w, ctx);
+                    check_round_trip(gc, x, &w, ctx);
                     seen++;
                 }
             }
@@ -740,7 +741,7 @@ START_TEST(test_table_of_literals)
         // the model agrees with the table
         Num mn = model_number(r->text, strlen(r->text));
         ck_assert_msg(mn.kind == r->kind && (r->kind != K_OK || (mn.is_float == r->is_float &&
-                                                                 (r->is_float ? mn.fbits == r->fbits : mn.ival == r->ival))),
+                      (r->is_float ? mn.fbits == r->fbits : mn.ival == r->ival))),
                       "model disagrees with the table on %s", r->text);
         // and so does the reader, alone, in a list, and with a quote
         const char *wraps[][2] = {{"", ""}, {"(", ")"}, {"'", ""}, {"(a ", " b)"}, {"", "\n"}, {"", "\r\n"}};
