@@ -1047,6 +1047,34 @@ START_TEST(test_foldr)
 }
 END_TEST
 
+START_TEST(test_foldr_long_list)
+{
+    GC gc;
+    gc_init(&gc);
+    Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
+    prelude(&gc, closure);
+
+    const int n = 40000;
+    size_t cap = 8 * (size_t)n;
+    char *code = malloc(cap);
+    ck_assert_ptr_nonnull(code);
+    int len = snprintf(code, cap, "(count (foldr cons (quote ()) (quote (");
+    for (int i = 0; i < n; i++) {
+        len += snprintf(code + len, cap - len, " %d", i);
+    }
+    snprintf(code + len, cap - len, "))))");
+
+    // A stack overflow here means foldr recurses once per element (#278).
+    Value *result = eval_string(&gc, closure, code);
+    ck_assert_ptr_nonnull(result);
+    ck_assert_int_eq(result->data.as_int, n);
+
+    free(code);
+    gc_free_all(&gc);
+}
+END_TEST
+
 START_TEST(test_list_function)
 {
     GC gc;
@@ -5218,6 +5246,7 @@ Suite *eval_suite(void)
     tcase_add_test(tc_core, test_eval_apply);
     tcase_add_test(tc_core, test_foldl);
     tcase_add_test(tc_core, test_foldr);
+    tcase_add_test(tc_core, test_foldr_long_list);
     tcase_add_test(tc_core, test_list_function);
     tcase_add_test(tc_core, test_foldl_vs_foldr);
     tcase_add_test(tc_core, test_foldr_argument_order);
