@@ -35,7 +35,7 @@ return list;
 - **A new GC object type needs a case in `gc_trace`**, the one function that lists an object's direct children, and a destructor case in `gc_free_object` if it owns non-GC memory.
 - **Marking is an explicit worklist, not recursion,** so a million-element list or a deep nest can't overflow the C stack. Keep it that way: don't add recursive marking.
 - **Sweep** releases dead closures' uthash tables (`release_closure_tables`) before freeing anything, because `HASH_CLEAR` reads a `Variable` that may itself be swept.
-- **Mutation sites** (future write barriers, #62): closure bindings in `set_var`/`set_param`/`del_var` (eval/closure.c), and the `cdr` of the last cell of a list still being built (`eval_args`, `list_copy_internal`, `list_concat`, `copy_code`, the reader's `parse_list`). Everything else is filled in right after allocation and never changed. Funnel new mutation through these places.
+- **Mutation sites** (future write barriers, #62): closure bindings in `set_var`/`set_param`/`del_var` (eval/closure.c), and the `cdr` of the last cell of a list still being built (`eval_args`, `list_copy_internal`, `list_concat`, `copy_code`, `srcpos_stamp_expansion` in types/srcpos.c, the reader's `parse_list`). Everything else is filled in right after allocation and never changed. Funnel new mutation through these places.
 
 ## Checking your work
 - **Stress mode** (`-DLYRA_GC_STRESS=ON`, in its own build directory such as `build-stress/`): every allocation runs a full collection and freed blocks are filled with `0xDB`, so a missing root crashes at once. `.claude/bin/check.py` and CI run the whole suite under it. Tests shrink big loops under `#ifdef LYRA_GC_STRESS`.
