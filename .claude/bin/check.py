@@ -7,6 +7,7 @@ part of its output that says why, and keeps the full log under the build dir.
 
 Checks, in the order they run:
   branch  `git fetch origin main`, then HEAD must contain origin/main
+  eol     no tracked text file has CRLF, in the index or the working tree
   scripts the Python unit tests for these scripts (.claude/bin/test_*.py),
           passing quietly if there are none
   build   configure and build with CMake in build-check/
@@ -49,7 +50,7 @@ import subprocess
 import sys
 import time
 
-CHECKS = ["branch", "scripts", "build", "tests", "docs", "gc"]
+CHECKS = ["branch", "eol", "scripts", "build", "tests", "docs", "gc"]
 BUILD_DIR = "build-check"
 GC_BUILD_DIR = "build-check-gc"
 TOOLCHAIN = os.path.join("external", "vcpkg", "scripts", "buildsystems", "vcpkg.cmake")
@@ -161,6 +162,17 @@ class Checker:
             raise CheckFailed(f"{behind} commit(s) behind origin/main ({main})",
                               "Merge main in (never rebase a pushed branch): git merge origin/main")
         return f"contains origin/main ({main})"
+
+    # --- eol ----------------------------------------------------------------
+
+    def check_eol(self):
+        out = git(self.root, "ls-files", "--eol")
+        bad = crlf_files(out)
+        if bad:
+            raise CheckFailed(f"{len(bad)} tracked text file(s) with CRLF",
+                              "\n".join(bad) + "\nConvert them to LF (.gitattributes says eol=lf); "
+                              "Python's text-mode open() writes CRLF on Windows: pass newline='\\n'.")
+        return "no CRLF"
 
     # --- scripts ------------------------------------------------------------
 
@@ -306,6 +318,29 @@ def tests_for(files):
     if "tests/cli_process_test.cmake" in files or any(f.startswith("src/") for f in files):
         names.add("cli_process_test")
     return sorted(names)
+
+
+EOL_LINE = re.compile(r"^i/(\S*)\s+w/(\S*)\s+attr/(.*?)\s*\t(.*)$")
+
+
+def crlf_files(ls_files_eol):
+    """Paths in `git ls-files --eol` output whose text has CRLF, unless meant to.
+
+    Binaries (`-text`, from .gitattributes or git's own detection) and files
+    whose attributes ask for CRLF (`eol=crlf`) are skipped. A file is flagged if
+    the committed version (i/) or the working copy (w/) has CRLF or mixed endings.
+    """
+    bad = []
+    for line in ls_files_eol.splitlines():
+        m = EOL_LINE.match(line)
+        if not m:
+            continue
+        index, work, attr, path = m.groups()
+        if "-text" in (index, work) or "-text" in attr.split() or "eol=crlf" in attr.split():
+            continue
+        if {index, work} & {"crlf", "mixed"}:
+            bad.append(path)
+    return bad
 
 
 def read_lf(path):

@@ -2,6 +2,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "panic/exec_context.h"
 
 // Stack-overflow guard: turns C stack exhaustion into an ordinary panic.
 //
@@ -20,18 +21,16 @@
 // function that can recurse without bound and lacks a check can still
 // overflow the stack for real, so add a check to any new one.
 //
-// Single-threaded: the limit is cached for the thread that first checks.
+// The limit is cached in the current ExecContext (exec_context.h), so it
+// belongs to the stack of whichever thread of execution is running.
 
 // Stack kept free below the point where the guard trips.
 #define STACK_GUARD_RESERVE (128 * 1024)
 
 #define STACK_OVERFLOW_MESSAGE "stack overflow: recursion too deep"
 
-// Lowest stack address that is still allowed. UINTPTR_MAX until the first
-// check initializes it; 0 if the stack bounds are unknown (guard disabled).
-extern uintptr_t stack_guard_limit;
-
-// Slow path, reached only when `sp` is below stack_guard_limit: initializes
+// Slow path, reached only when `sp` is below the current context's
+// stack_guard_limit: initializes
 // the limit on first use, then reports whether `sp` is still below it.
 bool stack_guard_below_limit(uintptr_t sp);
 
@@ -42,7 +41,7 @@ void stack_guard_overflow(void);
 static inline bool stack_guard_exhausted(void) {
     char probe;
     uintptr_t sp = (uintptr_t)&probe;
-    return sp < stack_guard_limit && stack_guard_below_limit(sp);
+    return sp < exec_context_current()->stack_guard_limit && stack_guard_below_limit(sp);
 }
 
 // Panic if the stack is nearly exhausted.

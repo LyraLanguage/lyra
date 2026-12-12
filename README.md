@@ -36,11 +36,13 @@ After [building](#building-from-source), the executable is `build/lyra` (`build\
 ```shell
 lyra                       # start the REPL
 lyra file.lyra             # run a file
-lyra -c '(print (+ 1 2))'  # run code given on the command line
+lyra -c "(print (+ 1 2))"  # run code given on the command line
 lyra file.lyra a b         # pass arguments; the program reads them with (command-line-args)
 lyra doc foldl             # show the documentation of a built-in name
 lyra --help                # everything else
 ```
+
+The examples write `lyra` for the executable: use `build/lyra` (or `build\Debug\lyra.exe`), or put it on your `PATH`. `-c` code is in double quotes because that works in cmd.exe, PowerShell and Bash alike; a string inside it needs escaping that differs per shell, so for anything longer put the code in a file. `(command-line-args)` returns the script path first (`"-c"` under `-c`), then the arguments: `("file.lyra" "a" "b")` for the call above.
 
 Interpreter flags go before the file; everything after the file (or after `-c CODE`) belongs to the program. `lyra --help` lists the flags; [src/cli/README.md](src/cli/README.md) has the splitting rules.
 

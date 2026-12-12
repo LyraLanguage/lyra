@@ -56,6 +56,29 @@ class TestsFor(unittest.TestCase):
         self.assertIsNone(check.tests_for(["tests/test_support.h"]))
 
 
+class CrlfFiles(unittest.TestCase):
+    def test_flags_crlf_in_index_or_worktree_or_mixed(self):
+        out = ("i/lf    w/lf    attr/text=auto eol=lf \tsrc/ok.c\n"
+               "i/crlf  w/crlf  attr/text=auto eol=lf \tsrc/committed.c\n"
+               "i/lf    w/crlf  attr/text=auto eol=lf \tsrc/edited.py\n"
+               "i/mixed w/mixed attr/text=auto eol=lf \tdocs/mixed.md\n"
+               "i/none  w/none  attr/text=auto eol=lf \tempty.txt\n")
+        self.assertEqual(check.crlf_files(out),
+                         ["src/committed.c", "src/edited.py", "docs/mixed.md"])
+
+    def test_skips_binaries_and_files_that_want_crlf(self):
+        out = ("i/-text w/-text attr/text=auto eol=lf \tdocs/pic.png\n"
+               "i/crlf  w/crlf  attr/-text            \tvendor/blob.dat\n"
+               "i/crlf  w/crlf  attr/text eol=crlf    \tbuild.bat\n"
+               "i/crlf  w/-text attr/text=auto eol=lf \tdetected-binary.bin\n")
+        self.assertEqual(check.crlf_files(out), [])
+
+    def test_a_path_with_spaces_and_a_deleted_file(self):
+        out = ("i/crlf  w/crlf  attr/text=auto eol=lf \tdocs/a b.md\n"
+               "i/lf    w/      attr/text=auto eol=lf \tgone.c\n")
+        self.assertEqual(check.crlf_files(out), ["docs/a b.md"])
+
+
 class CtestFailures(unittest.TestCase):
     def test_names_and_noise(self):
         failed, lines = check.ctest_failures(CTEST_FAIL)
