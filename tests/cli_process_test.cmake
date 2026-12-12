@@ -453,9 +453,19 @@ run("file: main is called with no arguments" EXPECT_STATUS 1
 file(WRITE "${WORK}/kinds/main-value.lyra" "(define main 5)\n")
 run("file: a main that isn't a function is an error" EXPECT_STATUS 1
     EXPECT_ERR_CONTAINS "panic: main must be a function to be run, but it is 5" ARGS kinds/main-value.lyra)
-file(WRITE "${WORK}/kinds/script.lyra" "(fn main () (print \"main ran\"))\n(print \"script ran\")\n(export main)\n")
-run("file: a script runs top to bottom, its main is not called, and export does nothing" EXPECT_STATUS 0
+file(WRITE "${WORK}/kinds/script.lyra" "(fn main () (print \"main ran\"))\n(print \"script ran\")\n")
+run("file: a script runs top to bottom and its main is not called" EXPECT_STATUS 0
     EXPECT_OUT "script ran" ARGS kinds/script.lyra)
+file(WRITE "${WORK}/kinds/export-then-code.lyra" "(export f)\n(define f 1)\n\n(print \"should not run\")\n")
+run("file: a file that exports and has a non-definition is an error, before the code runs" EXPECT_STATUS 1
+    EXPECT_OUT "" EXPECT_ERR_CONTAINS "panic: export: this file exports names, so it is a module, but line 4 is not a definition: (print \"should not run\")
+  at kinds/export-then-code.lyra:4:1" ARGS kinds/export-then-code.lyra)
+file(WRITE "${WORK}/kinds/code-then-export.lyra" "(print \"ran first\")\n(define f 1)\n(export f)\n")
+run("file: a non-definition before export is the same error" EXPECT_STATUS 1
+    EXPECT_OUT "ran first" EXPECT_ERR_CONTAINS "panic: export: this file exports names, so it is a module, but line 1 is not a definition: (print \"ran first\")
+  at kinds/code-then-export.lyra:1:1" ARGS kinds/code-then-export.lyra)
+run("-c: export does nothing alongside other code" EXPECT_STATUS 0 EXPECT_OUT "ok" ARGS -c "(export x) (print \"ok\")")
+run("REPL: export does nothing alongside other code" EXPECT_STATUS 0 STDIN "(export x)\n(print \"ok\")\n")
 file(WRITE "${WORK}/kinds/macro-script.lyra" "(define-macro show (lambda (x) `(print ,x)))\n(show \"expression ran\")\n(fn main () (print \"main ran\"))\n")
 run("file: a macro that expands to an expression makes the file a script" EXPECT_STATUS 0
     EXPECT_OUT "expression ran" ARGS kinds/macro-script.lyra)

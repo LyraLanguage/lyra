@@ -43,5 +43,5 @@ Allowed anywhere at a module's top level, any number of times. Each name must be
 
 A module may contain only definitions at its top level: [`define`](definitions.md#define), [`define-macro`](definitions.md#define-macro), [`fn`](definitions.md#fn) (or another macro that expands to definitions), `export` and [`import`](#import), and [`begin`](definitions.md#begin) around them. Any other top-level form makes the file a script, and importing it panics. A definition's value should be computed without effects (no printing or file I/O), since it runs when the module loads; that is allowed for now but can't be checked yet.
 
-When the file is run directly, as a module or a script, and at the REPL, `export` does nothing.
+When a module is run directly, and at the REPL, `export` does nothing. A file run directly that uses `export` but also has a top-level form that isn't a definition panics, naming that form's line: exporting says the file is a module.
 

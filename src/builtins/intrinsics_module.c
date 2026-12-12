@@ -64,6 +64,7 @@
 #define KEY_EXPORTS "%\0module-exports"
 #define KEY_REGISTRY "%\0modules"
 #define KEY_EXPORTED "%\0module-exported"
+#define KEY_FIRST_CODE "%\0module-first-code"
 #define HIDDEN(key) key, sizeof(key) - 1
 
 // The libraries a bare symbol names live in this directory, beside the
@@ -397,6 +398,28 @@ static bool is_import_form(Closure *closure, Value *form) {
     return is_special_form(head_binding(closure, form), &intrinsic_import);
 }
 
+// A file run directly that uses `export` must be a module (#122, Q19'
+// (a)): `form`, a top-level non-definition, makes it a script, so that is
+// an error, reported at `form`.
+LYRA_NORETURN static void panic_export_in_script(GC *gc, Value *form) {
+    SrcLoc at = srcpos_of(form);
+    if (at.pos != 0) srcpos_current = at;
+    const char *text = utstring_body(repr(gc, form));
+    if (at.pos != 0) {
+        lyra_panic("export: this file exports names, so it is a module, but line %zu is not a definition: %s",
+                   srcpos_line(at.pos), text);
+    }
+    lyra_panic("export: this file exports names, so it is a module, but this is not a definition: %s", text);
+}
+
+// The entry file's top-level non-definition `form` is about to run: the
+// file is a script. Panics if it has exported names; otherwise remembers
+// the first such form, for an `export` that comes later.
+static void note_script_form(GC *gc, Closure *root, Value *form) {
+    if (get_hidden(gc, root, HIDDEN(KEY_EXPORTED)) != NULL) panic_export_in_script(gc, form);
+    if (get_hidden(gc, root, HIDDEN(KEY_FIRST_CODE)) == NULL) set_hidden(gc, root, HIDDEN(KEY_FIRST_CODE), form);
+}
+
 // What a file is decides how it runs (#122, Q20 (d)): a file whose top
 // level is only definitions is a module, anything else makes it a script.
 // A definition is `define`, `define-macro`, `export` or `import`, a macro
@@ -434,6 +457,7 @@ static bool eval_top_level_form(GC *gc, Closure *defs, Value *form, bool module_
             }
         }
         if (!module_only) {
+            note_script_form(gc, defs, form);
             eval_s_expr(gc, defs, form);
             definition = false;
             break;
@@ -673,7 +697,12 @@ Value *intrinsic_export(GC *gc, Closure *closure, Value *args) {
     find_top_level(gc, closure, "export", &top);
     if (top.meta == NULL) {
         // The entry file, the REPL or a context: nobody imports it, so it does
-        // nothing (Q19), except note that it happened for module_finish_entry
+        // nothing (Q19). But an entry file that exports must be a module
+        // (Q19' (a)): an error if it has already run a non-definition, and
+        // noted for one that comes later (note_script_form). The REPL, `-c`
+        // and contexts never note one, so there it stays a no-op.
+        Value *code = get_hidden(gc, top.program, HIDDEN(KEY_FIRST_CODE));
+        if (code != NULL) panic_export_in_script(gc, code);
         set_hidden(gc, top.program, HIDDEN(KEY_EXPORTED), TRUE);
         return NIL;
     }
@@ -695,23 +724,13 @@ Value *intrinsic_export(GC *gc, Closure *closure, Value *args) {
 
 // ---- Running a file directly ----------------------------------------------
 
-// Whether a script that uses `export` is an error (#122, Q19'). Q19 decided
-// it is a no-op: `export` does nothing when the file is run directly. Set
-// this to true to make `export` in a file with top-level effects an error
-// instead; nothing else needs to change.
-static bool script_export_is_error = false;
-
 bool module_eval_entry_form(GC *gc, Closure *root, Value *form) {
     return eval_top_level_form(gc, root, form, false);
 }
 
 void module_finish_entry(GC *gc, Closure *root, bool is_module) {
     if (!is_module) {
-        if (script_export_is_error && get_hidden(gc, root, HIDDEN(KEY_EXPORTED)) != NULL) {
-            lyra_panic("export: this file has top-level code that isn't a definition, so it is a script, "
-                       "and a script can't export names");
-        }
-        return;
+        return;  // a script has run (an export in it was caught as it ran)
     }
     // A module run directly: call its `main`, with no arguments (Q22, Q24)
     UT_string *key = gc_alloc_string(gc);

@@ -630,6 +630,8 @@ const BuiltinDoc builtin_docs[] = {
      "should be computed without effects (no printing or file I/O), since it runs when the module "
      "loads; that is allowed for now but can't be checked yet.\n"
      "\n"
-     "When the file is run directly, as a module or a script, and at the REPL, `export` does nothing."},
+     "When a module is run directly, and at the REPL, `export` does nothing. A file run directly that "
+     "uses `export` but also has a top-level form that isn't a definition panics, naming that form's "
+     "line: exporting says the file is a module."},
 };
 const size_t builtin_doc_count = sizeof builtin_docs / sizeof builtin_docs[0];
