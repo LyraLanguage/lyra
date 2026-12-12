@@ -455,7 +455,7 @@ void doc_print_all(FILE *out, Closure *global) {
 
 // The anchor (and fragment) for a name: letters, digits, '-' and '_' are
 // kept, other characters become words, joined with '-'. "<=" is "lt-eq",
-// "*module-exports*" is "star-module-exports-star", "-" is "minus".
+// "*args*" is "star-args-star", "-" is "minus".
 static void anchor_of(const char *name, char *buf, size_t size) {
     size_t n = 0;
     bool has_alnum = false;

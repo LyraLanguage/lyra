@@ -293,11 +293,8 @@ START_TEST(test_eval_import_in_context)
     run(&in, "(define f (%make-eval-env))");
     run(&in, "(%eval '(import \"" EVAL_ENV_MOD "\" (em-val token)) e)");
     ASSERT_TRUE(&in, "(= (%eval 'em-val e) 42)");
-    ASSERT_TRUE(&in, "(not (is-nil (%eval '%modules e)))");
     // Nothing reached the caller or the other context
     ASSERT_TRUE(&in, "(is-nil (get-var 'em-val))");
-    ASSERT_TRUE(&in, "(is-nil (get-var '%modules))");
-    ASSERT_TRUE(&in, "(is-nil (%eval '(get-var '%modules) f))");
     // The other context loads the module for itself: a separate instance
     run(&in, "(%eval '(import \"" EVAL_ENV_MOD "\" (em-val token)) f)");
     ASSERT_TRUE(&in, "(= (%eval 'em-val f) 42)");
@@ -329,7 +326,6 @@ START_TEST(test_import_is_hygienic)
     ASSERT_TRUE(&in, "(= hy-val 42)");
     ASSERT_TRUE(&in, "(= find-export 7)");
     ASSERT_TRUE(&in, "(is-nil (get-var 'hy-helper))");
-    ASSERT_TRUE(&in, "(is-nil (get-var '%module-exports))");
     interp_free(&in);
 
     remove(IMPORT_HYGIENE_MOD);

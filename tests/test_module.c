@@ -23,6 +23,7 @@
 #include "reader/parser.h"
 #include "builtins/prelude.h"
 #include "builtins/module.h"
+#include "platform/platform_file.h"
 #include "eval/closure.h"
 #include "gc/gc.h"
 #include "types/repr.h"
@@ -238,7 +239,10 @@ START_TEST(test_import_unexported_is_error)
                   "import: \"modt_unexp/parity.lyra\" does not export `nope` (it exports `is-even`)");
     ASSERT_PANICS(&in, "(import \"modt_unexp/none.lyra\" (x))",
                   "import: \"modt_unexp/none.lyra\" does not export `x` (it exports nothing)");
-    // Nothing was bound by the failed imports
+    // Nothing was bound by the failed imports, not even the names before
+    // the bad one
+    ASSERT_PANICS(&in, "(import \"modt_unexp/parity.lyra\" (is-even nope))",
+                  "import: \"modt_unexp/parity.lyra\" does not export `nope` (it exports `is-even`)");
     ASSERT_REPR(&in, "(get-var 'is-even)", "()");
     interp_free(&in);
     cleanup();
@@ -393,7 +397,7 @@ START_TEST(test_module_loaded_once)
     ASSERT_REPR(&in, "(= tok b-tok)", "true");
     run(&in, "(import \"modt_once/d/tok.lyra\" (tok))");
     ASSERT_REPR(&in, "(= tok b-tok)", "true");
-    ASSERT_REPR(&in, "(foldl (lambda (n _) (+ n 1)) 0 %modules)", "3");
+    ck_assert_uint_eq(module_loaded_count(&in.gc, in.global), 3);
     interp_free(&in);
     cleanup();
 }
@@ -417,7 +421,7 @@ START_TEST(test_import_cycle_is_error)
     ASSERT_PANICS(&in, "(import \"modt_cyc/lead.lyra\" (w))",
                   "import cycle: modt_cyc/b.lyra -> modt_cyc/c.lyra -> modt_cyc/a.lyra -> modt_cyc/b.lyra");
     // A failed load registers nothing
-    ASSERT_REPR(&in, "(get-var '%modules)", "()");
+    ck_assert_uint_eq(module_loaded_count(&in.gc, in.global), 0);
     interp_free(&in);
     cleanup();
 }
@@ -485,6 +489,70 @@ START_TEST(test_import_errors)
 }
 END_TEST
 
+// The loader's bookkeeping can't be reached from Lyra (#268 review): user
+// definitions of its old binding names, at the program root where user code
+// defines, used to crash the next import.
+START_TEST(test_bookkeeping_out_of_reach)
+{
+    dir("modt_reach");
+    write_file("modt_reach/m.lyra", "(export x)\n(define x 1)\n(define %modules 5)\n(define %module-exports 6)\n");
+    write_file("modt_reach/n.lyra", "(import \"m.lyra\" (x))\n(export x y)\n(define y 2)\n");
+    Interp in; interp_init(&in);
+    const char *names[] = {"%modules", "%module-file", "%module-id", "%module-chain", "%module-program",
+                           "%module-frame", "%module-exports"};
+    for (size_t i = 0; i < sizeof names / sizeof names[0]; i++) {
+        char src[128];
+        snprintf(src, sizeof src, "(define %s 5)", names[i]);
+        run(&in, src);
+    }
+    run(&in, "(define %modules '((\"modt_reach/m.lyra\" 1)))");
+    run(&in, "(import \"modt_reach/n.lyra\" (x y))");
+    ASSERT_REPR(&in, "(list x y %modules %module-file)", "(1 2 ((\"modt_reach/m.lyra\" 1)) 5)");
+    run(&in, "(import \"modt_reach/m.lyra\" (x))");
+    ck_assert_uint_eq(module_loaded_count(&in.gc, in.global), 2);
+    interp_free(&in);
+    cleanup();
+}
+END_TEST
+
+// `(import "<path>" (tok))` with `path` written as a Lyra string literal.
+static void import_tok_from(Interp *in, const char *path) {
+    char src[1024] = "(import \"";
+    size_t o = strlen(src);
+    for (const char *c = path; *c && o + 4 < sizeof src; c++) {
+        if (*c == '\\' || *c == '"') src[o++] = '\\';
+        src[o++] = *c;
+    }
+    src[o] = '\0';
+    strncat(src, "\" (tok))", sizeof src - strlen(src) - 1);
+    run(in, src);
+}
+
+// One file is one module however it's spelled: relative, absolute, and on
+// Windows with the drive letter or a name in another case.
+START_TEST(test_spellings_are_one_module)
+{
+    dir("modt_spell");
+    write_file("modt_spell/tok.lyra", "(export tok)\n(define tok (unique \"t\"))\n");
+    char *absolute = platform_canonical_path("modt_spell/tok.lyra");
+    ck_assert_ptr_nonnull(absolute);
+    Interp in; interp_init(&in);
+    run(&in, "(import \"modt_spell/tok.lyra\" (tok)) (define first tok)");
+    import_tok_from(&in, absolute);
+    ASSERT_REPR(&in, "(= tok first)", "true");
+#ifdef _WIN32
+    absolute[0] = (char)(absolute[0] >= 'a' ? absolute[0] - 32 : absolute[0] + 32);
+    absolute[strlen(absolute) - 8] = 'T';  // tok.lyra -> Tok.lyra
+    import_tok_from(&in, absolute);
+    ASSERT_REPR(&in, "(= tok first)", "true");
+#endif
+    ck_assert_uint_eq(module_loaded_count(&in.gc, in.global), 1);
+    free(absolute);
+    interp_free(&in);
+    cleanup();
+}
+END_TEST
+
 static Suite *module_suite(void) {
     Suite *s = suite_create("Module");
     TCase *tc = tcase_create("Module");
@@ -505,6 +573,8 @@ static Suite *module_suite(void) {
     tcase_add_test(tc, test_failed_load_retried);
     tcase_add_test(tc, test_library_import);
     tcase_add_test(tc, test_import_errors);
+    tcase_add_test(tc, test_bookkeeping_out_of_reach);
+    tcase_add_test(tc, test_spellings_are_one_module);
     suite_add_tcase(s, tc);
     return s;
 }

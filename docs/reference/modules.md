@@ -19,10 +19,10 @@ A module is one file. It contains only definitions, says which of them other fil
 
 Load a module and bind the listed names, which it must export, in the current file.
 
-`(import "util/text.lyra" (split join))` loads the file `util/text.lyra`, relative to the directory of the file the `import` is written in (the working directory at the REPL and for `-c`). `(import math (square))`, with a bare name, loads the library `lib/math.lyra` from the `lib` directory beside the program's entry file; [`/`](arithmetic.md#slash) in the name reaches subdirectories. Returns [`nil`](lists.md#nil).
+`(import "util/text.lyra" (split join))` loads the file `util/text.lyra`, relative to the directory of the file the `import` is written in (the working directory at the REPL and for `-c`); `..` and absolute paths work too. `(import math (square))`, with a bare name, loads the library `lib/math.lyra` from the `lib` directory beside the program's entry file; [`/`](arithmetic.md#slash) in the name reaches subdirectories. Returns [`nil`](lists.md#nil).
 
-- A module is loaded once per program, the first time it is imported, and every importer shares it. Its definitions see each other and its own imports, never the importer's names, so an imported function works even if it calls one you didn't import.
-- Importing a name the module doesn't export panics, and so does an import cycle (a module that imports itself, directly or through others): the message names the cycle.
+- A module is loaded once per program, the first time it is imported, and every importer shares it, however each spells its path. Its definitions see each other and its own imports, never the importer's names, so an imported function works even if it calls one you didn't import.
+- Importing a name the module doesn't export panics and binds none of the names, and so does an import cycle (a module that imports itself, directly or through others): the message names the cycle.
 - `import` is allowed only at the top level of a file, not inside a function. In a module, every `import` takes effect before the module's definitions run, wherever it is written; in the program's entry file and at the REPL it takes effect where it is.
 - Known gap (#122, Q9): an imported macro's expansion is evaluated in the importer, so it can only use names the importer can see, not its own module's private ones.
 

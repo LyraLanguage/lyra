@@ -8,19 +8,21 @@
 // `export` tell "defined in this module" (an own binding of M, which an
 // import also makes) from "seen through the prelude".
 //
-// Bookkeeping lives in hidden `%` bindings, so it costs the evaluator
-// nothing:
-//   - On a module's P: `%module-file` (its normalized path), `%module-chain`
-//     (the paths from the program's entry file down to it, for cycle
-//     reports), `%module-program` (an eval-env of the program root, below),
-//     `%module-frame` (an eval-env of M, which is how a closure is recognised
-//     as a module's top level) and `%module-exports` (the exported symbols,
-//     in order).
+// Bookkeeping lives in hidden bindings whose keys no symbol can spell (see
+// HIDDEN(KEY_FILE) below), so it costs the evaluator nothing and user code can
+// neither read nor rebind it:
+//   - On a module's P: its file (normalized path, for messages and
+//     positions), its id (canonical path, see module_id), its chain (the
+//     (id file) pairs from the program's entry file down to it, for cycle
+//     detection and reports), its program (an eval-env of the program root,
+//     below), its frame (an eval-env of M, which is how a closure is
+//     recognised as a module's top level) and its exports (the exported
+//     symbols, in order).
 //   - On a program root (the interpreter's global closure, or a
-//     `%make-eval-env` context): `%module-file` (the entry file, if the
-//     program is one; main.c sets it) and `%modules`, the registry of loaded
-//     modules, a list of (path M-env) entries. A context has its own
-//     registry, so it loads its own instances.
+//     `%make-eval-env` context): the entry file and its id, if the program
+//     is one (main.c sets them), and the registry of loaded modules, a list
+//     of (id M-env) entries. A context has its own registry, so it loads its
+//     own instances.
 //
 // A module is registered only once it has loaded completely, and the import
 // chain comes from the importer, so a panic halfway through a load leaves no
@@ -48,33 +50,40 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define KEY_FILE "%module-file"
-#define KEY_CHAIN "%module-chain"
-#define KEY_PROGRAM "%module-program"
-#define KEY_FRAME "%module-frame"
-#define KEY_EXPORTS "%module-exports"
-#define KEY_REGISTRY "%modules"
+// Binding keys no symbol can have: an interned symbol's key never contains
+// a NUL, and an uninterned one's is `name NUL digits` (types/symbol.h), so a
+// NUL followed by a letter is out of reach of user code (#268 review: a
+// spellable `%modules` let `(define %modules 5)` crash the loader). The
+// leading `%` keeps them out of `lyra doc` listings like other internals.
+#define KEY_FILE "%\0module-file"
+#define KEY_ID "%\0module-id"
+#define KEY_CHAIN "%\0module-chain"
+#define KEY_PROGRAM "%\0module-program"
+#define KEY_FRAME "%\0module-frame"
+#define KEY_EXPORTS "%\0module-exports"
+#define KEY_REGISTRY "%\0modules"
+#define HIDDEN(key) key, sizeof(key) - 1
 
 // The libraries a bare symbol names live in this directory, beside the
 // program's entry file (the working directory for the REPL and `-c`).
 #define LIBRARY_DIR "lib/"
 #define MODULE_EXTENSION ".lyra"
 
-static UT_string *key_of(GC *gc, const char *name) {
+static UT_string *key_of(GC *gc, const char *name, size_t length) {
     UT_string *key = gc_alloc_string(gc);
-    utstring_printf(key, "%s", name);
+    utstring_bincpy(key, name, length);
     return key;
 }
 
-static Value *get_hidden(GC *gc, Closure *closure, const char *name) {
-    return get_own_var(closure, key_of(gc, name));
+static Value *get_hidden(GC *gc, Closure *closure, const char *name, size_t length) {
+    return get_own_var(closure, key_of(gc, name, length));
 }
 
-static void set_hidden(GC *gc, Closure *closure, const char *name, Value *value) {
+static void set_hidden(GC *gc, Closure *closure, const char *name, size_t length, Value *value) {
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, closure);
     GC_ROOT(gc, value);
-    set_var(gc, closure, key_of(gc, name), value);
+    set_var(gc, closure, key_of(gc, name, length), value);
     gc_root_restore(gc, roots);
 }
 
@@ -89,10 +98,11 @@ static const char *string_body(Value *string) {
 }
 
 // ---- Paths ----------------------------------------------------------------
-// Paths are normalized lexically so one file has one name, whichever module
-// reached it: `/` separators (on Windows, `\` is converted), no `.` segments,
-// and `..` folded into the segment before it where there is one. Symlinks are
-// not resolved. A relative path stays relative to the working directory.
+// A path is normalized lexically for display (messages, panic positions):
+// `/` separators (on Windows, `\` is converted), no `.` segments, and `..`
+// folded into the segment before it where there is one. A relative path
+// stays relative to the working directory. Which file it *is* is decided by
+// module_id, from the canonical path.
 
 static bool is_separator(char c) {
 #ifdef _WIN32
@@ -193,12 +203,34 @@ static Value *dir_of(GC *gc, const char *path) {
     return make_string(gc, s);
 }
 
+// A module's identity, the registry key and what the cycle check compares:
+// the file's canonical absolute path, so every spelling of one file (absolute
+// or relative, `..`, a symlink, drive-letter or name case on Windows) is one
+// module. A file that can't be resolved (it doesn't exist) falls back to its
+// normalized path, and opening it then fails with that name.
+static Value *module_id(GC *gc, Value *path) {
+    char *canonical = platform_canonical_path(string_body(path));
+    if (canonical == NULL) return path;
+    UT_string *s = gc_alloc_string(gc);
+    utstring_printf(s, "%s", canonical);
+    free(canonical);
+    return make_string(gc, s);
+}
+
 void module_set_entry_file(GC *gc, Closure *root, const char *path) {
+    Value *normalized = NULL;
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, root);
-    Value *normalized = normalize_path(gc, "", path);
-    set_hidden(gc, root, KEY_FILE, normalized);
+    GC_ROOT(gc, normalized);
+    normalized = normalize_path(gc, "", path);
+    set_hidden(gc, root, HIDDEN(KEY_FILE), normalized);
+    set_hidden(gc, root, HIDDEN(KEY_ID), module_id(gc, normalized));
     gc_root_restore(gc, roots);
+}
+
+size_t module_loaded_count(GC *gc, Closure *program) {
+    Value *registry = get_hidden(gc, program, HIDDEN(KEY_REGISTRY));
+    return registry == NULL ? 0 : (size_t)list_length(registry);
 }
 
 // ---- Where an import or export is ----------------------------------------
@@ -209,14 +241,14 @@ typedef struct TopLevel {
     Closure *program;  // the program root, which holds the registry
     Closure *meta;     // a module's P, or NULL at a program root
     Value *file;       // its normalized path (a string), or NULL (REPL, -c)
-    Value *chain;      // the paths from the entry file to it, outermost first
+    Value *chain;      // the (id file) pairs from the entry file to it, outermost first
 } TopLevel;
 
 // Whether `closure` is a module's top-level frame M, and if so its P.
 static Closure *module_meta_of(GC *gc, Closure *closure) {
     Closure *parent = closure->parent;
     if (parent == NULL || parent->parent != NULL) return NULL;
-    Value *frame = get_hidden(gc, parent, KEY_FRAME);
+    Value *frame = get_hidden(gc, parent, HIDDEN(KEY_FRAME));
     if (frame == NULL || frame->type != TYPE_EVAL_ENV || frame->data.as_eval_env != closure) {
         return NULL;
     }
@@ -231,9 +263,9 @@ static void find_top_level(GC *gc, Closure *closure, const char *form, TopLevel 
     top->defs = closure;
     top->meta = meta;
     if (meta != NULL) {
-        top->program = get_hidden(gc, meta, KEY_PROGRAM)->data.as_eval_env;
-        top->file = get_hidden(gc, meta, KEY_FILE);
-        top->chain = get_hidden(gc, meta, KEY_CHAIN);
+        top->program = get_hidden(gc, meta, HIDDEN(KEY_PROGRAM))->data.as_eval_env;
+        top->file = get_hidden(gc, meta, HIDDEN(KEY_FILE));
+        top->chain = get_hidden(gc, meta, HIDDEN(KEY_CHAIN));
         return;
     }
     if (closure->parent != NULL) {
@@ -241,39 +273,46 @@ static void find_top_level(GC *gc, Closure *closure, const char *form, TopLevel 
                    form);
     }
     top->program = closure;
-    top->file = get_hidden(gc, closure, KEY_FILE);
-    if (top->file != NULL && top->file->type != TYPE_STRING) top->file = NULL;
-    top->chain = top->file != NULL ? gc_alloc_cons_value(gc, top->file, NIL) : NIL;
+    top->file = get_hidden(gc, closure, HIDDEN(KEY_FILE));
+    top->chain = NIL;
+    if (top->file != NULL) {
+        size_t roots = gc_root_depth(gc);
+        Value *pair = gc_alloc_cons_value(gc, top->file, NIL);
+        GC_ROOT(gc, pair);
+        pair = gc_alloc_cons_value(gc, get_hidden(gc, closure, HIDDEN(KEY_ID)), pair);
+        top->chain = gc_alloc_cons_value(gc, pair, NIL);
+        gc_root_restore(gc, roots);
+    }
 }
 
 // ---- Loading ----------------------------------------------------------------
 
-static bool chain_contains(Value *chain, Value *path) {
+static bool chain_contains(Value *chain, Value *id) {
     for (; !is_nil(chain); chain = list_tail(chain)) {
-        if (values_equal(list_head(chain), path)) return true;
+        if (values_equal(list_head(list_head(chain)), id)) return true;
     }
     return false;
 }
 
-// The registry entry (path M-env) for `path`, or NULL.
-static Value *registry_find(GC *gc, Closure *program, Value *path) {
-    Value *registry = get_hidden(gc, program, KEY_REGISTRY);
+// The registry entry (id M-env) for `id`, or NULL.
+static Value *registry_find(GC *gc, Closure *program, Value *id) {
+    Value *registry = get_hidden(gc, program, HIDDEN(KEY_REGISTRY));
     if (registry == NULL) return NULL;
     for (; !is_nil(registry); registry = list_tail(registry)) {
         Value *entry = list_head(registry);
-        if (values_equal(list_head(entry), path)) return list_index(entry, 1);
+        if (values_equal(list_head(entry), id)) return list_index(entry, 1);
     }
     return NULL;
 }
 
-LYRA_NORETURN static void panic_cycle(GC *gc, Value *chain, Value *path) {
+LYRA_NORETURN static void panic_cycle(GC *gc, Value *chain, Value *id, Value *path) {
     UT_string *text = gc_alloc_string(gc);
     GC_ROOT(gc, text);  // the panic restores the shadow stack
-    // Start the cycle where `path` first appears; what comes before it only
+    // Start the cycle where `id` first appears; what comes before it only
     // led there.
-    while (!values_equal(list_head(chain), path)) chain = list_tail(chain);
+    while (!values_equal(list_head(list_head(chain)), id)) chain = list_tail(chain);
     for (; !is_nil(chain); chain = list_tail(chain)) {
-        utstring_printf(text, "%s -> ", string_body(list_head(chain)));
+        utstring_printf(text, "%s -> ", string_body(list_index(list_head(chain), 1)));
     }
     utstring_printf(text, "%s", string_body(path));
     lyra_panic("import cycle: %s", utstring_body(text));
@@ -394,12 +433,13 @@ static void eval_module_form(GC *gc, Closure *defs, Value *form) {
     gc_root_restore(gc, roots);
 }
 
-// Load the module at `path` (normalized), unless `program` has it already,
-// and return its M as an eval-env. `chain` leads to the importer.
-static Value *load_module(GC *gc, Closure *program, Value *chain, Value *path, const char *library) {
-    Value *loaded = registry_find(gc, program, path);
+// Load the module at `path` (normalized) whose identity is `id`, unless
+// `program` has it already, and return its M as an eval-env. `chain` leads
+// to the importer.
+static Value *load_module(GC *gc, Closure *program, Value *chain, Value *path, Value *id, const char *library) {
+    Value *loaded = registry_find(gc, program, id);
     if (loaded != NULL) return loaded;
-    if (chain_contains(chain, path)) panic_cycle(gc, chain, path);
+    if (chain_contains(chain, id)) panic_cycle(gc, chain, id, path);
 
     Value *source = NULL, *forms = NULL, *own_chain = NULL, *program_env = NULL, *frame_env = NULL;
     Value *entry = NULL, *registry = NULL;
@@ -408,6 +448,7 @@ static Value *load_module(GC *gc, Closure *program, Value *chain, Value *path, c
     GC_ROOT(gc, program);
     GC_ROOT(gc, chain);
     GC_ROOT(gc, path);
+    GC_ROOT(gc, id);
     GC_ROOT(gc, source);
     GC_ROOT(gc, forms);
     GC_ROOT(gc, own_chain);
@@ -426,16 +467,19 @@ static Value *load_module(GC *gc, Closure *program, Value *chain, Value *path, c
     meta = make_closure(gc, NULL);
     prelude(gc, meta);
     defs = make_closure(gc, meta);
+    entry = gc_alloc_cons_value(gc, path, NIL);
+    entry = gc_alloc_cons_value(gc, id, entry);  // this module's (id file)
     own_chain = list_reverse(gc, chain);
-    own_chain = gc_alloc_cons_value(gc, path, own_chain);
+    own_chain = gc_alloc_cons_value(gc, entry, own_chain);
     own_chain = list_reverse(gc, own_chain);
     program_env = make_eval_env(gc, program);
     frame_env = make_eval_env(gc, defs);
-    set_hidden(gc, meta, KEY_FILE, path);
-    set_hidden(gc, meta, KEY_CHAIN, own_chain);
-    set_hidden(gc, meta, KEY_PROGRAM, program_env);
-    set_hidden(gc, meta, KEY_FRAME, frame_env);
-    set_hidden(gc, meta, KEY_EXPORTS, NIL);
+    set_hidden(gc, meta, HIDDEN(KEY_FILE), path);
+    set_hidden(gc, meta, HIDDEN(KEY_ID), id);
+    set_hidden(gc, meta, HIDDEN(KEY_CHAIN), own_chain);
+    set_hidden(gc, meta, HIDDEN(KEY_PROGRAM), program_env);
+    set_hidden(gc, meta, HIDDEN(KEY_FRAME), frame_env);
+    set_hidden(gc, meta, HIDDEN(KEY_EXPORTS), NIL);
 
     SrcLoc saved = srcpos_current;
     // Imports first, wherever they are written, so every definition sees
@@ -453,7 +497,7 @@ static Value *load_module(GC *gc, Closure *program, Value *chain, Value *path, c
 
     // Every exported name must be defined in the module (by a definition or
     // an import), checked once the whole file has run.
-    for (Value *exports = get_hidden(gc, meta, KEY_EXPORTS); !is_nil(exports); exports = list_tail(exports)) {
+    for (Value *exports = get_hidden(gc, meta, HIDDEN(KEY_EXPORTS)); !is_nil(exports); exports = list_tail(exports)) {
         Value *name = list_head(exports);
         if (get_own_var(defs, name->data.as_symbol) == NULL) {
             SrcLoc at = srcpos_of(name);
@@ -466,10 +510,10 @@ static Value *load_module(GC *gc, Closure *program, Value *chain, Value *path, c
 
     // Registered only now that it has loaded completely
     entry = gc_alloc_cons_value(gc, frame_env, NIL);
-    entry = gc_alloc_cons_value(gc, path, entry);
-    registry = get_hidden(gc, program, KEY_REGISTRY);
+    entry = gc_alloc_cons_value(gc, id, entry);
+    registry = get_hidden(gc, program, HIDDEN(KEY_REGISTRY));
     registry = gc_alloc_cons_value(gc, entry, registry == NULL ? NIL : registry);
-    set_hidden(gc, program, KEY_REGISTRY, registry);
+    set_hidden(gc, program, HIDDEN(KEY_REGISTRY), registry);
 
     gc_root_restore(gc, roots);
     return frame_env;
@@ -502,19 +546,27 @@ LYRA_NORETURN static void panic_not_exported(GC *gc, Value *path, Value *name, C
 
 // Load the module at `path` and bind `names` from it in `top->defs`.
 // `library` is the library name for messages, NULL for a file import.
+// All or nothing: every name is checked before any is bound.
 static void import_names(GC *gc, TopLevel *top, Value *path, Value *names, const char *library) {
-    Value *module_env = load_module(gc, top->program, top->chain, path, library);
+    Value *id = NULL;
+    Value *module_env = NULL;
     size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, id);
     GC_ROOT(gc, module_env);
+    id = module_id(gc, path);
+    module_env = load_module(gc, top->program, top->chain, path, id, library);
     Closure *module_defs = module_env->data.as_eval_env;
-    Value *exports = get_hidden(gc, module_defs->parent, KEY_EXPORTS);
-    for (; !is_nil(names); names = list_tail(names)) {
-        Value *name = list_head(names);
+    Value *exports = get_hidden(gc, module_defs->parent, HIDDEN(KEY_EXPORTS));
+    for (Value *rest = names; !is_nil(rest); rest = list_tail(rest)) {
+        Value *name = list_head(rest);
         if (!symbol_list_contains(exports, name)) {
             SrcLoc at = srcpos_of(name);
             if (at.pos != 0) srcpos_current = at;
             panic_not_exported(gc, path, name, module_defs, exports);
         }
+    }
+    for (; !is_nil(names); names = list_tail(names)) {
+        Value *name = list_head(names);
         set_var(gc, top->defs, name->data.as_symbol, get_own_var(module_defs, name->data.as_symbol));
     }
     gc_root_restore(gc, roots);
@@ -579,8 +631,8 @@ Value *intrinsic_import(GC *gc, Closure *closure, Value *args) {
     } else {
         // A library: `lib/NAME.lyra` beside the program's entry file
         library = utstring_body(spec->data.as_symbol);
-        Value *entry = get_hidden(gc, top.program, KEY_FILE);
-        dir = entry != NULL && entry->type == TYPE_STRING ? dir_of(gc, string_body(entry)) : string_value(gc, "");
+        Value *entry = get_hidden(gc, top.program, HIDDEN(KEY_FILE));
+        dir = entry != NULL ? dir_of(gc, string_body(entry)) : string_value(gc, "");
         rel = gc_alloc_string(gc);
         utstring_printf(rel, "%s%s%s", LIBRARY_DIR, library, MODULE_EXTENSION);
         path = normalize_path(gc, string_body(dir), utstring_body(rel));
@@ -607,7 +659,7 @@ Value *intrinsic_export(GC *gc, Closure *closure, Value *args) {
     if (top.meta == NULL) {
         return NIL;  // the entry file, the REPL or a context: nobody imports it
     }
-    Value *exports = get_hidden(gc, top.meta, KEY_EXPORTS);
+    Value *exports = get_hidden(gc, top.meta, HIDDEN(KEY_EXPORTS));
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, exports);
     // Kept in the order written (for messages); a repeated name is listed once
@@ -618,7 +670,7 @@ Value *intrinsic_export(GC *gc, Closure *closure, Value *args) {
             added = gc_alloc_cons_value(gc, list_head(rest), added);
         }
     }
-    set_hidden(gc, top.meta, KEY_EXPORTS, list_reverse(gc, added));
+    set_hidden(gc, top.meta, HIDDEN(KEY_EXPORTS), list_reverse(gc, added));
     gc_root_restore(gc, roots);
     return NIL;
 }
