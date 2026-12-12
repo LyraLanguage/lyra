@@ -2732,6 +2732,12 @@ START_TEST(test_panic_programmer_errors)
     ck_assert_panics(&gc, closure, "(define-macro m 5)", "define-macro requires a function");
     ck_assert_panics(&gc, closure, "(lambda (*xs y) xs)", "variadic parameter *xs must be the last parameter");
     ck_assert_panics(&gc, closure, "(lambda (1) 1)", "invalid parameter: 1");
+    // `**` is reserved (#280), also in destructuring, fn, let-free macro definitions
+    ck_assert_panics(&gc, closure, "(lambda (a **opts) a)", "invalid parameter `**opts`: `**` is reserved; write rest arguments as `*opts`");
+    ck_assert_panics(&gc, closure, "(lambda ((a **opts)) a)", "invalid parameter `**opts`: `**` is reserved; write rest arguments as `*opts`");
+    ck_assert_panics(&gc, closure, "(fn f (**opts) 1)", "invalid parameter `**opts`: `**` is reserved; write rest arguments as `*opts`");
+    ck_assert_panics(&gc, closure, "(define-macro m (lambda (**opts) 1))", "invalid parameter `**opts`: `**` is reserved; write rest arguments as `*opts`");
+    ck_assert_panics(&gc, closure, "(lambda (**) 1)", "invalid parameter `**`: `**` is reserved; write rest arguments as `*rest`");
     ck_assert_panics(&gc, closure, "(match 3 (1 'one) (2 'two))", "match: no pattern matched 3");
     ck_assert_panics(&gc, closure, "`(a ,@(no-such-fn))", "undefined variable used as function/macro: `no-such-fn`");
 

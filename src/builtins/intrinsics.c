@@ -78,6 +78,13 @@ Value *process_params(GC *gc, Value *params) {
             UT_string *sym = param->data.as_symbol;
             const char *name = utstring_body(sym);
 
+            // `**` is reserved (for named-argument forwarding), not a rest
+            // parameter named `*name` (#280)
+            if (name[0] == '*' && name[1] == '*') {
+                lyra_panic("invalid parameter `%s`: `**` is reserved; write rest arguments as `*%s`",
+                           name, name[2] != '\0' ? name + 2 : "rest");
+            }
+
             // Check if parameter starts with *
             if (name[0] == '*' && name[1] != '\0') {
                 // Variadic parameter must be last (suffix only)
