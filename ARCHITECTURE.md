@@ -47,7 +47,8 @@ Where things are tested:
 
 | File | Covers |
 |---|---|
-| `test_eval.c` | evaluation, special forms, macros and per-call-site expansion, quasiquote, recursion, tail calls, frames, `match`, print, panics, the stack guard, GC under deep and long data, module registration |
+| `test_eval.c` | evaluation, special forms, macros and per-call-site expansion, quasiquote, recursion, tail calls, frames, `match`, print, panics, the stack guard, GC under deep and long data |
+| `test_module.c` | file modules: `import`/`export`, module scope, re-export, cycles, paths and libraries, loading once, the definitions-only rule, the Q9 gap |
 | `test_eval_env.c` | `%make-eval-env`/`%eval`: isolation, persistence, hygiene, tail position, GC, `import` in a context |
 | `test_parser.c` | lexing and parsing: literals and bounds, `#` comments, the `;` and `<letter` errors, NUL bytes, positions across forms, line endings, unbalanced-paren diagnostics, nesting depth |
 | `test_reader_fuzz.c` | seeded fuzz of the reader against a small reference model |
@@ -64,7 +65,7 @@ Where things are tested:
 | `test_windows_headers.c` | `windows.h` and `types/value.h` in one translation unit |
 | `cli_process_test.cmake` | the real executable: output, exit statuses, REPL via stdin, UTF-8 arguments, diagnostics, stack overflow, `lyra doc`, `docs/reference/` up to date |
 
-The module system has partial automated coverage (`import` in a context, module registration); the rest is checked by hand with the `math/` example module.
+The module system is covered by `test_module.c` (loading, exports, cycles, paths, the definitions-only rule) and `cli_process_test` (paths relative to the entry file, positions in module files).
 
 ## Continuous integration
 `.github/workflows/ci.yml` runs on every pull request, on pushes to `main`, and on manual dispatch, with one job per build path and `fail-fast: false`:

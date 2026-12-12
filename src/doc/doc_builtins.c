@@ -55,8 +55,10 @@ const DocGroup doc_groups[] = {
     {"process", "Errors and the process",
      "Stopping with a panic, exiting, and the program's command-line arguments."},
     {"modules", "Modules",
-     "Multi-file modules: `module` declares exports, `import` loads a module's directory and binds the "
-     "names asked for."},
+     "A file's content decides its kind. A file whose top level is only definitions is a module: other "
+     "files can `import` the names it lists with `export`. Any other top-level code makes the file a "
+     "script, which runs top to bottom and can't be imported. Running a module directly (`lyra "
+     "mod.lyra`) loads it and then calls its `main` with no arguments, if it defines one."},
 };
 const size_t doc_group_count = sizeof doc_groups / sizeof doc_groups[0];
 
@@ -562,7 +564,7 @@ const BuiltinDoc builtin_docs[] = {
      "The contents of the file at `path` as a string.\n"
      "\n"
      "On failure it prints a message to stdout and returns `nil`; prefer `read-file`, which prints "
-     "nothing. Used by `import`."},
+     "nothing."},
     {"list-directory", "io", DOC_FUNCTION, "(list-directory path)",
      "A list of the names of the entries in the directory `path`.\n"
      "\n"
@@ -593,27 +595,46 @@ const BuiltinDoc builtin_docs[] = {
      "and the REPL gives `(\"\")`."},
 
     // ---- Modules --------------------------------------------------------------
-    {"module", "modules", DOC_SPECIAL_FORM, "(module name (export *symbols) *body)",
-     "Declare part of module `name`: evaluate the body, then register the exported names.\n"
+    {"import", "modules", DOC_SPECIAL_FORM, "(import \"path.lyra\" (*names))\n(import library (*names))",
+     "Load a module and bind the listed names, which it must export, in the current file.\n"
      "\n"
-     "The body is evaluated in the current scope. Each exported symbol must be defined by then, or "
-     "`module` panics. Several files may declare the same module; their exports merge. Returns the "
-     "last body form's value. Example: `(module math (export square) (define square (lambda (x) (* x x))))`."},
-    {"import", "modules", DOC_MACRO, NULL,
-     "Load the module `module-name` and bind the listed `symbols` in the current scope.\n"
+     "`(import \"util/text.lyra\" (split join))` loads the file `util/text.lyra`, relative to the "
+     "directory of the file the `import` is written in (the working directory at the REPL and for "
+     "`-c`); `..` and absolute paths work too. `(import math (square))`, with a bare name, loads the library `lib/math.lyra` from the "
+     "`lib` directory beside the program's entry file; `/` in the name reaches subdirectories. That "
+     "`lib` directory is provisional, until there is a package manager (#276). Returns `nil`.\n"
      "\n"
-     "`(import math (square cube))` evaluates every file in the directory `math/` (relative to the "
-     "working directory) the first time, then defines `square` and `cube` from the module's exports. "
-     "A module is loaded once; `/` in the name reaches nested directories. A name the module doesn't "
-     "export is bound to `nil`."},
-    {"*module-exports*", "modules", DOC_VALUE, NULL,
-     "Internal: the registry of module exports that `module` fills and `import` reads.\n"
+     "- A module is loaded once per program, the first time it is imported, and every importer "
+     "shares it, however each spells its path. Its definitions see each other and its own imports, never the importer's names, so "
+     "an imported function works even if it calls one you didn't import.\n"
+     "- Importing a name the module doesn't export panics and binds none of the names, and so does "
+     "an import cycle (a module that "
+     "imports itself, directly or through others): the message names the cycle.\n"
+     "- Only a module can be imported: importing a script (a file with top-level code that isn't a "
+     "definition) panics, naming the first such form.\n"
+     "- `import` is allowed only at the top level of a file, not inside a function. Every `import` "
+     "written in a file takes effect before anything else in it runs, wherever it is written, in a "
+     "module and a script alike, so a definition can use a name imported below it, and a failed import "
+     "stops the file before any of its code has run. A `-c` string and each REPL entry work the same "
+     "way. An `import` that a macro call expands to is the exception: it takes effect where the call "
+     "is.\n"
+     "- Known gap (#122, Q9, to be fixed): an imported macro's expansion is evaluated in the importer, so it can "
+     "only use names the importer can see, not its own module's private ones."},
+    {"export", "modules", DOC_SPECIAL_FORM, "(export *names)",
+     "Make names defined in this module available to files that import it.\n"
      "\n"
-     "A list of `(module-name exports)` entries, where `exports` is a list of `(symbol value)` pairs."},
-    {"load-files", "modules", DOC_FUNCTION, NULL,
-     "Internal helper of `import`: evaluate each file named in `files-list`, relative to the "
-     "directory `module-str`."},
-    {"load-module-dir", "modules", DOC_FUNCTION, NULL,
-     "Internal helper of `import`: evaluate every file in the directory `module-str`."},
+     "Allowed anywhere at a module's top level, any number of times. Each name must be defined in the "
+     "module by the time it has loaded, by a definition or by an `import` (so a module can re-export "
+     "what it imports), or importing the module panics. Returns `nil`.\n"
+     "\n"
+     "A module may contain only definitions at its top level: `define`, `define-macro`, `fn` (or "
+     "another macro that expands to definitions), `export` and `import`, and `begin` around them. Any "
+     "other top-level form makes the file a script, and importing it panics. A definition's value "
+     "should be computed without effects (no printing or file I/O), since it runs when the module "
+     "loads; that is allowed for now but can't be checked yet.\n"
+     "\n"
+     "When a module is run directly, and at the REPL, `export` does nothing. A file run directly that "
+     "uses `export` but also has a top-level form that isn't a definition panics, naming that form's "
+     "line: exporting says the file is a module."},
 };
 const size_t builtin_doc_count = sizeof builtin_docs / sizeof builtin_docs[0];

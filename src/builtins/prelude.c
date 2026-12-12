@@ -62,7 +62,8 @@ void prelude(GC *gc, Closure *closure) {
     define_intrinsic_macro(gc, closure, "define", &intrinsic_define);
     define_intrinsic_macro(gc, closure, "define-macro", &intrinsic_define_macro);
     define_intrinsic_macro(gc, closure, "begin", &intrinsic_begin);
-    define_intrinsic_macro(gc, closure, "module", &intrinsic_module);
+    define_intrinsic_macro(gc, closure, "import", &intrinsic_import);  // modules (#122)
+    define_intrinsic_macro(gc, closure, "export", &intrinsic_export);
     define_intrinsic_macro(gc, closure, "match", &intrinsic_match);
 
     // Boolean operators
@@ -98,7 +99,7 @@ void prelude(GC *gc, Closure *closure) {
     define_intrinsic_function(gc, closure, "expand-macro", &intrinsic_expand_macro);
     define_intrinsic_function(gc, closure, "load-file", &intrinsic_load_file);  // File I/O
     // Internal (`%`, DESIGN.md "Naming"): compiler and module-system support
-    define_intrinsic_function(gc, closure, "%eval-string", &intrinsic_eval_string);  // the module loader's
+    define_intrinsic_function(gc, closure, "%eval-string", &intrinsic_eval_string);
     define_intrinsic_function(gc, closure, "%make-eval-env", &intrinsic_make_eval_env);
     define_intrinsic_function(gc, closure, "%eval", &intrinsic_eval);
     define_intrinsic_function(gc, closure, "read", &intrinsic_read);  // Parse one form from a string
@@ -175,9 +176,6 @@ void prelude(GC *gc, Closure *closure) {
     // Directory operations
     define_intrinsic_function(gc, closure, "list-directory", &intrinsic_list_directory);
 
-    // Initialize module registry
-    prelude_eval(gc, closure, "(define *module-exports* nil)");
-
     prelude_eval(gc, closure,
         "(define Z (lambda (f) "
         "  ((lambda (x) (f (lambda (*args) (apply (x x) args)))) "
@@ -234,68 +232,6 @@ void prelude(GC *gc, Closure *closure) {
         "  (define vars (map car bindings)) "
         "  (define vals (map (lambda (b) (car (cdr b))) bindings)) "
         "  `((lambda ,vars ,@body) ,@vals)))"
-    );
-
-    // Helper: recursively load files from a list
-    prelude_eval(gc, closure,
-        "(fn load-files (module-str files-list) "
-        "  (if (is-nil files-list) "
-        "    nil "
-        "    (begin "
-        "      (define file (car files-list)) "
-        "      (define path (string module-str \"/\" file)) "
-        "      (%eval-string (load-file path) path) "
-        "      (load-files module-str (cdr files-list)))))"
-    );
-
-    // Helper: load all module files from directory
-    prelude_eval(gc, closure,
-        "(define load-module-dir "
-        "  (lambda (module-str) "
-        "    (define files (list-directory module-str)) "
-        "    (load-files module-str files)))"
-    );
-
-    // Internal: look up an exported symbol in the module registry.
-    // Hoisted out of import's expansion so import adds no helper names to the
-    // importer's scope (#144). Registry entries are (module-name exports),
-    // exports being a list of (symbol value) pairs.
-    prelude_eval(gc, closure,
-        "(define %find-export "
-        "  (lambda (sym exports) "
-        "    (if (is-nil exports) "
-        "      nil "
-        "      (if (= (car (car exports)) sym) "
-        "        (car (cdr (car exports))) "
-        "        (%find-export sym (cdr exports))))))"
-    );
-    prelude_eval(gc, closure,
-        "(define %module-lookup "
-        "  (lambda (module-name sym registry) "
-        "    (if (is-nil registry) "
-        "      nil "
-        "      (if (= (car (car registry)) module-name) "
-        "        (%find-export sym (car (cdr (car registry)))) "
-        "        (%module-lookup module-name sym (cdr registry))))))"
-    );
-
-    // Import macro: (import module-name (sym1 sym2 ...))
-    // Supports multi-file modules (math/*.lyra) with (module ...) declarations
-    // The macro expands to code that loads the module and imports requested symbols
-    prelude_eval(gc, closure,
-        "(define-macro import (lambda (module-name symbols) "
-        "  (define module-str (string module-name)) "
-        "  (define marker-name (symbol "
-        "    (string \"*module-loaded-\" module-str \"*\"))) "
-        "  `(begin "
-        "     (if (is-nil (get-var ',marker-name)) "
-        "       (begin "
-        "         (load-module-dir ,module-str) "
-        "         (define ,marker-name true)) "
-        "       nil) "
-        "     ,@(map (lambda (sym) "
-        "              `(define ,sym (%module-lookup ',module-name ',sym *module-exports*))) "
-        "            symbols))))"
     );
 
     // Last: copy the builtin docs (doc_builtins.c) onto everything above.

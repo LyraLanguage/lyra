@@ -1,0 +1,588 @@
+// Tests for file modules: `import`, `export` and the loader
+// (src/builtins/intrinsics_module.c, #122). The t-numbers are the cases of
+// the #122 research, which today's loader got wrong.
+//
+// Each test writes its module files under a directory of its own (Check
+// forks a test per process on Linux, but not on Windows), and removes them.
+#include <check.h>
+#include <stdlib.h>
+#include <stdio.h>
+#include <string.h>
+#include <stdbool.h>
+#ifdef _WIN32
+#include <direct.h>
+#define make_dir(path) _mkdir(path)
+#define remove_dir(path) _rmdir(path)
+#else
+#include <sys/stat.h>
+#include <unistd.h>
+#define make_dir(path) mkdir(path, 0755)
+#define remove_dir(path) rmdir(path)
+#endif
+#include "eval/eval.h"
+#include "reader/parser.h"
+#include "builtins/prelude.h"
+#include "builtins/module.h"
+#include "platform/platform_file.h"
+#include "eval/closure.h"
+#include "gc/gc.h"
+#include "types/repr.h"
+#include "types/list.h"
+#include "panic/panic.h"
+#include "types/value.h"
+#include "test_support.h"
+
+typedef struct Interp {
+    GC gc;
+    Closure *global;
+} Interp;
+
+static void interp_init(Interp *in) {
+    gc_init(&in->gc);
+    in->global = make_closure(&in->gc, NULL);
+    GC_ROOT(&in->gc, in->global);
+    prelude(&in->gc, in->global);
+}
+
+static void interp_free(Interp *in) {
+    gc_free_all(&in->gc);
+}
+
+// Evaluate every form of `src` in order and return the last value.
+static Value *run(Interp *in, const char *src) {
+    ParseSource ps;
+    parse_source_init(&ps, src, strlen(src));
+    Value *result = NIL;
+    for (;;) {
+        ParseStatus status;
+        Value *form = parse_next(&in->gc, &ps, &status, false);
+        if (status == PARSE_EOF) break;
+        ck_assert_msg(status == PARSE_OK, "parse failed: %s", src);
+        result = eval_s_expr(&in->gc, in->global, form);
+        ck_assert_msg(result != NULL, "evaluation failed: %s", src);
+    }
+    return result;
+}
+
+static const char *run_repr(Interp *in, const char *src) {
+    return utstring_body(repr(&in->gc, run(in, src)));
+}
+
+// Whether evaluating `src` panics; if so, the message must be `message`.
+static bool panics_with(Interp *in, const char *src, const char *message) {
+    PanicHandler handler;
+    panic_push(&handler, &in->gc);
+    if (setjmp(handler.env) == 0) {
+        run(in, src);
+        panic_pop(&handler);
+        return false;
+    }
+    ck_assert_msg(strcmp(panic_message(), message) == 0, "%s panicked with \"%s\", expected \"%s\"",
+                  src, panic_message(), message);
+    return true;
+}
+
+#define ASSERT_REPR(in, src, expected) ck_assert_str_eq(run_repr((in), (src)), (expected))
+#define ASSERT_PANICS(in, src, msg) ck_assert_msg(panics_with((in), (src), (msg)), "expected a panic: %s", (src))
+
+// ---- Files ----------------------------------------------------------------
+
+#define MAX_TRACKED 32
+static char tracked[MAX_TRACKED][256];
+static bool tracked_is_dir[MAX_TRACKED];
+static int tracked_count = 0;
+
+static void track(const char *path, bool is_dir) {
+    for (int i = 0; i < tracked_count; i++) {
+        if (strcmp(tracked[i], path) == 0) return;
+    }
+    ck_assert_int_lt(tracked_count, MAX_TRACKED);
+    snprintf(tracked[tracked_count], sizeof tracked[0], "%s", path);
+    tracked_is_dir[tracked_count++] = is_dir;
+}
+
+static void dir(const char *path) {
+    make_dir(path);
+    track(path, true);
+}
+
+static void write_file(const char *path, const char *contents) {
+    FILE *file = fopen(path, "wb");
+    ck_assert_msg(file != NULL, "could not create %s", path);
+    fputs(contents, file);
+    fclose(file);
+    track(path, false);
+}
+
+// Remove everything written, newest first (files before their directories).
+static void cleanup(void) {
+    while (tracked_count > 0) {
+        tracked_count--;
+        if (tracked_is_dir[tracked_count]) {
+            remove_dir(tracked[tracked_count]);
+        } else {
+            remove(tracked[tracked_count]);
+        }
+    }
+}
+
+// The research's `math` example: is-even calls is-odd, and only is-even is
+// exported.
+static void write_parity(const char *path) {
+    write_file(path,
+               "(export is-even)\n"
+               "(fn is-even (n) (if (= n 0) true (is-odd (- n 1))))\n"
+               "(fn is-odd (n) (if (= n 0) false (is-even (- n 1))))\n");
+}
+
+// ---- Names resolve in their own module --------------------------------------
+
+// t11: importing only is-even works, because it closes over its module.
+START_TEST(test_function_sees_its_own_module)
+{
+    dir("modt_own");
+    write_parity("modt_own/parity.lyra");
+    Interp in; interp_init(&in);
+    run(&in, "(import \"modt_own/parity.lyra\" (is-even))");
+    ASSERT_REPR(&in, "(list (is-even 10) (is-even 3))", "(true false)");
+    // is-odd stays private
+    ASSERT_REPR(&in, "(get-var 'is-odd)", "()");
+    interp_free(&in);
+    cleanup();
+}
+END_TEST
+
+// t12: an importer's definition can't hijack a module's internals.
+START_TEST(test_importer_cannot_hijack_module)
+{
+    dir("modt_hijack");
+    write_parity("modt_hijack/parity.lyra");
+    Interp in; interp_init(&in);
+    run(&in, "(define is-odd (lambda (n) \"HIJACKED\"))");
+    run(&in, "(import \"modt_hijack/parity.lyra\" (is-even))");
+    run(&in, "(define is-odd (lambda (n) \"HIJACKED\"))");
+    ASSERT_REPR(&in, "(is-even 3)", "false");
+    interp_free(&in);
+    cleanup();
+}
+END_TEST
+
+// t3: a macro's transformer runs in its module, so it can use private helpers.
+START_TEST(test_macro_transformer_sees_its_module)
+{
+    dir("modt_macro");
+    write_file("modt_macro/m.lyra",
+               "(export twice)\n"
+               "(define dbl (lambda (x) (* 2 x)))\n"
+               "(define-macro twice (lambda (x) (dbl x)))\n");
+    Interp in; interp_init(&in);
+    run(&in, "(import \"modt_macro/m.lyra\" (twice))");
+    ASSERT_REPR(&in, "(twice 21)", "42");
+    ASSERT_REPR(&in, "(get-var 'dbl)", "()");
+    interp_free(&in);
+    cleanup();
+}
+END_TEST
+
+// Known gap, kept on purpose: #122's Q9' is decided as (b), the template
+// remembers its module (https://github.com/LyraLanguage/lyra/issues/122#issuecomment-7643073270),
+// and a follow-up PR implements it, replacing this test. Until then a macro's *expansion* is
+// evaluated in the importer, so a private name it mentions is unbound there,
+// or worse, the importer's own binding of that name.
+START_TEST(test_macro_expansion_private_names_known_gap)
+{
+    dir("modt_q9");
+    write_file("modt_q9/check.lyra",
+               "(export my-assert)\n"
+               "(define %fail (lambda (msg) (panic (string \"assertion failed: \" msg))))\n"
+               "(define-macro my-assert (lambda (e) `(if ,e true (%fail ,(repr e)))))\n");
+    Interp in; interp_init(&in);
+    run(&in, "(import \"modt_q9/check.lyra\" (my-assert))");
+    ASSERT_REPR(&in, "(my-assert (= 1 1))", "true");
+    ASSERT_PANICS(&in, "(my-assert (= 1 2))", "undefined variable used as function/macro: `%fail`");
+    run(&in, "(define %fail (lambda (msg) (string \"importer's \" msg)))");
+    ASSERT_REPR(&in, "(my-assert (= 1 3))", "\"importer's (= 1 3)\"");
+    interp_free(&in);
+    cleanup();
+}
+END_TEST
+
+// ---- Exports ------------------------------------------------------------------
+
+// t7: a module can re-export what it imports.
+START_TEST(test_reexport)
+{
+    dir("modt_re");
+    dir("modt_re/inner");
+    write_parity("modt_re/inner/parity.lyra");
+    write_file("modt_re/root.lyra",
+               "(import \"inner/parity.lyra\" (is-even))\n"
+               "(export is-even)\n");
+    Interp in; interp_init(&in);
+    run(&in, "(import \"modt_re/root.lyra\" (is-even))");
+    ASSERT_REPR(&in, "(is-even 2)", "true");
+    interp_free(&in);
+    cleanup();
+}
+END_TEST
+
+// Importing a name that isn't exported is an error, not a silent nil.
+START_TEST(test_import_unexported_is_error)
+{
+    dir("modt_unexp");
+    write_parity("modt_unexp/parity.lyra");
+    write_file("modt_unexp/none.lyra", "(define y 1)\n");
+    Interp in; interp_init(&in);
+    ASSERT_PANICS(&in, "(import \"modt_unexp/parity.lyra\" (is-odd))",
+                  "import: \"modt_unexp/parity.lyra\" does not export `is-odd` (it is defined there but not "
+                  "exported)");
+    ASSERT_PANICS(&in, "(import \"modt_unexp/parity.lyra\" (nope))",
+                  "import: \"modt_unexp/parity.lyra\" does not export `nope` (it exports `is-even`)");
+    ASSERT_PANICS(&in, "(import \"modt_unexp/none.lyra\" (x))",
+                  "import: \"modt_unexp/none.lyra\" does not export `x` (it exports nothing)");
+    // Nothing was bound by the failed imports, not even the names before
+    // the bad one
+    ASSERT_PANICS(&in, "(import \"modt_unexp/parity.lyra\" (is-even nope))",
+                  "import: \"modt_unexp/parity.lyra\" does not export `nope` (it exports `is-even`)");
+    ASSERT_REPR(&in, "(get-var 'is-even)", "()");
+    interp_free(&in);
+    cleanup();
+}
+END_TEST
+
+// export may come anywhere at the top level, repeat, and list a name twice.
+START_TEST(test_export_anywhere)
+{
+    dir("modt_exp");
+    write_file("modt_exp/m.lyra",
+               "(export b)\n"
+               "(define a 1)\n"
+               "(define b 2)\n"
+               "(export a b)\n");
+    Interp in; interp_init(&in);
+    run(&in, "(import \"modt_exp/m.lyra\" (a b))");
+    ASSERT_REPR(&in, "(list a b)", "(1 2)");
+    ASSERT_PANICS(&in, "(import \"modt_exp/m.lyra\" (c))",
+                  "import: \"modt_exp/m.lyra\" does not export `c` (it exports `b`, `a`)");
+    interp_free(&in);
+    cleanup();
+}
+END_TEST
+
+// An exported name must be defined in the module: checked when it loads.
+// A prelude name the module sees but didn't define doesn't count.
+START_TEST(test_export_undefined_is_error)
+{
+    dir("modt_undef");
+    write_file("modt_undef/m.lyra", "(export a missing-one)\n(define a 1)\n");
+    write_file("modt_undef/prelude.lyra", "(export map)\n");
+    write_file("modt_undef/shadow.lyra", "(export map)\n(define map (lambda (f l) \"mine\"))\n");
+    Interp in; interp_init(&in);
+    ASSERT_PANICS(&in, "(import \"modt_undef/m.lyra\" (a))",
+                  "export: `missing-one` is not defined in \"modt_undef/m.lyra\"");
+    ASSERT_PANICS(&in, "(import \"modt_undef/prelude.lyra\" (map))",
+                  "export: `map` is not defined in \"modt_undef/prelude.lyra\"");
+    run(&in, "(import \"modt_undef/shadow.lyra\" (map))");
+    ASSERT_REPR(&in, "(map 1 2)", "\"mine\"");
+    interp_free(&in);
+    cleanup();
+}
+END_TEST
+
+// ---- Only definitions at a module's top level ---------------------------------
+
+START_TEST(test_module_top_level_only_definitions)
+{
+    dir("modt_top");
+    write_file("modt_top/ok.lyra",
+               "(export a b c d m)\n"
+               "(define-macro two-defs (lambda (x y) `(begin (define ,x 1) (define ,y 2))))\n"
+               "(two-defs a b)\n"
+               "(begin (define c 3) (fn d () 4))\n"
+               "(define m (begin (print \"rhs may do anything\") 5))\n");
+    write_file("modt_top/print.lyra", "(define a 1)\n(print \"hi\")\n");
+    write_file("modt_top/atom.lyra", "42\n");
+    write_file("modt_top/begin.lyra", "(begin (define a 1) (+ a 1))\n");
+    write_file("modt_top/macro.lyra", "(let ((x 1)) x)\n");
+    Interp in; interp_init(&in);
+    run(&in, "(import \"modt_top/ok.lyra\" (a b c d m))");
+    ASSERT_REPR(&in, "(list a b c (d) m)", "(1 2 3 4 5)");
+    const char *msg = "a module may contain only definitions (define, define-macro, fn, export, import) at its "
+                      "top level, but got ";
+    char expected[256];
+    snprintf(expected, sizeof expected, "%s(print \"hi\")", msg);
+    ASSERT_PANICS(&in, "(import \"modt_top/print.lyra\" (a))", expected);
+    snprintf(expected, sizeof expected, "%s42", msg);
+    ASSERT_PANICS(&in, "(import \"modt_top/atom.lyra\" (a))", expected);
+    snprintf(expected, sizeof expected, "%s(+ a 1)", msg);
+    ASSERT_PANICS(&in, "(import \"modt_top/begin.lyra\" (a))", expected);
+    snprintf(expected, sizeof expected, "%s((lambda (x) x) 1)", msg);
+    ASSERT_PANICS(&in, "(import \"modt_top/macro.lyra\" (a))", expected);
+    interp_free(&in);
+    cleanup();
+}
+END_TEST
+
+// import and export only at a file's top level, never inside a function
+// (#122 research t6: today's import ran at call time).
+START_TEST(test_import_export_only_at_top_level)
+{
+    dir("modt_scope");
+    write_file("modt_scope/m.lyra", "(export x)\n(define x 1)\n(define f (lambda () (export x)))\n(f)\n");
+    write_file("modt_scope/fn.lyra", "(export x)\n(define x (begin (export x) 1))\n");
+    Interp in; interp_init(&in);
+    const char *import_msg = "import is only allowed at the top level of a file, not inside a function or other scope";
+    ASSERT_PANICS(&in, "(define f (lambda () (import \"modt_scope/m.lyra\" (x)))) (f)", import_msg);
+    ASSERT_PANICS(&in, "(let ((y 1)) (import \"modt_scope/m.lyra\" (x)))", import_msg);
+    ASSERT_PANICS(&in, "((lambda () (export x)))",
+                  "export is only allowed at the top level of a file, not inside a function or other scope");
+    // In a module, a function body's export is caught as a non-definition
+    // first; an export nested in a definition's value runs at the top level.
+    ASSERT_PANICS(&in, "(import \"modt_scope/m.lyra\" (x))",
+                  "a module may contain only definitions (define, define-macro, fn, export, import) at its "
+                  "top level, but got (f)");
+    run(&in, "(import \"modt_scope/fn.lyra\" (x))");
+    ASSERT_REPR(&in, "x", "1");
+    // At a program's top level (here, the REPL's), export does nothing
+    ASSERT_REPR(&in, "(export nothing-here)", "()");
+    interp_free(&in);
+    cleanup();
+}
+END_TEST
+
+// In a module, imports take effect before its definitions, wherever written.
+START_TEST(test_module_imports_hoisted)
+{
+    dir("modt_hoist");
+    write_file("modt_hoist/a.lyra", "(export inc)\n(define inc (lambda (x) (+ x 1)))\n");
+    write_file("modt_hoist/b.lyra", "(export two)\n(define two (inc 1))\n(import \"a.lyra\" (inc))\n");
+    Interp in; interp_init(&in);
+    run(&in, "(import \"modt_hoist/b.lyra\" (two))");
+    ASSERT_REPR(&in, "two", "2");
+    interp_free(&in);
+    cleanup();
+}
+END_TEST
+
+// ---- Paths, loading once, cycles ----------------------------------------------
+
+// A string path is relative to the importing file, not the working directory.
+START_TEST(test_path_relative_to_importing_file)
+{
+    dir("modt_rel");
+    dir("modt_rel/sub");
+    write_file("modt_rel/helper.lyra", "(export which)\n(define which \"outer\")\n");
+    write_file("modt_rel/sub/helper.lyra", "(export which)\n(define which \"inner\")\n");
+    write_file("modt_rel/sub/user2.lyra", "(import \"helper.lyra\" (which))\n(export which)\n");
+    Interp in; interp_init(&in);
+    run(&in, "(import \"modt_rel/sub/user2.lyra\" (which))");
+    ASSERT_REPR(&in, "which", "\"inner\"");
+    interp_free(&in);
+    cleanup();
+}
+END_TEST
+
+// A module is loaded once per program, however it is reached and spelled
+// (a diamond, `..` and `.` segments): every importer shares one instance.
+START_TEST(test_module_loaded_once)
+{
+    dir("modt_once");
+    dir("modt_once/d");
+    write_file("modt_once/d/tok.lyra", "(export tok)\n(define tok (unique \"t\"))\n");
+    write_file("modt_once/b.lyra", "(import \"d/tok.lyra\" (tok))\n(export tok)\n");
+    write_file("modt_once/c.lyra", "(import \"./d/../d/tok.lyra\" (tok))\n(export tok)\n");
+    Interp in; interp_init(&in);
+    run(&in, "(import \"modt_once/b.lyra\" (tok))");
+    run(&in, "(define b-tok tok)");
+    run(&in, "(import \"modt_once/c.lyra\" (tok))");
+    ASSERT_REPR(&in, "(= tok b-tok)", "true");
+    run(&in, "(import \"modt_once/d/tok.lyra\" (tok))");
+    ASSERT_REPR(&in, "(= tok b-tok)", "true");
+    ck_assert_uint_eq(module_loaded_count(&in.gc, in.global), 3);
+    interp_free(&in);
+    cleanup();
+}
+END_TEST
+
+// t2: an import cycle is an error naming the cycle (it used to overflow the
+// stack). The chain starts where the cycle does.
+START_TEST(test_import_cycle_is_error)
+{
+    dir("modt_cyc");
+    write_file("modt_cyc/a.lyra", "(import \"b.lyra\" (y))\n(export x)\n(define x 1)\n");
+    write_file("modt_cyc/b.lyra", "(import \"c.lyra\" (z))\n(export y)\n(define y 1)\n");
+    write_file("modt_cyc/c.lyra", "(import \"a.lyra\" (x))\n(export z)\n(define z 1)\n");
+    write_file("modt_cyc/self.lyra", "(import \"self.lyra\" (s))\n(export s)\n(define s 1)\n");
+    write_file("modt_cyc/lead.lyra", "(import \"b.lyra\" (y))\n(export w)\n(define w 1)\n");
+    Interp in; interp_init(&in);
+    ASSERT_PANICS(&in, "(import \"modt_cyc/a.lyra\" (x))",
+                  "import cycle: modt_cyc/a.lyra -> modt_cyc/b.lyra -> modt_cyc/c.lyra -> modt_cyc/a.lyra");
+    ASSERT_PANICS(&in, "(import \"modt_cyc/self.lyra\" (s))",
+                  "import cycle: modt_cyc/self.lyra -> modt_cyc/self.lyra");
+    ASSERT_PANICS(&in, "(import \"modt_cyc/lead.lyra\" (w))",
+                  "import cycle: modt_cyc/b.lyra -> modt_cyc/c.lyra -> modt_cyc/a.lyra -> modt_cyc/b.lyra");
+    // A failed load registers nothing
+    ck_assert_uint_eq(module_loaded_count(&in.gc, in.global), 0);
+    interp_free(&in);
+    cleanup();
+}
+END_TEST
+
+// A module that failed to load isn't registered: importing it again tries
+// again (at the REPL, after fixing the file).
+START_TEST(test_failed_load_retried)
+{
+    dir("modt_retry");
+    write_file("modt_retry/m.lyra", "(export x)\n(define x (car 5))\n");
+    Interp in; interp_init(&in);
+    ASSERT_PANICS(&in, "(import \"modt_retry/m.lyra\" (x))", "car expects a list, but got 5");
+    ASSERT_PANICS(&in, "(import \"modt_retry/m.lyra\" (x))", "car expects a list, but got 5");
+    write_file("modt_retry/m.lyra", "(export x)\n(define x 5)\n");
+    run(&in, "(import \"modt_retry/m.lyra\" (x))");
+    ASSERT_REPR(&in, "x", "5");
+    interp_free(&in);
+    cleanup();
+}
+END_TEST
+
+// A bare symbol names a library, `lib/NAME.lyra` beside the entry file (the
+// working directory without one); `/` reaches subdirectories.
+START_TEST(test_library_import)
+{
+    dir("modt_lib");
+    dir("modt_lib/lib");
+    dir("modt_lib/lib/web");
+    write_file("modt_lib/lib/greet.lyra",
+               "(import web/http (status))\n(export hello status)\n(define hello \"hi\")\n");
+    write_file("modt_lib/lib/web/http.lyra", "(export status)\n(define status 200)\n");
+    Interp in; interp_init(&in);
+    module_set_entry_file(&in.gc, in.global, "modt_lib/main.lyra");
+    run(&in, "(import greet (hello status))");
+    ASSERT_REPR(&in, "(list hello status)", "(\"hi\" 200)");
+    ASSERT_PANICS(&in, "(import nothere (x))", "import: no library `nothere` (looked for \"modt_lib/lib/nothere.lyra\")");
+    interp_free(&in);
+    cleanup();
+}
+END_TEST
+
+START_TEST(test_import_errors)
+{
+    dir("modt_err");
+    write_file("modt_err/bad.lyra", "(export x)\n(define x (\n");
+    Interp in; interp_init(&in);
+    ASSERT_PANICS(&in, "(import \"modt_err/none.lyra\" (x))", "import: could not open \"modt_err/none.lyra\"");
+    ASSERT_PANICS(&in, "(import \"modt_err/bad.lyra\" (x))", "import: could not parse \"modt_err/bad.lyra\"");
+    ASSERT_PANICS(&in, "(import \"m.lyra\")",
+                  "import expects a module and a list of names, as (import \"file.lyra\" (name ...)) or "
+                  "(import library (name ...)), but got 1 arguments");
+    ASSERT_PANICS(&in, "(import 5 (x))",
+                  "import expects a file path string or a library name, as (import \"file.lyra\" (name ...)) or "
+                  "(import library (name ...)), but got 5");
+    ASSERT_PANICS(&in, "(import \"m.lyra\" x)",
+                  "import expects a list of names to import, as (import \"file.lyra\" (name ...)) or "
+                  "(import library (name ...)), but got x");
+    ASSERT_PANICS(&in, "(import \"m.lyra\" (x x))", "import: `x` is listed twice");
+    ASSERT_PANICS(&in, "(import \"\" (x))", "import expects a file path, but got an empty string");
+    ASSERT_PANICS(&in, "(export 5)", "export expects symbols, but got 5");
+    ASSERT_PANICS(&in, "(import \"m.lyra\" ((x)))", "import expects symbols to import, but got (x)");
+    interp_free(&in);
+    cleanup();
+}
+END_TEST
+
+// The loader's bookkeeping can't be reached from Lyra (#268 review): user
+// definitions of its old binding names, at the program root where user code
+// defines, used to crash the next import.
+START_TEST(test_bookkeeping_out_of_reach)
+{
+    dir("modt_reach");
+    write_file("modt_reach/m.lyra", "(export x)\n(define x 1)\n(define %modules 5)\n(define %module-exports 6)\n");
+    write_file("modt_reach/n.lyra", "(import \"m.lyra\" (x))\n(export x y)\n(define y 2)\n");
+    Interp in; interp_init(&in);
+    const char *names[] = {"%modules", "%module-file", "%module-id", "%module-chain", "%module-program",
+                           "%module-frame", "%module-exports"};
+    for (size_t i = 0; i < sizeof names / sizeof names[0]; i++) {
+        char src[128];
+        snprintf(src, sizeof src, "(define %s 5)", names[i]);
+        run(&in, src);
+    }
+    run(&in, "(define %modules '((\"modt_reach/m.lyra\" 1)))");
+    run(&in, "(import \"modt_reach/n.lyra\" (x y))");
+    ASSERT_REPR(&in, "(list x y %modules %module-file)", "(1 2 ((\"modt_reach/m.lyra\" 1)) 5)");
+    run(&in, "(import \"modt_reach/m.lyra\" (x))");
+    ck_assert_uint_eq(module_loaded_count(&in.gc, in.global), 2);
+    interp_free(&in);
+    cleanup();
+}
+END_TEST
+
+// `(import "<path>" (tok))` with `path` written as a Lyra string literal.
+static void import_tok_from(Interp *in, const char *path) {
+    char src[1024] = "(import \"";
+    size_t o = strlen(src);
+    for (const char *c = path; *c && o + 4 < sizeof src; c++) {
+        if (*c == '\\' || *c == '"') src[o++] = '\\';
+        src[o++] = *c;
+    }
+    src[o] = '\0';
+    strncat(src, "\" (tok))", sizeof src - strlen(src) - 1);
+    run(in, src);
+}
+
+// One file is one module however it's spelled: relative, absolute, and on
+// Windows with the drive letter or a name in another case.
+START_TEST(test_spellings_are_one_module)
+{
+    dir("modt_spell");
+    write_file("modt_spell/tok.lyra", "(export tok)\n(define tok (unique \"t\"))\n");
+    char *absolute = platform_canonical_path("modt_spell/tok.lyra");
+    ck_assert_ptr_nonnull(absolute);
+    Interp in; interp_init(&in);
+    run(&in, "(import \"modt_spell/tok.lyra\" (tok)) (define first tok)");
+    import_tok_from(&in, absolute);
+    ASSERT_REPR(&in, "(= tok first)", "true");
+#ifdef _WIN32
+    absolute[0] = (char)(absolute[0] >= 'a' ? absolute[0] - 32 : absolute[0] + 32);
+    absolute[strlen(absolute) - 8] = 'T';  // tok.lyra -> Tok.lyra
+    import_tok_from(&in, absolute);
+    ASSERT_REPR(&in, "(= tok first)", "true");
+#endif
+    ck_assert_uint_eq(module_loaded_count(&in.gc, in.global), 1);
+    free(absolute);
+    interp_free(&in);
+    cleanup();
+}
+END_TEST
+
+static Suite *module_suite(void) {
+    Suite *s = suite_create("Module");
+    TCase *tc = tcase_create("Module");
+    tcase_add_test(tc, test_function_sees_its_own_module);
+    tcase_add_test(tc, test_importer_cannot_hijack_module);
+    tcase_add_test(tc, test_macro_transformer_sees_its_module);
+    tcase_add_test(tc, test_macro_expansion_private_names_known_gap);
+    tcase_add_test(tc, test_reexport);
+    tcase_add_test(tc, test_import_unexported_is_error);
+    tcase_add_test(tc, test_export_anywhere);
+    tcase_add_test(tc, test_export_undefined_is_error);
+    tcase_add_test(tc, test_module_top_level_only_definitions);
+    tcase_add_test(tc, test_import_export_only_at_top_level);
+    tcase_add_test(tc, test_module_imports_hoisted);
+    tcase_add_test(tc, test_path_relative_to_importing_file);
+    tcase_add_test(tc, test_module_loaded_once);
+    tcase_add_test(tc, test_import_cycle_is_error);
+    tcase_add_test(tc, test_failed_load_retried);
+    tcase_add_test(tc, test_library_import);
+    tcase_add_test(tc, test_import_errors);
+    tcase_add_test(tc, test_bookkeeping_out_of_reach);
+    tcase_add_test(tc, test_spellings_are_one_module);
+    suite_add_tcase(s, tc);
+    return s;
+}
+
+int main(int argc, char **argv) {
+    SRunner *sr = srunner_create(module_suite());
+    int failed = run_test_tier(sr, argc, argv);
+    srunner_free(sr);
+    return failed == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+}

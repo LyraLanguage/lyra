@@ -9,6 +9,7 @@
 #include "reader/parser.h"
 #include "types/repr.h"
 #include "builtins/prelude.h"
+#include "builtins/module.h"
 #include "gc/gc.h"
 #include "panic/panic.h"
 #include "types/srcpos.h"
@@ -99,17 +100,44 @@ static void report_entry_error(GC *gc, const char *text, size_t length) {
     printf("Parse error\n");
 }
 
-// Evaluate every form of a complete entry, printing each result. A panic
-// abandons the rest of the entry, as it would in a file.
+// The forms of `src`, in order, up to the end or to the first one that
+// doesn't parse; `*complete` says which. Quiet: nothing is printed.
+static Value *parse_all(GC *gc, ParseSource *src, bool *complete) {
+    Value *forms = NIL;
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, forms);
+    *complete = true;
+    for (;;) {
+        ParseStatus status;
+        Value *ast = parse_next(gc, src, &status, true);
+        if (status == PARSE_EOF) break;
+        if (status != PARSE_OK) {
+            *complete = false;
+            break;
+        }
+        forms = gc_alloc_cons_value(gc, ast, forms);
+    }
+    forms = list_reverse(gc, forms);
+    gc_root_restore(gc, roots);
+    return forms;
+}
+
+// Evaluate every form of a complete entry, printing each result. Its
+// literal imports go first (module_hoist_imports: each entry is a unit). A
+// panic abandons the rest of the entry, as it would in a file.
 static void eval_entry(GC *gc, Closure *global, const char *text, size_t length) {
     ParseSource src;
     parse_source_init(&src, text, length);
-    for (;;) {
-        ParseStatus status;
-        Value *ast = parse_next(gc, &src, &status, false);
-        if (status != PARSE_OK) return;
-        if (!repl_eval(gc, global, ast)) return;
+    bool complete;
+    Value *forms = parse_all(gc, &src, &complete);
+    if (!complete) return;  // classify_entry let only complete entries through
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, forms);
+    forms = module_hoist_imports(gc, global, forms);
+    for (; !is_nil(forms); forms = list_tail(forms)) {
+        if (!repl_eval(gc, global, list_head(forms))) break;
     }
+    gc_root_restore(gc, roots);
 }
 
 void repl(GC *gc, Closure *global) {
@@ -189,8 +217,10 @@ void repl(GC *gc, Closure *global) {
 // Nothing is echoed: a program prints only what it prints itself (#172; the
 // REPL is the one place values are echoed). Any failure (parse error,
 // evaluation error, panic) is reported on stderr and exits with status 1. `context` (may be
-// NULL) names the source in parse/evaluation error messages. `owned` (may be
-// NULL) is freed before exiting or returning.
+// NULL) names the source in parse/evaluation error messages, and means the
+// source is the program's entry file: its content decides whether it is a
+// module, whose `main` is then called, or a script (module.h, #122). `owned`
+// (may be NULL) is freed before exiting or returning.
 static void eval_source(GC *gc, Closure *global, const char *source, size_t length,
                         const char *context, char *owned) {
     ParseSource src;
@@ -198,34 +228,48 @@ static void eval_source(GC *gc, Closure *global, const char *source, size_t leng
     if (context) {
         src.source_id = srcpos_source_id(context);  // panic locations name the file (#66)
     }
-    for (;;) {
-        ParseStatus status;
-        Value *ast = parse_next(gc, &src, &status, false);
-
-        if (status == PARSE_EOF) {
-            break;  // only whitespace/comments left
-        }
-        if (status != PARSE_OK) {
-            if (context) {
-                fprintf(stderr, "Parse error in file '%s'\n", context);
-            } else {
-                fprintf(stderr, "Parse error\n");
-            }
-            free(owned);
-            lyra_exit(1);
-        }
-
-        if (eval_s_expr(gc, global, ast) == NULL) {
-            if (context) {
-                fprintf(stderr, "Evaluation error in file '%s'\n", context);
-            } else {
-                fprintf(stderr, "Evaluation error\n");
-            }
+    // The source is parsed first, so its literal imports can be resolved
+    // before anything else runs (module_hoist_imports, #122 Q25). The forms
+    // before a syntax error still run, then the error is reported.
+    bool complete;
+    Value *forms = parse_all(gc, &src, &complete);
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, forms);
+    forms = module_hoist_imports(gc, global, forms);
+    bool is_module = true;  // until a top-level form isn't a definition
+    for (; !is_nil(forms); forms = list_tail(forms)) {
+        Value *ast = list_head(forms);
+        if (context) {
+            if (!module_eval_entry_form(gc, global, ast)) is_module = false;
+        } else if (eval_s_expr(gc, global, ast) == NULL) {
+            fprintf(stderr, "Evaluation error\n");  // -c code (a file goes the other way)
             free(owned);
             lyra_exit(1);
         }
     }
+    gc_root_restore(gc, roots);
+    if (!complete) {
+        // Parse it again, loudly, so the parser prints what is wrong
+        ParseSource loud;
+        parse_source_init(&loud, source, length);
+        loud.source_id = src.source_id;
+        ParseStatus status;
+        do {
+            parse_next(gc, &loud, &status, false);
+        } while (status == PARSE_OK);
+        if (context) {
+            fprintf(stderr, "Parse error in file '%s'\n", context);
+        } else {
+            fprintf(stderr, "Parse error\n");
+        }
+        free(owned);
+        lyra_exit(1);
+    }
 
+    // Before freeing `owned`: a panic in `main` frees it in run_source
+    if (context) {
+        module_finish_entry(gc, global, is_module);
+    }
     free(owned);
 
     // Run garbage collection after evaluation
@@ -268,6 +312,9 @@ void run_file(GC *gc, Closure *global, const char *filename) {
     }
     size_t length = fsize > 0 ? fread(string, 1, (size_t)fsize, f) : 0;
     fclose(f);
+
+    // Its imports are relative to it (#122)
+    module_set_entry_file(gc, global, filename);
 
     // Skip a leading UTF-8 BOM so positions start at the first real character.
     size_t bom = source_bom_length(string, length);

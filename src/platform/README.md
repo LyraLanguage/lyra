@@ -4,7 +4,7 @@ Each file hides one OS difference behind a small platform-neutral header, so `#i
 
 | File | What it hides | Windows | Elsewhere |
 |---|---|---|---|
-| `platform_file` | `platform_fopen_utf8`: opening a file by a UTF-8 path | `_wfopen` after `MultiByteToWideChar(CP_UTF8)` | `fopen` |
+| `platform_file` | `platform_fopen_utf8`: opening a file by a UTF-8 path; `platform_canonical_path`: a file's one canonical path | `_wfopen` after `MultiByteToWideChar(CP_UTF8)`; `GetFinalPathNameByHandleW` | `fopen`; `realpath` |
 | `platform_dir` | `platform_list_directory`: a directory's entries as a `char **` of UTF-8 names | `FindFirstFileW`/`FindNextFileW` | `opendir`/`readdir` |
 | `platform_args` | `platform_utf8_argv`: `main`'s `argv` as UTF-8 | `GetCommandLineW`, `CommandLineToArgvW` | pass-through |
 | `platform_console` | `platform_console_use_utf8`: UTF-8 console output | `SetConsoleOutputCP(CP_UTF8)`, restored at exit and on Ctrl-C/close | nothing |

@@ -379,8 +379,8 @@ file(WRITE "${WORK}/bom.lyra" "﻿(print \"bom ok\")\n")
 file(WRITE "${WORK}/bom-mid.lyra" "(print \"a\")\n﻿(print \"b\")\n")
 file(WRITE "${WORK}/bom-bad.lyra" "﻿)\n")
 file(MAKE_DIRECTORY "${WORK}/bommod")
-file(WRITE "${WORK}/bommod/m.lyra" "﻿(module bommod (export bom-val) (define bom-val 42))\n")
-file(WRITE "${WORK}/bom-import.lyra" "﻿(import bommod (bom-val))\n(print (repr bom-val))\n")
+file(WRITE "${WORK}/bommod/m.lyra" "﻿(export bom-val) (define bom-val 42)\n")
+file(WRITE "${WORK}/bom-import.lyra" "﻿(import \"bommod/m.lyra\" (bom-val))\n(print (repr bom-val))\n")
 file(WRITE "${WORK}/bom-load.lyra" "(%eval-string (load-file \"bom.lyra\"))\n(print (repr (> (count (read-file \"bom.lyra\")) (count (load-file \"bom.lyra\")))))\n")
 run("file: a leading BOM is skipped" EXPECT_STATUS 0 EXPECT_OUT "bom ok" ARGS bom.lyra)
 run("file: positions do not count the BOM" EXPECT_STATUS 1
@@ -414,11 +414,103 @@ run("REPL: lines count from the start of each entry" EXPECT_STATUS 0
     EXPECT_ERR_CONTAINS "panic: car expects a list, but got 5
   at line 1, column 5" STDIN "(print 1)\n1 2 (car 5)\n")
 file(MAKE_DIRECTORY "${WORK}/posmod")
-file(WRITE "${WORK}/posmod/m.lyra" "(module posmod (export bad)\n  (define bad (lambda (x)\n    (car x))))\n")
-file(WRITE "${WORK}/pos-import.lyra" "(import posmod (bad))\n(bad 5)\n")
+file(WRITE "${WORK}/posmod/m.lyra" "(export bad)\n  (define bad (lambda (x)\n    (car x)))\n")
+file(WRITE "${WORK}/pos-import.lyra" "(import \"posmod/m.lyra\" (bad))\n(bad 5)\n")
 run("file: a panic in an imported module names the module file" EXPECT_STATUS 1
     EXPECT_ERR_CONTAINS "panic: car expects a list, but got 5
   at posmod/m.lyra:3:5" ARGS pos-import.lyra)
+# ---- modules are files, resolved from the importing file (#122) ----
+file(MAKE_DIRECTORY "${WORK}/modapp/util")
+file(MAKE_DIRECTORY "${WORK}/modapp/lib")
+file(WRITE "${WORK}/modapp/util/text.lyra" "(import \"../lib/shout.lyra\" (shout))\n(export greet)\n(define greet (lambda (n) (shout (string \"hello \" n))))\n")
+file(WRITE "${WORK}/modapp/lib/shout.lyra" "(export shout)\n(define shout (lambda (s) (string s \"!\")))\n")
+file(WRITE "${WORK}/modapp/lib/answer.lyra" "(export answer)\n(define answer 42)\n")
+file(WRITE "${WORK}/modapp/main.lyra" "(import \"util/text.lyra\" (greet))\n(import answer (answer))\n(print (greet \"you\") answer)\n")
+run("file: imports are relative to the importing file, libraries to lib/ beside the entry file" EXPECT_STATUS 0
+    EXPECT_OUT "hello you!42" ARGS modapp/main.lyra)
+file(WRITE "${WORK}/modapp/top.lyra" "(export x)\n(define x 1)\n\n  (print x)\n")
+file(WRITE "${WORK}/modapp/use-top.lyra" "(import \"top.lyra\" (x))\n")
+run("file: a module's non-definition is reported at its position" EXPECT_STATUS 1
+    EXPECT_ERR_CONTAINS "panic: a module may contain only definitions (define, define-macro, fn, export, import) at its top level, but got (print x)
+  at modapp/top.lyra:4:3" ARGS modapp/use-top.lyra)
+file(WRITE "${WORK}/modapp/cyc-main.lyra" "(import \"cyc-mod.lyra\" (m))\n")
+file(WRITE "${WORK}/modapp/cyc-mod.lyra" "(import \"cyc-main.lyra\" (z))\n(export m)\n(define m 1)\n")
+run("file: importing the entry file back is a cycle" EXPECT_STATUS 1
+    EXPECT_ERR_CONTAINS "panic: import cycle: modapp/cyc-main.lyra -> modapp/cyc-mod.lyra -> modapp/cyc-main.lyra" ARGS modapp/cyc-main.lyra)
+# ---- a file's content decides its kind: module or script (#122, Q20 (d)) ----
+file(MAKE_DIRECTORY "${WORK}/kinds")
+file(WRITE "${WORK}/kinds/with-main.lyra" "(export twice)\n(define twice (lambda (x) (* 2 x)))\n(fn main () (begin (print \"main ran: \" (twice 21)) 99))\n")
+run("file: running a module calls its main with no arguments; its value is ignored" EXPECT_STATUS 0
+    EXPECT_OUT "main ran: 42" ARGS kinds/with-main.lyra)
+file(WRITE "${WORK}/kinds/no-main.lyra" "(export x)\n(define x (begin (print \"initializer\") 1))\n")
+run("file: running a module without main just loads it" EXPECT_STATUS 0 EXPECT_OUT "initializer" ARGS kinds/no-main.lyra)
+file(WRITE "${WORK}/kinds/main-panics.lyra" "(define main (lambda () (car 5)))\n")
+run("file: a panic in main exits as any panic" EXPECT_STATUS 1
+    EXPECT_ERR_CONTAINS "panic: car expects a list, but got 5" ARGS kinds/main-panics.lyra)
+file(WRITE "${WORK}/kinds/main-args.lyra" "(fn main (x) x)\n")
+run("file: main is called with no arguments" EXPECT_STATUS 1
+    EXPECT_ERR_CONTAINS "panic: wrong number of arguments: expected 1, but got 0" ARGS kinds/main-args.lyra)
+file(WRITE "${WORK}/kinds/main-value.lyra" "(define main 5)\n")
+run("file: a main that isn't a function is an error" EXPECT_STATUS 1
+    EXPECT_ERR_CONTAINS "panic: main must be a function to be run, but it is 5" ARGS kinds/main-value.lyra)
+file(WRITE "${WORK}/kinds/script.lyra" "(fn main () (print \"main ran\"))\n(print \"script ran\")\n")
+run("file: a script runs top to bottom and its main is not called" EXPECT_STATUS 0
+    EXPECT_OUT "script ran" ARGS kinds/script.lyra)
+file(WRITE "${WORK}/kinds/export-then-code.lyra" "(export f)\n(define f 1)\n\n(print \"should not run\")\n")
+run("file: a file that exports and has a non-definition is an error, before the code runs" EXPECT_STATUS 1
+    EXPECT_OUT "" EXPECT_ERR_CONTAINS "panic: export: this file exports names, so it is a module, but line 4 is not a definition: (print \"should not run\")
+  at kinds/export-then-code.lyra:4:1" ARGS kinds/export-then-code.lyra)
+file(WRITE "${WORK}/kinds/code-then-export.lyra" "(print \"ran first\")\n(define f 1)\n(export f)\n")
+run("file: a non-definition before export is the same error" EXPECT_STATUS 1
+    EXPECT_OUT "ran first" EXPECT_ERR_CONTAINS "panic: export: this file exports names, so it is a module, but line 1 is not a definition: (print \"ran first\")
+  at kinds/code-then-export.lyra:1:1" ARGS kinds/code-then-export.lyra)
+run("-c: export does nothing alongside other code" EXPECT_STATUS 0 EXPECT_OUT "ok" ARGS -c "(export x) (print \"ok\")")
+run("REPL: export does nothing alongside other code" EXPECT_STATUS 0 EXPECT_OUT "()\nok\n()" STDIN "(export x)\n(print \"ok\")\n")
+file(WRITE "${WORK}/kinds/macro-script.lyra" "(define-macro show (lambda (x) `(print ,x)))\n(show \"expression ran\")\n(fn main () (print \"main ran\"))\n")
+run("file: a macro that expands to an expression makes the file a script" EXPECT_STATUS 0
+    EXPECT_OUT "expression ran" ARGS kinds/macro-script.lyra)
+file(WRITE "${WORK}/kinds/import-script.lyra" "(import \"macro-script.lyra\" (main))\n")
+run("file: importing a script is an error" EXPECT_STATUS 1
+    EXPECT_ERR_CONTAINS "panic: a module may contain only definitions (define, define-macro, fn, export, import) at its top level, but got (print \"expression ran\")" ARGS kinds/import-script.lyra)
+file(WRITE "${WORK}/kinds/macro-defs.lyra" "(define-macro defs (lambda (a b) `(begin (define ,a 1) (define ,b 2))))\n(defs p q)\n(fn main () (print (+ p q)))\n")
+run("file: a macro that expands to definitions keeps the file a module" EXPECT_STATUS 0
+    EXPECT_OUT "3" ARGS kinds/macro-defs.lyra)
+# Every unit (a file, a -c string, a REPL entry) resolves its literal
+# imports before anything else runs (#122 Q25): a module run directly and the
+# same module imported see the same thing, and a bad import fails before any
+# of the unit's effects.
+file(WRITE "${WORK}/kinds/hoist-lib.lyra" "(export double)\n(define double (lambda (x) (* 2 x)))\n(define secret 1)\n")
+file(WRITE "${WORK}/kinds/hoist.lyra" "(export answer)\n(define answer (double 21))\n(import \"hoist-lib.lyra\" (double))\n(fn main () (print \"answer: \" answer))\n")
+run("hoist: a module run directly sees an import written below its use" EXPECT_STATUS 0
+    EXPECT_OUT "answer: 42" ARGS kinds/hoist.lyra)
+file(WRITE "${WORK}/kinds/hoist-user.lyra" "(import \"hoist.lyra\" (answer))\n(print \"imported: \" answer)\n")
+run("hoist: the same module imported sees it too" EXPECT_STATUS 0
+    EXPECT_OUT "imported: 42" ARGS kinds/hoist-user.lyra)
+file(WRITE "${WORK}/kinds/hoist-script.lyra" "(print \"script: \" (double 4))\n(import \"hoist-lib.lyra\" (double))\n")
+run("hoist: a script's imports come first too" EXPECT_STATUS 0
+    EXPECT_OUT "script: 8" ARGS kinds/hoist-script.lyra)
+file(WRITE "${WORK}/kinds/before-missing.lyra" "(print \"before\")\n(import \"nowhere.lyra\" (x))\n")
+run("hoist: a missing module fails before the script prints" EXPECT_STATUS 1 EXPECT_OUT ""
+    EXPECT_ERR_CONTAINS "nowhere.lyra" ARGS kinds/before-missing.lyra)
+file(WRITE "${WORK}/kinds/before-cycle.lyra" "(print \"before\")\n(import \"cycle-back.lyra\" (y))\n")
+file(WRITE "${WORK}/kinds/cycle-back.lyra" "(export y)\n(import \"before-cycle.lyra\" (z))\n(define y 1)\n")
+run("hoist: an import cycle fails before the script prints" EXPECT_STATUS 1 EXPECT_OUT ""
+    EXPECT_ERR_CONTAINS "panic: import cycle: kinds/before-cycle.lyra -> kinds/cycle-back.lyra -> kinds/before-cycle.lyra" ARGS kinds/before-cycle.lyra)
+file(WRITE "${WORK}/kinds/before-unexported.lyra" "(print \"before\")\n(import \"hoist-lib.lyra\" (secret))\n")
+run("hoist: an unexported name fails before the script prints" EXPECT_STATUS 1 EXPECT_OUT ""
+    EXPECT_ERR_CONTAINS "secret" ARGS kinds/before-unexported.lyra)
+file(WRITE "${WORK}/kinds/before-macro.lyra" "(define-macro imp (lambda () `(import \"nowhere.lyra\" (x))))\n(print \"before\")\n(imp)\n")
+run("hoist: an import a macro writes takes effect where the macro call is" EXPECT_STATUS 1 EXPECT_OUT "before"
+    EXPECT_ERR_CONTAINS "nowhere.lyra" ARGS kinds/before-macro.lyra)
+run("hoist: a -c string is a unit" EXPECT_STATUS 0 EXPECT_OUT "8"
+    ARGS -c "(print (double 4)) (import \"kinds/hoist-lib.lyra\" (double))")
+run("hoist: a bad import fails before the -c string prints" EXPECT_STATUS 1 EXPECT_OUT ""
+    EXPECT_ERR_CONTAINS "nowhere.lyra" ARGS -c "(print \"before\") (import \"kinds/nowhere.lyra\" (x))")
+run("hoist: each REPL entry is a unit" EXPECT_STATUS 0 EXPECT_OUT "()\n8"
+    STDIN "(double 4) (import \"kinds/hoist-lib.lyra\" (double))\n")
+run("hoist: a bad import fails before its REPL entry prints, and the session goes on" EXPECT_STATUS 0 EXPECT_OUT "3"
+    EXPECT_ERR_CONTAINS "nowhere.lyra" STDIN "(print \"before\") (import \"kinds/nowhere.lyra\" (x))\n(+ 1 2)\n")
+
 run("file: an error in a prelude function is reported at the user's call" EXPECT_STATUS 1
     EXPECT_ERR_CONTAINS "panic: car expects a list, but got 1
   at line 1, column 1" ARGS -c "(map car (list 1 2))")
