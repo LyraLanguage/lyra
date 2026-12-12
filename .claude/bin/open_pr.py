@@ -65,7 +65,7 @@ ALIASES = {"open questions": "questions", "proposed tier": "tier"}
 QUESTION = re.compile(r"^- \*\*(#\d+ )?Q(\d+)\. [^*\n]+?:\*\*\s*\S")
 KEY = re.compile(r"^- \*\*(#\d+ )?(Q\d+)")
 ANSWERED = "**Answered:**"
-BOARD_STATUS = "In progress"  # not "Needs review": that waits for the reviewer, not Ysanne yet
+BOARD_STATUS = "In progress"  # not "Needs attention": that waits for the reviewer, not Ysanne yet
 
 
 class Invalid(Exception):
@@ -331,7 +331,7 @@ def main():
     board = None
     if a.board and not a.dry_run:
         board = open_board()  # before anything is created, so a bad status stops it early
-        # --update must not reset a status someone moved on (Needs review, ...), so it sets the
+        # --update must not reset a status someone moved on (Needs attention, ...), so it sets the
         # default only when the PR isn't on the board yet (nothing to overwrite); an explicit
         # --board-status always wins. A new PR starts at BOARD_STATUS.
         wanted = a.board_status or BOARD_STATUS

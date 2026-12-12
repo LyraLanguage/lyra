@@ -79,10 +79,10 @@ class CI(unittest.TestCase):
 
 class Tier(unittest.TestCase):
     def test_mechanical_passes(self):
-        self.assertEqual(tier_problems(labels("tier: mechanical", "needs-review"), []), [])
+        self.assertEqual(tier_problems(labels("tier: mechanical", "needs-attention"), []), [])
 
     def test_no_tier_refused_even_with_allow(self):
-        self.assertTrue(tier_problems(labels("needs-review"), []))
+        self.assertTrue(tier_problems(labels("needs-attention"), []))
         self.assertTrue(tier_problems(labels(), ["specified", "design"]))
 
     def test_mixed_tiers_refused_without_flag(self):
@@ -100,6 +100,41 @@ class Tier(unittest.TestCase):
         self.assertTrue(tier_problems(labels("tier: design"), ["specified"]))
         self.assertEqual(tier_problems(labels("tier: specified"), ["specified"]), [])
         self.assertEqual(tier_problems(labels("tier: design"), ["specified", "design"]), [])
+
+
+class UnderReview(unittest.TestCase):
+    def test_label_refused(self):
+        p = gate_problems(pr(labels=labels("tier: mechanical", "under-review")), [])
+        self.assertEqual(len(p), 1)
+        self.assertIn("under-review", p[0])
+
+    def test_override_passes(self):
+        p = pr(labels=labels("tier: mechanical", "under-review"))
+        self.assertEqual(gate_problems(p, [], ignore_under_review=True), [])
+
+    def test_ready_to_merge_label_is_fine(self):
+        self.assertEqual(gate_problems(pr(labels=labels("tier: mechanical", "ready-to-merge")), []), [])
+
+    def test_labels_dropped_after_merge(self):
+        p = dict(pr(), number=7, labels=labels("tier: mechanical", "under-review", "ready-to-merge"))
+        with mock.patch.object(merge, "gh") as g:
+            merge.drop_review_labels(p, dry_run=False)
+        args = g.call_args[0]
+        self.assertEqual(args[:2], ("pr", "edit"))
+        self.assertEqual([a for i, a in enumerate(args) if i and args[i - 1] == "--remove-label"],
+                         ["under-review", "ready-to-merge"])
+
+    def test_label_failure_is_reported_not_raised(self):
+        p = dict(pr(), number=7, labels=labels("under-review"))
+        with mock.patch.object(merge, "gh", side_effect=GhError("gh pr edit: boom")):
+            with mock.patch("builtins.print") as pr_:
+                merge.drop_review_labels(p, dry_run=False)
+        self.assertIn("NOT removed", pr_.call_args[0][0])
+
+    def test_no_labels_no_call(self):
+        with mock.patch.object(merge, "gh") as g:
+            merge.drop_review_labels(dict(pr(), number=7), dry_run=False)
+        g.assert_not_called()
 
 
 class Gate(unittest.TestCase):
