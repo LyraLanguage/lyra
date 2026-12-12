@@ -62,7 +62,8 @@ SECTIONS = {  # key -> required
     "questions": True, "summary": True, "tier": True, "judgment calls": True,
     "testing": True, "concerns": False, "ergonomics": False,
 }
-ALIASES = {"open questions": "questions", "proposed tier": "tier"}
+ALIASES = {"open questions": "questions", "open questions for ysanne": "questions",
+           "proposed tier": "tier"}
 # `- **Q4. topic:** text`, or `- **#198 Q1. topic:** text` for a question on another thread
 QUESTION = re.compile(r"^- \*\*(#\d+ )?Q(\d+)\. [^*\n]+?:\*\*\s*\S")
 KEY = re.compile(r"^- \*\*(#\d+ )?(Q\d+)")

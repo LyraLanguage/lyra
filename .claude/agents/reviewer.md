@@ -151,14 +151,15 @@ The summary's contents, one by one:
 - **How much to read:** e.g. "about 40 lines: the `run` hunk in `src/eval/eval.c`; the tests and docs can be skimmed."
 - **Tier:** the confirmed tier, and a link to your review.
 
-Replace only the text between the markers (insert the block at the top if they're missing), and leave the rest of the description as the implementer wrote it. Run this from inside the repo (outside it `gh pr view` fails and leaves an empty file, which is how bodies were wiped in #187, #205/#207 and #262), and don't skip the check before the edit:
+Replace only the text between the markers (insert the block at the top if they're missing), and leave the rest of the description as the implementer wrote it. Run this from inside the repo (outside it `gh pr view` fails and leaves an empty file, which wiped #262's body), and don't skip the check before the edit. Two earlier accidents were a different PR's complete body written over the right one (#187, #205/#207), so the check also confirms the body names this PR's own issue `M`:
 ```
 gh pr view N --json body --jq .body > <scratchpad>/prN/body.md
 # edit it: replace what is between the two markers
 grep -q '<!-- /reviewer-summary -->' <scratchpad>/prN/body.md && grep -q 'Claude Code' <scratchpad>/prN/body.md \
-  && gh pr edit N --body-file <scratchpad>/prN/body.md || echo "body is empty or truncated; NOT edited"
+  && grep -qE '^(Closes|Refs) #M$' <scratchpad>/prN/body.md \
+  && gh pr edit N --body-file <scratchpad>/prN/body.md || echo "body is empty, truncated or another PR's; NOT edited"
 ```
-The `grep`s refuse an empty or truncated file: a whole description has the closing marker and the attribution footer, which no stub does. (This guard is in the recipe rather than in `open_pr.py` because it is two lines here, against a new mode in the script that would need its own argument handling and tests.)
+The `grep`s refuse an empty or truncated file (a whole description has the closing marker and the attribution footer) and another PR's body (it carries a different `Closes`/`Refs` line). (This guard is in the recipe rather than in `open_pr.py` because it is two lines here, against a new mode in the script that would need its own argument handling and tests.)
 
 ### Question IDs
 

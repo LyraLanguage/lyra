@@ -63,7 +63,7 @@ Requirements: Python 3 and an `openssl` binary (Git for Windows ships one). No p
 
 Implementers, qa and the custodian run `python .claude/bin/check.py` before every push or PR, instead of a hand-typed recipe. It runs these checks and prints one summary table, exiting non-zero if any fails:
 - **branch**: after `git fetch origin main`, HEAD contains `origin/main`;
-- **eol**: no tracked text file has CRLF in the index or the working tree (Python's text-mode writes produce it on Windows despite `.gitattributes`); binaries, `-text` files and ones that ask for `eol=crlf` are skipped;
+- **eol**: no tracked text file has CRLF in the index or the working tree (Python's text-mode writes produce it on Windows despite `.gitattributes`); binaries, `-text` files and ones that ask for `eol=crlf` are skipped. A checkout that predates `.gitattributes` may keep CRLF files: delete them and check them out again;
 - **scripts**: the unit tests for these scripts (`.claude/bin/test_*.py`);
 - **build**: CMake configure and build in `build-check/`, finding the vcpkg toolchain in the main checkout when run in a worktree;
 - **tests**: `ctest`, the default tier;

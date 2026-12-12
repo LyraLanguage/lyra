@@ -47,6 +47,11 @@ class Validation(unittest.TestCase):
     def test_none_questions(self):
         parse(GOOD.replace(GOOD.split("## Summary")[0], "## Questions\nNone.\n\n"))
 
+    def test_heading_aliases(self):
+        s = op.parse_sections(GOOD.replace("## Questions", "## Open questions for Ysanne")
+                              .replace("## Tier", "## Proposed Tier").replace("## Judgment calls", "## Judgment Calls"))
+        self.assertEqual(op.validate(s), "design")
+
     def test_missing_section(self):
         self.rejects(GOOD.replace("## Testing\nRan it.\n", ""), "## Testing")
 

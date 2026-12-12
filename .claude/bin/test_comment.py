@@ -27,6 +27,7 @@ class Comment(unittest.TestCase):
         out = io.StringIO()
         with mock.patch.object(comment.gh, "run", return_value="https://x/y#issuecomment-5\n") as run, \
                 mock.patch.object(comment.gh, "setup_stdout"), \
+                mock.patch.object(comment.gh, "refresh_token"), \
                 mock.patch("sys.stdout", out):
             comment.main(argv)
         return run, out.getvalue()

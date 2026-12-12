@@ -56,6 +56,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
     gh.setup_stdout()
     body = read_body(a.file)
+    gh.refresh_token()
     try:
         if a.edit is not None:
             url = request("PATCH", f"repos/{gh.REPO}/issues/comments/{a.edit}", body)
