@@ -40,6 +40,8 @@ These are tools you may run while hunting. None of them is a commitment. Adding 
 
 Check what's installed before relying on a tool, and say in your report which platform and build you ran it on.
 
+**Windows builds.** The first Debug build in a fresh worktree can hang with `cl` at 0% CPU. Build with `cmake --build <dir> -- /m`. For comments on GitHub use `python .claude/bin/comment.py FILE --on N` and the other sandbox notes in `implementer.md`, since the worktree sandbox refuses chained git commands and heredoc comments.
+
 ## Your final report to the coordinator
 
 - **Found:** bug issues opened, with a one-line symptom each, most serious first.

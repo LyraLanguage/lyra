@@ -145,6 +145,14 @@ class UpdateMerge(unittest.TestCase):
         self.assertNotIn("second paragraph", out)
         self.assertIn("- **Q1. A:** new.\n\nStand-alone note.\n- **Q2. B:** b.", out)
 
+    def test_replace_keeps_the_new_bullets_paragraph_break(self):
+        # a blank line inside the file's bullet must survive, or the second paragraph
+        # merges into the first on GitHub
+        new = "- **Q1. A:** new.\n\n  new second.\n- **Q2. B:** b2."
+        self.assertEqual(op.split_questions(new)[0]["Q1"], "- **Q1. A:** new.\n\n  new second.")
+        out, _, _ = op.merge_questions("- **Q1. A:** old.\n\n  old second.\n- **Q2. B:** b.", new, ["Q1"])
+        self.assertEqual(out, "- **Q1. A:** new.\n\n  new second.\n- **Q2. B:** b.")
+
     def test_replace_of_answered_or_absent_id_is_an_error(self):
         for key, needle in (("Q9", "answered"), ("Q5", "not an open question")):
             with self.assertRaises(op.Invalid) as cm:
@@ -153,6 +161,62 @@ class UpdateMerge(unittest.TestCase):
 
     def test_update_from_none(self):
         self.assertEqual(op.merge_questions("None.", "- **Q1. A:** b.")[0], "- **Q1. A:** b.")
+
+
+class PushAndVerify(unittest.TestCase):
+    """--update used to skip the push and report success with the remote behind (#268)."""
+
+    def fake_run(self, remote_sha, calls):
+        def run(cmd, stdin=None):
+            calls.append(cmd)
+            if cmd[:2] == ["git", "rev-parse"]:
+                return "aaa111"
+            if cmd[:2] == ["git", "ls-remote"]:
+                return f"{remote_sha}\trefs/heads/feature" if remote_sha else ""
+            return ""
+        return run
+
+    def test_pushes_then_checks_the_remote_head(self):
+        from unittest import mock
+        calls = []
+        with mock.patch.object(op, "run", self.fake_run("aaa111", calls)):
+            op.push_and_verify("feature")
+        self.assertEqual(calls[0], ["git", "push", "-u", "origin", "feature"])
+        self.assertIn(["git", "ls-remote", "origin", "refs/heads/feature"], calls)
+
+    def test_remote_behind_or_missing_is_a_loud_failure(self):
+        from unittest import mock
+        for remote, needle in (("bbb222", "bbb222"), (None, "missing")):
+            with mock.patch.object(op, "run", self.fake_run(remote, [])), \
+                    self.assertRaises(SystemExit) as cm:
+                op.push_and_verify("feature")
+            self.assertIn("not local HEAD aaa111", str(cm.exception))
+            self.assertIn(needle, str(cm.exception))
+
+    def test_update_pushes_before_editing_the_pr(self):
+        from unittest import mock
+        calls = []
+        base = self.fake_run("aaa111", calls)
+
+        def run(cmd, stdin=None):
+            if cmd[:3] == ["git", "branch", "--show-current"]:
+                return "feature"
+            if cmd[:3] == ["gh", "pr", "view"]:
+                return "7"
+            return base(cmd, stdin)
+
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_test_push_input.md")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(GOOD)
+        try:
+            with mock.patch.object(op, "run", run), \
+                    mock.patch.object(sys, "argv", ["open_pr.py", path, "--update", "--model", "m",
+                                                    "--refs", "1"]):
+                op.main()
+        finally:
+            os.remove(path)
+        kinds = [c[:2] for c in calls]
+        self.assertLess(kinds.index(["git", "push"]), kinds.index(["gh", "pr"]))
 
 
 class BoardFlag(unittest.TestCase):

@@ -27,7 +27,9 @@ never renumbered, so the first may be Q3 and gaps are fine; `- **#198 Q1. ...`
 is allowed for another thread's question; a trailing `**Answered:**` list is not
 checked), and the tier must be one of the three. A PR needs --closes or --refs.
 
---update edits the current branch's PR instead (push first). It keeps the
+--update edits the current branch's PR instead. Like a new PR it first pushes the
+branch and checks with `git ls-remote` that origin's head is local HEAD (--no-push
+skips both). It keeps the
 reviewer's summary as it is on GitHub. Questions are only added, never
 overwritten: the GitHub list, including the reviewer's rewordings and
 additions and the coordinator's **Answered:** lines, stays verbatim, and only
@@ -149,14 +151,19 @@ def check_questions(text):
 def split_questions(text):
     """(open entries {key: bullet text}, Answered tail) of a questions block."""
     head, sep, tail = (text or "").partition(ANSWERED)
-    entries, key = {}, None
+    entries, key, blanks = {}, None, 0
     for line in head.split("\n"):
         m = KEY.match(line)
         if m:
             key = (m.group(1) or "") + m.group(2)
-            entries[key] = line
+            entries[key], blanks = line, 0
         elif key and line.strip():
-            entries[key] += "\n" + line
+            # a blank line between a bullet's paragraphs is kept (it is what makes them
+            # paragraphs); trailing blanks, between bullets, are not part of the bullet
+            entries[key] += "\n" * (blanks + 1) + line
+            blanks = 0
+        elif key:
+            blanks += 1
     return entries, (ANSWERED + tail.rstrip()) if sep else ""
 
 
@@ -257,6 +264,22 @@ def existing_block(body):
     return (q or None), (rev.strip() if sep else PLACEHOLDER)
 
 
+def push_and_verify(branch):
+    """Push `branch`, then check with `git ls-remote` that origin has HEAD, or exit.
+
+    `--update` once reported success while the remote stayed at the old head
+    (#268, #244), so the claim is checked rather than trusted: the PR page and
+    its CI must show the commit the agent thinks it pushed.
+    """
+    run(["git", "push", "-u", "origin", branch])
+    head = run(["git", "rev-parse", "HEAD"])
+    remote = run(["git", "ls-remote", "origin", f"refs/heads/{branch}"]).split()
+    if not remote or remote[0] != head:
+        sys.exit(f"open_pr: pushed {branch}, but origin's {branch} is {remote[0] if remote else 'missing'}, "
+                 f"not local HEAD {head}.\nThe PR was not touched. Push by hand and check "
+                 f"`git ls-remote origin refs/heads/{branch}`, then run this again.")
+
+
 def run(cmd, stdin=None):
     p = subprocess.run(cmd, input=stdin, capture_output=True)
     out, err = (s.decode("utf-8", "replace") for s in (p.stdout, p.stderr))
@@ -284,7 +307,7 @@ def main():
                          "(with --update only if not yet on the board) (board.py)")
     ap.add_argument("--board-status", metavar="S", help="Status to set instead (implies --board)")
     ap.add_argument("--lean", metavar="TEXT", help="Lean text for the board item (implies --board)")
-    ap.add_argument("--no-push", action="store_true", help="don't push the branch first")
+    ap.add_argument("--no-push", action="store_true", help="don't push (or verify the push of) the branch first")
     ap.add_argument("--dry-run", action="store_true", help="validate and print the body only")
     a = ap.parse_args()
     a.board = a.board or a.board_status is not None or a.lean is not None
@@ -344,6 +367,11 @@ def main():
         return
 
     if a.update:
+        branch = run(["git", "branch", "--show-current"])
+        if branch in ("", "main"):
+            sys.exit("open_pr: not on a feature branch; --update edits the current branch's PR.")
+        if not a.no_push:
+            push_and_verify(branch)
         cmd = ["gh", "pr", "edit", number, "--body-file", "-"]
         if a.title:
             cmd += ["--title", a.title]
@@ -354,7 +382,7 @@ def main():
         if branch in ("", "main"):
             sys.exit("open_pr: not on a feature branch; never open a PR from main.")
         if not a.no_push:
-            run(["git", "push", "-u", "origin", branch])
+            push_and_verify(branch)
         cmd = ["gh", "pr", "create", "--base", a.base, "--head", branch,
                "--title", a.title, "--body-file", "-"] + (["--draft"] if a.draft else [])
         url = run(cmd, body.encode("utf-8")).splitlines()[-1]
