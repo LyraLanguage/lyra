@@ -206,9 +206,7 @@ void prelude(GC *gc, Closure *closure) {
 
     prelude_eval(gc, closure,
         "(fn foldr (f acc lst) "
-        "  (if (is-nil lst) "
-        "    acc "
-        "    (f (car lst) (foldr f acc (cdr lst)))))"
+        "  (foldl (lambda (a item) (f item a)) acc (reverse lst)))"
     );
 
     prelude_eval(gc, closure,
