@@ -563,6 +563,111 @@ START_TEST(test_markdown_links)
 }
 END_TEST
 
+// Whether `msg` is an arity panic for a call with `k` arguments: every
+// intrinsic's arity error ends "... but got <k>" or "... but got <k> argument(s)".
+// The probe arguments are `nil`, whose repr is "()", so a type error's
+// "but got ()" can't be mistaken for one.
+static bool is_arity_message(const char *msg, int k) {
+    char needle[32];
+    snprintf(needle, sizeof needle, "but got %d", k);
+    const char *at = strstr(msg, needle);
+    if (at == NULL) return false;
+    const char *rest = at + strlen(needle);
+    return *rest == '\0' || strncmp(rest, " argument", 9) == 0;
+}
+
+// A call of `name` with `k` nil arguments panicked with an arity error?
+// Sets *panicked to whether it panicked at all.
+static bool call_has_arity_panic(Interp *in, const char *name, int k, bool *panicked) {
+    char src[256];
+    int n = snprintf(src, sizeof src, "(%s", name);
+    for (int i = 0; i < k; i++) n += snprintf(src + n, sizeof src - (size_t)n, " nil");
+    snprintf(src + n, sizeof src - (size_t)n, ")");
+    *panicked = eval_panics(in, src);
+    return *panicked && is_arity_message(panic_message(), k);
+}
+
+// The arity a signature promises: the smallest and largest argument count over
+// its forms, `max` being -1 when any form ends in a `*rest` parameter. Each
+// line is `(name p1 p2 ... *rest)` with flat parameters.
+static void signature_arity(const char *sig, int *min, int *max) {
+    *min = -1;
+    *max = 0;
+    bool variadic = false;
+    const char *p = sig;
+    while (*p) {
+        const char *nl = strchr(p, '\n');
+        size_t len = nl ? (size_t)(nl - p) : strlen(p);
+        int params = 0;
+        bool rest = false;
+        bool in_token = false;
+        int token = 0;  // 0 is the name
+        for (size_t i = 1; i + 1 < len; i++) {  // between the outer parentheses
+            ck_assert_msg(p[i] != '(' && p[i] != ')', "nested parameter in signature: %s", sig);
+            if (p[i] == ' ') {
+                in_token = false;
+            } else if (!in_token) {
+                in_token = true;
+                if (token > 0) {
+                    if (p[i] == '*') rest = true; else params++;
+                }
+                token++;
+            }
+        }
+        if (*min < 0 || params < *min) *min = params;
+        if (params > *max) *max = params;
+        if (rest) variadic = true;
+        p += len + (nl ? 1 : 0);
+    }
+    if (variadic) *max = -1;
+}
+
+// An intrinsic function's doc signature must state its real arity (min, max,
+// variadic) so a static checker can trust it (#284). Calls just outside the
+// documented range must panic with an arity error; calls inside it must not.
+START_TEST(test_signatures_match_arity)
+{
+    Interp in; interp_init(&in);
+    FILE *sink = tmpfile();  // print and write have to write somewhere
+    ck_assert_ptr_nonnull(sink);
+    intrinsic_set_print_stream(sink);
+    int checked = 0;
+    for (size_t i = 0; i < builtin_doc_count; i++) {
+        const BuiltinDoc *e = &builtin_docs[i];
+        UT_string *key;
+        if (!is_global_binding(in.global, e->name, &key)) continue;
+        Value *value = get_var(in.global, key);
+        if (value->type != TYPE_FUNCTION || value->data.as_function->type != INTRINSIC_FUNCTION) continue;
+        ck_assert_msg(e->signature != NULL, "`%s` needs a signature", e->name);
+        int min, max;
+        signature_arity(e->signature, &min, &max);
+        bool panicked;
+        if (min > 0) {
+            ck_assert_msg(call_has_arity_panic(&in, e->name, min - 1, &panicked),
+                          "`%s` documents at least %d argument(s), but %d did not give an arity panic",
+                          e->name, min, min - 1);
+        }
+        if (max >= 0) {
+            ck_assert_msg(call_has_arity_panic(&in, e->name, max + 1, &panicked),
+                          "`%s` documents at most %d argument(s), but %d did not give an arity panic",
+                          e->name, max, max + 1);
+        }
+        int top = max >= 0 ? max : min + 2;  // for a variadic, a couple past the required ones
+        for (int k = min; k <= top; k++) {
+            if (strcmp(e->name, "exit") == 0 && k == 0) continue;  // would end the test process
+            bool arity = call_has_arity_panic(&in, e->name, k, &panicked);
+            ck_assert_msg(!arity, "`%s` documents %d argument(s) as valid but panics: %s", e->name, k,
+                          panic_message());
+        }
+        checked++;
+    }
+    intrinsic_set_print_stream(NULL);
+    fclose(sink);
+    ck_assert_msg(checked > 50, "only %d intrinsics checked", checked);
+    interp_free(&in);
+}
+END_TEST
+
 Suite *doc_suite(void) {
     Suite *s = suite_create("Doc");
     TCase *tc = tcase_create("Core");
@@ -579,6 +684,7 @@ Suite *doc_suite(void) {
     tcase_add_test(tc, test_wrapping);
     tcase_add_test(tc, test_print_all);
     tcase_add_test(tc, test_markdown_links);
+    tcase_add_test(tc, test_signatures_match_arity);
     suite_add_tcase(s, tc);
     return s;
 }

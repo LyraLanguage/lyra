@@ -662,7 +662,7 @@ Value *intrinsic_cons(GC *gc, Closure *closure, Value *args) {
 
 Value *intrinsic_list(GC *gc, Closure *closure, Value *args) {
     (void)closure;
-    // (list x ...): always a fresh copy, since `(apply list xs)` passes xs itself as args
+    // (list *items): always a fresh copy, since `(apply list xs)` passes xs itself as args
     return list_copy(gc, args);
 }
 
@@ -687,7 +687,7 @@ Value *intrinsic_apply(GC *gc, Closure *closure, Value *args) {
 
 Value *intrinsic_gensym(GC *gc, Closure *closure, Value *args) {
     (void)closure;
-    (void)args;
+    expect_arity("gensym", args, 0);
     // Fresh uninterned symbol. Its identity, not its name, makes it unique;
     // the numbered print name (G__0, G__1, ...) only keeps expansions readable.
     char name[32];
@@ -726,16 +726,12 @@ Value *intrinsic_unique(GC *gc, Closure *closure, Value *args) {
 // The macro head is resolved in the caller's closure. Non-macro forms,
 // including special forms, come back unchanged.
 Value *intrinsic_expand_macro_once(GC *gc, Closure *closure, Value *args) {
-    if (list_length(args) != 1) {
-        lyra_panic("expand-macro-once requires exactly one argument (a quoted form)");
-    }
+    expect_arity("expand-macro-once", args, 1);
     return macroexpand_1(gc, closure, list_head(args), NULL);
 }
 
 Value *intrinsic_expand_macro(GC *gc, Closure *closure, Value *args) {
-    if (list_length(args) != 1) {
-        lyra_panic("expand-macro requires exactly one argument (a quoted form)");
-    }
+    expect_arity("expand-macro", args, 1);
     return macroexpand(gc, closure, list_head(args), NULL);
 }
 
@@ -824,9 +820,7 @@ Value *intrinsic_is_nil(GC *gc, Closure *closure, Value *args) {
 Value *intrinsic_load_file(GC *gc, Closure *closure, Value *args) {
     (void)closure;
     // (load-file "path.lisp")
-    if (list_length(args) < 1) {
-        lyra_panic("load-file requires a filename argument");
-    }
+    expect_arity("load-file", args, 1);
 
     Value *filename_val = list_index(args, 0);
     if (filename_val->type != TYPE_STRING) {
@@ -1112,7 +1106,7 @@ Value *intrinsic_panic(GC *gc, Closure *closure, Value *args) {
 Value *intrinsic_panic_with_status(GC *gc, Closure *closure, Value *args) {
     (void)closure;
     if (is_nil(args)) {
-        lyra_panic("panic-with-status requires an exit status");
+        lyra_panic("panic-with-status expects at least 1 argument, but got 0");
     }
     Value *status = list_head(args);
     if (status->type != TYPE_INT) {
@@ -1167,9 +1161,7 @@ Value *intrinsic_exit(GC *gc, Closure *closure, Value *args) {
 Value *intrinsic_get_var(GC *gc, Closure *closure, Value *args) {
     (void)gc;
     // (get-var 'symbol)
-    if (list_length(args) < 1) {
-        lyra_panic("get-var requires a symbol argument");
-    }
+    expect_arity("get-var", args, 1);
 
     Value *sym = list_index(args, 0);
     if (sym->type != TYPE_SYMBOL) {
@@ -1262,9 +1254,7 @@ Value *intrinsic_symbol(GC *gc, Closure *closure, Value *args) {
     // Polymorphic symbol constructor:
     // (symbol "foo") => 'foo  - string to symbol
 
-    if (list_length(args) < 1) {
-        lyra_panic("symbol requires an argument");
-    }
+    expect_arity("symbol", args, 1);
 
     Value *arg = list_index(args, 0);
     UT_string *sym = gc_alloc_string(gc);
@@ -1448,9 +1438,7 @@ Value *intrinsic_list_directory(GC *gc, Closure *closure, Value *args) {
     (void)closure;
     // (list-directory "path") => list of filenames in directory
 
-    if (list_length(args) < 1) {
-        lyra_panic("list-directory requires a path argument");
-    }
+    expect_arity("list-directory", args, 1);
 
     Value *path_val = list_index(args, 0);
     if (path_val->type != TYPE_STRING) {
