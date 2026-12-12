@@ -217,9 +217,9 @@ END_TEST
 static bool overflows_budget(Interp *in, const char *src) {
     Value *parsed = parse(&in->gc, src);
     ck_assert_msg(parsed != NULL, "parse failed: %s", src);
-    uintptr_t saved = stack_guard_limit;
+    uintptr_t saved = exec_context_current()->stack_guard_limit;
     char probe;
-    stack_guard_limit = (uintptr_t)&probe - STACK_BUDGET;
+    exec_context_current()->stack_guard_limit = (uintptr_t)&probe - STACK_BUDGET;
     volatile bool panicked = false;
     PanicHandler handler;
     panic_push(&handler, &in->gc);
@@ -229,7 +229,7 @@ static bool overflows_budget(Interp *in, const char *src) {
     } else {
         panicked = true;
     }
-    stack_guard_limit = saved;
+    exec_context_current()->stack_guard_limit = saved;
     if (panicked) ck_assert_str_eq(panic_message(), STACK_OVERFLOW_MESSAGE);
     return panicked;
 }

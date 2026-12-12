@@ -16,6 +16,7 @@
 #include "panic/panic.h"
 #include "platform/platform_file.h"
 #include "panic/stack_guard.h"
+#include "panic/exec_context.h"
 #include "test_support.h"
 #include "types/value_hash.h"
 #include "types/value.h"
@@ -3498,6 +3499,137 @@ START_TEST(test_panic_session_survives)
 }
 END_TEST
 
+// --- Execution contexts: panic and stack-guard state is per context ---
+
+// Raise a panic with `message` and `status` under a handler installed in the
+// current context; return true if that handler caught it.
+static bool panic_caught_here(GC *gc, int status, const char *message) {
+    PanicHandler handler;
+    panic_push(&handler, gc);
+    if (setjmp(handler.env) == 0) {
+        lyra_panic_with_status(status, "%s", message);
+    }
+    return true;
+}
+
+// What test_exec_context_isolates_panic_state sees inside its protected
+// region, recorded there and asserted only after the handler is gone (a
+// failed ck_assert longjmps in Check's no-fork mode). Static, so it survives
+// the longjmp without `volatile`.
+static struct {
+    ExecContext *previous;
+    bool swapped_out_was_task;
+    size_t fresh_length;
+    int fresh_status;
+    PanicHandler *fresh_innermost;
+    uintptr_t fresh_limit, task_limit, main_limit_before, main_limit_after;
+    bool caught;
+    PanicHandler *task_innermost_after;
+    char task_message[32];
+    size_t task_length;
+    int task_status;
+    ExecContext *current_after;
+    char main_message_after[32];
+    int main_status_after;
+    PanicHandler *main_innermost_after;
+    bool past_task_panic, past_task_panic_at_landing;
+    int outer_landings;
+    bool fresh_location_empty, main_location_kept;
+    char landing_message[32];
+} ctx_seen;
+
+START_TEST(test_exec_context_isolates_panic_state)
+{
+    GC gc;
+    gc_init(&gc);
+    ExecContext *main_ctx = exec_context_current();
+    ck_assert_ptr_nonnull(main_ctx);
+
+    ck_assert(panic_caught_here(&gc, PANIC_DEFAULT_STATUS, "in main"));
+    ck_assert_str_eq(panic_message(), "in main");
+    memset(&ctx_seen, 0, sizeof ctx_seen);
+
+    // An outer handler stays installed in the main context while another
+    // context runs: a panic there must not reach it
+    PanicHandler outer;
+    panic_push(&outer, &gc);
+    if (setjmp(outer.env) == 0) {
+        // A marker no real location looks like: the task's panic must
+        // format its location into its own context, not over this
+        static const char main_location_before[] = "main context's location";
+        snprintf(main_ctx->panic_location, sizeof main_ctx->panic_location, "%s", main_location_before);
+        ExecContext task;
+        exec_context_init(&task);
+        ctx_seen.main_limit_before = main_ctx->stack_guard_limit;
+        ctx_seen.previous = exec_context_set_current(&task);
+
+        // A fresh context: no message, default status, no handlers, an
+        // uninitialized stack guard
+        ctx_seen.fresh_length = panic_message_length();
+        ctx_seen.fresh_status = panic_exit_status();
+        ctx_seen.fresh_innermost = task.panic_innermost;
+        ctx_seen.fresh_limit = task.stack_guard_limit;
+        ctx_seen.fresh_location_empty = panic_location()[0] == '\0';
+        stack_guard_check();  // initializes this context's limit only
+        ctx_seen.task_limit = task.stack_guard_limit;
+
+        ctx_seen.caught = panic_caught_here(&gc, 7, "in task");
+        ctx_seen.past_task_panic = true;  // not set if it jumped to `outer`
+        ctx_seen.task_innermost_after = task.panic_innermost;
+        ctx_seen.task_length = panic_message_length();
+        ctx_seen.task_status = panic_exit_status();
+        snprintf(ctx_seen.task_message, sizeof ctx_seen.task_message, "%s", panic_message());
+
+        ctx_seen.swapped_out_was_task = exec_context_set_current(ctx_seen.previous) == &task;
+
+        // Back in the main context, its own state is untouched
+        ctx_seen.current_after = exec_context_current();
+        snprintf(ctx_seen.main_message_after, sizeof ctx_seen.main_message_after, "%s", panic_message());
+        ctx_seen.main_status_after = panic_exit_status();
+        ctx_seen.main_innermost_after = main_ctx->panic_innermost;
+        ctx_seen.main_limit_after = main_ctx->stack_guard_limit;
+        ctx_seen.main_location_kept = panic_location() == main_ctx->panic_location &&
+                                      strcmp(main_ctx->panic_location, main_location_before) == 0;
+
+        // and the outer handler still catches the main context's panics
+        lyra_panic("to outer");
+    } else {
+        // Every landing here is recorded: the task's panic must not be one
+        ctx_seen.outer_landings++;
+        if (ctx_seen.outer_landings == 1) {
+            ctx_seen.past_task_panic_at_landing = ctx_seen.past_task_panic;
+            snprintf(ctx_seen.landing_message, sizeof ctx_seen.landing_message, "%s", panic_message());
+        }
+    }
+    ck_assert_int_eq(ctx_seen.outer_landings, 1);
+    ck_assert(ctx_seen.past_task_panic_at_landing);
+    ck_assert_str_eq(ctx_seen.landing_message, "to outer");
+    ck_assert_str_eq(panic_message(), "to outer");
+    ck_assert_ptr_null(main_ctx->panic_innermost);
+
+    ck_assert_ptr_eq(ctx_seen.previous, main_ctx);
+    ck_assert_uint_eq(ctx_seen.fresh_length, 0);
+    ck_assert_int_eq(ctx_seen.fresh_status, PANIC_DEFAULT_STATUS);
+    ck_assert_ptr_null(ctx_seen.fresh_innermost);
+    ck_assert(ctx_seen.fresh_limit == UINTPTR_MAX);
+    ck_assert(ctx_seen.task_limit != UINTPTR_MAX);
+    ck_assert(ctx_seen.caught);
+    ck_assert_ptr_null(ctx_seen.task_innermost_after);
+    ck_assert_str_eq(ctx_seen.task_message, "in task");
+    ck_assert_uint_eq(ctx_seen.task_length, strlen("in task"));
+    ck_assert_int_eq(ctx_seen.task_status, 7);
+    ck_assert(ctx_seen.swapped_out_was_task);
+    ck_assert_ptr_eq(ctx_seen.current_after, main_ctx);
+    ck_assert_str_eq(ctx_seen.main_message_after, "in main");
+    ck_assert_int_eq(ctx_seen.main_status_after, PANIC_DEFAULT_STATUS);
+    ck_assert_ptr_eq(ctx_seen.main_innermost_after, &outer);
+    ck_assert(ctx_seen.main_limit_after == ctx_seen.main_limit_before);
+    ck_assert(ctx_seen.fresh_location_empty);
+    ck_assert(ctx_seen.main_location_kept);
+    gc_free_all(&gc);
+}
+END_TEST
+
 // --- GC marking is iterative: huge and deep structures don't overflow the C stack ---
 
 // A closure key for `name`
@@ -3579,13 +3711,13 @@ START_TEST(test_stack_overflow_deep_recursion_panics)
     // minutes. A 64 KiB budget still reaches the guard, the panic and the
     // unwind. (The guard trips below stack_guard_limit, so raising the limit
     // to just under this frame shrinks the stack it allows.)
-    uintptr_t saved_limit = stack_guard_limit;
+    uintptr_t saved_limit = exec_context_current()->stack_guard_limit;
     char probe;
-    stack_guard_limit = (uintptr_t)&probe - 64 * 1024;
+    exec_context_current()->stack_guard_limit = (uintptr_t)&probe - 64 * 1024;
 #endif
     bool overflowed = eval_panics(&gc, closure, "(deep 1000000)", NULL);
 #ifdef LYRA_GC_STRESS
-    stack_guard_limit = saved_limit;
+    exec_context_current()->stack_guard_limit = saved_limit;
 #endif
     ck_assert_msg(overflowed, "expected a panic from: (deep 1000000)");
     ck_assert_str_eq(panic_message(), STACK_OVERFLOW_MESSAGE);
@@ -4081,7 +4213,7 @@ static int tail_loop_short;  // loops through each tail position, map/filter
 static uintptr_t saved_stack_guard_limit;
 
 static void tail_fixture_setup(bool heavy) {
-    saved_stack_guard_limit = stack_guard_limit;
+    saved_stack_guard_limit = exec_context_current()->stack_guard_limit;
 #ifdef LYRA_GC_STRESS
     (void)heavy;
     tail_loop_long = tail_loop_z = 3000;
@@ -4096,14 +4228,14 @@ static void tail_fixture_setup(bool heavy) {
         // The guard trips below stack_guard_limit, so raising the limit to
         // just under this frame shrinks the stack it allows.
         char probe;
-        stack_guard_limit = (uintptr_t)&probe - TAIL_STACK_BUDGET;
+        exec_context_current()->stack_guard_limit = (uintptr_t)&probe - TAIL_STACK_BUDGET;
     }
 #endif
 }
 
 static void tail_setup_budgeted(void) { tail_fixture_setup(false); }
 static void tail_setup_heavy(void) { tail_fixture_setup(true); }
-static void tail_teardown(void) { stack_guard_limit = saved_stack_guard_limit; }
+static void tail_teardown(void) { exec_context_current()->stack_guard_limit = saved_stack_guard_limit; }
 
 typedef struct {
     GC gc;
@@ -5034,6 +5166,7 @@ Suite *eval_suite(void)
     tcase_add_test(tc_core, test_gc_sweeps_call_closures);
     tcase_add_test(tc_core, test_gc_shadow_stack_roots);
     tcase_add_test(tc_core, test_gc_panic_restores_root_depth);
+    tcase_add_test(tc_core, test_exec_context_isolates_panic_state);
     tcase_add_test(tc_core, test_gc_collects_during_evaluation);
 #ifdef LYRA_GC_STRESS
     tcase_add_test(tc_core, test_gc_stress_mode_collects_every_allocation);
