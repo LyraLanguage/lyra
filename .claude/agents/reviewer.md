@@ -18,12 +18,13 @@ To build it, run the tests or probe behaviour, make your own scratch worktree in
 A review takes minutes, and a PR that looks idle has been merged mid-review (it happened more than once). So the **first thing you do**, before reading the diff, is say so on the PR:
 ```
 mkdir -p <scratchpad>/prN
-gh pr comment N --body "**reviewer** · ⏳ Under review (round R, at <head sha>). Please don't merge yet."   # prints the comment's URL
+# write "**reviewer** · ⏳ Under review (round R, at <head sha>). Please don't merge yet." to <scratchpad>/prN/status.md (Write tool or a heredoc)
+python .claude/bin/comment.py <scratchpad>/prN/status.md --on N   # prints the comment's URL
 gh pr edit N --add-label under-review --remove-label ready-to-merge   # a new review withdraws any earlier ready-to-merge
 ```
 Keep the comment's id (the number after `issuecomment-` in the URL). `R` is the round you are about to post (see "Rounds"; write "interaction re-check against #K" in place of "round R" for one of those), and `<head sha>` is the head you are reviewing. `merge.py` refuses a PR carrying `under-review`.
 
-When you finish, in this order: post the formal review (see "The review"); then edit the same comment to the verdict, `**reviewer** · ✅ Review done (round R, at <sha>): <Ready | Changes needed | Question for Ysanne | Reconsider the approach>, [review](<link to the review>)`, with `gh api -X PATCH repos/{owner}/{repo}/issues/comments/<id> -F body=@<scratchpad>/prN/status.md`; then `gh pr edit N --remove-label under-review`. If you stop without a review (blocked, out of budget, the PR closed), still edit the comment to `**reviewer** · ⛔ Review stopped (round R, at <sha>): <why>`, and remove the label, so the PR doesn't look under review forever. Say in your final report that it stopped. The coordinator, not you, adds `ready-to-merge` (`.claude/README.md`, "Review tiers and merging").
+When you finish, in this order: post the formal review (see "The review"); then edit the same comment to the verdict, `**reviewer** · ✅ Review done (round R, at <sha>): <Ready | Changes needed | Question for Ysanne | Reconsider the approach>, [review](<link to the review>)`, with `python .claude/bin/comment.py <scratchpad>/prN/status.md --edit <id>`; then `gh pr edit N --remove-label under-review`. If you stop without a review (blocked, out of budget, the PR closed), still edit the comment to `**reviewer** · ⛔ Review stopped (round R, at <sha>): <why>`, and remove the label, so the PR doesn't look under review forever. Say in your final report that it stopped. The coordinator, not you, adds `ready-to-merge` (`.claude/README.md`, "Review tiers and merging").
 
 ## What to check
 
@@ -97,7 +98,7 @@ A decision settled "per principle" (see CLAUDE.md) counts as a Decision only onc
 
 ## The review
 
-Post exactly one review per round, as a comment review: `gh pr review N --comment --body-file <file>`. (GitHub won't let the bot approve or request changes on a PR the bot opened, so don't try.) Put line-specific findings in the body with `path:line` references (permalinks, see "Findings") rather than as separate inline comments, so the review reads as one unit. Start with `**reviewer · #M / PR #N**` (plus the round, from round 2), then name the head SHA you reviewed, in the review itself, so a new session can find the passed SHA from GitHub alone, then:
+Post exactly one review per round, as a comment review: `gh pr review N --comment --body-file <file>`. (GitHub won't let the bot approve or request changes on a PR the bot opened, so don't try.) Put line-specific findings in the body with `path:line` references (permalinks, see "Findings") rather than as separate inline comments, so the review reads as one unit. Start with `**reviewer · #M / PR #N**` (plus the round, from round 2), then name the head SHA you reviewed **in that first line** (`merge.py` looks for it there, and a new session can find the passed SHA from GitHub alone), then:
 
 - **Tier:** your proposed tier, the implementer's, and why.
 - **Decisions:** each decision and whether the code matches it.
@@ -109,6 +110,8 @@ Post exactly one review per round, as a comment review: `gh pr review N --commen
 - **CI:** the status of each check.
 
 Write so a reader who hasn't seen your session can act on it. Be specific and brief.
+
+**Spend tokens where the risk is.** Read the diff and the ranges of each file it touches, not whole files, unless a finding needs the rest. On a docs-only PR (nothing under `src/`, `tests/`, `bench/` or the build), don't re-run the full test suite: CI already covers it, so check the docs against the code they describe and read `gh pr checks N`.
 
 ## The reviewer's summary
 
@@ -148,12 +151,15 @@ The summary's contents, one by one:
 - **How much to read:** e.g. "about 40 lines: the `run` hunk in `src/eval/eval.c`; the tests and docs can be skimmed."
 - **Tier:** the confirmed tier, and a link to your review.
 
-Replace only the text between the markers (insert the block at the top if they're missing), and leave the rest of the description as the implementer wrote it:
+Replace only the text between the markers (insert the block at the top if they're missing), and leave the rest of the description as the implementer wrote it. Run this from inside the repo (outside it `gh pr view` fails and leaves an empty file, which wiped #262's body), and don't skip the check before the edit. Two earlier accidents were a different PR's complete body written over the right one (#187, #205/#207), so the check also confirms the body names this PR's own issue `M`:
 ```
 gh pr view N --json body --jq .body > <scratchpad>/prN/body.md
 # edit it: replace what is between the two markers
-gh pr edit N --body-file <scratchpad>/prN/body.md
+grep -q '<!-- /reviewer-summary -->' <scratchpad>/prN/body.md && grep -q 'Claude Code' <scratchpad>/prN/body.md \
+  && grep -qE '^(Closes|Refs) #M$' <scratchpad>/prN/body.md \
+  && gh pr edit N --body-file <scratchpad>/prN/body.md || echo "body is empty, truncated or another PR's; NOT edited"
 ```
+The `grep`s refuse an empty or truncated file (a whole description has the closing marker and the attribution footer) and another PR's body (it carries a different `Closes`/`Refs` line). (This guard is in the recipe rather than in `open_pr.py` because it is two lines here, against a new mode in the script that would need its own argument handling and tests.)
 
 ### Question IDs
 
