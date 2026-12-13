@@ -1092,6 +1092,61 @@ START_TEST(test_malformed_echo_is_bounded)
 }
 END_TEST
 
+// The 40-byte cut of a malformed token never splits a UTF-8 sequence: it backs
+// up to the sequence's start. A multi-byte character starts at byte `start`
+// of "1xxx...", so the cut at byte 40 lands inside it, at its end, or at its
+// start.
+static bool valid_utf8(const unsigned char *s, size_t n) {
+    for (size_t i = 0; i < n;) {
+        size_t len = s[i] < 0x80 ? 1 : (s[i] >> 5) == 6 ? 2 : (s[i] >> 4) == 14 ? 3 : (s[i] >> 3) == 30 ? 4 : 0;
+        if (!len || i + len > n) return false;
+        for (size_t k = 1; k < len; k++) if ((s[i + k] & 0xC0) != 0x80) return false;
+        i += len;
+    }
+    return true;
+}
+
+START_TEST(test_malformed_echo_never_splits_utf8)
+{
+    GC gc;
+    gc_init(&gc);
+    cap_start();
+    const char *seqs[] = {"\xC3\xA9", "\xE2\x82\xAC", "\xF0\x9F\x98\x80"};
+    for (int si = 0; si < 3; si++) {
+        size_t L = strlen(seqs[si]);
+        // start: inside the cut (start + L > 40 > start), ending exactly at 40, starting at 40
+        for (size_t start = 40 - L; start <= 40; start++) {
+            char tok[200];
+            size_t n = 0;
+            tok[n++] = '1';
+            while (n < start) tok[n++] = 'x';
+            memcpy(tok + n, seqs[si], L); n += L;
+            memset(tok + n, 'x', 10); n += 10;
+            tok[n] = 0;
+            size_t cut = (start + L <= 40 || start >= 40) ? 40 : start;
+            char want[256];
+            snprintf(want, sizeof want, "'%.*s...'", (int)cut, tok);
+            ParseSource src;
+            parse_source_init(&src, tok, n);
+            ParseStatus st;
+            long before = cap_pos();
+            Value *v = parse_next(&gc, &src, &st, false);
+            char msg[1024];
+            cap_since(before, msg, sizeof msg);
+            ck_assert_msg(v == NULL && st == PARSE_ERROR, "seq %d start %zu should be an error", si, start);
+            const char *q = strchr(msg, '\'');
+            const char *q2 = q ? strstr(q, "...'") : NULL;
+            ck_assert_msg(q2 != NULL, "seq %d start %zu: no echo in: %.300s", si, start, msg);
+            ck_assert_msg(valid_utf8((const unsigned char *)q + 1, (size_t)(q2 - q - 1)),
+                          "seq %d start %zu: echo is not valid UTF-8: %.300s", si, start, msg);
+            ck_assert_msg(strstr(msg, want) != NULL, "seq %d start %zu: expected %s in: %.300s", si, start, want, msg);
+        }
+    }
+    cap_stop();
+    gc_free_all(&gc);
+}
+END_TEST
+
 static Suite *number_suite(void)
 {
     Suite *s = suite_create("NumberFuzz");
@@ -1107,6 +1162,7 @@ static Suite *number_suite(void)
     tcase_add_test(tc, test_many_numbers_in_one_list);
     tcase_add_test(tc, test_out_of_range_echo_is_bounded);
     tcase_add_test(tc, test_malformed_echo_is_bounded);
+    tcase_add_test(tc, test_malformed_echo_never_splits_utf8);
     suite_add_tcase(s, tc);
 
     TCase *tc_heavy = tcase_create("ModelHeavy");
