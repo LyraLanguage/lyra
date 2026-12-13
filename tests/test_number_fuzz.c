@@ -546,6 +546,11 @@ static void check_input(GC *gc, const unsigned char *buf, size_t n, const char *
             for (; t[e] && nd < 40; e++) if (t[e] != '_') nd++;
             if (t[e]) snprintf(echo, sizeof echo, "%.*s...", (int)e, t);
         }
+        if (m.first_err != K_RANGE && strlen(m.err_tok) > 40) {
+            size_t e = 40;
+            while (e > 1 && ((unsigned char)m.err_tok[e] & 0xC0) == 0x80) e--;
+            snprintf(echo, sizeof echo, "%.*s...", (int)e, m.err_tok);
+        }
         ck_assert_msg(strstr(msg, echo) != NULL, "%s: diagnostic should quote the token '%s' on \"%s\", got: %s", ctx, echo, shown, msg);
     }
     if (want == PARSE_INCOMPLETE) tally[T_INCOMPLETE]++;
@@ -1057,6 +1062,36 @@ START_TEST(test_out_of_range_echo_is_bounded)
 }
 END_TEST
 
+// A malformed token is echoed as its first 40 bytes then "...", however long.
+START_TEST(test_malformed_echo_is_bounded)
+{
+    GC gc;
+    gc_init(&gc);
+    cap_start();
+    char *cases[] = {repeat("1", 'x', 5000000, ""), repeat("0x", 'g', 5000000, ""), repeat("1", 'x', 10, "")};
+    const char *want[] = {"'1xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx...'",
+                          "'0xgggggggggggggggggggggggggggggggggggggg...'",
+                          "'1xxxxxxxxxx'"};
+    for (int i = 0; i < 3; i++) {
+        ParseSource src;
+        parse_source_init(&src, cases[i], strlen(cases[i]));
+        ParseStatus st;
+        long before = cap_pos();
+        Value *v = parse_next(&gc, &src, &st, false);
+        long written = cap_pos() - before;
+        char msg[1024];
+        cap_since(before, msg, sizeof msg);
+        ck_assert_msg(v == NULL && st == PARSE_ERROR, "case %d should be an error", i);
+        ck_assert_msg(strstr(msg, "malformed number literal") != NULL, "case %d: %.300s", i, msg);
+        ck_assert_msg(strstr(msg, want[i]) != NULL, "case %d: expected %s in: %.300s", i, want[i], msg);
+        ck_assert_msg(written <= 600, "diagnostic is %ld bytes", written);
+        free(cases[i]);
+    }
+    cap_stop();
+    gc_free_all(&gc);
+}
+END_TEST
+
 static Suite *number_suite(void)
 {
     Suite *s = suite_create("NumberFuzz");
@@ -1071,6 +1106,7 @@ static Suite *number_suite(void)
     tcase_add_test(tc, test_very_long_digit_runs);
     tcase_add_test(tc, test_many_numbers_in_one_list);
     tcase_add_test(tc, test_out_of_range_echo_is_bounded);
+    tcase_add_test(tc, test_malformed_echo_is_bounded);
     suite_add_tcase(s, tc);
 
     TCase *tc_heavy = tcase_create("ModelHeavy");
