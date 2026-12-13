@@ -4,6 +4,7 @@
 #include "types/int.h"
 #include "types/string.h"
 #include "types/symbol.h"
+#include "types/boolean.h"
 #include "panic/stack_guard.h"
 #include "types/srcpos.h"
 #include "gc/gc.h"
@@ -116,6 +117,37 @@ static void advance_into(Lexer *lex, UT_string *buf) {
 static bool is_delimiter(int c) {
     return c == LEX_EOF || c == '\0' || isspace(c) || c == '(' || c == ')' ||
            c == '"' || c == '#' || c == ';';
+}
+
+// The words that read as something other than a symbol (#93): the literals
+// true, false, nil, inf and -inf (parse_atom), and nan, which is a read error
+// (next_token) because Lyra has no NaN (#255).
+static const char *const RESERVED_WORDS[] = {"true", "false", "nil", "inf", "-inf", "nan"};
+
+bool reader_is_reserved_word(const char *name, size_t len) {
+    for (size_t i = 0; i < sizeof RESERVED_WORDS / sizeof RESERVED_WORDS[0]; i++) {
+        if (strlen(RESERVED_WORDS[i]) == len && memcmp(RESERVED_WORDS[i], name, len) == 0) return true;
+    }
+    return false;
+}
+
+static bool token_is(const Token *tok, const char *word) {
+    return tok->value != NULL && strcmp(utstring_body(tok->value), word) == 0;
+}
+
+// Mirrors next_token: the bare text `name` lexes as one symbol token with
+// exactly these bytes, and parse_atom keeps it a symbol.
+bool reader_symbol_name_is_bare(const char *name, size_t len) {
+    if (len == 0 || reader_is_reserved_word(name, len)) return false;
+    for (size_t i = 0; i < len; i++) {
+        if (is_delimiter((unsigned char)name[i])) return false;
+    }
+    unsigned char c = (unsigned char)name[0];
+    int next = len > 1 ? (unsigned char)name[1] : LEX_EOF;
+    if (isdigit(c) || (c == '-' && next != LEX_EOF && isdigit(next))) return false;  // a number
+    if (c == '\'' || c == '`' || c == ',') return false;                            // a quote prefix
+    if (c == '<' && next != LEX_EOF && isalpha(next)) return false;                  // a printed value
+    return true;  // `@"` can't start it: `"` is a delimiter
 }
 
 // Skip whitespace and comments. A NUL ends a comment early, so that
@@ -468,8 +500,38 @@ static Token next_token(Lexer* lex) {
         return make_token(TOKEN_UNQUOTE_COMMA, NULL, line, col);
     }
 
-    // Otherwise it's a symbol
-    return lex_symbol(lex);
+    if (c == '@' && peek_at(lex, 1) == '"') {
+        // An escaped symbol (#93, Zig's form): `@"..."` is the symbol whose
+        // name is the string, with the string literal's escapes, so any name
+        // can be written, `@"true"` and `@"a b"` included. Only `@"` starts
+        // one: `@x` is still an ordinary symbol and `,@` still splices.
+        advance(lex);
+        Token tok = lex_string(lex);
+        if (tok.type != TOKEN_STRING) return tok;  // lex_string reported it
+        if (memchr(utstring_body(tok.value), '\0', utstring_len(tok.value))) {
+            // Interned names never hold a NUL (types/symbol.h)
+            parse_diag("Syntax error: a symbol name cannot contain a NUL byte (line %zu, column %zu)\n",
+                       line, col);
+            free_token(&tok);
+            return make_token(TOKEN_ERROR, NULL, line, col);
+        }
+        tok.type = TOKEN_ESCAPED_SYMBOL;
+        tok.line = line;
+        tok.column = col;
+        return tok;
+    }
+
+    // Otherwise it's a symbol, or a reserved word (parse_atom)
+    Token tok = lex_symbol(lex);
+    if (token_is(&tok, "nan")) {
+        // Reserved so that nothing binds it meanwhile (#93): floats are
+        // never NaN (#255), so there is no value for it to read as.
+        parse_diag("Syntax error: nan is not a value (line %zu, column %zu): Lyra has no NaN; "
+                   "a float operation whose result would be NaN panics instead\n", line, col);
+        free_token(&tok);
+        return make_token(TOKEN_ERROR, NULL, line, col);
+    }
+    return tok;
 }
 
 // ---- Unbalanced-paren diagnostics (#101) ----
@@ -502,7 +564,8 @@ static void print_excerpt(const ParseSource *src, OpenParen open) {
         TokenType type = tok.type;
         free_token(&tok);
         if (lex.line != open.line) break;  // stop at a line break
-        if (type == TOKEN_SYMBOL || type == TOKEN_NUMBER || type == TOKEN_STRING) {
+        if (type == TOKEN_SYMBOL || type == TOKEN_ESCAPED_SYMBOL || type == TOKEN_NUMBER ||
+            type == TOKEN_STRING) {
             atoms++;
         } else if (type != TOKEN_LPAREN || atoms > 0) {
             break;  // stop at nesting after the head, a ')' or a quote
@@ -651,10 +714,19 @@ static Value* parse_atom(GC *gc, Lexer *lex, Token* tok) {
             break;
 
         case TOKEN_SYMBOL:
+            // The literals (#93): never symbols, so they can't be bound
+            if (token_is(tok, "true")) { val = TRUE; break; }
+            if (token_is(tok, "false")) { val = FALSE; break; }
+            if (token_is(tok, "nil")) { val = NIL; break; }  // the empty list, ()
+            if (token_is(tok, "inf")) { val = make_float(gc, INFINITY); break; }
+            if (token_is(tok, "-inf")) { val = make_float(gc, -INFINITY); break; }
+            // fallthrough
+        case TOKEN_ESCAPED_SYMBOL: {
             UT_string *sym = gc_alloc_string(gc);
             utstring_concat(sym, tok->value);
             val = make_symbol(gc, sym);
             break;
+        }
 
         case TOKEN_ERROR:
             break;  // the lexer already reported it

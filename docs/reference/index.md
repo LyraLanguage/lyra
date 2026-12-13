@@ -2,14 +2,14 @@
 
 # Lyra reference
 
-Every built-in name: special forms, functions, macros and values. From a terminal, `lyra doc NAME` shows one entry and `lyra doc --all` lists them all; in the REPL, `(doc name)` shows one.
+Every built-in name: special forms, functions, macros, values and literals. From a terminal, `lyra doc NAME` shows one entry and `lyra doc --all` lists them all; in the REPL, `(doc name)` shows one.
 
 ## Groups
 
 - [Definitions and control flow](definitions.md): Making functions and macros, binding names, and choosing what to evaluate.
 - [Quoting and templates](quoting.md): Code as data: [`quote`](quoting.md#quote), and [`quasiquote`](quoting.md#quasiquote) templates with [`unquote`](quoting.md#unquote) holes.
 - [Booleans and logic](logic.md): Truth values, the short-circuiting [`and`](logic.md#and) and [`or`](logic.md#or), and [`not`](logic.md#not). Only [`false`](logic.md#false) and [`nil`](lists.md#nil) are falsy; everything else, including `0` and `""`, is truthy.
-- [Arithmetic](arithmetic.md): Integer and float arithmetic. Operands must all be ints or all floats: there is no implicit conversion, so use [`float`](conversion.md#float) or [`int`](conversion.md#int) to convert. Floats are 32-bit and never NaN: an operation whose result would be NaN, such as `inf` minus `inf`, panics. Infinities are allowed.
+- [Arithmetic](arithmetic.md): Integer and float arithmetic. Operands must all be ints or all floats: there is no implicit conversion, so use [`float`](conversion.md#float) or [`int`](conversion.md#int) to convert. Floats are 32-bit and never NaN: an operation whose result would be NaN, such as [`inf`](arithmetic.md#inf) minus [`inf`](arithmetic.md#inf), panics. Infinities are allowed.
 - [Equality and comparison](comparison.md): [`=`](comparison.md#eq) compares any two values; [`<`](comparison.md#lt), [`<=`](comparison.md#lt-eq), [`>`](comparison.md#gt) and [`>=`](comparison.md#gt-eq) order two numbers of the same type or two strings.
 - [Conversion](conversion.md): Turning one type into another. Conversions are named after the type they produce.
 - [Type predicates](predicates.md): Asking what type a value is. Each takes one value and returns [`true`](logic.md#true) or [`false`](logic.md#false).
@@ -30,6 +30,7 @@ Every built-in name: special forms, functions, macros and values. From a termina
 | [`*module-exports*`](modules.md#star-module-exports-star) | value | Internal: the registry of module exports that [`module`](modules.md#module) fills and [`import`](modules.md#import) reads. |
 | [`+`](arithmetic.md#plus) | function | Sum of the numbers. `(+)` is `0`. |
 | [`-`](arithmetic.md#minus) | function | Subtract the rest of the numbers from `x`, or negate `x` if it is alone. |
+| [`-inf`](arithmetic.md#-inf) | literal | Negative infinity, a float. |
 | [`/`](arithmetic.md#slash) | function | Divide `x` by the rest of the numbers, always giving a float; alone, the reciprocal `1/x`. |
 | [`<`](comparison.md#lt) | function | [`true`](logic.md#true) if `a` is less than `b`. |
 | [`<=`](comparison.md#lt-eq) | function | [`true`](logic.md#true) if `a` is less than or equal to `b`. |
@@ -62,7 +63,7 @@ Every built-in name: special forms, functions, macros and values. From a termina
 | [`exit`](process.md#exit) | function | End the process with exit status `code` (default 0), after flushing output. |
 | [`expand-macro`](meta.md#expand-macro) | function | Expand `form` repeatedly at its head until the head is no longer a macro. |
 | [`expand-macro-once`](meta.md#expand-macro-once) | function | Expand the macro call `form` one step, without evaluating it. |
-| [`false`](logic.md#false) | value | The boolean false. With [`nil`](lists.md#nil), one of the only two falsy values. |
+| [`false`](logic.md#false) | literal | The boolean false. With [`nil`](lists.md#nil), one of the only two falsy values. |
 | [`filter`](lists.md#filter) | function | The items of `lst` for which `(f item)` is truthy, in order. |
 | [`find`](strings.md#find) | function | The byte offset of the first occurrence of `sub` in `s` (at or after `start`), or [`missing`](dicts.md#missing). |
 | [`float`](conversion.md#float) | function | Convert a number to a float. |
@@ -76,6 +77,7 @@ Every built-in name: special forms, functions, macros and values. From a termina
 | [`get-var`](meta.md#get-var) | function | The value bound to the symbol `sym` in the current scope, or [`nil`](lists.md#nil) if it is unbound. |
 | [`if`](definitions.md#if) | special form | Evaluate `then` if `test` is truthy, otherwise `else`. |
 | [`import`](modules.md#import) | macro | Load the module `module-name` and bind the listed `symbols` in the current scope. |
+| [`inf`](arithmetic.md#inf) | literal | Positive infinity, a float. |
 | [`int`](conversion.md#int) | function | Convert a number to an int, truncating a float toward zero. |
 | [`intersection`](dicts.md#intersection) | function | The set of members in every one of the sets. |
 | [`is-boolean`](predicates.md#is-boolean) | function | [`true`](logic.md#true) if `x` is [`true`](logic.md#true) or [`false`](logic.md#false). [`nil`](lists.md#nil) is not a boolean. |
@@ -104,7 +106,7 @@ Every built-in name: special forms, functions, macros and values. From a termina
 | [`members`](dicts.md#members) | function | A list of the members of set `s`, in no particular order. |
 | [`missing`](dicts.md#missing) | value | The value [`get`](dicts.md#get) returns for an absent key, and string functions return on failure. |
 | [`module`](modules.md#module) | special form | Declare part of module `name`: evaluate the body, then register the exported names. |
-| [`nil`](lists.md#nil) | value | The empty list, `()`. With [`false`](logic.md#false), one of the only two falsy values. |
+| [`nil`](lists.md#nil) | literal | The empty list, `()`. With [`false`](logic.md#false), one of the only two falsy values. |
 | [`not`](logic.md#not) | function | [`true`](logic.md#true) if `x` is falsy ([`false`](logic.md#false) or [`nil`](lists.md#nil)), otherwise [`false`](logic.md#false). |
 | [`or`](logic.md#or) | special form | Evaluate operands left to right and return the first truthy one's value, else the last one's. |
 | [`panic`](process.md#panic) | function | Stop evaluation with an error message: `(panic "bad value: " (repr x))`. |
@@ -126,7 +128,7 @@ Every built-in name: special forms, functions, macros and values. From a termina
 | [`starts-with`](strings.md#starts-with) | function | [`true`](logic.md#true) if string `s` begins with `prefix`. Every string starts with `""`. |
 | [`string`](conversion.md#string) | function | Convert each value to a string and concatenate the results. |
 | [`symbol`](conversion.md#symbol) | function | The interned symbol named by the string `name`; a symbol passes through. |
-| [`true`](logic.md#true) | value | The boolean true. |
+| [`true`](logic.md#true) | literal | The boolean true. |
 | [`truncate`](conversion.md#truncate) | function | Convert a number to an int, rounding toward zero. Same as [`int`](conversion.md#int). |
 | [`union`](dicts.md#union) | function | The set of members in any of the sets. |
 | [`unique`](meta.md#unique) | function | A fresh uninterned symbol equal only to itself, with an optional print name. |

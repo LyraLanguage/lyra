@@ -140,7 +140,7 @@ const BuiltinDoc builtin_docs[] = {
      "scope, its body forms are evaluated, and the last one's value is the result (in tail position). "
      "If no clause matches, `match` panics. Patterns:\n"
      "\n"
-     "- a literal (number, string, `true`, `'sym`) matches an equal value\n"
+     "- a literal (number, string, `true`, `false`, `nil`, `inf`, `'sym`) matches an equal value\n"
      "- a symbol matches anything and binds it; `_` matches anything and binds nothing\n"
      "- a list of patterns matches a list of the same length, element by element; a final `*rest` "
      "collects the remaining elements\n"
@@ -184,14 +184,16 @@ const BuiltinDoc builtin_docs[] = {
      "it panics with `unquote-splicing (,@) used outside a quasiquote template`."},
 
     // ---- Booleans and logic ---------------------------------------------------
-    {"true", "logic", DOC_VALUE, NULL,
+    {"true", "logic", DOC_LITERAL, NULL,
      "The boolean true.\n"
      "\n"
-     "A variable bound to the boolean, not literal syntax: `read` of the text `true` gives the symbol."},
-    {"false", "logic", DOC_VALUE, NULL,
+     "Literal syntax, like a number: `true` is not a variable, so it can't be bound, and `'(true)` holds "
+     "the boolean. `@\"true\"` is the symbol with that name."},
+    {"false", "logic", DOC_LITERAL, NULL,
      "The boolean false. With `nil`, one of the only two falsy values.\n"
      "\n"
-     "A variable bound to the boolean, not literal syntax: `read` of the text `false` gives the symbol."},
+     "Literal syntax, like a number: `false` is not a variable, so it can't be bound, and `'(false)` holds "
+     "the boolean. `@\"false\"` is the symbol with that name."},
     {"and", "logic", DOC_SPECIAL_FORM, "(and *operands)",
      "Evaluate operands left to right and return the first falsy one's value, else the last one's.\n"
      "\n"
@@ -208,6 +210,16 @@ const BuiltinDoc builtin_docs[] = {
      "`(not 0)` is `false`, since `0` is truthy. Exactly one argument."},
 
     // ---- Arithmetic -----------------------------------------------------------
+    {"inf", "arithmetic", DOC_LITERAL, NULL,
+     "Positive infinity, a float.\n"
+     "\n"
+     "Literal syntax, like a number: `inf` can't be bound. It is how `repr` prints infinity, so printed "
+     "floats read back. A float literal too large for a float, such as `1e39`, is `inf` too. There is "
+     "no `nan`: writing it is a syntax error, since floats are never NaN."},
+    {"-inf", "arithmetic", DOC_LITERAL, NULL,
+     "Negative infinity, a float.\n"
+     "\n"
+     "Literal syntax, like `inf`: it can't be bound, and `(- inf)` is `-inf`."},
     {"+", "arithmetic", DOC_FUNCTION, "(+ *numbers)",
      "Sum of the numbers. `(+)` is `0`.\n"
      "\n"
@@ -302,9 +314,10 @@ const BuiltinDoc builtin_docs[] = {
      "The text form of any value, as the REPL prints it; the inverse of `read`.\n"
      "\n"
      "`(repr \"a\")` is `\"\\\"a\\\"\"`, while `(string \"a\")` is `\"a\"`. `(read (repr x))` equals `x` for "
-     "ints, floats, strings, symbols and lists. Floats print the shortest text that reads back "
+     "ints, floats, booleans, strings, symbols and lists. Floats print the shortest text that reads back "
      "exactly (`0.1`, `3.0`), never with an exponent (`1e10` prints as `10000000000.0`); infinities "
-     "print as `inf` and `-inf`, which don't read back. Dicts and sets print in "
+     "print as `inf` and `-inf`. A symbol whose name wouldn't read back as that symbol (`(symbol \"a b\")`, "
+     "`(symbol \"true\")`, `(symbol \"1x\")`) prints escaped, as `@\"a b\"`. Dicts and sets print in "
      "constructor form, `(dict ('a 1))`. Exactly one argument.\n"
      "\n"
      "Values with no source form print in angle brackets: functions and macros as `<function>`, "
@@ -316,7 +329,9 @@ const BuiltinDoc builtin_docs[] = {
      "The interned symbol named by the string `name`; a symbol passes through.\n"
      "\n"
      "`(symbol \"foo\")` is `'foo`. Any characters are allowed except NUL, which panics, as does any "
-     "other type. For a fresh symbol no one else can recreate, use `unique` or `gensym`."},
+     "other type. A name the reader can't produce bare is written `@\"...\"`, with string escapes: "
+     "`(symbol \"a b\")` is `'@\"a b\"`, and `(symbol \"true\")` is the symbol, not the boolean. For a "
+     "fresh symbol no one else can recreate, use `unique` or `gensym`."},
 
     // ---- Type predicates ------------------------------------------------------
     {"is-list", "predicates", DOC_FUNCTION, "(is-list x)",
@@ -342,11 +357,11 @@ const BuiltinDoc builtin_docs[] = {
     {"is-set", "predicates", DOC_FUNCTION, "(is-set x)", "`true` if `x` is a set."},
 
     // ---- Lists ----------------------------------------------------------------
-    {"nil", "lists", DOC_VALUE, NULL,
+    {"nil", "lists", DOC_LITERAL, NULL,
      "The empty list, `()`. With `false`, one of the only two falsy values.\n"
      "\n"
-     "`nil` and `'()` are the same value. Note that inside a quoted list, `nil` is just the symbol: "
-     "`'(nil)` holds a symbol, not an empty list."},
+     "Literal syntax for `()`, which it reads as and prints as: `nil` and `()` are the same value, "
+     "`'(nil)` is `(())`, and `nil` can't be bound. `@\"nil\"` is the symbol with that name."},
     {"car", "lists", DOC_FUNCTION, "(car lst)",
      "The first element of `lst`, or `nil` if `lst` is empty.\n"
      "\n"

@@ -10,21 +10,21 @@ Truth values, the short-circuiting [`and`](#and) and [`or`](#or), and [`not`](#n
 
 ## `true`
 
-*value*
+*literal*
 
 The boolean true.
 
-A variable bound to the boolean, not literal syntax: [`read`](meta.md#read) of the text `true` gives the symbol.
+Literal syntax, like a number: `true` is not a variable, so it can't be bound, and `'(true)` holds the boolean. `@"true"` is the symbol with that name.
 
 <a id="false"></a>
 
 ## `false`
 
-*value*
+*literal*
 
 The boolean false. With [`nil`](lists.md#nil), one of the only two falsy values.
 
-A variable bound to the boolean, not literal syntax: [`read`](meta.md#read) of the text `false` gives the symbol.
+Literal syntax, like a number: `false` is not a variable, so it can't be bound, and `'(false)` holds the boolean. `@"false"` is the symbol with that name.
 
 <a id="and"></a>
 

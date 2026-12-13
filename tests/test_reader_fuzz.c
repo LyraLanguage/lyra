@@ -26,8 +26,10 @@ static uint32_t rng_next(void) {
 
 // ---- the reference model ----
 // Grammar subset: whitespace, `#` comments, parens, quote `'`, symbols made of
-// letters (and any byte that isn't a delimiter), and string literals. A `;`, or
-// a `<` followed by a letter, at the start of a token is an error (#103).
+// letters (and any byte that isn't a delimiter), string literals and `@"..."`
+// escaped symbols, whose name can't hold a NUL (#93). A `;`, or a `<` followed
+// by a letter, at the start of a token is an error (#103), and so is the
+// symbol token `nan` (#93).
 typedef struct { const unsigned char *s; size_t n, pos; } Ref;
 
 static int ref_peek(Ref *r) { return r->pos < r->n ? r->s[r->pos] : -1; }
@@ -73,13 +75,20 @@ static ParseStatus ref_form(Ref *r, bool top) {
         if (d == ')') return PARSE_ERROR;
         return ref_form(r, false);
     }
+    bool escaped_symbol = c == '@' && r->pos + 1 < r->n && r->s[r->pos + 1] == '"';
+    if (escaped_symbol) {
+        r->pos++;
+        c = '"';
+    }
     if (c == '"') {
         r->pos++;
+        bool has_nul = false;
         for (;;) {
             int d = ref_peek(r);
             if (d == -1) return PARSE_ERROR;          // unterminated: an error, not incomplete
-            if (d == '"') { r->pos++; return PARSE_OK; }
+            if (d == '"') { r->pos++; return escaped_symbol && has_nul ? PARSE_ERROR : PARSE_OK; }
             if (d == '\n' || d == '\r') return PARSE_ERROR;
+            if (d == 0) has_nul = true;
             r->pos++;
             if (d == '\\') {
                 int e = ref_peek(r);
@@ -87,13 +96,16 @@ static ParseStatus ref_form(Ref *r, bool top) {
                 if (e == '\n' || e == '\r') return PARSE_ERROR;
                 r->pos++;
                 if (!strchr("ntr\\\"0", e) || e == 0) return PARSE_ERROR;
+                if (e == '0') has_nul = true;
             }
         }
     }
     // symbol
+    size_t start = r->pos;
     while (ref_peek(r) != -1 && ref_peek(r) != 0 && !ref_is_ws(ref_peek(r)) &&
            ref_peek(r) != '(' && ref_peek(r) != ')' && ref_peek(r) != '"' && ref_peek(r) != '#' &&
            ref_peek(r) != ';') r->pos++;  // `#` and `;` end a symbol (#200, #103)
+    if (r->pos - start == 3 && memcmp(r->s + start, "nan", 3) == 0) return PARSE_ERROR;  // no NaN (#93)
     return PARSE_OK;
 }
 
@@ -103,6 +115,7 @@ static const char *const FRAGMENTS[] = {
     "(", ")", "\"", "\"", "\\", "\\n", "\\\"", "\\0", "\\q", "\n", "\r", "\r\n",
     "\x01", "#", ";", "'", " ", "a", "b", "ab", "\"x\"", "\"a\\nb\"", "\xc3\xa9", "\xff", "\x80",
     "\t", "(a ", "\"ab", "#c\n", "#", "<f>", "<=", "<",
+    "@", "@\"", "@\"a b\"", "nan", "na", "n", "true", "nil",
 };
 #define NFRAG (sizeof FRAGMENTS / sizeof FRAGMENTS[0])
 

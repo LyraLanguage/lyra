@@ -4,7 +4,27 @@
 
 [Reference index](index.md)
 
-Integer and float arithmetic. Operands must all be ints or all floats: there is no implicit conversion, so use [`float`](conversion.md#float) or [`int`](conversion.md#int) to convert. Floats are 32-bit and never NaN: an operation whose result would be NaN, such as `inf` minus `inf`, panics. Infinities are allowed.
+Integer and float arithmetic. Operands must all be ints or all floats: there is no implicit conversion, so use [`float`](conversion.md#float) or [`int`](conversion.md#int) to convert. Floats are 32-bit and never NaN: an operation whose result would be NaN, such as [`inf`](#inf) minus [`inf`](#inf), panics. Infinities are allowed.
+
+<a id="inf"></a>
+
+## `inf`
+
+*literal*
+
+Positive infinity, a float.
+
+Literal syntax, like a number: `inf` can't be bound. It is how [`repr`](conversion.md#repr) prints infinity, so printed floats read back. A float literal too large for a float, such as `1e39`, is `inf` too. There is no `nan`: writing it is a syntax error, since floats are never NaN.
+
+<a id="-inf"></a>
+
+## `-inf`
+
+*literal*
+
+Negative infinity, a float.
+
+Literal syntax, like [`inf`](#inf): it can't be bound, and `(- inf)` is `-inf`.
 
 <a id="plus"></a>
 
@@ -18,7 +38,7 @@ Integer and float arithmetic. Operands must all be ints or all floats: there is 
 
 Sum of the numbers. `(+)` is `0`.
 
-All operands must be ints or all floats; mixing them panics. Int arithmetic wraps around on overflow (two's complement). A float sum that would be NaN (`inf` plus `-inf`) panics.
+All operands must be ints or all floats; mixing them panics. Int arithmetic wraps around on overflow (two's complement). A float sum that would be NaN ([`inf`](#inf) plus [`-inf`](#-inf)) panics.
 
 <a id="minus"></a>
 
@@ -33,7 +53,7 @@ All operands must be ints or all floats; mixing them panics. Int arithmetic wrap
 
 Subtract the rest of the numbers from `x`, or negate `x` if it is alone.
 
-`(- 10 3 2)` is `5` and `(- 5)` is `-5`. All operands must be ints or all floats. Int arithmetic wraps around on overflow. A float result that would be NaN (`inf` minus `inf`) panics, as does `(-)`.
+`(- 10 3 2)` is `5` and `(- 5)` is `-5`. All operands must be ints or all floats. Int arithmetic wraps around on overflow. A float result that would be NaN ([`inf`](#inf) minus [`inf`](#inf)) panics, as does `(-)`.
 
 <a id="star"></a>
 
@@ -47,7 +67,7 @@ Subtract the rest of the numbers from `x`, or negate `x` if it is alone.
 
 Product of the numbers. `(*)` is `1`.
 
-All operands must be ints or all floats; mixing them panics. Int arithmetic wraps around on overflow. A float product that would be NaN (`0.0` times `inf`) panics.
+All operands must be ints or all floats; mixing them panics. Int arithmetic wraps around on overflow. A float product that would be NaN (`0.0` times [`inf`](#inf)) panics.
 
 <a id="slash"></a>
 
@@ -62,7 +82,7 @@ All operands must be ints or all floats; mixing them panics. Int arithmetic wrap
 
 Divide `x` by the rest of the numbers, always giving a float; alone, the reciprocal `1/x`.
 
-Ints are converted to float first, as in Python 3: `(/ 7 2)` is `3.5` and `(/ 4)` is `0.25`. Floats are 32-bit, so ints above 2^24 lose precision. Mixing an int and a float panics, as do division by zero, a result that would be NaN (`inf` divided by `inf`) and `(/)`. For integer division use [`divmod`](#divmod).
+Ints are converted to float first, as in Python 3: `(/ 7 2)` is `3.5` and `(/ 4)` is `0.25`. Floats are 32-bit, so ints above 2^24 lose precision. Mixing an int and a float panics, as do division by zero, a result that would be NaN ([`inf`](#inf) divided by [`inf`](#inf)) and `(/)`. For integer division use [`divmod`](#divmod).
 
 <a id="divmod"></a>
 

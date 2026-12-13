@@ -253,15 +253,16 @@ START_TEST(test_table_entries_are_consistent)
              (value->type == TYPE_MACRO && value->data.as_macro->type == INTRINSIC_MACRO));
         bool derived = value != NULL && (value->type == TYPE_FUNCTION || value->type == TYPE_MACRO) && !intrinsic;
         if (!bound) {
-            ck_assert_msg(e->kind == DOC_SPECIAL_FORM, "unbound `%s` must be a special form", e->name);
+            ck_assert_msg(e->kind == DOC_SPECIAL_FORM || e->kind == DOC_LITERAL,
+                          "unbound `%s` must be a special form or a literal", e->name);
         }
-        if (intrinsic || !bound) {
+        if (intrinsic || (!bound && e->kind == DOC_SPECIAL_FORM)) {
             ck_assert_msg(e->signature != NULL, "`%s` needs a signature", e->name);
         } else {
             ck_assert_msg(e->signature == NULL, "`%s` is %s: its parameter list is read from it", e->name,
                           derived ? "written in Lyra" : "a value");
         }
-        if (entry.kind == DOC_VALUE) {
+        if (entry.kind == DOC_VALUE || entry.kind == DOC_LITERAL) {
             ck_assert_ptr_null(entry.signature);
         } else {
             // Every form starts "(name" and ends ")".
@@ -347,10 +348,18 @@ START_TEST(test_lookup_kinds_and_signatures)
     ck_assert_str_eq(e.signature, "(quote form)");
     doc_entry_free(&e);
 
-    ck_assert(doc_lookup(in.global, "nil", &e));
+    // The reader's literals (#93) are documented but not bound
+    const char *literals[] = {"true", "false", "nil", "inf", "-inf"};
+    for (size_t i = 0; i < sizeof literals / sizeof literals[0]; i++) {
+        ck_assert_msg(doc_lookup(in.global, literals[i], &e), "`%s` not found", literals[i]);
+        ck_assert_int_eq(e.kind, DOC_LITERAL);
+        ck_assert_ptr_null(e.signature);
+        ck_assert_ptr_nonnull(e.doc);
+        doc_entry_free(&e);
+    }
+
+    ck_assert(doc_lookup(in.global, "missing", &e));  // still a binding
     ck_assert_int_eq(e.kind, DOC_VALUE);
-    ck_assert_ptr_null(e.signature);
-    ck_assert_ptr_nonnull(e.doc);
     doc_entry_free(&e);
 
     ck_assert(!doc_lookup(in.global, "no-such-name", &e));
@@ -461,6 +470,20 @@ START_TEST(test_doc_form)
     assert_contains(out, "Did you mean: contains");
     free(out);
 
+    // A literal reaches doc as its value, and finds its entry (#93)
+    out = doc_output(&in, "(doc true)");
+    assert_contains(out, "true: literal\n");
+    free(out);
+    out = doc_output(&in, "(doc nil)");
+    assert_contains(out, "nil: literal\n");
+    free(out);
+    out = doc_output(&in, "(doc -inf)");
+    assert_contains(out, "-inf: literal\n");
+    free(out);
+    out = doc_output(&in, "(doc 'false)");
+    assert_contains(out, "false: literal\n");
+    free(out);
+
     // Local bindings are visible
     out = doc_output(&in, "((lambda (local) (doc local)) 1)");
     assert_contains(out, "local: value");
@@ -506,7 +529,7 @@ START_TEST(test_print_all)
     assert_contains(out, "(get d key) | (get d key default)");
     snprintf(line, sizeof line, "  %-18s %-14s%s", "quote", "special form", "(quote form)  Return");
     assert_contains(out, line);
-    snprintf(line, sizeof line, "  %-18s %-14s%s", "nil", "value", "The empty list");
+    snprintf(line, sizeof line, "  %-18s %-14s%s", "nil", "literal", "The empty list");
     assert_contains(out, line);
     snprintf(line, sizeof line, "Other\n  %-18s %-14s%s\n", "zz-user", "value", "(no documentation)");
     assert_contains(out, line);
@@ -542,7 +565,7 @@ START_TEST(test_markdown_links)
 
     page = read_page(dir, "logic.md");
     // An entry doesn't link to itself
-    assert_contains(page, "of the text `true` gives");
+    assert_contains(page, "Literal syntax, like a number: `true` is not");
     free(page);
 
     page = read_page(dir, "index.md");
