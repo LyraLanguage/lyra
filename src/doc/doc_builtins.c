@@ -393,8 +393,8 @@ const BuiltinDoc builtin_docs[] = {
      "Reduce `lst` from the right: `(f x1 (f x2 (f x3 acc)))`.\n"
      "\n"
      "`f` takes an item first, then the accumulator, the reverse of `foldl`'s `f`. The list comes "
-     "last, as in `foldl`: `(foldr cons nil '(1 2 3))` is `(1 2 3)`. Not tail recursive: a very long "
-     "list can overflow the stack (which panics)."},
+     "last, as in `foldl`: `(foldr cons nil '(1 2 3))` is `(1 2 3)`. Runs in constant stack space: it "
+     "folds over a reversed copy of `lst`."},
 
     // ---- Calling functions ----------------------------------------------------
     {"apply", "functions", DOC_FUNCTION, "(apply f args)",
