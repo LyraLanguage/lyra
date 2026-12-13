@@ -98,11 +98,19 @@ uint16_t srcpos_source_id(const char *name);
 // The name registered for `id`, or NULL for 0 or an unknown id.
 const char *srcpos_source_name(uint16_t id);
 
+// The most records one expansion chain keeps. Opening an expansion inside a
+// chain this deep drops the chain's outermost record, so a macro that
+// re-expands itself (a loop) stops growing the table after this many
+// iterations (#288), at the cost of an approximate count past the lines a
+// panic prints ("... and at least N more expansions").
+#define SRCPOS_EXPANSION_DEPTH_MAX 256
+
 // Record that macro `name` (its print name) is being expanded at the call
-// whose position is `call_site`, and return the expansion's id (never 0).
-// A record identical to an existing one (same name, call position and
-// enclosing expansion) gets the existing id, so re-expanding the same code
-// (`%eval` of the same form in a loop) doesn't grow the table.
+// whose position is `call_site`, and return the expansion's id. A record
+// identical to an existing one (same name, call position and enclosing
+// chain) gets the existing id, so re-expanding the same code (`%eval` of the
+// same form in a loop) doesn't grow the table. 0 (no expansion) only if the
+// table is full, after 2^32 - 1 records.
 uint32_t srcpos_open_expansion(const char *name, SrcLoc call_site);
 
 // `expansion` with every list cell and symbol that has no position replaced
@@ -125,7 +133,9 @@ extern uint32_t srcpos_expanding;
 // Write the location lines of a panic raised now into `buf` (capacity
 // `cap`, always NUL-terminated): "  at <where>", then one
 // "  in expansion of `m` at <where>" per enclosing expansion, then
-// "  while expanding `m` at <where>" if a transformer is running. Lines are
+// "  while expanding `m` at <where>" if a transformer is running. Each chain
+// of expansion lines stops after 32 with "  ... and N more expansions" (or
+// "at least N" if the chain was cut at SRCPOS_EXPANSION_DEPTH_MAX). Lines are
 // separated by '\n' with none after the last; empty if nothing is known.
 // Never allocates. Returns the length written.
 size_t srcpos_format_location(char *buf, size_t cap);
