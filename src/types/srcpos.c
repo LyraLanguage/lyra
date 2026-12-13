@@ -83,54 +83,102 @@ void srcpos_set(Value *v, SrcLoc loc) {
 
 // One macro expansion. The key fields come first and are compared as bytes
 // for deduplication, so records are zeroed before they are filled in.
+//
+// A chain (a record, its parent, and so on outwards) holds at most
+// SRCPOS_EXPANSION_DEPTH_MAX records. Opening an expansion inside a full
+// chain drops the chain's outermost record instead: the new record's parent
+// is a copy of the old chain without it (`trimmed`), and every record of such
+// a copy is marked `truncated`. A macro that re-expands itself would
+// otherwise get a new record per iteration, since each has a new parent
+// (#288); with the cap its chains repeat after the first
+// SRCPOS_EXPANSION_DEPTH_MAX iterations and deduplication finds them. Panics
+// print only the innermost CHAIN_MAX records, which the cap keeps exact.
 typedef struct Expansion {
     uint32_t name;            // the macro's print name (intern_name)
     uint32_t call_pos;        // the call form's position...
     uint32_t call_expansion;  // ...the expansion it came from (the parent)...
     uint16_t call_source;     // ...and its source
-    uint16_t unused;          // zero padding, part of the key
+    uint16_t truncated;       // 1 if outer records were dropped (always 0 or 1)
     uint32_t id;
+    uint32_t depth;           // records in the chain from this one out, >= 1
+    uint32_t trimmed;         // the chain minus its outermost record, or TRIMMED_UNKNOWN
     UT_hash_handle hh;
 } Expansion;
 
-#define EXPANSION_KEY_SIZE (offsetof(Expansion, unused) + sizeof(uint16_t))
+#define EXPANSION_KEY_SIZE (offsetof(Expansion, truncated) + sizeof(uint16_t))
+#define TRIMMED_UNKNOWN UINT32_MAX
+
+_Static_assert(SRCPOS_EXPANSION_DEPTH_MAX >= 2, "a trimmed chain must keep a record");
 
 static Expansion *expansions_by_key = NULL;
 static Expansion **expansions = NULL;  // expansions[id]; [0] unused
 static size_t expansions_count = 1;
 static size_t expansions_capacity = 0;
 
-uint32_t srcpos_open_expansion(const char *name, SrcLoc call_site) {
+static Expansion *expansion_record(uint32_t id) {
+    return id != 0 && id < expansions_count ? expansions[id] : NULL;
+}
+
+// The id of the record with these key fields, adding it if there is none.
+// 0 if the table is full: ids must fit GCObject.expansion (32 bits).
+static uint32_t intern_expansion(uint32_t name, uint32_t call_pos, uint16_t call_source,
+                                 uint32_t parent, bool truncated) {
     Expansion key;
     memset(&key, 0, sizeof key);
-    key.name = intern_name(name);
-    key.call_pos = call_site.pos;
-    key.call_expansion = call_site.expansion;
-    key.call_source = call_site.source;
+    key.name = name;
+    key.call_pos = call_pos;
+    key.call_expansion = parent;
+    key.call_source = call_source;
+    key.truncated = truncated ? 1 : 0;
 
     Expansion *found;
     HASH_FIND(hh, expansions_by_key, &key, EXPANSION_KEY_SIZE, found);
     if (found) return found->id;
+    if (expansions_count >= UINT32_MAX) return 0;
 
     if (expansions_count >= expansions_capacity) {
         size_t capacity = expansions_capacity ? expansions_capacity * 2 : 64;
         expansions = checked_alloc(realloc(expansions, capacity * sizeof *expansions));
         expansions_capacity = capacity;
     }
+    const Expansion *parent_record = expansion_record(parent);
     Expansion *record = checked_alloc(malloc(sizeof *record));
     *record = key;
     record->id = (uint32_t)expansions_count;
+    record->depth = parent_record ? parent_record->depth + 1 : 1;
+    record->trimmed = TRIMMED_UNKNOWN;
     expansions[expansions_count++] = record;
     HASH_ADD(hh, expansions_by_key, name, EXPANSION_KEY_SIZE, record);
     return record->id;
 }
 
-size_t srcpos_expansion_count(void) {
-    return expansions_count - 1;
+// The chain starting at `id` without its outermost record, as a truncated
+// chain (0 if `id` is the outermost). Memoized in the record, so a loop
+// computes each one once; the recursion is at most SRCPOS_EXPANSION_DEPTH_MAX
+// deep.
+static uint32_t trimmed_chain(uint32_t id) {
+    Expansion *e = expansion_record(id);
+    if (e == NULL || e->call_expansion == 0) return 0;
+    if (e->trimmed != TRIMMED_UNKNOWN) return e->trimmed;
+    uint32_t parent = trimmed_chain(e->call_expansion);
+    uint32_t trimmed = intern_expansion(e->name, e->call_pos, e->call_source, parent, true);
+    e->trimmed = trimmed;  // records are separate allocations: `e` is still valid
+    return trimmed;
 }
 
-static const Expansion *expansion_record(uint32_t id) {
-    return id != 0 && id < expansions_count ? expansions[id] : NULL;
+uint32_t srcpos_open_expansion(const char *name, SrcLoc call_site) {
+    uint32_t parent = call_site.expansion;
+    const Expansion *parent_record = expansion_record(parent);
+    bool truncated = parent_record != NULL && parent_record->truncated;
+    if (parent_record != NULL && parent_record->depth >= SRCPOS_EXPANSION_DEPTH_MAX) {
+        parent = trimmed_chain(parent);
+        truncated = true;
+    }
+    return intern_expansion(intern_name(name), call_site.pos, call_site.source, parent, truncated);
+}
+
+size_t srcpos_expansion_count(void) {
+    return expansions_count - 1;
 }
 
 // Copies rather than stamps in place: an unpositioned value in an expansion
@@ -214,30 +262,39 @@ size_t srcpos_format_where(char *buf, size_t cap, SrcLoc loc) {
 // The most expansion lines one chain prints; the rest are counted.
 #define CHAIN_MAX 32
 
+_Static_assert(SRCPOS_EXPANSION_DEPTH_MAX > CHAIN_MAX, "the lines a panic prints must be exact");
+
 static void out_line_start(Out *out) {
     if (out->len > 0) out_printf(out, "\n");
     out_printf(out, "  ");
 }
 
 // "<verb> `m` at <call site>" for expansion `id`, then "in expansion of"
-// for each enclosing one.
+// for each enclosing one, at most CHAIN_MAX lines, then a count of the rest.
+// The count comes from the record's depth, so a panic never walks the whole
+// chain. A truncated chain dropped records the count can't know, so it says
+// "at least".
 static void out_chain(Out *out, uint32_t id, const char *verb) {
-    size_t shown = 0;
-    for (const Expansion *e = expansion_record(id); e != NULL; e = expansion_record(e->call_expansion)) {
-        if (shown == CHAIN_MAX) {
-            size_t more = 0;
-            for (; e != NULL; e = expansion_record(e->call_expansion)) more++;
-            out_line_start(out);
-            out_printf(out, "... and %zu more expansion%s", more, more == 1 ? "" : "s");
-            return;
-        }
+    const Expansion *first = expansion_record(id);
+    if (first == NULL) return;
+    const Expansion *e = first;
+    for (size_t shown = 0; e != NULL && shown < CHAIN_MAX; shown++) {
         out_line_start(out);
         out_printf(out, "%s `%s`", shown == 0 ? verb : "in expansion of", name_text(e->name));
         if (e->call_pos != 0) {
             out_printf(out, " at ");
             out_where(out, e->call_pos, e->call_source);
         }
-        shown++;
+        e = expansion_record(e->call_expansion);
+    }
+    size_t more = e != NULL ? e->depth : 0;
+    if (first->truncated) {
+        more++;
+        out_line_start(out);
+        out_printf(out, "... and at least %zu more expansion%s", more, more == 1 ? "" : "s");
+    } else if (more > 0) {
+        out_line_start(out);
+        out_printf(out, "... and %zu more expansion%s", more, more == 1 ? "" : "s");
     }
 }
 
