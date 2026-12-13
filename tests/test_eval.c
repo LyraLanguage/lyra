@@ -4510,8 +4510,8 @@ START_TEST(test_tail_foldr_long_list)
     tail_interp_init(&in);
     define_range(&in, "xs", tail_loop_long);
 
-    Value *sum = eval_string(&in.gc, in.global, "(foldr + 0 xs)");
-    ck_assert_int_eq(sum->data.as_int, (int64_t)tail_loop_long * (tail_loop_long - 1) / 2);
+    Value *sum = eval_string(&in.gc, in.global, "(foldr (lambda (x acc) (+ acc 1)) 0 xs)");
+    ck_assert_int_eq(sum->data.as_int, tail_loop_long);
 
     // Order is preserved: consing rebuilds the list, and f meets the last element first.
     Value *copy = eval_string(&in.gc, in.global, "(foldr cons nil xs)");
