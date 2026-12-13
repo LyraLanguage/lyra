@@ -154,5 +154,5 @@ Reduce `lst` from the left: `(f (f (f acc x1) x2) x3)`.
 
 Reduce `lst` from the right: `(f x1 (f x2 (f x3 acc)))`.
 
-`f` takes an item first, then the accumulator, the reverse of [`foldl`](#foldl)'s `f`. The list comes last, as in [`foldl`](#foldl): `(foldr cons nil '(1 2 3))` is `(1 2 3)`. Not tail recursive: a very long list can overflow the stack (which panics).
+`f` takes an item first, then the accumulator, the reverse of [`foldl`](#foldl)'s `f`. The list comes last, as in [`foldl`](#foldl): `(foldr cons nil '(1 2 3))` is `(1 2 3)`. Runs in constant stack space: it folds over a reversed copy of `lst`.
 
