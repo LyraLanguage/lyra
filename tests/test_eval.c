@@ -4335,6 +4335,17 @@ START_TEST(test_tail_loop_length_exhausts_stack_as_non_tail)
 END_TEST
 #endif
 
+// A multi-form `fn` body keeps its last form in tail position (#287).
+START_TEST(test_tail_fn_multiple_body_forms)
+{
+    char expected[16];
+    snprintf(expected, sizeof expected, "%d", tail_loop_long);
+    assert_tail_loop(
+        "(fn count-down (n acc) (define m (- n 1)) (if (= n 0) acc (count-down m (+ acc 1))))",
+        "(count-down %d 0)", tail_loop_long, expected);
+}
+END_TEST
+
 START_TEST(test_tail_self_recursion)
 {
     char expected[16];
@@ -4755,10 +4766,6 @@ START_TEST(test_fn_multiple_body_forms)
         "       (f))", "(3 2 1)");
     // Body defines are local to the call and visible to later forms
     assert_frame_eval("(begin (fn f (x) (define y (* x 2)) (+ x y)) (f 4))", "12");
-    // The last form is a tail call: 1,000,000 deep must not overflow
-    assert_frame_eval(
-        "(begin (fn count (n acc) (define m (- n 1)) (if (= n 0) acc (count m (+ acc 1)))) "
-        "       (count 1000000 0))", "1000000");
     // Destructuring and *rest still work with a multi-form body
     assert_frame_eval("(begin (fn f ((a b) *rest) a (+ a b)) (f '(1 2) 9))", "3");
     assert_frame_eval("(begin (fn f (x *rest) x rest) (f 1 2 3))", "(2 3)");
@@ -5330,6 +5337,7 @@ Suite *eval_suite(void)
         tcase_set_timeout(tc_tail, 600);
         tcase_add_test(tc_tail, test_tail_loop_bounded_memory);
         tcase_add_test(tc_tail, test_tail_self_recursion);
+        tcase_add_test(tc_tail, test_tail_fn_multiple_body_forms);
         tcase_add_test(tc_tail, test_tail_mutual_recursion);
         tcase_add_test(tc_tail, test_tail_positions_in_special_forms);
         tcase_add_test(tc_tail, test_tail_map_filter_long_list);
