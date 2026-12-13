@@ -272,9 +272,10 @@ else()
         EXPECT_ERR_CONTAINS "panic: stack overflow: recursion too deep"
         STDIN "(fn deep (n) (if (= n 0) 0 (+ 1 (deep (- n 1)))))\n(deep 1000000)\n(exit (deep 10))\n")
     # The executable has an 8 MiB stack on every platform (#119: the Windows default
-    # is 1 MiB, where foldr over 10000 elements and 800-deep non-tail nesting
-    # panicked). The first is 10000 elements through foldr; the second recurses 3000
-    # non-tail calls deep, both fine on Linux's 8 MiB.
+    # is 1 MiB, where 800-deep non-tail nesting panicked). The second case recurses
+    # 3000 non-tail calls deep. The first, foldr over 10000 elements, also used to
+    # overflow there; foldr is constant-stack now (#278), so it is a regression
+    # check for that, not a measure of stack depth.
     run("stack: foldr over 10000 elements" EXPECT_STATUS 0 EXPECT_OUT "50005000"
         ARGS -c "(fn build (n acc) (if (= n 0) acc (build (- n 1) (cons n acc)))) (write (repr (foldr + 0 (build 10000 nil))))")
     run("stack: 3000 deep non-tail recursion" EXPECT_STATUS 0 EXPECT_OUT "3000"
