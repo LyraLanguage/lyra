@@ -85,9 +85,11 @@ const BuiltinDoc builtin_docs[] = {
     {"fn", "definitions", DOC_MACRO, NULL,
      "Define a named function that can call itself.\n"
      "\n"
-     "`(fn name params body)` expands to `(define name ((lambda () (define name (lambda params body)) name)))`. The function "
+     "`(fn name params body...)` expands to `(define name ((lambda () (define name (lambda params body...)) name)))`. The function "
      "refers to itself through a private binding fixed at definition, so redefining `name` later "
-     "doesn't redirect its recursive calls. Takes exactly one body form; wrap several in `begin`. "
+     "doesn't redirect its recursive calls. The body may hold several forms, as in `lambda`: they run "
+     "in order, the last one's value is the result, and it is in tail position. With no body forms the "
+     "function returns `nil`. "
      "Example: `(fn factorial (n) (if (= n 0) 1 (* n (factorial (- n 1)))))`."},
     {"define", "definitions", DOC_SPECIAL_FORM, "(define name value)",
      "Bind `name` to the value of `value` in the current scope, and return that value.\n"

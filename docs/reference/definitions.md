@@ -34,12 +34,12 @@ Calling a function with the wrong number of arguments panics. The last body form
 *macro*
 
 ```lisp
-(fn name params body)
+(fn name params *body)
 ```
 
 Define a named function that can call itself.
 
-`(fn name params body)` expands to `(define name ((lambda () (define name (lambda params body)) name)))`. The function refers to itself through a private binding fixed at definition, so redefining `name` later doesn't redirect its recursive calls. Takes exactly one body form; wrap several in [`begin`](#begin). Example: `(fn factorial (n) (if (= n 0) 1 (* n (factorial (- n 1)))))`.
+`(fn name params body...)` expands to `(define name ((lambda () (define name (lambda params body...)) name)))`. The function refers to itself through a private binding fixed at definition, so redefining `name` later doesn't redirect its recursive calls. The body may hold several forms, as in [`lambda`](#lambda): they run in order, the last one's value is the result, and it is in tail position. With no body forms the function returns [`nil`](lists.md#nil). Example: `(fn factorial (n) (if (= n 0) 1 (* n (factorial (- n 1)))))`.
 
 <a id="define"></a>
 
