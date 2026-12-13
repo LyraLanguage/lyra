@@ -618,8 +618,10 @@ const BuiltinDoc builtin_docs[] = {
      "written in a file takes effect before anything else in it runs, wherever it is written, in a "
      "module and a script alike, so a definition can use a name imported below it, and a failed import "
      "stops the file before any of its code has run. A `-c` string and each REPL entry work the same "
-     "way. An `import` that a macro call expands to is the exception: it takes effect where the call "
-     "is.\n"
+     "way. An `import` inside a top-level `begin`, or one that a macro call expands to, is the "
+     "exception: it takes effect where it is.\n"
+     "- A file, `-c` string or REPL entry is read whole before any of it runs: a syntax error anywhere "
+     "in it, or in a module it imports, stops it before any of its forms run.\n"
      "- Known gap (#122, Q9, to be fixed): an imported macro's expansion is evaluated in the importer, so it can "
      "only use names the importer can see, not its own module's private ones."},
     {"export", "modules", DOC_SPECIAL_FORM, "(export *names)",

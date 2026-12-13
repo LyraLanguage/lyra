@@ -100,20 +100,19 @@ static void report_entry_error(GC *gc, const char *text, size_t length) {
     printf("Parse error\n");
 }
 
-// The forms of `src`, in order, up to the end or to the first one that
-// doesn't parse; `*complete` says which. Quiet: nothing is printed.
-static Value *parse_all(GC *gc, ParseSource *src, bool *complete) {
+// Every form of `src`, in order, or NULL if any of it doesn't parse (the
+// parser has printed why).
+static Value *parse_all(GC *gc, ParseSource *src) {
     Value *forms = NIL;
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, forms);
-    *complete = true;
     for (;;) {
         ParseStatus status;
-        Value *ast = parse_next(gc, src, &status, true);
+        Value *ast = parse_next(gc, src, &status, false);
         if (status == PARSE_EOF) break;
         if (status != PARSE_OK) {
-            *complete = false;
-            break;
+            gc_root_restore(gc, roots);
+            return NULL;
         }
         forms = gc_alloc_cons_value(gc, ast, forms);
     }
@@ -128,9 +127,8 @@ static Value *parse_all(GC *gc, ParseSource *src, bool *complete) {
 static void eval_entry(GC *gc, Closure *global, const char *text, size_t length) {
     ParseSource src;
     parse_source_init(&src, text, length);
-    bool complete;
-    Value *forms = parse_all(gc, &src, &complete);
-    if (!complete) return;  // classify_entry let only complete entries through
+    Value *forms = parse_all(gc, &src);
+    if (forms == NULL) return;  // classify_entry let only complete entries through
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, forms);
     forms = module_hoist_imports(gc, global, forms);
@@ -228,11 +226,19 @@ static void eval_source(GC *gc, Closure *global, const char *source, size_t leng
     if (context) {
         src.source_id = srcpos_source_id(context);  // panic locations name the file (#66)
     }
-    // The source is parsed first, so its literal imports can be resolved
-    // before anything else runs (module_hoist_imports, #122 Q25). The forms
-    // before a syntax error still run, then the error is reported.
-    bool complete;
-    Value *forms = parse_all(gc, &src, &complete);
+    // The whole source is parsed first: a syntax error anywhere stops it
+    // before any of it runs (#122 Q26), and its literal imports are resolved
+    // before anything else (module_hoist_imports, Q25).
+    Value *forms = parse_all(gc, &src);
+    if (forms == NULL) {
+        if (context) {
+            fprintf(stderr, "Parse error in file '%s'\n", context);
+        } else {
+            fprintf(stderr, "Parse error\n");
+        }
+        free(owned);
+        lyra_exit(1);
+    }
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, forms);
     forms = module_hoist_imports(gc, global, forms);
@@ -248,23 +254,6 @@ static void eval_source(GC *gc, Closure *global, const char *source, size_t leng
         }
     }
     gc_root_restore(gc, roots);
-    if (!complete) {
-        // Parse it again, loudly, so the parser prints what is wrong
-        ParseSource loud;
-        parse_source_init(&loud, source, length);
-        loud.source_id = src.source_id;
-        ParseStatus status;
-        do {
-            parse_next(gc, &loud, &status, false);
-        } while (status == PARSE_OK);
-        if (context) {
-            fprintf(stderr, "Parse error in file '%s'\n", context);
-        } else {
-            fprintf(stderr, "Parse error\n");
-        }
-        free(owned);
-        lyra_exit(1);
-    }
 
     // Before freeing `owned`: a panic in `main` frees it in run_source
     if (context) {

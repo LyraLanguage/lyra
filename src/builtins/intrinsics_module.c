@@ -404,12 +404,8 @@ static bool is_import_form(Closure *closure, Value *form) {
 LYRA_NORETURN static void panic_export_in_script(GC *gc, Value *form) {
     SrcLoc at = srcpos_of(form);
     if (at.pos != 0) srcpos_current = at;
-    const char *text = utstring_body(repr(gc, form));
-    if (at.pos != 0) {
-        lyra_panic("export: this file exports names, so it is a module, but line %zu is not a definition: %s",
-                   srcpos_line(at.pos), text);
-    }
-    lyra_panic("export: this file exports names, so it is a module, but this is not a definition: %s", text);
+    lyra_panic("export: this file exports names, so it is a module, but this is not a definition: %s",
+               utstring_body(repr(gc, form)));
 }
 
 // The entry file's top-level non-definition `form` is about to run: the

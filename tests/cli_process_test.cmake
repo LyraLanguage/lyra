@@ -179,7 +179,7 @@ run("file: a trailing comment is not a parse error" EXPECT_STATUS 0 EXPECT_OUT "
 file(WRITE "${WORK}/hash.lyra" "# a whole-line comment\n(print (repr (quote (1# straight after a number\n  2 # inside a list\n  a#b c\n))))\n")
 run("file: # comments in every position" EXPECT_STATUS 0 EXPECT_OUT "(1 2 a)" ARGS hash.lyra)
 file(WRITE "${WORK}/semicolon.lyra" "(print 1)\n(+ 1 2) ; an old-style comment\n(print 2)\n")
-run("file: ; is a syntax error that points to #" EXPECT_STATUS 1 EXPECT_OUT "1"
+run("file: ; is a syntax error that points to #, and nothing runs" EXPECT_STATUS 1 EXPECT_OUT ""
     EXPECT_ERR_CONTAINS "is not a comment (line 2, column 9): Lyra comments start with '#'"
     ARGS semicolon.lyra)
 run("-c: a printed function can't be read back" EXPECT_STATUS 1
@@ -202,7 +202,7 @@ run("-c: < and <= are still symbols" EXPECT_STATUS 0 EXPECT_OUT "true true"
 # CMake strings can't hold a NUL, so lyra writes the file itself (\0 escape).
 run("write a source file containing a NUL" EXPECT_STATUS 0
     ARGS -c "(write-file \"nul.lyra\" \"(write \\\"a\\\")\\n(write \\\"b\\\") \\0 (write \\\"c\\\")\")")
-run("file: a NUL in source is a syntax error with its position" EXPECT_STATUS 1 EXPECT_OUT "ab"
+run("file: a NUL in source is a syntax error with its position, and nothing runs" EXPECT_STATUS 1 EXPECT_OUT ""
     EXPECT_ERR_CONTAINS "Syntax error: NUL byte in source (line 2, column 13)" ARGS nul.lyra)
 
 # ---- unbalanced parens say where to look (#101) ----
@@ -217,7 +217,7 @@ file(WRITE "${WORK}/swallowed2.lyra" "(fn f (x)\n  (let (y 1)\n    (+ x y)\n(fn 
 run("file: the innermost open list is named, with the count" EXPECT_STATUS 1
     EXPECT_ERR_CONTAINS "(2 lists are unclosed there)" ARGS swallowed2.lyra)
 file(WRITE "${WORK}/unclosed.lyra" "(write \"a\")\n(fn sum-checks (xs)\n  (if (empty? xs)\n      0\n      (+ (car xs) (sum-checks (cdr xs)))\n")
-run("file: an unclosed ( at EOF names the innermost open list" EXPECT_STATUS 1 EXPECT_OUT "a"
+run("file: an unclosed ( at EOF names the innermost open list, and nothing runs" EXPECT_STATUS 1 EXPECT_OUT ""
     EXPECT_ERR_CONTAINS "Syntax error: unclosed '(' (line 3, column 3): `(if` is still open at end of input (2 lists are unclosed in all)"
     ARGS unclosed.lyra)
 file(WRITE "${WORK}/unclosed-string.lyra" "(list \"a\n(b\" 1\n")
@@ -275,7 +275,7 @@ endif()
 string(REPEAT "(" 1000000 deep_open)
 string(REPEAT ")" 1000000 deep_close)
 file(WRITE "${WORK}/deep.lyra" "(write \"a\")\n${deep_open}1${deep_close}\n")
-run("file: nesting too deep is a parse error" EXPECT_STATUS 1 EXPECT_OUT "a"
+run("file: nesting too deep is a parse error, and nothing runs" EXPECT_STATUS 1 EXPECT_OUT ""
     EXPECT_ERR_CONTAINS "Parse error: nesting too deep (line 2" ARGS deep.lyra)
 # The 1000000-level cases above don't depend on the stack size: that many
 # levels need more than 8 MiB even for the smallest frames (Release builds
@@ -458,11 +458,11 @@ run("file: a script runs top to bottom and its main is not called" EXPECT_STATUS
     EXPECT_OUT "script ran" ARGS kinds/script.lyra)
 file(WRITE "${WORK}/kinds/export-then-code.lyra" "(export f)\n(define f 1)\n\n(print \"should not run\")\n")
 run("file: a file that exports and has a non-definition is an error, before the code runs" EXPECT_STATUS 1
-    EXPECT_OUT "" EXPECT_ERR_CONTAINS "panic: export: this file exports names, so it is a module, but line 4 is not a definition: (print \"should not run\")
+    EXPECT_OUT "" EXPECT_ERR_CONTAINS "panic: export: this file exports names, so it is a module, but this is not a definition: (print \"should not run\")
   at kinds/export-then-code.lyra:4:1" ARGS kinds/export-then-code.lyra)
 file(WRITE "${WORK}/kinds/code-then-export.lyra" "(print \"ran first\")\n(define f 1)\n(export f)\n")
 run("file: a non-definition before export is the same error" EXPECT_STATUS 1
-    EXPECT_OUT "ran first" EXPECT_ERR_CONTAINS "panic: export: this file exports names, so it is a module, but line 1 is not a definition: (print \"ran first\")
+    EXPECT_OUT "ran first" EXPECT_ERR_CONTAINS "panic: export: this file exports names, so it is a module, but this is not a definition: (print \"ran first\")
   at kinds/code-then-export.lyra:1:1" ARGS kinds/code-then-export.lyra)
 run("-c: export does nothing alongside other code" EXPECT_STATUS 0 EXPECT_OUT "ok" ARGS -c "(export x) (print \"ok\")")
 run("REPL: export does nothing alongside other code" EXPECT_STATUS 0 EXPECT_OUT "()\nok\n()" STDIN "(export x)\n(print \"ok\")\n")
@@ -510,6 +510,21 @@ run("hoist: each REPL entry is a unit" EXPECT_STATUS 0 EXPECT_OUT "()\n8"
     STDIN "(double 4) (import \"kinds/hoist-lib.lyra\" (double))\n")
 run("hoist: a bad import fails before its REPL entry prints, and the session goes on" EXPECT_STATUS 0 EXPECT_OUT "3"
     EXPECT_ERR_CONTAINS "nowhere.lyra" STDIN "(print \"before\") (import \"kinds/nowhere.lyra\" (x))\n(+ 1 2)\n")
+
+file(WRITE "${WORK}/kinds/before-begin.lyra" "(print \"before\")\n(begin (import \"nowhere.lyra\" (x)))\n")
+run("hoist: an import inside a top-level begin takes effect where it is" EXPECT_STATUS 1 EXPECT_OUT "before"
+    EXPECT_ERR_CONTAINS "nowhere.lyra" ARGS kinds/before-begin.lyra)
+
+# A syntax error anywhere in a unit stops it before any of it runs (#122 Q26)
+file(WRITE "${WORK}/kinds/syntax-late.lyra" "(print \"before\")\n(define x 1)\n(print x\n")
+run("syntax: an error at the end of a file runs none of it" EXPECT_STATUS 1 EXPECT_OUT ""
+    EXPECT_ERR_CONTAINS "Syntax error: unclosed '(' (line 3, column 1)" ARGS kinds/syntax-late.lyra)
+file(WRITE "${WORK}/kinds/syntax-module.lyra" "(export x)\n(define x (begin (print \"initializer\") 1))\n(define y ))\n")
+file(WRITE "${WORK}/kinds/syntax-importer.lyra" "(import \"syntax-module.lyra\" (x))\n(print x)\n")
+run("syntax: an error at the end of an imported module runs none of it" EXPECT_STATUS 1 EXPECT_OUT ""
+    EXPECT_ERR_CONTAINS "unmatched ')'" ARGS kinds/syntax-importer.lyra)
+run("syntax: an error at the end of a -c string runs none of it" EXPECT_STATUS 1 EXPECT_OUT ""
+    EXPECT_ERR_CONTAINS "unclosed '('" ARGS -c "(print \"before\") (print 1")
 
 run("file: an error in a prelude function is reported at the user's call" EXPECT_STATUS 1
     EXPECT_ERR_CONTAINS "panic: car expects a list, but got 1
