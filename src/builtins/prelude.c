@@ -207,15 +207,15 @@ void prelude(GC *gc, Closure *closure) {
     );
 
     prelude_eval(gc, closure,
-        "(fn foldr (f acc lst) "
-        "  (if (is-nil lst) "
-        "    acc "
-        "    (f (car lst) (foldr f acc (cdr lst)))))"
-    );
-
-    prelude_eval(gc, closure,
         "(fn reverse (lst)"
         "  (foldl (lambda (acc item) (cons item acc)) nil lst))"
+    );
+
+    // foldr is foldl over the reversed list, so it runs in constant stack
+    // (#278); f still applies to the last element first, as (f elem acc).
+    prelude_eval(gc, closure,
+        "(fn foldr (f acc lst) "
+        "  (foldl (lambda (a item) (f item a)) acc (reverse lst)))"
     );
 
     prelude_eval(gc, closure,

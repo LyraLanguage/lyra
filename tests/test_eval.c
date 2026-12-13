@@ -4510,6 +4510,29 @@ START_TEST(test_tail_map_filter_long_list)
 }
 END_TEST
 
+START_TEST(test_tail_foldr_long_list)
+{
+    // foldr runs in constant stack (#278): over the budgeted stack, or a
+    // million elements in the heavy tier.
+    TailInterp in;
+    tail_interp_init(&in);
+    define_range(&in, "xs", tail_loop_long);
+
+    Value *sum = eval_string(&in.gc, in.global, "(foldr (lambda (x acc) (+ acc 1)) 0 xs)");
+    ck_assert_int_eq(sum->data.as_int, tail_loop_long);
+
+    // Order is preserved: consing rebuilds the list, and f meets the last element first.
+    Value *copy = eval_string(&in.gc, in.global, "(foldr cons nil xs)");
+    ck_assert_int_eq(list_length(copy), tail_loop_long);
+    ck_assert_int_eq(list_index(copy, 0)->data.as_int, 0);
+    ck_assert_int_eq(list_index(copy, tail_loop_long - 1)->data.as_int, tail_loop_long - 1);
+    Value *first = eval_string(&in.gc, in.global,
+        "(foldr (lambda (x acc) (if (is-nil acc) x acc)) nil xs)");
+    ck_assert_int_eq(first->data.as_int, tail_loop_long - 1);
+    gc_free_all(&in.gc);
+}
+END_TEST
+
 // --- Environment frames (inline parameter slots, hash table on overflow) ---
 //
 // A call frame holds its parameters in inline slots and spills anything else
@@ -5349,6 +5372,7 @@ Suite *eval_suite(void)
         tcase_add_test(tc_tail, test_tail_mutual_recursion);
         tcase_add_test(tc_tail, test_tail_positions_in_special_forms);
         tcase_add_test(tc_tail, test_tail_map_filter_long_list);
+        tcase_add_test(tc_tail, test_tail_foldr_long_list);
         tcase_add_test(tc_tail, test_stack_guard_ignores_tail_loop);
 #ifndef LYRA_GC_STRESS
         tcase_add_test(tc_tail, test_tail_loop_length_exhausts_stack_as_non_tail);
