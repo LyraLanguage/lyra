@@ -534,7 +534,24 @@ static void check_input(GC *gc, const unsigned char *buf, size_t n, const char *
     }
     if (where[0]) {
         ck_assert_msg(strstr(msg, where) != NULL, "%s: diagnostic should say %s on \"%s\", got: %s", ctx, where, shown, msg);
-        ck_assert_msg(strstr(msg, m.err_tok) != NULL, "%s: diagnostic should quote the token '%s' on \"%s\", got: %s", ctx, m.err_tok, shown, msg);
+        // An out-of-range token is echoed up to its first 40 digits (#289),
+        // worked out here independently of the reader.
+        char echo[256];
+        snprintf(echo, sizeof echo, "%s", m.err_tok);
+        if (m.first_err == K_RANGE) {
+            const char *t = m.err_tok;
+            size_t e = 0, nd = 0;
+            if (t[e] == '-') e++;
+            if (t[e] == '0' && strchr("xob", t[e + 1])) e += 2;
+            for (; t[e] && nd < 40; e++) if (t[e] != '_') nd++;
+            if (t[e]) snprintf(echo, sizeof echo, "%.*s...", (int)e, t);
+        }
+        if (m.first_err != K_RANGE && strlen(m.err_tok) > 40) {
+            size_t e = 40;
+            while (e > 1 && ((unsigned char)m.err_tok[e] & 0xC0) == 0x80) e--;
+            snprintf(echo, sizeof echo, "%.*s...", (int)e, m.err_tok);
+        }
+        ck_assert_msg(strstr(msg, echo) != NULL, "%s: diagnostic should quote the token '%s' on \"%s\", got: %s", ctx, echo, shown, msg);
     }
     if (want == PARSE_INCOMPLETE) tally[T_INCOMPLETE]++;
 }
@@ -987,6 +1004,149 @@ START_TEST(test_many_numbers_in_one_list)
 }
 END_TEST
 
+// An out-of-range literal's diagnostic echoes at most its sign, prefix and
+// first 40 digits, then "...": it must not print a multi-megabyte token (#289).
+static void check_range_echo(GC *gc, const char *text, const char *want_echo, long max_msg)
+{
+    ParseSource src;
+    parse_source_init(&src, text, strlen(text));
+    ParseStatus st;
+    long before = cap_pos();
+    Value *v = parse_next(gc, &src, &st, false);
+    long written = cap_pos() - before;
+    char msg[1024];
+    cap_since(before, msg, sizeof msg);
+    ck_assert_msg(v == NULL && st == PARSE_ERROR, "%.12s... should be an error", text);
+    char needle[256];
+    snprintf(needle, sizeof needle, "integer literal %s is out of range", want_echo);
+    ck_assert_msg(strstr(msg, needle) != NULL, "expected '%s' in: %.300s", needle, msg);
+    ck_assert_msg(written <= max_msg, "diagnostic is %ld bytes for a %zu-byte literal", written, strlen(text));
+}
+
+START_TEST(test_out_of_range_echo_is_bounded)
+{
+    GC gc;
+    gc_init(&gc);
+    cap_start();
+    char d40[41], d41[42], want[64];
+    memset(d40, '9', 40); d40[40] = 0;
+    memset(d41, '9', 41); d41[41] = 0;
+    check_range_echo(&gc, "4294967296", "4294967296", 400);          // short: whole
+    check_range_echo(&gc, "-2147483649", "-2147483649", 400);
+    check_range_echo(&gc, "0xFFFFFFFF", "0xFFFFFFFF", 400);
+    check_range_echo(&gc, d40, d40, 400);                            // exactly 40: whole
+    snprintf(want, sizeof want, "%s...", d40);
+    check_range_echo(&gc, d41, want, 400);                           // 41: cut
+    char *big = repeat("", '9', 5000000, "");
+    check_range_echo(&gc, big, want, 400);
+    free(big);
+    char *neg = repeat("-", '9', 5000000, "");
+    snprintf(want, sizeof want, "-%s...", d40);
+    check_range_echo(&gc, neg, want, 400);
+    free(neg);
+    char h40[64], h41[64];
+    snprintf(h40, sizeof h40, "0x%s", "f" "fffffffffffffffffffffffffffffffffffffff");
+    ck_assert_int_eq((int)strlen(h40), 42);
+    check_range_echo(&gc, h40, h40, 400);                            // 40 hex digits: whole
+    snprintf(h41, sizeof h41, "%sf", h40);
+    snprintf(want, sizeof want, "%.42s...", h41);
+    check_range_echo(&gc, h41, want, 400);
+    big = repeat("0x", 'f', 5000000, "");
+    check_range_echo(&gc, big, want, 400);
+    free(big);
+    char *bin = repeat("0b", '1', 5000000, "");
+    check_range_echo(&gc, bin, "0b1111111111111111111111111111111111111111...", 400);
+    free(bin);
+    cap_stop();
+    gc_free_all(&gc);
+}
+END_TEST
+
+// A malformed token is echoed as its first 40 bytes then "...", however long.
+START_TEST(test_malformed_echo_is_bounded)
+{
+    GC gc;
+    gc_init(&gc);
+    cap_start();
+    char *cases[] = {repeat("1", 'x', 5000000, ""), repeat("0x", 'g', 5000000, ""), repeat("1", 'x', 10, "")};
+    const char *want[] = {"'1xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx...'",
+                          "'0xgggggggggggggggggggggggggggggggggggggg...'",
+                          "'1xxxxxxxxxx'"};
+    for (int i = 0; i < 3; i++) {
+        ParseSource src;
+        parse_source_init(&src, cases[i], strlen(cases[i]));
+        ParseStatus st;
+        long before = cap_pos();
+        Value *v = parse_next(&gc, &src, &st, false);
+        long written = cap_pos() - before;
+        char msg[1024];
+        cap_since(before, msg, sizeof msg);
+        ck_assert_msg(v == NULL && st == PARSE_ERROR, "case %d should be an error", i);
+        ck_assert_msg(strstr(msg, "malformed number literal") != NULL, "case %d: %.300s", i, msg);
+        ck_assert_msg(strstr(msg, want[i]) != NULL, "case %d: expected %s in: %.300s", i, want[i], msg);
+        ck_assert_msg(written <= 600, "diagnostic is %ld bytes", written);
+        free(cases[i]);
+    }
+    cap_stop();
+    gc_free_all(&gc);
+}
+END_TEST
+
+// The 40-byte cut of a malformed token never splits a UTF-8 sequence: it backs
+// up to the sequence's start. A multi-byte character starts at byte `start`
+// of "1xxx...", so the cut at byte 40 lands inside it, at its end, or at its
+// start.
+static bool valid_utf8(const unsigned char *s, size_t n) {
+    for (size_t i = 0; i < n;) {
+        size_t len = s[i] < 0x80 ? 1 : (s[i] >> 5) == 6 ? 2 : (s[i] >> 4) == 14 ? 3 : (s[i] >> 3) == 30 ? 4 : 0;
+        if (!len || i + len > n) return false;
+        for (size_t k = 1; k < len; k++) if ((s[i + k] & 0xC0) != 0x80) return false;
+        i += len;
+    }
+    return true;
+}
+
+START_TEST(test_malformed_echo_never_splits_utf8)
+{
+    GC gc;
+    gc_init(&gc);
+    cap_start();
+    const char *seqs[] = {"\xC3\xA9", "\xE2\x82\xAC", "\xF0\x9F\x98\x80"};
+    for (int si = 0; si < 3; si++) {
+        size_t L = strlen(seqs[si]);
+        // start: inside the cut (start + L > 40 > start), ending exactly at 40, starting at 40
+        for (size_t start = 40 - L; start <= 40; start++) {
+            char tok[200];
+            size_t n = 0;
+            tok[n++] = '1';
+            while (n < start) tok[n++] = 'x';
+            memcpy(tok + n, seqs[si], L); n += L;
+            memset(tok + n, 'x', 10); n += 10;
+            tok[n] = 0;
+            size_t cut = (start + L <= 40 || start >= 40) ? 40 : start;
+            char want[256];
+            snprintf(want, sizeof want, "'%.*s...'", (int)cut, tok);
+            ParseSource src;
+            parse_source_init(&src, tok, n);
+            ParseStatus st;
+            long before = cap_pos();
+            Value *v = parse_next(&gc, &src, &st, false);
+            char msg[1024];
+            cap_since(before, msg, sizeof msg);
+            ck_assert_msg(v == NULL && st == PARSE_ERROR, "seq %d start %zu should be an error", si, start);
+            const char *q = strchr(msg, '\'');
+            const char *q2 = q ? strstr(q, "...'") : NULL;
+            ck_assert_msg(q2 != NULL, "seq %d start %zu: no echo in: %.300s", si, start, msg);
+            ck_assert_msg(valid_utf8((const unsigned char *)q + 1, (size_t)(q2 - q - 1)),
+                          "seq %d start %zu: echo is not valid UTF-8: %.300s", si, start, msg);
+            ck_assert_msg(strstr(msg, want) != NULL, "seq %d start %zu: expected %s in: %.300s", si, start, want, msg);
+        }
+    }
+    cap_stop();
+    gc_free_all(&gc);
+}
+END_TEST
+
 static Suite *number_suite(void)
 {
     Suite *s = suite_create("NumberFuzz");
@@ -1000,6 +1160,9 @@ static Suite *number_suite(void)
     tcase_add_test(tc, test_error_position_across_line_endings);
     tcase_add_test(tc, test_very_long_digit_runs);
     tcase_add_test(tc, test_many_numbers_in_one_list);
+    tcase_add_test(tc, test_out_of_range_echo_is_bounded);
+    tcase_add_test(tc, test_malformed_echo_is_bounded);
+    tcase_add_test(tc, test_malformed_echo_never_splits_utf8);
     suite_add_tcase(s, tc);
 
     TCase *tc_heavy = tcase_create("ModelHeavy");

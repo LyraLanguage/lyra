@@ -4335,6 +4335,17 @@ START_TEST(test_tail_loop_length_exhausts_stack_as_non_tail)
 END_TEST
 #endif
 
+// A multi-form `fn` body keeps its last form in tail position (#287).
+START_TEST(test_tail_fn_multiple_body_forms)
+{
+    char expected[16];
+    snprintf(expected, sizeof expected, "%d", tail_loop_long);
+    assert_tail_loop(
+        "(fn count-down (n acc) (define m (- n 1)) (if (= n 0) acc (count-down m (+ acc 1))))",
+        "(count-down %d 0)", tail_loop_long, expected);
+}
+END_TEST
+
 START_TEST(test_tail_self_recursion)
 {
     char expected[16];
@@ -4763,6 +4774,28 @@ START_TEST(test_fn_self_reference)
         "(begin (fn ev (n) (if (= n 0) true (od (- n 1)))) "
         "       (fn od (n) (if (= n 0) false (ev (- n 1)))) "
         "       (ev 10))", "true");
+}
+END_TEST
+
+// `fn` takes several body forms like `lambda` (#287): run in order, last
+// value returned, last form in tail position.
+START_TEST(test_fn_multiple_body_forms)
+{
+    assert_frame_eval("(begin (fn f (x) 1 2 (+ x 10)) (f 5))", "15");
+    // Side effects happen in order (the log is built by successive defines)
+    assert_frame_eval(
+        "(begin (define log nil) "
+        "       (fn f () (define log (cons 1 log)) (define log (cons 2 log)) (define log (cons 3 log)) log) "
+        "       (f))", "(3 2 1)");
+    // Body defines are local to the call and visible to later forms
+    assert_frame_eval("(begin (fn f (x) (define y (* x 2)) (+ x y)) (f 4))", "12");
+    // Destructuring and *rest still work with a multi-form body
+    assert_frame_eval("(begin (fn f ((a b) *rest) a (+ a b)) (f '(1 2) 9))", "3");
+    assert_frame_eval("(begin (fn f (x *rest) x rest) (f 1 2 3))", "(2 3)");
+    // Self-reference still works
+    assert_frame_eval("(begin (fn f (n) 0 (if (= n 0) 'ok (f (- n 1)))) (f 3))", "ok");
+    // No body forms: same as an empty `lambda` body, which returns nil
+    assert_frame_eval("(begin (fn f ()) (f))", "()");
 }
 END_TEST
 
@@ -5327,6 +5360,7 @@ Suite *eval_suite(void)
         tcase_set_timeout(tc_tail, 600);
         tcase_add_test(tc_tail, test_tail_loop_bounded_memory);
         tcase_add_test(tc_tail, test_tail_self_recursion);
+        tcase_add_test(tc_tail, test_tail_fn_multiple_body_forms);
         tcase_add_test(tc_tail, test_tail_mutual_recursion);
         tcase_add_test(tc_tail, test_tail_positions_in_special_forms);
         tcase_add_test(tc_tail, test_tail_map_filter_long_list);
@@ -5351,6 +5385,7 @@ Suite *eval_suite(void)
     tcase_add_test(tc_frames, test_frame_arity_mismatch_evaluates_arguments_first);
     tcase_add_test(tc_frames, test_frame_c_api);
     tcase_add_test(tc_frames, test_fn_self_reference);
+    tcase_add_test(tc_frames, test_fn_multiple_body_forms);
     suite_add_tcase(s, tc_frames);
 
     return s;
