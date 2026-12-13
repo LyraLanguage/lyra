@@ -465,6 +465,111 @@ START_TEST(test_expansion_table_is_bounded)
 }
 END_TEST
 
+// A macro that expands into another call of itself (the usual loop macro)
+// opens each expansion inside the previous one. Each would be a new record,
+// growing the table by one per iteration for the life of the process (#288);
+// the chain cap makes the records repeat. Returns how many records `n`
+// iterations added, run from a new call site (after `line` newlines).
+static size_t loop_macro_records(Interp *in, long n, int line) {
+    run(in, "(define-macro my-while (lambda (c body)\n"
+            "  `(if ,c (begin ,body (my-while ,c ,body)))))\n"
+            "(define i 0)");
+    char src[200];
+    memset(src, '\n', (size_t)line);
+    snprintf(src + line, sizeof src - (size_t)line, "(my-while (< i %ld) (define i (+ i 1)))", n);
+    size_t before = srcpos_expansion_count();
+    run(in, src);
+    char expected[32];
+    snprintf(expected, sizeof expected, "%ld", n);
+    ck_assert_str_eq(run_repr(in, "i"), expected);
+    return srcpos_expansion_count() - before;
+}
+
+#ifdef LYRA_GC_STRESS
+#define LOOP_ITERATIONS (SRCPOS_EXPANSION_DEPTH_MAX + 50)
+#else
+#define LOOP_ITERATIONS (SRCPOS_EXPANSION_DEPTH_MAX * 8)
+#endif
+
+// A full chain holds SRCPOS_EXPANSION_DEPTH_MAX records, and its trimmed
+// copies as many again.
+#define LOOP_RECORDS_MAX (2 * SRCPOS_EXPANSION_DEPTH_MAX)
+
+START_TEST(test_self_reexpanding_macro_is_bounded)
+{
+    Interp in; interp_init(&in);
+    size_t once = loop_macro_records(&in, LOOP_ITERATIONS, 1);
+    size_t twice = loop_macro_records(&in, 2 * LOOP_ITERATIONS, 2);
+    ck_assert_uint_le(once, LOOP_RECORDS_MAX);
+    // Twice as many iterations add no more records than the first run did
+    // (fewer: the trimmed chains no longer depend on the outermost call, so
+    // the second run finds the first's)
+    ck_assert_uint_le(twice, once);
+
+    // The degenerate loop, bounded by a counter so it ends
+    run(&in, "(define-macro count-down (lambda (n) (if (= n 0) nil `(count-down ,(- n 1)))))");
+    size_t before = srcpos_expansion_count();
+    run(&in, "\n\n\n(count-down 2000)");
+    ck_assert_uint_le(srcpos_expansion_count() - before, LOOP_RECORDS_MAX);
+    interp_free(&in);
+}
+END_TEST
+
+// The #288 reproduction: 300,000 iterations, which before the cap added
+// 300,000 records (about 35 MB).
+START_TEST(test_long_loop_macro_is_bounded)
+{
+    Interp in; interp_init(&in);
+#ifdef LYRA_GC_STRESS
+    long n = 3000;
+#else
+    long n = 300000;
+#endif
+    ck_assert_uint_le(loop_macro_records(&in, n, 1), LOOP_RECORDS_MAX);
+    interp_free(&in);
+}
+END_TEST
+
+// The location of the panic from `(ping n)`, ping and pong calling each other
+// n + 1 expansions deep: the innermost 32 expansions are exact however long
+// the chain, and the count says "at least" once the chain was cut.
+static void check_ping_pong_location(Interp *in, int n, const char *last_line) {
+    char src[32];
+    snprintf(src, sizeof src, "(ping %d)", n);
+    ck_assert(source_panics(in, NULL, src));
+    ck_assert_str_eq(panic_message(), "undefined variable: `undefined-thing`");
+    char expected[4096];
+    size_t len = (size_t)snprintf(expected, sizeof expected, "  at line %d, column 16", n % 2 == 0 ? 2 : 4);
+    // The innermost expansion is ping's if n is even, called from pong's
+    // template (line 4), whose expansion was called from ping's (line 2)
+    for (int k = 0; k < 32; k++) {
+        bool ping = (n - k) % 2 == 0;
+        len += (size_t)snprintf(expected + len, sizeof expected - len,
+                                "\n  in expansion of `%s` at line %d, column 33",
+                                ping ? "ping" : "pong", ping ? 4 : 2);
+    }
+    snprintf(expected + len, sizeof expected - len, "\n  %s", last_line);
+    ck_assert_str_eq(panic_location(), expected);
+}
+
+START_TEST(test_capped_chains_keep_the_innermost_lines)
+{
+    Interp in; interp_init(&in);
+    run(&in, "(define-macro ping (lambda (n)\n"
+             "  (if (= n 0) `undefined-thing `(pong ,(- n 1)))))\n"
+             "(define-macro pong (lambda (n)\n"
+             "  (if (= n 0) `undefined-thing `(ping ,(- n 1)))))");
+    ck_assert_int_eq(SRCPOS_EXPANSION_DEPTH_MAX, 256);  // the counts below
+    // A full chain is still exact
+    check_ping_pong_location(&in, 255, "... and 224 more expansions");
+    // One more and the outermost record is dropped
+    check_ping_pong_location(&in, 256, "... and at least 225 more expansions");
+    check_ping_pong_location(&in, 300, "... and at least 225 more expansions");
+    check_ping_pong_location(&in, 1001, "... and at least 225 more expansions");
+    interp_free(&in);
+}
+END_TEST
+
 START_TEST(test_positions_survive_collections)
 {
     Interp in; interp_init(&in);
@@ -501,14 +606,21 @@ static Suite *srcpos_suite(void) {
     tcase_add_test(tc, test_eval_keeps_positions);
     tcase_add_test(tc, test_expansion_table_is_bounded);
     tcase_add_test(tc, test_positions_survive_collections);
+    tcase_add_test(tc, test_self_reexpanding_macro_is_bounded);
+    tcase_add_test(tc, test_capped_chains_keep_the_innermost_lines);
     suite_add_tcase(s, tc);
+
+    TCase *tc_heavy = tcase_create("SourcePositionsHeavy");
+    tcase_set_tags(tc_heavy, TEST_TIER_HEAVY);
+    tcase_set_timeout(tc_heavy, 900);
+    tcase_add_test(tc_heavy, test_long_loop_macro_is_bounded);
+    suite_add_tcase(s, tc_heavy);
     return s;
 }
 
-int main(void) {
+int main(int argc, char **argv) {
     SRunner *sr = srunner_create(srcpos_suite());
-    srunner_run_all(sr, CK_NORMAL);
-    int number_failed = srunner_ntests_failed(sr);
+    int failed = run_test_tier(sr, argc, argv);
     srunner_free(sr);
-    return number_failed == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+    return failed == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
