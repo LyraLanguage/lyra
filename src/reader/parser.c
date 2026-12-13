@@ -298,6 +298,39 @@ static const char *number_shape_error(const char *t, char *buf, size_t buf_size)
     return NULL;
 }
 
+// How many digits of a number a diagnostic shows. The sign, a 0x/0o/0b prefix
+// and `_` separators don't count, so a literal of up to 40 digits is echoed
+// whole however it is written (#289).
+#define NUMBER_ECHO_DIGITS 40
+// Enough for sign, prefix, 40 digits each followed by a `_`, and "...".
+#define NUMBER_ECHO_SIZE 128
+
+// `text` cut after its first NUMBER_ECHO_DIGITS digits, with "..." if anything
+// was cut. Never echo a whole token: it can be megabytes.
+static void number_excerpt(const char *text, char out[NUMBER_ECHO_SIZE]) {
+    size_t head = 0;
+    if (text[head] == '-') head++;
+    if (text[head] == '0' && radix_of_prefix((unsigned char)text[head + 1])) head += 2;
+    size_t end = head, digits = 0;
+    while (text[end] && digits < NUMBER_ECHO_DIGITS) {
+        if (text[end] != '_') digits++;
+        end++;
+    }
+    bool cut = text[end] != '\0';
+    snprintf(out, NUMBER_ECHO_SIZE, "%.*s%s", (int)end, text, cut ? "..." : "");
+}
+
+// For a malformed token, which may hold anything: its first NUMBER_ECHO_DIGITS
+// bytes (not digits), then "..." if cut, never splitting a UTF-8 sequence.
+static void token_excerpt(const char *text, char out[NUMBER_ECHO_SIZE]) {
+    size_t len = strlen(text), end = len;
+    if (len > NUMBER_ECHO_DIGITS) {
+        end = NUMBER_ECHO_DIGITS;
+        while (end > 1 && ((unsigned char)text[end] & 0xC0) == 0x80) end--;
+    }
+    snprintf(out, NUMBER_ECHO_SIZE, "%.*s%s", (int)end, text, end < len ? "..." : "");
+}
+
 // Lex a number. The token runs to the next delimiter (the same ones that end
 // a symbol, is_delimiter; #200) and must then be a well-formed number: `0x`,
 // `0b2`, `1e`, `1e5x` and `12abc` are errors, never a number followed by a
@@ -316,8 +349,10 @@ static Token lex_number(Lexer* lex) {
     char hint[256];
     const char *why = number_shape_error(utstring_body(buffer), hint, sizeof hint);
     if (why) {
+        char excerpt[NUMBER_ECHO_SIZE];
+        token_excerpt(utstring_body(buffer), excerpt);
         parse_diag("Syntax error: malformed number literal '%s' (line %zu, column %zu): %s\n",
-                   utstring_body(buffer), start_line, start_col, why);
+                   excerpt, start_line, start_col, why);
         utstring_free(buffer);
         return make_token(TOKEN_ERROR, NULL, start_line, start_col);
     }
@@ -596,8 +631,10 @@ static Value* parse_atom(GC *gc, Lexer *lex, Token* tok) {
                 unsigned long long m = strtoull(digits, NULL, radix ? radix : 10);
                 unsigned long long max = neg ? (unsigned long long)INT_MAX + 1 : (unsigned long long)INT_MAX;
                 if (errno == ERANGE || m > max) {
+                    char excerpt[NUMBER_ECHO_SIZE];
+                    number_excerpt(src, excerpt);
                     parse_diag("Syntax error: integer literal %s is out of range for int, which holds %d to %d (line %zu, column %zu)\n",
-                               src, INT_MIN, INT_MAX, tok->line, tok->column);
+                               excerpt, INT_MIN, INT_MAX, tok->line, tok->column);
                     free(text);
                     return NULL;
                 }
