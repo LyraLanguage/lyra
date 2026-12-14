@@ -20,7 +20,7 @@ Make an anonymous function.
 
 `params` is a list of parameter names; calling the function binds them to the arguments, then evaluates the body forms in order and returns the last one's value ([`nil`](lists.md#nil) for an empty body). The function closes over the scope it was made in. Example: `((lambda (x y) (+ x y)) 1 2)` is `3`.
 
-- `*name` as the last parameter collects any remaining arguments into a list: `(lambda (first *rest) rest)`. It must come last.
+- `*name` as the last parameter collects any remaining arguments into a list: `(lambda (first *rest) rest)`. It must come last. A parameter starting with `**` is an error: that spelling is reserved.
 - A parameter may be a list pattern, which destructures the argument: `(lambda ((a b) c) ...)` takes a two-element list and a third value. Patterns may nest and end in `*rest`.
 - `_` takes an argument and binds nothing; it may repeat, and `*_` ignores any trailing arguments. Reading `_` panics.
 - A parameter list may not bind the same name twice (panics when the `lambda` form is evaluated).
