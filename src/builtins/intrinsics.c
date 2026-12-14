@@ -78,6 +78,13 @@ Value *process_params(GC *gc, Value *params) {
             UT_string *sym = param->data.as_symbol;
             const char *name = utstring_body(sym);
 
+            // `**` is reserved (for named-argument forwarding), not a rest
+            // parameter named `*name` (#280)
+            if (name[0] == '*' && name[1] == '*') {
+                lyra_panic("invalid parameter `%s`: `**` is reserved; write rest arguments as `*%s`",
+                           name, name[2] != '\0' ? name + 2 : "rest");
+            }
+
             // Check if parameter starts with *
             if (name[0] == '*' && name[1] != '\0') {
                 // Variadic parameter must be last (suffix only)
@@ -1595,7 +1602,12 @@ static void walk_pattern_names(Value *pattern, NameVisitor visit, void *ctx) {
             return;
         }
         UT_string *key = pattern->data.as_symbol;
-        size_t skip = utstring_body(key)[0] == '*' ? 1 : 0;
+        const char *name = utstring_body(key);
+        if (name[0] == '*' && name[1] == '*') {  // reserved, as in process_params (#280)
+            lyra_panic("invalid pattern `%s`: `**` is reserved; write rest patterns as `*%s`",
+                       name, name[2] != '\0' ? name + 2 : "rest");
+        }
+        size_t skip = name[0] == '*' ? 1 : 0;
         visit(utstring_body(key) + skip, utstring_len(key) - skip, ctx);
         return;
     }
