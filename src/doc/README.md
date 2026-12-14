@@ -13,7 +13,7 @@
 ## How it works
 - Docs belong to the value: `Callable` has a `doc` slot and, for intrinsics, a `signature` slot (one form per line), both GC-traced. `prelude()` ends with `doc_attach_builtins`, which copies each table entry onto its callable, so `(define first car)` shares `car`'s docs and redefining `map` replaces them. `doc_set` attaches a doc to a callable.
 - A derived callable's parameter list is rendered from its `params`, so a user function shows its signature with no doc written.
-- Values (`missing`, `*module-exports*`), the reader's literals (`true`, `false`, `nil`, `inf`, `-inf`, kind `literal`, unbound) and the evaluator forms have no callable, so lookup reads them from the table by name. `(doc true)` gets the literal's value and looks its spelling up (`value_literal_name`).
+- Values (`missing`), the reader's literals (`true`, `false`, `nil`, `inf`, `-inf`, kind `literal`, unbound) and the evaluator forms have no callable, so lookup reads them from the table by name. `(doc true)` gets the literal's value and looks its spelling up (`value_literal_name`).
 - `(doc name)` is a special form: it looks `name` up in the caller's scope and prints through the `print` stream. An unknown name gets the same "did you mean" list as the CLI (edit distance, then substring).
 - The reference is one Markdown file per group plus `index.md`. Anchors spell punctuation out (`<=` is `#lt-eq`; `doc_anchor`).
 - Part 2 will attach a `##` comment before a definition as its doc (#103 Q6; how it survives macro expansion is #252) and move the prelude's Lyra definitions' docs into such comments. Until then the reader treats `##` as an ordinary comment.

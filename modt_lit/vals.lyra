@@ -1,0 +1,3 @@
+(define flags (list true false nil inf -inf))
+(fn truthy (x) (match x (false 'no) (nil 'no) (_ 'yes)))
+(export flags truthy)

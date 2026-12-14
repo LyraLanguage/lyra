@@ -2824,6 +2824,14 @@ START_TEST(test_panic_programmer_errors)
     ck_assert_panics(&gc, closure, "(define-macro m 5)", "define-macro requires a function");
     ck_assert_panics(&gc, closure, "(lambda (*xs y) xs)", "variadic parameter *xs must be the last parameter");
     ck_assert_panics(&gc, closure, "(lambda (1) 1)", "invalid parameter: 1");
+    // `**` is reserved (#280), also in destructuring, fn, let-free macro definitions
+    ck_assert_panics(&gc, closure, "(lambda (a **opts) a)", "invalid parameter `**opts`: `**` is reserved; write rest arguments as `*opts`");
+    ck_assert_panics(&gc, closure, "(lambda ((a **opts)) a)", "invalid parameter `**opts`: `**` is reserved; write rest arguments as `*opts`");
+    ck_assert_panics(&gc, closure, "(fn f (**opts) 1)", "invalid parameter `**opts`: `**` is reserved; write rest arguments as `*opts`");
+    ck_assert_panics(&gc, closure, "(define-macro m (lambda (**opts) 1))", "invalid parameter `**opts`: `**` is reserved; write rest arguments as `*opts`");
+    ck_assert_panics(&gc, closure, "(lambda (**) 1)", "invalid parameter `**`: `**` is reserved; write rest arguments as `*rest`");
+    ck_assert_panics(&gc, closure, "(match '(1 2) ((a **opts) a))", "invalid pattern `**opts`: `**` is reserved; write rest patterns as `*opts`");
+    ck_assert_panics(&gc, closure, "(match 1 (1 'one) (**xs 2))", "invalid pattern `**xs`: `**` is reserved; write rest patterns as `*xs`");
     ck_assert_panics(&gc, closure, "(match 3 (1 'one) (2 'two))", "match: no pattern matched 3");
     ck_assert_panics(&gc, closure, "`(a ,@(no-such-fn))", "undefined variable used as function/macro: `no-such-fn`");
 
@@ -3452,7 +3460,7 @@ END_TEST
 
 // A module directory and file with non-ASCII names, CRLF line endings.
 #define MOD_TEST_DIR "t\xc3\xabst_m\xc3\xb6" "dule"
-START_TEST(test_load_module_dir_utf8_and_crlf)
+START_TEST(test_import_utf8_path_and_crlf)
 {
     GC gc;
     gc_init(&gc);
@@ -3467,12 +3475,12 @@ START_TEST(test_load_module_dir_utf8_and_crlf)
 #endif
     FILE *f = platform_fopen_utf8(MOD_TEST_DIR "/t\xc3\xabst_f\xc3\xaf" "le.lyra", "wb");
     ck_assert_ptr_nonnull(f);
-    const char *src = "(module utf8mod\r\n  (export crlf-a)\r\n  (define crlf-a 42))\r\n";
+    const char *src = "(export crlf-a)\r\n(define crlf-a 42)\r\n";
     fwrite(src, 1, strlen(src), f);
     fclose(f);
 
-    eval_string(&gc, closure, "(load-module-dir \"" MOD_TEST_DIR "\")");
-    Value *v = eval_string(&gc, closure, "(car (cdr (car (car (cdr (car *module-exports*))))))");
+    eval_string(&gc, closure, "(import \"" MOD_TEST_DIR "/t\xc3\xabst_f\xc3\xaf" "le.lyra\" (crlf-a))");
+    Value *v = eval_string(&gc, closure, "crlf-a");
     ck_assert_ptr_nonnull(v);
     ck_assert(v->type == TYPE_INT);
     ck_assert_int_eq(v->data.as_int, 42);
@@ -4595,6 +4603,29 @@ START_TEST(test_tail_map_filter_long_list)
 }
 END_TEST
 
+START_TEST(test_tail_foldr_long_list)
+{
+    // foldr runs in constant stack (#278): over the budgeted stack, or a
+    // million elements in the heavy tier.
+    TailInterp in;
+    tail_interp_init(&in);
+    define_range(&in, "xs", tail_loop_long);
+
+    Value *sum = eval_string(&in.gc, in.global, "(foldr (lambda (x acc) (+ acc 1)) 0 xs)");
+    ck_assert_int_eq(sum->data.as_int, tail_loop_long);
+
+    // Order is preserved: consing rebuilds the list, and f meets the last element first.
+    Value *copy = eval_string(&in.gc, in.global, "(foldr cons nil xs)");
+    ck_assert_int_eq(list_length(copy), tail_loop_long);
+    ck_assert_int_eq(list_index(copy, 0)->data.as_int, 0);
+    ck_assert_int_eq(list_index(copy, tail_loop_long - 1)->data.as_int, tail_loop_long - 1);
+    Value *first = eval_string(&in.gc, in.global,
+        "(foldr (lambda (x acc) (if (is-nil acc) x acc)) nil xs)");
+    ck_assert_int_eq(first->data.as_int, tail_loop_long - 1);
+    gc_free_all(&in.gc);
+}
+END_TEST
+
 // --- Environment frames (inline parameter slots, hash table on overflow) ---
 //
 // A call frame holds its parameters in inline slots and spills anything else
@@ -4702,10 +4733,9 @@ START_TEST(test_throwaway_cannot_be_read)
     assert_frame_panics("(fn _ (x) x)", "define cannot define `_`: it is a throwaway and cannot be read");
     // Other ways to read or export `_` by name
     assert_frame_panics("(get-var '_)", "get-var cannot read `_`: it is a throwaway and cannot be read");
-    assert_frame_panics("(module m (export _) (define x 1))",
-                        "module cannot export `_`: it is a throwaway and cannot be read");
-    assert_frame_panics("(module m (export x _) (define x 1))",
-                        "module cannot export `_`: it is a throwaway and cannot be read");
+    assert_frame_panics("(export _)", "export cannot export `_`: it is a throwaway and cannot be read");
+    assert_frame_panics("(export x _)", "export cannot export `_`: it is a throwaway and cannot be read");
+    assert_frame_panics("(import \"m.lyra\" (_))", "import cannot import `_`: it is a throwaway and cannot be read");
     assert_frame_panics("(%eval-string \"_\")", "`_` is a throwaway and cannot be read");
     assert_frame_eval("(begin (define x 1) (get-var 'x))", "1");
     // The name is rejected before the value is evaluated (no side effects)
@@ -5085,13 +5115,13 @@ START_TEST(test_imported_macro_is_memoized)
 #endif
     FILE *file = fopen(MACRO_IMPORT_DIR "/m.lyra", "wb");
     ck_assert_ptr_nonnull(file);
-    fputs("(module lyra_macro_import_mod (export dbl) "
-          "(define-macro dbl (lambda (x) (gensym) `(* 2 ,x))))\n", file);
+    fputs("(export dbl) "
+          "(define-macro dbl (lambda (x) (gensym) `(* 2 ,x)))\n", file);
     fclose(file);
 
     MacroInterp in;
     macro_interp_init(&in);
-    MACRO_RUN(&in, "(import lyra_macro_import_mod (dbl))");
+    MACRO_RUN(&in, "(import \"lyra_macro_import_mod/m.lyra\" (dbl))");
     MACRO_RUN(&in, "(fn g (n) (dbl n))");
     ck_assert_str_eq(MACRO_REPR(&in, "(map g '(1 2 3 4))"), "(2 4 6 8)");
     // One expansion for g's call site: the transformer made one gensym
@@ -5288,7 +5318,7 @@ Suite *eval_suite(void)
     tcase_add_test(tc_core, test_file_io_binary_mode);
     tcase_add_test(tc_core, test_file_io_utf8_path_and_contents);
     tcase_add_test(tc_core, test_load_file_binary_and_utf8_path);
-    tcase_add_test(tc_core, test_load_module_dir_utf8_and_crlf);
+    tcase_add_test(tc_core, test_import_utf8_path_and_crlf);
     tcase_add_test(tc_core, test_file_io_failures_and_errors);
     tcase_add_test(tc_core, test_panic_session_survives);
     tcase_add_test(tc_core, test_gc_long_list);
@@ -5436,6 +5466,7 @@ Suite *eval_suite(void)
         tcase_add_test(tc_tail, test_tail_mutual_recursion);
         tcase_add_test(tc_tail, test_tail_positions_in_special_forms);
         tcase_add_test(tc_tail, test_tail_map_filter_long_list);
+        tcase_add_test(tc_tail, test_tail_foldr_long_list);
         tcase_add_test(tc_tail, test_stack_guard_ignores_tail_loop);
 #ifndef LYRA_GC_STRESS
         tcase_add_test(tc_tail, test_tail_loop_length_exhausts_stack_as_non_tail);

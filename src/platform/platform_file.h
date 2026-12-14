@@ -10,6 +10,14 @@
 // Windows). `mode` must be ASCII.
 FILE *platform_fopen_utf8(const char *path, const char *mode);
 
+// The canonical absolute path of the existing file at UTF-8 `path`, as a
+// malloc'd UTF-8 string the caller frees, or NULL if it can't be resolved
+// (no such file, an invalid UTF-8 path). Symlinks and `..` are resolved, so
+// two spellings of one file give the same string; on Windows the case of
+// each component is the one on disk. The module loader keys modules by it.
+// Windows: CreateFileW + GetFinalPathNameByHandleW; elsewhere realpath.
+char *platform_canonical_path(const char *path);
+
 // Length of a UTF-8 byte order mark (EF BB BF) at the start of `data`, or 0.
 // Source files (the main script, load-file and so imported modules) skip one
 // leading BOM, since Windows tools such as Notepad and PowerShell's `>` write
