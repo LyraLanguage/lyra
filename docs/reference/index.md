@@ -20,14 +20,13 @@ Every built-in name: special forms, functions, macros and values. From a termina
 - [Symbols, macros and evaluation](meta.md): Fresh symbols for hygienic macros, macro expansion, reading and evaluating code at run time, and looking documentation up.
 - [Input and output](io.md): Printing to stdout, and reading and writing whole files.
 - [Errors and the process](process.md): Stopping with a panic, exiting, and the program's command-line arguments.
-- [Modules](modules.md): Multi-file modules: [`module`](modules.md#module) declares exports, [`import`](modules.md#import) loads a module's directory and binds the names asked for.
+- [Modules](modules.md): A file's content decides its kind. A file whose top level is only definitions is a module: other files can [`import`](modules.md#import) the names it lists with [`export`](modules.md#export). Any other top-level code makes the file a script, which runs top to bottom and can't be imported. Running a module directly (`lyra mod.lyra`) loads it and then calls its `main` with no arguments, if it defines one.
 
 ## All names
 
 | Name | Kind | Summary |
 | --- | --- | --- |
 | [`*`](arithmetic.md#star) | function | Product of the numbers. `(*)` is `1`. |
-| [`*module-exports*`](modules.md#star-module-exports-star) | value | Internal: the registry of module exports that [`module`](modules.md#module) fills and [`import`](modules.md#import) reads. |
 | [`+`](arithmetic.md#plus) | function | Sum of the numbers. `(+)` is `0`. |
 | [`-`](arithmetic.md#minus) | function | Subtract the rest of the numbers from `x`, or negate `x` if it is alone. |
 | [`/`](arithmetic.md#slash) | function | Divide `x` by the rest of the numbers, always giving a float; alone, the reciprocal `1/x`. |
@@ -62,6 +61,7 @@ Every built-in name: special forms, functions, macros and values. From a termina
 | [`exit`](process.md#exit) | function | End the process with exit status `code` (default 0), after flushing output. |
 | [`expand-macro`](meta.md#expand-macro) | function | Expand `form` repeatedly at its head until the head is no longer a macro. |
 | [`expand-macro-once`](meta.md#expand-macro-once) | function | Expand the macro call `form` one step, without evaluating it. |
+| [`export`](modules.md#export) | special form | Make names defined in this module available to files that import it. |
 | [`false`](logic.md#false) | value | The boolean false. With [`nil`](lists.md#nil), one of the only two falsy values. |
 | [`filter`](lists.md#filter) | function | The items of `lst` for which `(f item)` is truthy, in order. |
 | [`find`](strings.md#find) | function | The byte offset of the first occurrence of `sub` in `s` (at or after `start`), or [`missing`](dicts.md#missing). |
@@ -75,7 +75,7 @@ Every built-in name: special forms, functions, macros and values. From a termina
 | [`get`](dicts.md#get) | function | The value stored under `key` in dict `d`, or [`missing`](dicts.md#missing) (or `default`, if given) when absent. |
 | [`get-var`](meta.md#get-var) | function | The value bound to the symbol `sym` in the current scope, or [`nil`](lists.md#nil) if it is unbound. |
 | [`if`](definitions.md#if) | special form | Evaluate `then` if `test` is truthy, otherwise `else`. |
-| [`import`](modules.md#import) | macro | Load the module `module-name` and bind the listed `symbols` in the current scope. |
+| [`import`](modules.md#import) | special form | Load a module and bind the listed names, which it must export, in the current file. |
 | [`int`](conversion.md#int) | function | Convert a number to an int, truncating a float toward zero. |
 | [`intersection`](dicts.md#intersection) | function | The set of members in every one of the sets. |
 | [`is-boolean`](predicates.md#is-boolean) | function | [`true`](logic.md#true) if `x` is [`true`](logic.md#true) or [`false`](logic.md#false). [`nil`](lists.md#nil) is not a boolean. |
@@ -97,13 +97,10 @@ Every built-in name: special forms, functions, macros and values. From a termina
 | [`list`](lists.md#list) | function | A new list of the evaluated arguments, in order. |
 | [`list-directory`](io.md#list-directory) | function | A list of the names of the entries in the directory `path`. |
 | [`load-file`](io.md#load-file) | function | The contents of the file at `path` as a string. |
-| [`load-files`](modules.md#load-files) | function | Internal helper of [`import`](modules.md#import): evaluate each file named in `files-list`, relative to the directory `module-str`. |
-| [`load-module-dir`](modules.md#load-module-dir) | function | Internal helper of [`import`](modules.md#import): evaluate every file in the directory `module-str`. |
 | [`map`](lists.md#map) | function | A list of `(f item)` for each item of `lst`, in order. |
 | [`match`](definitions.md#match) | special form | Evaluate `expr` once, then run the first clause whose pattern matches it. |
 | [`members`](dicts.md#members) | function | A list of the members of set `s`, in no particular order. |
 | [`missing`](dicts.md#missing) | value | The value [`get`](dicts.md#get) returns for an absent key, and string functions return on failure. |
-| [`module`](modules.md#module) | special form | Declare part of module `name`: evaluate the body, then register the exported names. |
 | [`nil`](lists.md#nil) | value | The empty list, `()`. With [`false`](logic.md#false), one of the only two falsy values. |
 | [`not`](logic.md#not) | function | [`true`](logic.md#true) if `x` is falsy ([`false`](logic.md#false) or [`nil`](lists.md#nil)), otherwise [`false`](logic.md#false). |
 | [`or`](logic.md#or) | special form | Evaluate operands left to right and return the first truthy one's value, else the last one's. |

@@ -309,8 +309,8 @@ START_TEST(test_anchors_are_unique)
     ck_assert_str_eq(a, "lt-eq");
     doc_anchor("-", a, sizeof a);
     ck_assert_str_eq(a, "minus");
-    doc_anchor("*module-exports*", a, sizeof a);
-    ck_assert_str_eq(a, "star-module-exports-star");
+    doc_anchor("*args*", a, sizeof a);
+    ck_assert_str_eq(a, "star-args-star");
     doc_anchor("expand-macro-once", a, sizeof a);
     ck_assert_str_eq(a, "expand-macro-once");
 }
