@@ -92,7 +92,8 @@ Value *intrinsic_read_file(GC *gc, Closure *closure, Value *args);
 Value *intrinsic_write_file(GC *gc, Closure *closure, Value *args);
 
 // Module system
-Value *intrinsic_module(GC *gc, Closure *closure, Value *args);
+Value *intrinsic_import(GC *gc, Closure *closure, Value *args);  // intrinsics_module.c
+Value *intrinsic_export(GC *gc, Closure *closure, Value *args);
 Value *intrinsic_list_directory(GC *gc, Closure *closure, Value *args);
 
 // Pattern matching

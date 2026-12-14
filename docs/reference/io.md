@@ -74,7 +74,7 @@ Returns [`true`](logic.md#true), or [`nil`](lists.md#nil) if the file couldn't b
 
 The contents of the file at `path` as a string.
 
-On failure it prints a message to stdout and returns [`nil`](lists.md#nil); prefer [`read-file`](#read-file), which prints nothing. Used by [`import`](modules.md#import).
+On failure it prints a message to stdout and returns [`nil`](lists.md#nil); prefer [`read-file`](#read-file), which prints nothing.
 
 <a id="list-directory"></a>
 

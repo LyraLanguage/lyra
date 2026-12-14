@@ -29,5 +29,10 @@ Value *get_var(Closure *closure, UT_string *key);
 // by set_param (false if unbound).
 Value *get_var_binding(Closure *closure, UT_string *key, bool *is_param);
 
+// `closure`'s own binding of `key` (never a parent's), or NULL if it has
+// none. The module loader uses it to tell a module's definitions from the
+// prelude it sees through its parent.
+Value *get_own_var(Closure *closure, UT_string *key);
+
 // Remove `closure`'s own binding of `key`, if any.
 void del_var(Closure *closure, UT_string *key);

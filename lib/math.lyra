@@ -1,0 +1,8 @@
+# An example library: `(import math (square))` from a program beside `lib/`
+# loads this file (README.md).
+(export square double cube half)
+
+(define square (lambda (x) (* x x)))
+(define double (lambda (x) (+ x x)))
+(define cube (lambda (x) (* x x x)))
+(define half (lambda (x) (/ x 2)))

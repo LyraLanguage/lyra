@@ -108,6 +108,15 @@ Value *get_var(Closure *closure, UT_string *key) {
     return get_var_binding(closure, key, &is_param);
 }
 
+Value *get_own_var(Closure *closure, UT_string *key) {
+    Binding *slot = find_slot(closure, key);
+    if (slot != NULL) {
+        return slot->value;
+    }
+    Variable *def = find_def(closure, key);
+    return def != NULL ? def->value : NULL;
+}
+
 void del_var(Closure *closure, UT_string *key) {
     Binding *slot = find_slot(closure, key);
     if (slot != NULL) {
