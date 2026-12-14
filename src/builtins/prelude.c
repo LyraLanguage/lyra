@@ -98,7 +98,7 @@ void prelude(GC *gc, Closure *closure) {
     define_intrinsic_function(gc, closure, "expand-macro-once", &intrinsic_expand_macro_once);
     define_intrinsic_function(gc, closure, "expand-macro", &intrinsic_expand_macro);
     define_intrinsic_function(gc, closure, "load-file", &intrinsic_load_file);  // File I/O
-    // Internal (`%`, DESIGN.md "Naming"): compiler and module-system support
+    // Internal (`%`, DESIGN.md "Naming"): compiler support
     define_intrinsic_function(gc, closure, "%eval-string", &intrinsic_eval_string);
     define_intrinsic_function(gc, closure, "%make-eval-env", &intrinsic_make_eval_env);
     define_intrinsic_function(gc, closure, "%eval", &intrinsic_eval);

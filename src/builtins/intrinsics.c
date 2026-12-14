@@ -956,8 +956,8 @@ Value *intrinsic_write_file(GC *gc, Closure *closure, Value *args) {
 }
 
 Value *intrinsic_eval_string(GC *gc, Closure *closure, Value *args) {
-    // (%eval-string "code" ["name"]): internal, the module loader's (DESIGN.md
-    // "Naming"). `name`, a file path, names the source in panic locations
+    // (%eval-string "code" ["name"]): internal (DESIGN.md "Naming"); nothing
+    // in the interpreter uses it now, only tests. `name`, a file path, names the source in panic locations
     // (types/srcpos.h, #66); without it the code's positions are unnamed.
     if (list_length(args) < 1) {
         lyra_panic("%%eval-string requires a string argument");

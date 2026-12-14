@@ -542,8 +542,8 @@ static Value *load_module(GC *gc, Closure *program, Value *chain, Value *path, V
     set_hidden(gc, meta, HIDDEN(KEY_EXPORTS), NIL);
 
     SrcLoc saved = srcpos_current;
-    // Imports first, wherever they are written, so every definition sees
-    // them; then the definitions, in order.
+    // Literal top-level imports first (module_hoist_imports), so every
+    // definition sees them; then the other forms, in order.
     forms = module_hoist_imports(gc, defs, forms);
     for (Value *rest = forms; !is_nil(rest); rest = list_tail(rest)) {
         eval_top_level_form(gc, defs, list_head(rest), true);
