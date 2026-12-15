@@ -9,6 +9,7 @@
 #include "types/symbol.h"
 #include "types/champ.h"
 #include "panic/stack_guard.h"
+#include "reader/parser.h"
 
 
 static UT_string *repr_internal(Value *val, UT_string *out);
@@ -19,8 +20,8 @@ static UT_string *repr_internal(Value *val, UT_string *out);
 // prints plain decimal: the digits are laid out positionally (never an
 // exponent), and a whole number keeps a ".0" so it reads back as a float, not
 // an int. The digits come from "%.*e" and are
-// collected by hand, so the C locale's decimal point never matters. inf has
-// no reader syntax; it prints as "inf" and "-inf" on every platform. Lyra
+// collected by hand, so the C locale's decimal point never matters. Infinity
+// prints as "inf" and "-inf" on every platform, the reader's literals. Lyra
 // floats are never NaN (#218; make_float asserts it), but should one slip
 // through it prints as "nan" rather than the platform's "-nan(ind)" or "-nan".
 static void repr_float(float f, UT_string *out) {
@@ -182,7 +183,16 @@ static UT_string *repr_internal(Value *val, UT_string *out) {
             break;
         case TYPE_SYMBOL:
             if (symbol_is_interned(val)) {
-                utstring_printf(out, "%s", utstring_body(val->data.as_symbol));
+                // A name the reader would read as something else (`true`,
+                // `nan`, `a b`, `1x`, ...) prints escaped, `@"a b"` (#93),
+                // so every interned symbol reads back.
+                UT_string *name = val->data.as_symbol;
+                if (reader_symbol_name_is_bare(utstring_body(name), utstring_len(name))) {
+                    utstring_bincpy(out, utstring_body(name), utstring_len(name));
+                } else {
+                    utstring_printf(out, "@");
+                    repr_string(name, out);
+                }
             } else {
                 repr_uninterned(val->data.as_symbol, out);
             }

@@ -128,7 +128,7 @@ Evaluate `expr` once, then run the first clause whose pattern matches it.
 
 Each clause is `(pattern body...)`. The matching clause's pattern variables are bound in a new scope, its body forms are evaluated, and the last one's value is the result (in tail position). If no clause matches, `match` panics. Patterns:
 
-- a literal (number, string, [`true`](logic.md#true), `'sym`) matches an equal value
+- a literal (number, string, [`true`](logic.md#true), [`false`](logic.md#false), [`nil`](lists.md#nil), [`inf`](arithmetic.md#inf), `'sym`) matches an equal value
 - a symbol matches anything and binds it; `_` matches anything and binds nothing
 - a list of patterns matches a list of the same length, element by element; a final `*rest` collects the remaining elements
 - `,expr` evaluates `expr` in the surrounding scope and matches a value [`=`](comparison.md#eq) to it, without binding (use this for uninterned symbols from [`unique`](meta.md#unique)); `,@` panics

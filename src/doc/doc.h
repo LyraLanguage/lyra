@@ -7,9 +7,10 @@
 // - Functions and macros carry it on their Callable (`doc`, plus `signature`
 //   for intrinsics; types/value.h). Docs travel with the value, so a function
 //   bound under a second name, or imported from a module, keeps them.
-// - Special forms the evaluator handles itself (`quote`, `quasiquote`, ...)
-//   and value bindings (`true`, `nil`, `missing`, ...) have no Callable; their
-//   docs are read from the builtin table by name.
+// - Special forms the evaluator handles itself (`quote`, `quasiquote`, ...),
+//   the reader's literals (`true`, `nil`, `inf`, ...) and value bindings
+//   (`missing`, ...) have no Callable; their docs are read from the builtin
+//   table by name.
 // - The builtin table (doc_builtins.c) holds the docs of everything the
 //   prelude defines, C intrinsics and Lyra definitions alike, and
 //   doc_attach_builtins copies them onto the callables at startup.
@@ -29,9 +30,10 @@ typedef enum DocKind {
     DOC_MACRO,
     DOC_SPECIAL_FORM,
     DOC_VALUE,
+    DOC_LITERAL,  // reader syntax for a value, not a binding: `true`, `nil`, `inf` (#93)
 } DocKind;
 
-// "function", "macro", "special form" or "value".
+// "function", "macro", "special form", "value" or "literal".
 const char *doc_kind_name(DocKind kind);
 
 // One group of related bindings: a section of `lyra doc --all` and one file

@@ -8,6 +8,9 @@
 #include "types/value.h"
 #include "types/list.h"
 #include "types/repr.h"
+#include "types/boolean.h"
+#include "types/symbol.h"
+#include "types/srcpos.h"
 #include "gc/gc.h"
 #include "test_support.h"
 
@@ -916,6 +919,145 @@ START_TEST(test_parse_non_ascii_bytes)
 }
 END_TEST
 
+// `true`, `false`, `nil`, `inf` and `-inf` read as values, not symbols (#93).
+START_TEST(test_parse_reserved_literals)
+{
+    GC gc;
+    gc_init(&gc);
+    ck_assert_ptr_eq(parse(&gc, "true"), TRUE);
+    ck_assert_ptr_eq(parse(&gc, "false"), FALSE);
+    ck_assert_ptr_eq(parse(&gc, "nil"), NIL);
+    Value *v = parse(&gc, "inf");
+    ck_assert(v != NULL && v->type == TYPE_FLOAT && isinf(v->data.as_float) && v->data.as_float > 0);
+    v = parse(&gc, "-inf");
+    ck_assert(v != NULL && v->type == TYPE_FLOAT && isinf(v->data.as_float) && v->data.as_float < 0);
+    // Inside lists and quotes too: '(nil) holds the empty list, not a symbol
+    char out[256];
+    ck_assert_str_eq(forms_text(&gc, "(true false nil inf -inf)", out, sizeof out), "(true false () inf -inf)");
+    ck_assert_str_eq(forms_text(&gc, "'nil", out, sizeof out), "(quote ())");
+    v = parse(&gc, "(nil)");
+    ck_assert(v != NULL && list_head(v) == NIL);
+    v = parse(&gc, "'true");
+    ck_assert(v != NULL && list_index(v, 1) == TRUE);
+    // The float is positioned like a number
+    ParseSource src;
+    parse_source_init(&src, BYTES("\n  inf"));
+    v = parse_next(&gc, &src, NULL, true);
+    ck_assert_ptr_nonnull(v);
+    ck_assert_uint_eq(srcpos_line(srcpos_of(v).pos), 2);
+    ck_assert_uint_eq(srcpos_column(srcpos_of(v).pos), 3);
+    // Only the exact words: everything else stays a symbol
+    const char *symbols[] = {"True", "TRUE", "truex", "xtrue", "nil?", "-nil", "-true", "infinity",
+                             "+inf", "-nan", "nan2", "inf.0", "Inf", "NaN", "@nil", "nil-list"};
+    for (size_t i = 0; i < sizeof symbols / sizeof *symbols; i++) {
+        v = parse(&gc, symbols[i]);
+        ck_assert_msg(v != NULL && v->type == TYPE_SYMBOL, "%s", symbols[i]);
+        ck_assert_str_eq(utstring_body(v->data.as_symbol), symbols[i]);
+    }
+    ck_assert_str_eq(forms_text(&gc, "\"true nil nan\"", out, sizeof out), "\"true nil nan\"");
+    ck_assert_str_eq(forms_text(&gc, "true#c\nnil", out, sizeof out), "true ()");
+    gc_free_all(&gc);
+}
+END_TEST
+
+// `nan` is reserved: a syntax error, since floats are never NaN (#93, #255).
+START_TEST(test_parse_nan_is_an_error)
+{
+    GC gc;
+    gc_init(&gc);
+    char out[256];
+    const char *errors[] = {"nan", "(list 1 nan)", "'nan", "(nan)", "nan#c", "`(,nan)"};
+    for (size_t i = 0; i < sizeof errors / sizeof *errors; i++) {
+        ck_assert_msg(strcmp(forms_text(&gc, errors[i], out, sizeof out), "ERROR") == 0, "%s", errors[i]);
+        ParseSource src;
+        parse_source_init(&src, errors[i], strlen(errors[i]));
+        ParseStatus st = PARSE_OK;
+        while (parse_next(&gc, &src, &st, true) != NULL) {}
+        ck_assert_msg(st == PARSE_ERROR, "%s: an error, not incomplete", errors[i]);
+    }
+    // Inside an unclosed list it is still the error, not "incomplete"
+    ParseSource src;
+    parse_source_init(&src, BYTES("(a nan"));
+    ck_assert_int_eq(next_status(&gc, &src), PARSE_ERROR);
+    gc_free_all(&gc);
+}
+END_TEST
+
+// `@"..."` is the symbol with any name, using the string escapes (#93).
+START_TEST(test_parse_escaped_symbol)
+{
+    GC gc;
+    gc_init(&gc);
+    Value *v = parse(&gc, "@\"a b\"");
+    ck_assert(v != NULL && v->type == TYPE_SYMBOL);
+    ck_assert_uint_eq(utstring_len(v->data.as_symbol), 3);
+    ck_assert_str_eq(utstring_body(v->data.as_symbol), "a b");
+    v = parse(&gc, "@\"true\"");  // a symbol, not the boolean
+    ck_assert(v != NULL && v->type == TYPE_SYMBOL);
+    ck_assert_str_eq(utstring_body(v->data.as_symbol), "true");
+    v = parse(&gc, "@\"nan\"");  // and no NaN error
+    ck_assert(v != NULL && v->type == TYPE_SYMBOL);
+    v = parse(&gc, "@\"\"");
+    ck_assert(v != NULL && v->type == TYPE_SYMBOL);
+    ck_assert_uint_eq(utstring_len(v->data.as_symbol), 0);
+    v = parse(&gc, "@\"q\\n\\t\\r\\\"\\\\\"");
+    ck_assert(v != NULL && v->type == TYPE_SYMBOL);
+    ck_assert_str_eq(utstring_body(v->data.as_symbol), "q\n\t\r\"\\");
+    v = parse(&gc, "@\"foo\"");  // the same symbol as the bare name
+    ck_assert(v != NULL && symbol_is(v, "foo"));
+
+    char out[256];
+    ck_assert_str_eq(forms_text(&gc, "(f @\"x y\" @\"z\")", out, sizeof out), "(f @\"x y\" z)");
+    ck_assert_str_eq(forms_text(&gc, "'@\"a b\"", out, sizeof out), "(quote @\"a b\")");
+    ck_assert_str_eq(forms_text(&gc, "@\"x\"y", out, sizeof out), "x y");  // like a string, it ends itself
+    // Only `@"` starts one: `@x` and `@` are ordinary symbols, and `,@` still splices
+    ck_assert_str_eq(forms_text(&gc, "(@x @ a@b)", out, sizeof out), "(@x @ a@b)");
+    ck_assert_str_eq(forms_text(&gc, "a@\"b\"", out, sizeof out), "a@ \"b\"");
+    ck_assert_str_eq(forms_text(&gc, "`(a ,@b ,@\"s\" , @\"t\")", out, sizeof out),
+                     "(quasiquote (a (unquote-splicing b) (unquote-splicing \"s\") (unquote t)))");
+    ck_assert_str_eq(forms_text(&gc, ",@x", out, sizeof out), "(unquote-splicing x)");
+    // Errors: the string's own, and a NUL, which no interned name can hold
+    const char *errors[] = {"@\"abc", "@\"a\\qb\"", "@\"a\nb\"", "@\"a\\0b\"", "(@\"\\0\")"};
+    for (size_t i = 0; i < sizeof errors / sizeof *errors; i++) {
+        ParseSource src;
+        parse_source_init(&src, errors[i], strlen(errors[i]));
+        ParseStatus st = PARSE_OK;
+        while (parse_next(&gc, &src, &st, true) != NULL) {}
+        ck_assert_msg(st == PARSE_ERROR, "%s: an error", errors[i]);
+    }
+    // Positioned at the `@`
+    ParseSource src;
+    parse_source_init(&src, BYTES("(a\n  @\"b c\")"));
+    v = parse_next(&gc, &src, NULL, true);
+    ck_assert_ptr_nonnull(v);
+    Value *cell = list_tail(v);
+    ck_assert_uint_eq(srcpos_line(srcpos_of(list_head(cell)).pos), 2);
+    ck_assert_uint_eq(srcpos_column(srcpos_of(list_head(cell)).pos), 3);
+    gc_free_all(&gc);
+}
+END_TEST
+
+// repr's bare-or-escaped test agrees with the reader (#93).
+START_TEST(test_symbol_name_is_bare)
+{
+    const char *bare[] = {"a", "foo-bar", "+", "-", "<", "<=", "<1", "a'b", "a,b", "@", "@x", "a@b", "-nan",
+                          "nan2", "True", "a<b", "\xc3\xa9t\xc3\xa9", "*rest", "_"};
+    for (size_t i = 0; i < sizeof bare / sizeof *bare; i++) {
+        ck_assert_msg(reader_symbol_name_is_bare(bare[i], strlen(bare[i])), "%s should print bare", bare[i]);
+    }
+    const char *escaped[] = {"", "true", "false", "nil", "inf", "-inf", "nan", "1", "1x", "-1", "-1x", "'a",
+                             "`a", ",a", ",@a", "<a", "<Z>", "a b", "a\tb", "a\nb", "a\rb", "(", ")", "a(", "\"",
+                             "a#b", "#", "a;b", ";"};
+    for (size_t i = 0; i < sizeof escaped / sizeof *escaped; i++) {
+        ck_assert_msg(!reader_symbol_name_is_bare(escaped[i], strlen(escaped[i])), "%s should be escaped",
+                      escaped[i]);
+    }
+    ck_assert(reader_is_reserved_word(BYTES("nan")));
+    ck_assert(!reader_is_reserved_word(BYTES("nanx")));
+    ck_assert(!reader_is_reserved_word(BYTES("tru")));
+}
+END_TEST
+
 Suite *parser_suite(void)
 {
     Suite *s;
@@ -964,6 +1106,10 @@ Suite *parser_suite(void)
     tcase_add_test(tc_core, test_parse_unbalanced_statuses);
     tcase_add_test(tc_core, test_parse_unclosed_deep_nesting);
     tcase_add_test(tc_core, test_parse_non_ascii_bytes);
+    tcase_add_test(tc_core, test_parse_reserved_literals);
+    tcase_add_test(tc_core, test_parse_nan_is_an_error);
+    tcase_add_test(tc_core, test_parse_escaped_symbol);
+    tcase_add_test(tc_core, test_symbol_name_is_bare);
 
     suite_add_tcase(s, tc_core);
 

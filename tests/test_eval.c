@@ -2097,6 +2097,98 @@ START_TEST(test_greater_than_or_equal)
 }
 END_TEST
 
+// The reader's literals (#93) can't be bound by any binding form, nor can a
+// symbol spelled like one (`*true`'s rest name, `@"true"`).
+START_TEST(test_literals_cannot_be_bound)
+{
+    GC gc;
+    gc_init(&gc);
+    Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
+    prelude(&gc, closure);
+
+    static const char *const FORMS[] = {
+        "(define %s 1)",
+        "(define-macro %s (lambda () 1))",
+        "(lambda (%s) 1)",
+        "(lambda (a %s) 1)",
+        "(lambda ((a %s)) 1)",
+        "(lambda (a (b (%s))) 1)",
+        "(lambda (*%s) 1)",
+        "(fn f (%s) 1)",
+        "(fn f (a (b %s)) 1)",
+        "(fn %s () 1)",
+        "(let ((%s 1)) 1)",
+        "(let ((a 1) (%s 2)) a)",
+        "(match '(1) ((*%s) 1))",
+        "(match '(1 2) ((a *%s) 1))",
+        "(define @\"%s\" 1)",
+        "(lambda (@\"%s\") 1)",
+        "(let ((@\"%s\" 1)) 1)",
+        "(match 1 (@\"%s\" 1))",
+        "(match '(1) ((@\"%s\") 1))",
+    };
+    static const char *const LITERALS[] = {"true", "false", "nil", "inf", "-inf"};
+    char src[128], want[128];
+    for (size_t l = 0; l < sizeof LITERALS / sizeof *LITERALS; l++) {
+        snprintf(want, sizeof want, "`%s` is a literal and can't be bound", LITERALS[l]);
+        for (size_t f = 0; f < sizeof FORMS / sizeof *FORMS; f++) {
+            snprintf(src, sizeof src, FORMS[f], LITERALS[l]);
+            ck_assert_panics(&gc, closure, src, want);
+        }
+    }
+    // `()` is nil, so it gets nil's message
+    ck_assert_panics(&gc, closure, "(lambda (()) 1)", "`nil` is a literal and can't be bound");
+    ck_assert_panics(&gc, closure, "(define () 1)", "`nil` is a literal and can't be bound");
+    // `nan` is no literal, but it is reserved
+    ck_assert_panics(&gc, closure, "(define @\"nan\" 1)", "`nan` is reserved and can't be bound: Lyra has no NaN");
+    ck_assert_panics(&gc, closure, "(lambda (*nan) 1)", "`nan` is reserved and can't be bound: Lyra has no NaN");
+    ck_assert_panics(&gc, closure, "(match '() ((*nan) 1))", "`nan` is reserved and can't be bound: Lyra has no NaN");
+    // The checks come before the value is evaluated
+    ck_assert_panics(&gc, closure, "(define true (panic \"evaluated\"))", "`true` is a literal and can't be bound");
+    // Other non-symbols keep their messages, and near-miss names bind fine
+    ck_assert_panics(&gc, closure, "(define 5 1)", "define expects a symbol as its name, but got 5");
+    ck_assert_panics(&gc, closure, "(lambda (5) 1)", "invalid parameter: 5");
+    assert_eval_repr(&gc, closure, "(let ((truex 1) (-nan 2) (nil? 3)) (list truex -nan nil?))",
+                     "(1 2 3)");
+    assert_eval_repr(&gc, closure, "((lambda (@\"a b\") @\"a b\") 7)", "7");
+    // Nothing was bound, and the prelude still works
+    assert_eval_repr(&gc, closure, "(list true false nil inf -inf)", "(true false () inf -inf)");
+    assert_eval_repr(&gc, closure, "(map (lambda (x) (not x)) '(true false nil 0))", "(false true true false)");
+    gc_free_all(&gc);
+}
+END_TEST
+
+// Regression for #282: in a pattern, `true`, `false`, `nil`, `inf` and `-inf`
+// match by value; they used to be variables that matched anything.
+START_TEST(test_match_literals_by_value)
+{
+    GC gc;
+    gc_init(&gc);
+    Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
+    prelude(&gc, closure);
+
+    assert_eval_repr(&gc, closure, "(match false (true 'yes) (_ 'no))", "no");
+    assert_eval_repr(&gc, closure, "(match true (false 'f) (true 't))", "t");
+    assert_eval_repr(&gc, closure, "(match 7 (true 'yes) (false 'no) (nil 'empty) (_ 'other))", "other");
+    assert_eval_repr(&gc, closure, "(match '(1 2) ((true nil) 'bad) ((a b) (list a b)))", "(1 2)");
+    assert_eval_repr(&gc, closure, "(match (list true '()) ((true nil) 'ok) (_ 'no))", "ok");
+    assert_eval_repr(&gc, closure, "(match '(false) ((true) 'bad) ((false) 'ok))", "ok");
+    assert_eval_repr(&gc, closure, "(match nil (nil 'empty) (_ 'other))", "empty");
+    assert_eval_repr(&gc, closure, "(match '(1) (nil 'empty) (_ 'other))", "other");
+    assert_eval_repr(&gc, closure, "(match false (nil 'nil) (false 'false))", "false");
+    assert_eval_repr(&gc, closure, "(match 1e39 (inf 'big) (_ 'no))", "big");
+    assert_eval_repr(&gc, closure, "(match -1e39 (inf 'big) (-inf 'small))", "small");
+    assert_eval_repr(&gc, closure, "(match 1.0 (inf 'big) (x x))", "1.0");
+    ck_assert_panics(&gc, closure, "(match 5 (true 1) (nil 2))", "match: no pattern matched 5");
+    // A quoted list holds the values too (#128)
+    assert_eval_repr(&gc, closure, "(apply not '(false))", "true");
+    assert_eval_repr(&gc, closure, "(= (car '(nil)) nil)", "true");
+    gc_free_all(&gc);
+}
+END_TEST
+
 START_TEST(test_match_literal_int)
 {
     GC gc;
@@ -2896,11 +2988,12 @@ START_TEST(test_float_nan_panics)
     // Float to int conversions of inf still panic
     ck_assert_panics(&gc, closure, "(int 1e39)", "int cannot convert inf: out of range");
 
-    // Nothing reads as NaN: `nan` is a symbol, and float literals overflow to inf
-    ck_assert_panics(&gc, closure, "nan", "undefined variable: `nan`");
-    ck_assert(eval_string(&gc, closure, "(is-symbol (read \"nan\"))") == TRUE);
+    // Nothing reads as NaN: `nan` is a read error (#93), `inf` is a literal,
+    // and float literals overflow to inf
+    ck_assert(eval_string(&gc, closure, "(= (read \"nan\") missing)") == TRUE);
     ck_assert(eval_string(&gc, closure, "(is-symbol (read \"-nan\"))") == TRUE);
-    ck_assert(eval_string(&gc, closure, "(is-symbol (read \"inf\"))") == TRUE);
+    ck_assert_str_eq(eval_repr(&gc, closure, "(read \"inf\")"), "inf");
+    ck_assert(eval_string(&gc, closure, "(= inf 1e39)") == TRUE);
     ck_assert_str_eq(eval_repr(&gc, closure, "(read \"1e99999\")"), "inf");
 
     gc_free_all(&gc);
@@ -5328,6 +5421,8 @@ Suite *eval_suite(void)
     tcase_add_test(tc_core, test_greater_than);
     tcase_add_test(tc_core, test_greater_than_or_equal);
     tcase_add_test(tc_core, test_match_literal_int);
+    tcase_add_test(tc_core, test_literals_cannot_be_bound);
+    tcase_add_test(tc_core, test_match_literals_by_value);
     tcase_add_test(tc_core, test_match_literal_symbol);
     tcase_add_test(tc_core, test_match_variable_binding);
     tcase_add_test(tc_core, test_match_list_pattern_fixed);

@@ -10,11 +10,11 @@ Immutable linked lists, and the functions that build, take apart and walk them. 
 
 ## `nil`
 
-*value*
+*literal*
 
 The empty list, `()`. With [`false`](logic.md#false), one of the only two falsy values.
 
-`nil` and `'()` are the same value. Note that inside a quoted list, `nil` is just the symbol: `'(nil)` holds a symbol, not an empty list.
+Literal syntax for `()`, which it reads as and prints as: `nil` and `()` are the same value, `'(nil)` is `(())`, and `nil` can't be bound. `@"nil"` is the symbol with that name.
 
 <a id="car"></a>
 

@@ -20,6 +20,7 @@ const char *doc_kind_name(DocKind kind) {
         case DOC_MACRO: return "macro";
         case DOC_SPECIAL_FORM: return "special form";
         case DOC_VALUE: return "value";
+        case DOC_LITERAL: return "literal";
     }
     return "?";
 }
@@ -159,10 +160,11 @@ bool doc_lookup(Closure *closure, const char *name, DocEntry *entry) {
     Value *value = lookup_var(closure, name);
 
     if (value == NULL) {
-        // Only the evaluator's own special forms are documented but unbound.
-        if (builtin == NULL || builtin->kind != DOC_SPECIAL_FORM) return false;
+        // Only the evaluator's own special forms and the reader's literals
+        // are documented but unbound.
+        if (builtin == NULL || (builtin->kind != DOC_SPECIAL_FORM && builtin->kind != DOC_LITERAL)) return false;
         entry->name = dup_str(name);
-        entry->kind = DOC_SPECIAL_FORM;
+        entry->kind = builtin->kind;
         entry->signature = dup_str(builtin->signature);
         entry->doc = dup_str(builtin->doc);
         entry->group = builtin->group;
@@ -253,7 +255,7 @@ static Closure *root_of(Closure *closure) {
 }
 
 // Every documentable name: the global bindings except internal ones, then
-// the table's unbound special forms. Sorted.
+// the table's unbound special forms and literals. Sorted.
 static NameList all_names(Closure *closure) {
     Closure *global = root_of(closure);
     NameList list = {0};
@@ -267,7 +269,7 @@ static NameList all_names(Closure *closure) {
         names_add(&list, utstring_body(v->key), utstring_len(v->key));
     }
     for (size_t i = 0; i < builtin_doc_count; i++) {
-        if (builtin_docs[i].kind == DOC_SPECIAL_FORM) {
+        if (builtin_docs[i].kind == DOC_SPECIAL_FORM || builtin_docs[i].kind == DOC_LITERAL) {
             names_add(&list, builtin_docs[i].name, strlen(builtin_docs[i].name));
         }
     }
@@ -678,7 +680,7 @@ static bool write_index(Closure *global, const char *dir) {
     if (out != NULL) {
         fputs(GENERATED_NOTE, out);
         fputs("# Lyra reference\n\n"
-              "Every built-in name: special forms, functions, macros and values. "
+              "Every built-in name: special forms, functions, macros, values and literals. "
               "From a terminal, `lyra doc NAME` shows one entry and `lyra doc --all` lists "
               "them all; in the REPL, `(doc name)` shows one.\n\n"
               "## Groups\n\n", out);
@@ -732,11 +734,18 @@ Value *intrinsic_doc(GC *gc, Closure *closure, Value *args) {
         list_length(name) == 2) {
         name = list_index(name, 1);
     }
+    FILE *out = intrinsic_print_stream();
+    // A literal is a value by the time `doc` sees it: (doc true), (doc nil)
+    const char *literal = value_literal_name(name);
+    if (literal != NULL) {
+        doc_print(out, closure, literal);
+        fflush(out);
+        return NIL;
+    }
     if (name->type != TYPE_SYMBOL || !symbol_is_interned(name)) {
         lyra_panic("doc expects a name, as in (doc foldl), but got %s",
                    utstring_body(repr(gc, name)));
     }
-    FILE *out = intrinsic_print_stream();
     const char *key = utstring_body(name->data.as_symbol);
     if (!doc_print(out, closure, key)) {
         doc_print_not_found(out, closure, key);

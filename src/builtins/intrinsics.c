@@ -37,6 +37,30 @@ static void pattern_bind_vars(GC *gc, Closure *closure, Value *pattern, Value *v
 // Argument validation helpers (defined below, before the arithmetic intrinsics)
 static void expect_arity(const char *name, Value *args, int n);
 
+// Binding a literal (#93). `true`, `false`, `nil`, `inf` and `-inf` read as
+// values, not symbols, so a binding form meets the value itself. A symbol
+// spelled like a reserved word (the rest name of `*true`, or `@"true"`) is
+// refused too: the bare word could never refer to it.
+static void reject_reserved_key(const char *key, size_t len, void *ctx) {
+    (void)ctx;
+    if (!reader_is_reserved_word(key, len)) return;
+    if (len == 3 && memcmp(key, "nan", 3) == 0) {
+        lyra_panic("`nan` is reserved and can't be bound: Lyra has no NaN");
+    }
+    lyra_panic("`%.*s` is a literal and can't be bound", (int)len, key);
+}
+
+void reject_literal_binding(Value *target) {
+    const char *literal = value_literal_name(target);
+    if (literal != NULL) {
+        lyra_panic("`%s` is a literal and can't be bound", literal);
+    }
+    if (target->type == TYPE_SYMBOL && symbol_is_interned(target)) {
+        UT_string *name = target->data.as_symbol;
+        reject_reserved_key(utstring_body(name), utstring_len(name), NULL);
+    }
+}
+
 Value *process_params(GC *gc, Value *params) {
     // Process parameter list to convert *name to TYPE_VARIADIC_MARKER
     Value *processed_params = NIL;
@@ -105,6 +129,7 @@ Value *process_params(GC *gc, Value *params) {
                 list_push(gc, param, &processed_params);
             }
         } else {
+            reject_literal_binding(param);
             lyra_panic("invalid parameter: %s", utstring_body(repr(gc, param)));
         }
     }
@@ -189,6 +214,7 @@ Value *intrinsic_lambda(GC *gc, Closure *closure, Value *args) {
 
     Value *processed_params = process_params(gc, list_head(args));
     check_params_unique(processed_params);
+    walk_param_names(processed_params, reject_reserved_key, NULL);
 
     Value *result = make_derived_function(
         gc,
@@ -243,6 +269,7 @@ Value *intrinsic_define(GC *gc, Closure *closure, Value *args) {
     // args->cdr->car = value expression (to be evaluated)
 
     expect_arity("define", args, 2);
+    reject_literal_binding(list_head(args));
     if (list_head(args)->type != TYPE_SYMBOL) {
         lyra_panic("define expects a symbol as its name, but got %s",
                    utstring_body(repr(gc, list_head(args))));
@@ -260,6 +287,7 @@ Value *intrinsic_define(GC *gc, Closure *closure, Value *args) {
 
 Value *intrinsic_define_macro(GC *gc, Closure *closure, Value *args) {
     expect_arity("define-macro", args, 2);
+    reject_literal_binding(list_head(args));
     if (list_head(args)->type != TYPE_SYMBOL) {
         lyra_panic("define-macro expects a symbol as its name, but got %s",
                    utstring_body(repr(gc, list_head(args))));
@@ -1347,6 +1375,7 @@ static size_t pattern_symbol_count(Value *pattern) {
 }
 
 static void check_pattern_unique(Value *pattern);
+static void walk_pattern_names(Value *pattern, NameVisitor visit, void *ctx);
 
 Value *intrinsic_match(GC *gc, Closure *closure, Value *args) {
     if (list_length(args) < 2) {
@@ -1359,6 +1388,7 @@ Value *intrinsic_match(GC *gc, Closure *closure, Value *args) {
         Value *clause = list_head(c);
         if (clause->type == TYPE_CONS && !is_nil(clause)) {
             check_pattern_unique(list_head(clause));
+            walk_pattern_names(list_head(clause), reject_reserved_key, NULL);
         }
     }
 

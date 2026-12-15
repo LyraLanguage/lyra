@@ -573,9 +573,12 @@ static Value *load_module(GC *gc, Closure *program, Value *chain, Value *path, V
     return frame_env;
 }
 
+// Whether `list` holds the symbol `sym`. Elements that aren't symbols are
+// skipped: `import` checks for repeats before it has checked the later
+// names' types, and symbol_eq reads both as symbols.
 static bool symbol_list_contains(Value *list, Value *sym) {
     for (; !is_nil(list); list = list_tail(list)) {
-        if (symbol_eq(list_head(list), sym)) return true;
+        if (list_head(list)->type == TYPE_SYMBOL && symbol_eq(list_head(list), sym)) return true;
     }
     return false;
 }
@@ -649,6 +652,7 @@ Value *intrinsic_import(GC *gc, Closure *closure, Value *args) {
             lyra_panic("import expects a list of names to import, but got %s", utstring_body(repr(gc, names)));
         }
         Value *name = list_head(rest);
+        reject_literal_binding(name);  // import binds each name (#93)
         if (name->type != TYPE_SYMBOL) {
             lyra_panic("import expects symbols to import, but got %s", utstring_body(repr(gc, name)));
         }
@@ -701,6 +705,7 @@ Value *intrinsic_export(GC *gc, Closure *closure, Value *args) {
     // the module's load
     for (Value *rest = args; !is_nil(rest); rest = list_tail(rest)) {
         Value *name = list_head(rest);
+        reject_literal_binding(name);  // nothing can define it, so say why (#93)
         if (name->type != TYPE_SYMBOL) {
             lyra_panic("export expects symbols, but got %s", utstring_body(repr(gc, name)));
         }

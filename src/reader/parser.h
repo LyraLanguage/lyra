@@ -12,7 +12,8 @@ typedef enum TokenType {
     TOKEN_RPAREN,                    // )
     TOKEN_NUMBER,                    // 123, 3.14
     TOKEN_STRING,                    // "hello"
-    TOKEN_SYMBOL,                    // foo, +, lambda
+    TOKEN_SYMBOL,                    // foo, +, lambda (and the literals true, nil, inf, ...)
+    TOKEN_ESCAPED_SYMBOL,            // @"any name" (#93)
     TOKEN_QUOTE,                     // '
     TOKEN_QUASIQUOTE_BACKTICK,       // `
     TOKEN_UNQUOTE_COMMA,             // ,
@@ -84,3 +85,14 @@ Value *parse(GC *gc, const char *input);
 // plain token scan (comments and strings respected; stops quietly at a lexer
 // error). The REPL uses it to indent its continuation prompt.
 size_t parse_open_depth(const char *data, size_t length);
+
+// Whether `name` (`len` bytes) is one of the words the reader gives a meaning
+// other than a symbol (#93): the literals `true`, `false`, `nil`, `inf`,
+// `-inf`, and the reserved `nan`, which is a read error.
+bool reader_is_reserved_word(const char *name, size_t len);
+
+// Whether the interned symbol named `name` (`len` bytes, no NUL) reads back
+// from its bare name as that same symbol. If not (a reserved word, a name
+// with a delimiter, one that would lex as a number or a quote prefix, the
+// empty name, ...), repr prints it in the escaped form `@"..."` (#93).
+bool reader_symbol_name_is_bare(const char *name, size_t len);

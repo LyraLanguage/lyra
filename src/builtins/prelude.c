@@ -53,9 +53,7 @@ void prelude(GC *gc, Closure *closure) {
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, closure);
 
-    define_intrinsic_value(gc, closure, "true", TRUE);
-    define_intrinsic_value(gc, closure, "false", FALSE);
-    define_intrinsic_value(gc, closure, "nil", NIL);
+    // `true`, `false`, `nil`, `inf` and `-inf` are reader literals (#93), not bindings.
 
     define_intrinsic_macro(gc, closure, "lambda", &intrinsic_lambda);
     define_intrinsic_macro(gc, closure, "if", &intrinsic_if);
