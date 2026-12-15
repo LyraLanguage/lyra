@@ -1,12 +1,13 @@
 // Property tests for value printing (#187, #194), over generated values.
 //
 //  1. Round trip:  reading `repr v` gives back a value equal to v. Floats come back
-//     bit for bit. Plain values (ints, floats, strings, symbols, nested lists) are
-//     compared straight after `read`. true/false, dicts and sets are documented
-//     exceptions (src/types/README.md, printing): `read` doesn't evaluate, so they come back as
-//     the symbols and `(dict ...)`/`(set ...)` lists, and the printed text has to be
-//     evaluated to rebuild them. Those are generated as top-level values or nested in
-//     other dicts and sets only, never inside a list (a quoted list can't hold them).
+//     bit for bit. Plain values (ints, floats including inf, booleans, strings, symbols
+//     with any name, `@"..."` included, and nested lists) are compared straight after
+//     `read`. Dicts and sets are documented exceptions (src/types/README.md, printing):
+//     `read` doesn't evaluate, so they come back as `(dict ...)`/`(set ...)` lists, and
+//     the printed text has to be evaluated to rebuild them. Those are generated as
+//     top-level values or nested in other dicts and sets only, never inside a list (a
+//     quoted list can't hold them).
 //  2. `string` agrees with `repr`: for a value that is not a string, symbol or int,
 //     `(string v)` is `(repr v)`, and so is every non-string, non-symbol, non-int element
 //     nested in a collection. Strings, symbols and ints keep their bare text.
@@ -102,13 +103,27 @@ static Value *gen_string(GC *gc) {
 
 // The punctuation in REST (`: . ~ ^ $ & %`) and `//` are unsettled under #85; a change to the
 // symbol rules may need to update this alphabet.
-// Symbols a reader reads back as themselves: a letter, then letters, digits and the usual
-// punctuation; and the operator names. Odd names (spaces, a leading digit) are #85's.
+// Mostly symbols that print bare: a letter, then letters, digits and the usual punctuation;
+// and the operator names. Sometimes a name that only the escaped form `@"..."` can write
+// (#93): a reserved word, the empty name, or any bytes but NUL.
 static Value *gen_symbol(GC *gc) {
     static const char *OPS[] = {"+", "-", "*", "/", "<", "<=", "<<", "<-", ">=", "->", "=", "x"};
+    static const char *ODD[] = {"true", "false", "nil", "inf", "-inf", "nan", "", "1x", "-1", "'a",
+                                "`a", ",a", "<ab", "a b", "a\"b", "a#b", "a;b", "(", ")", "@", "@\"",
+                                "\\", "\n", "\t", "\r", "a\xc3\xa9"};
     static const char REST[] = "abcdefghijklmnopqrstuvwxyz0123456789-_+*/<>=!?%&$.:~^";
     char name[16];
-    if (rng_below(6) == 0) {
+    uint32_t pick = rng_below(12);
+    if (pick == 0) {
+        UT_string *s = gc_alloc_string(gc);
+        utstring_printf(s, "%s", ODD[rng_below(sizeof ODD / sizeof *ODD)]);
+        return make_symbol(gc, s);
+    }
+    if (pick == 1) {
+        size_t n = rng_below(8);
+        for (size_t i = 0; i < n; i++) name[i] = (char)(1 + rng_below(255));  // any byte but NUL
+        name[n] = 0;
+    } else if (pick == 2) {
         strcpy(name, OPS[rng_below(sizeof OPS / sizeof *OPS)]);
     } else {
         size_t n = 1 + rng_below(8);
@@ -126,7 +141,7 @@ static float gen_float_value(void) {
         case 0: return (float)((int)rng_below(2001) - 1000) / 10.0f;
         case 1: return (float)((int)rng_below(2001) - 1000);
         case 2: { static const float S[] = {0.0f, -0.0f, FLT_MAX, -FLT_MAX, FLT_MIN, -FLT_MIN, FLT_TRUE_MIN, 0.1f, 1.0f / 3.0f,
-                                            16777216.0f, 1e10f, 1e-10f, 3.1415927f};
+                                            16777216.0f, 1e10f, 1e-10f, 3.1415927f, INFINITY, -INFINITY};
                   return S[rng_below(sizeof S / sizeof *S)]; }
         default: {
             for (;;) {  // any bit pattern that is a number
@@ -148,11 +163,11 @@ static Value *gen_int(GC *gc) {
     }
 }
 
-// A value `read` alone gives back: no true/false, dicts or sets anywhere inside.
+// A value `read` alone gives back: no dicts or sets anywhere inside.
 // Floats can be dict keys and set members too, since they are never NaN (#218).
 static Value *gen_plain(GC *gc, int depth) {
     switch (rng_below(depth > 0 ? 6 : 4)) {
-        case 0: return gen_int(gc);
+        case 0: return rng_below(4) == 0 ? (rng_below(2) ? TRUE : FALSE) : gen_int(gc);
         case 1: return make_float(gc, gen_float_value());
         case 2: return gen_string(gc);
         case 3: return gen_symbol(gc);
@@ -171,8 +186,8 @@ static Value *gen_key(GC *gc, int depth) {
     return gen_plain(gc, depth);
 }
 
-// A value whose printed text must be evaluated to rebuild it: true/false, dicts and
-// sets, which may nest. Their parts are plain values (a quoted list holds no dict).
+// A value whose printed text must be evaluated to rebuild it: dicts and sets, which
+// may nest (and, at the top, true/false, which also read back as themselves). Their parts are plain values (a quoted list holds no dict).
 static Value *gen_evaluable(GC *gc, int depth) {
     uint32_t pick = rng_below(depth > 0 ? 5 : 2);
     if (pick == 0) return rng_below(2) ? TRUE : FALSE;

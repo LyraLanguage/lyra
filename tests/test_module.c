@@ -554,6 +554,42 @@ START_TEST(test_spellings_are_one_module)
 }
 END_TEST
 
+// The reader's literals (#93) work as values in a module, and neither import
+// nor export can bind one, or a symbol spelled like one.
+START_TEST(test_import_export_literals)
+{
+    dir("modt_lit");
+    write_file("modt_lit/vals.lyra",
+               "(define flags (list true false nil inf -inf))\n"
+               "(fn truthy (x) (match x (false 'no) (nil 'no) (_ 'yes)))\n"
+               "(export flags truthy)\n");
+    write_file("modt_lit/deftrue.lyra", "(define @\"true\" 1)\n(export @\"true\")\n");
+    write_file("modt_lit/exptrue.lyra", "(define a 1)\n(export a true)\n");
+    write_file("modt_lit/expnan.lyra", "(export @\"nan\")\n");
+    Interp in; interp_init(&in);
+    run(&in, "(import \"modt_lit/vals.lyra\" (flags truthy))");
+    ASSERT_REPR(&in, "flags", "(true false () inf -inf)");
+    ASSERT_REPR(&in, "(map truthy (list true false nil 0))", "(yes no no yes)");
+    // Importing a literal, or a symbol spelled like one, is refused before loading
+    ASSERT_PANICS(&in, "(import \"modt_lit/vals.lyra\" (true))", "`true` is a literal and can't be bound");
+    ASSERT_PANICS(&in, "(import \"modt_lit/vals.lyra\" (flags nil))", "`nil` is a literal and can't be bound");
+    ASSERT_PANICS(&in, "(import \"modt_lit/vals.lyra\" (@\"inf\"))", "`inf` is a literal and can't be bound");
+    ASSERT_PANICS(&in, "(import \"modt_lit/vals.lyra\" (@\"nan\"))",
+                  "`nan` is reserved and can't be bound: Lyra has no NaN");
+    ASSERT_PANICS(&in, "(import \"modt_lit/nonexistent.lyra\" (false))", "`false` is a literal and can't be bound");
+    // A non-symbol after a name: the repeat check used to read it as a symbol and crash
+    ASSERT_PANICS(&in, "(import \"modt_lit/vals.lyra\" (flags 5))", "import expects symbols to import, but got 5");
+    // A module can't define one to export it, nor export one
+    ASSERT_PANICS(&in, "(import \"modt_lit/deftrue.lyra\" (a))", "`true` is a literal and can't be bound");
+    ASSERT_PANICS(&in, "(import \"modt_lit/exptrue.lyra\" (a))", "`true` is a literal and can't be bound");
+    ASSERT_PANICS(&in, "(import \"modt_lit/expnan.lyra\" (a))",
+                  "`nan` is reserved and can't be bound: Lyra has no NaN");
+    ASSERT_REPR(&in, "(list true false nil)", "(true false ())");
+    interp_free(&in);
+    cleanup();
+}
+END_TEST
+
 static Suite *module_suite(void) {
     Suite *s = suite_create("Module");
     TCase *tc = tcase_create("Module");
@@ -576,6 +612,7 @@ static Suite *module_suite(void) {
     tcase_add_test(tc, test_import_errors);
     tcase_add_test(tc, test_bookkeeping_out_of_reach);
     tcase_add_test(tc, test_spellings_are_one_module);
+    tcase_add_test(tc, test_import_export_literals);
     suite_add_tcase(s, tc);
     return s;
 }

@@ -182,6 +182,15 @@ file(WRITE "${WORK}/semicolon.lyra" "(print 1)\n(+ 1 2) ; an old-style comment\n
 run("file: ; is a syntax error that points to #, and nothing runs" EXPECT_STATUS 1 EXPECT_OUT ""
     EXPECT_ERR_CONTAINS "is not a comment (line 2, column 9): Lyra comments start with '#'"
     ARGS semicolon.lyra)
+run("-c: nan is a syntax error, since Lyra has no NaN (#93)" EXPECT_STATUS 1
+    EXPECT_ERR_CONTAINS "Syntax error: nan is not a value (line 1, column 9): Lyra has no NaN; a float operation whose result would be NaN panics instead"
+    ARGS -c "(list 1 nan)")
+run("-c: binding a literal names it (#93)" EXPECT_STATUS 1
+    EXPECT_ERR_CONTAINS "panic: `true` is a literal and can't be bound"
+    ARGS -c "(define true 5)")
+run("-c: an escaped symbol prints escaped (#93)" EXPECT_STATUS 0
+    EXPECT_OUT "(@\"true\" @\"a b\" true)"
+    ARGS -c "(print (repr (list (symbol \"true\") '@\"a b\" true)))")
 run("-c: a printed function can't be read back" EXPECT_STATUS 1
     EXPECT_ERR_CONTAINS "Syntax error: <function> is a printed value that can't be read back (line 1, column 7): functions, macros, unique symbols and other values with no source form print as <...>, so no symbol may start with '<' and a letter"
     ARGS -c "(list <function> 1)")

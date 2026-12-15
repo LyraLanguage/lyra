@@ -228,3 +228,7 @@ struct Value {
 /// @brief The one equality, shared by `=` and `match` (defined in value.c).
 /// Different types are never equal; see types/README.md.
 bool values_equal(Value *a, Value *b);
+
+/// @brief How `v` is written if it is one of the reader's named literals
+/// (#93): "true", "false", "nil" (the empty list), "inf" or "-inf"; else NULL.
+const char *value_literal_name(Value *v);

@@ -5,6 +5,7 @@
 #include "types/champ.h"
 #include "panic/stack_guard.h"
 #include <string.h>
+#include <math.h>
 
 // The one equality: used by `=`, literal patterns and ,expr value patterns
 // in `match`, and by dict/set key lookup, so they can't drift apart.
@@ -57,4 +58,11 @@ bool values_equal(Value *a, Value *b) {
             // Functions, macros, evaluation contexts: identity
             return a == b;
     }
+}
+
+const char *value_literal_name(Value *v) {
+    if (is_nil(v)) return "nil";
+    if (v->type == TYPE_BOOLEAN) return v->data.as_boolean ? "true" : "false";
+    if (v->type == TYPE_FLOAT && isinf(v->data.as_float)) return v->data.as_float < 0 ? "-inf" : "inf";
+    return NULL;
 }

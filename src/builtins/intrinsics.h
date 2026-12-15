@@ -141,3 +141,8 @@ Value *intrinsic_bytes(GC *gc, Closure *closure, Value *args);
 Value *intrinsic_from_bytes(GC *gc, Closure *closure, Value *args);
 Value *intrinsic_join(GC *gc, Closure *closure, Value *args);
 Value *intrinsic_repr(GC *gc, Closure *closure, Value *args);
+
+// Panic if `target`, about to be bound, is a reader literal (`true`, `nil`,
+// `inf`, ...) or an interned symbol spelled like a reserved word (#93). Every
+// binding form calls it (intrinsics.c, intrinsics_module.c).
+void reject_literal_binding(Value *target);

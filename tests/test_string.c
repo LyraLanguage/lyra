@@ -596,18 +596,55 @@ START_TEST(test_repr_float_roundtrip)
 }
 END_TEST
 
-// Known limits, pinned so a change is noticed (open questions, #74, #93):
-// `missing` prints as `<unique missing>`, which doesn't read (so `read` returns
-// `missing`, its failure value, and the check below holds only by accident),
-// and `true`/`false` read back as symbols.
+// Known limit, pinned so a change is noticed (#128): `missing` prints as
+// `<unique missing>`, which doesn't read (so `read` returns `missing`, its
+// failure value, and the check below holds only by accident).
 START_TEST(test_repr_read_roundtrip_limits)
 {
     Interp in; interp_init(&in);
     ck_assert(run_true(&in, "(= (read-many (repr missing)) missing)"));
-    // `true`/`false` are variables, not literals: `read` gives the symbol, and
-    // evaluating it gives the boolean back.
-    ck_assert(!roundtrips(&in, "true"));
-    ck_assert(run_true(&in, "(= (%eval-string (repr true)) true)"));
+    interp_free(&in);
+}
+END_TEST
+
+// The reader's literals (#93) and symbols with any name round-trip: `true`
+// and the others read as values, and a symbol whose name the reader can't
+// produce bare prints as `@"..."`.
+START_TEST(test_repr_read_roundtrip_literals_and_escaped_symbols)
+{
+    Interp in; interp_init(&in);
+    const char *exprs[] = {
+        "true", "false", "nil", "inf", "-inf", "'(true false nil inf -inf)", "(list true '(false))",
+        "(symbol \"true\")", "(symbol \"false\")", "(symbol \"nil\")", "(symbol \"inf\")",
+        "(symbol \"-inf\")", "(symbol \"nan\")", "(symbol \"\")", "(symbol \"a b\")",
+        "(symbol \"a\\nb\")", "(symbol \"q\\\"r\")", "(symbol \"back\\\\slash\")",
+        "(symbol \"1x\")", "(symbol \"-1\")", "(symbol \"'a\")", "(symbol \"<ab\")",
+        "(symbol \"a;b\")", "(symbol \"a#b\")", "(symbol \"(\")", "(symbol \"@\\\"\")",
+        "(list (symbol \"x y\") 'z)", "'@x", "'@", "'-", "'a@b",
+    };
+    for (size_t i = 0; i < sizeof exprs / sizeof *exprs; i++) {
+        ck_assert_msg(roundtrips(&in, exprs[i]), "round trip failed for %s", exprs[i]);
+    }
+    // The escaped form names the same symbol as the bare one where both exist
+    ck_assert(run_true(&in, "(= '@\"foo\" 'foo)"));
+    ck_assert(run_true(&in, "(= (symbol \"true\") '@\"true\")"));
+    ck_assert(run_true(&in, "(not (= '@\"true\" true))"));
+    ck_assert(run_true(&in, "(is-symbol '@\"nil\")"));
+    // What prints bare and what prints escaped
+    assert_repr(&in, "(symbol \"foo\")", "foo");
+    assert_repr(&in, "'@\"foo\"", "foo");
+    assert_repr(&in, "(symbol \"true\")", "@\"true\"");
+    assert_repr(&in, "(symbol \"nan\")", "@\"nan\"");
+    assert_repr(&in, "(symbol \"\")", "@\"\"");
+    assert_repr(&in, "(symbol \"a b\")", "@\"a b\"");
+    assert_repr(&in, "(symbol \"a\\tb\")", "@\"a\\tb\"");
+    assert_repr(&in, "(symbol \"1x\")", "@\"1x\"");
+    assert_repr(&in, "(symbol \"-nan\")", "-nan");
+    assert_repr(&in, "(symbol \"@x\")", "@x");
+    assert_repr(&in, "(list nil true -inf)", "(() true -inf)");
+    // `string` and `print` keep a symbol's bare name at the top level
+    ck_assert(run_true(&in, "(= (string (symbol \"a b\")) \"a b\")"));
+    ck_assert(run_true(&in, "(= (string (list (symbol \"a b\"))) \"(@\\\"a b\\\")\")"));
     interp_free(&in);
 }
 END_TEST
@@ -865,6 +902,7 @@ static Suite *string_suite(void) {
     tcase_add_test(tc, test_repr_read_roundtrip);
     tcase_add_test(tc, test_repr_float_roundtrip);
     tcase_add_test(tc, test_repr_read_roundtrip_limits);
+    tcase_add_test(tc, test_repr_read_roundtrip_literals_and_escaped_symbols);
     tcase_add_test(tc, test_symbol_rejects_nul);
     tcase_add_test(tc, test_unique_rejects_nul);
     tcase_add_test(tc, test_paths_reject_nul);
