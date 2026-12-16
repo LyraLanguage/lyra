@@ -49,6 +49,7 @@ Where things are tested:
 |---|---|
 | `test_eval.c` | evaluation, special forms, macros and per-call-site expansion, quasiquote, recursion, tail calls, frames, `match`, print, panics, the stack guard, GC under deep and long data |
 | `test_module.c` | file modules: `import`/`export`, module scope, re-export, cycles, paths and libraries, loading once, the definitions-only rule, the Q9 gap |
+| `test_module_fuzz.c` | seeded fuzz of the loader against a reference model: random module graphs (load order, loaded once, cycles, hoisting, faults, values bound), malformed `import`/`export` forms, path normalization; `LYRA_MODULE_FUZZ_ITERS`, `_SEED`, `_MODS` and `_TRACE` run more or show the scenarios |
 | `test_eval_env.c` | `%make-eval-env`/`%eval`: isolation, persistence, hygiene, tail position, GC, `import` in a context |
 | `test_parser.c` | lexing and parsing: literals and bounds, `true`/`nil`/`inf` and the `nan` error, `@"..."` escaped symbols, `#` comments, the `;` and `<letter` errors, NUL bytes, positions across forms, line endings, unbalanced-paren diagnostics, nesting depth |
 | `test_reader_fuzz.c` | seeded fuzz of the reader against a small reference model |
