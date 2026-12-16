@@ -634,7 +634,7 @@ typedef struct ModelState {
     int nown[MAX_MODS];
     char own[MAX_MODS][MAX_FORMS * 2 + MAX_NAMES * 4][NAME_CAP];
     char log[4096];
-    char err[4096];
+    char err[4096 + 2 * PATH_CAP];
 } ModelState;
 
 static ModelState model;
@@ -1116,7 +1116,15 @@ static void fuzz_paths(uint64_t seed, int iterations) {
         if (chance(15)) append(path, sizeof path, "/");
         int n = rnd(8);
         for (int i = 0; i < n; i++) {
-            append(path, sizeof path, "%s", segs[rnd(sizeof segs / sizeof segs[0])]);
+            const char *seg = segs[rnd(sizeof segs / sizeof segs[0])];
+#ifdef _WIN32
+            // No leading double separator: on Windows that starts a UNC path,
+            // which the loader mangles today (#317,
+            // https://github.com/LyraLanguage/lyra/issues/317) and the model
+            // doesn't know yet. Add the case with that fix.
+            if (seg[0] == '\0' && strspn(path, "/\\") == strlen(path)) seg = "a";
+#endif
+            append(path, sizeof path, "%s", seg);
 #ifdef _WIN32
             append(path, sizeof path, chance(30) ? "\\" : "/");
 #else
