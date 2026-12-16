@@ -52,7 +52,11 @@ fi
 # after LANG_TIMEOUT seconds from inside the container, so a runaway program
 # dies even if the client that started it is gone.
 if [ -z "$IN_TIMEOUT" ]; then
-    IN_TIMEOUT=1 exec timeout -s KILL "${LANG_TIMEOUT:-60}" "$0" "$@"
+    # `timeout 0` means no limit, so refuse anything but a positive integer.
+    case ${LANG_TIMEOUT:-} in
+        ""|*[!0-9]*|0*) echo "run.sh: LANG_TIMEOUT must be a positive integer (seconds), got '${LANG_TIMEOUT:-}'" >&2; exit 64 ;;
+    esac
+    IN_TIMEOUT=1 exec timeout -s KILL "$LANG_TIMEOUT" "$0" "$@"
 fi
 d=$(mktemp -d /tmp/snippet.XXXXXX)
 cd "$d"

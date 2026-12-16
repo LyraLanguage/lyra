@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 import time
+import uuid
 import tempfile
 import unittest
 
@@ -44,6 +45,17 @@ class LangTest(unittest.TestCase):
                 lang.read_source(arg)
         self.assertEqual(lang.read_source("(println 1.5)"), b"(println 1.5)")
 
+    def test_footer_says_timeout_only_when_the_time_was_used(self):
+        self.assertEqual(lang.classify(0, 1.0, 60), "# exit 0")
+        self.assertEqual(lang.classify(3, 1.0, 60), "# exit 3")
+        self.assertEqual(lang.classify(137, 60.4, 60), "# timed out after 60s")
+        self.assertIn("likely out of memory", lang.classify(137, 2.9, 60))
+
+    def test_timeout_below_one_is_rejected(self):
+        for bad in ("0", "-3"):
+            with self.assertRaises(SystemExit):
+                lang.main(["go", "x", "--timeout", bad])
+
 
 def image_built():
     try:
@@ -53,15 +65,34 @@ def image_built():
 
 
 @unittest.skipUnless(image_built(), "needs Docker and the built image (lang.py --build)")
+class ContainerTest(unittest.TestCase):
+    def test_run_sh_refuses_a_missing_zero_or_bad_timeout(self):
+        for val in (None, "0", "-1", "abc", "5s"):
+            env = ["-e", f"LANG_TIMEOUT={val}"] if val is not None else []
+            r = subprocess.run(["docker", "run", "--rm", "--network", "none"] + env + [lang.IMAGE, "go", "run"],
+                               input=b"", capture_output=True)
+            self.assertEqual(r.returncode, 64, (val, r.stderr))
+
+    def test_oom_is_not_reported_as_a_timeout(self):
+        src = 'x = []\nwhile true; push!(x, zeros(UInt8, 10^8)); end'
+        r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "lang.py"),
+                            "julia", "-", "--timeout", "120", "--memory", "300m"],
+                           input=src, capture_output=True, text=True)
+        self.assertNotIn("timed out", r.stdout)
+
+
+@unittest.skipUnless(image_built(), "needs Docker and the built image (lang.py --build)")
 class KilledClientTest(unittest.TestCase):
     def test_container_dies_when_the_client_is_killed(self):
         """A runaway program stops on its own timeout even if lang.py is killed first."""
         me = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lang.py")
-        p = subprocess.Popen([sys.executable, me, "julia", "while true end", "--timeout", "8"],
+        prefix = "lyra-lang-test-" + uuid.uuid4().hex[:8] + "-"
+        p = subprocess.Popen([sys.executable, me, "julia", "while true end", "--timeout", "8",
+                              "--name-prefix", prefix],
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
         def containers():
-            r = subprocess.run(["docker", "ps", "-q", "--filter", "name=lyra-lang-"],
+            r = subprocess.run(["docker", "ps", "-q", "--filter", f"name={prefix}"],
                                capture_output=True, text=True)
             return r.stdout.split()
 

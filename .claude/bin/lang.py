@@ -32,11 +32,13 @@ import os
 import re
 import subprocess
 import sys
+import time
 import uuid
 
 sys.dont_write_bytecode = True  # no __pycache__ in .claude/bin
 
 IMAGE = "lyra-langs:latest"
+NAME_PREFIX = "lyra-lang-"
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 DOCKERFILE_DIR = os.path.join(ROOT, "tools", "langs")
 BUILD_CMD = "python .claude/bin/lang.py --build"
@@ -75,20 +77,32 @@ def container_args(memory):
             "--cap-drop", "ALL", "--security-opt", "no-new-privileges"]
 
 
-def run_in_container(lang, mode, source, timeout, memory):
-    """Run `run.sh lang mode` with `source` on stdin. Returns (exit code, timed_out)."""
-    name = "lyra-lang-" + uuid.uuid4().hex[:12]
+def classify(code, elapsed, timeout):
+    """The footer line for a finished run: a timeout only if the time was really used up."""
+    if code == 137:
+        if elapsed >= timeout - 1:
+            return f"# timed out after {timeout}s"
+        return "# killed (exit 137, likely out of memory)"
+    return f"# exit {code}"
+
+
+def run_in_container(lang, mode, source, timeout, memory, prefix=NAME_PREFIX):
+    """Run `run.sh lang mode` with `source` on stdin. Returns (exit code, footer line)."""
+    name = prefix + uuid.uuid4().hex[:12]
+    start = time.monotonic()
     # The container also kills the program after `timeout` seconds itself
     # (LANG_TIMEOUT, in run.sh), so it dies even if this client is killed first.
     cmd = ["docker"] + container_args(memory) + ["--name", name, "-e", f"LANG_TIMEOUT={timeout}", IMAGE, lang, mode]
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE)
     try:
         p.communicate(source, timeout=timeout + 10)
-        # 137 is `timeout -s KILL` firing inside the container.
-        return (124, True) if p.returncode == 137 else (p.returncode, False)
+        elapsed = time.monotonic() - start
+        code = p.returncode
+        # 137 is SIGKILL: `timeout -s KILL` firing in the container, or the OOM killer.
+        return (124 if code == 137 and elapsed >= timeout - 1 else code), classify(code, elapsed, timeout)
     except subprocess.TimeoutExpired:
         p.kill()
-        return 124, True
+        return 124, f"# timed out after {timeout}s"
     finally:
         docker(["rm", "-f", name], capture_output=True)
 
@@ -121,7 +135,8 @@ def main(argv=None):
     ap.add_argument("source", nargs="?", help="a file, the source text itself, or - for stdin")
     ap.add_argument("--versions", action="store_true", help="list the languages and versions")
     ap.add_argument("--build", action="store_true", help="build the image from tools/langs/")
-    ap.add_argument("--timeout", type=int, default=60, help="seconds before the run is killed (default 60)")
+    ap.add_argument("--timeout", type=int, default=60, help="seconds before the run is killed, at least 1 (default 60)")
+    ap.add_argument("--name-prefix", default=NAME_PREFIX, help=argparse.SUPPRESS)  # for tests
     ap.add_argument("--memory", default="2g", help="container memory limit (default 2g)")
     ap.add_argument("--quiet", action="store_true", help="omit the version header and exit-code footer")
     a = ap.parse_args(argv)
@@ -132,6 +147,8 @@ def main(argv=None):
         except FileNotFoundError:
             sys.exit("lang: `docker` is not installed or not on the PATH.")
         return r.returncode
+    if a.timeout < 1:
+        ap.error("--timeout must be at least 1 second")
     check_docker()
     if a.versions:
         _, langs, _ = capture("list", "run")
@@ -149,11 +166,9 @@ def main(argv=None):
     source = read_source(a.source)
     if not a.quiet:
         print(f"# ran it: {version}", flush=True)
-    code, timed_out = run_in_container(lang, "run", source, a.timeout, a.memory)
-    if timed_out:
-        print(f"# timed out after {a.timeout}s", flush=True)
-    elif not a.quiet:
-        print(f"# exit {code}", flush=True)
+    code, footer = run_in_container(lang, "run", source, a.timeout, a.memory, a.name_prefix)
+    if not a.quiet or not footer.startswith("# exit"):
+        print(footer, flush=True)  # a timeout or kill is shown even with --quiet
     return code
 
 
