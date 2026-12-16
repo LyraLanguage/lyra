@@ -359,6 +359,16 @@ END_TEST
 // stack is shrunk by raising the guard's limit, over a sweep of budgets fine
 // enough to land inside each parse; some budgets must succeed and some
 // overflow, or the sweep missed the window it is for.
+//
+// Under LYRA_GC_STRESS every allocation collects, so each `%make-eval-env`
+// (a whole prelude) is slow; the sweep takes coarser steps there, and the
+// ordinary build keeps the fine ones that land inside each parse.
+#ifdef LYRA_GC_STRESS
+#define STACK_SWEEP_STEP 512
+#else
+#define STACK_SWEEP_STEP 64
+#endif
+
 static void sweep_near_stack_limit(const char *src) {
     Interp in; interp_init(&in);
     Value *form = parse(&in.gc, src);
@@ -366,7 +376,7 @@ static void sweep_near_stack_limit(const char *src) {
     GC_ROOT(&in.gc, form);
     uintptr_t saved = exec_context_current()->stack_guard_limit;
     int worked = 0, overflowed = 0;
-    for (int budget = 2048; budget <= 96 * 1024; budget += 64) {
+    for (int budget = 2048; budget <= 96 * 1024; budget += STACK_SWEEP_STEP) {
         bool panicked = false;
         PanicHandler handler;
         panic_push(&handler, &in.gc);
@@ -425,9 +435,14 @@ static Suite *eval_env_suite(void) {
     tcase_add_test(tc, test_eval_import_in_context);
     tcase_add_test(tc, test_import_is_hygienic);
     tcase_add_test(tc, test_eval_string_renamed);
-    tcase_add_test(tc, test_make_eval_env_near_stack_limit);
-    tcase_add_test(tc, test_eval_string_near_stack_limit);
     suite_add_tcase(s, tc);
+
+    // Each sweep runs ~1500 evaluations (a prelude each, for %make-eval-env)
+    TCase *sweeps = tcase_create("EvalEnvStackSweeps");
+    tcase_set_timeout(sweeps, 60);
+    tcase_add_test(sweeps, test_make_eval_env_near_stack_limit);
+    tcase_add_test(sweeps, test_eval_string_near_stack_limit);
+    suite_add_tcase(s, sweeps);
     return s;
 }
 
