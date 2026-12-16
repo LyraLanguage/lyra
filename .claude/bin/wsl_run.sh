@@ -3,6 +3,7 @@
 # Linux filesystem and run a command there. wsl.py calls it; agents don't.
 #
 #   wsl_run.sh GIT_DIR SHA BASE VCPKG NAME KEEP -- CMD...
+#   wsl_run.sh --clean
 #
 #   GIT_DIR  the Windows checkout's common git dir, as a Windows path (C:/...)
 #   SHA      the commit to check out
@@ -11,61 +12,73 @@
 #   NAME     the run directory's name, unique per run
 #   KEEP     failure (keep the run dir if CMD fails), always, or never
 #
+# --clean removes every run directory and vcpkg checkout that no run is using.
+#
 # State lives under ${XDG_CACHE_HOME:-~/.cache}/lyra-wsl:
-#   mirror.git      bare repo that the Windows checkout's commits are fetched
-#                   into, so each run reads only new objects from /mnt/c
+#   mirror.git      bare repo the Windows checkout's commits are fetched into.
+#                   Each fetched commit keeps a ref, refs/lyra-wsl/<sha>, so a
+#                   later fetch negotiates against them and reads only the new
+#                   objects from /mnt/c. The newest $LYRA_WSL_MIRROR_REFS refs
+#                   (by commit date) are kept, and the mirror is repacked and
+#                   pruned once it has more than $LYRA_WSL_MIRROR_PACKS packs.
 #   vcpkg/<commit>  vcpkg checkouts, bootstrapped, one per submodule commit
 #   runs/<NAME>     one clone per run, removed afterwards (see KEEP); runs
 #                   older than two days are swept at the start of every run
 # vcpkg's own binary cache (~/.cache/vcpkg/archives) keeps built packages
-# across runs. Shared state is written under flock, so concurrent runs from
-# different worktrees are safe; each run has a directory of its own.
+# across runs.
+#
+# Locks (flock; the kernel drops them when a process dies, so none go stale):
+#   mirror.lock       held while writing to or reading from mirror.git
+#   runs/NAME.lock    held by run NAME for its whole life
+#   vcpkg/C.lock      shared by every run using vcpkg C, exclusive to create it
+# --clean and the sweep remove only what they can lock exclusively, so they
+# never pull a tree out from under a live run.
+
+MIRROR_REFS=${LYRA_WSL_MIRROR_REFS:-200}
+MIRROR_PACKS=${LYRA_WSL_MIRROR_PACKS:-20}
 
 main() {
     set -euo pipefail
+    local state=${XDG_CACHE_HOME:-$HOME/.cache}/lyra-wsl
+    mkdir -p "$state/runs" "$state/vcpkg"
+    if [ "${1:-}" = --clean ]; then
+        remove_unused "$state/runs" -1
+        remove_unused "$state/vcpkg" -1
+        echo "wsl: cleaned $state/runs and $state/vcpkg"
+        return 0
+    fi
+
     local git_dir=$1 sha=$2 base=$3 vcpkg=$4 name=$5 keep=$6
     shift 6
     [ "${1:-}" = "--" ] && shift
+    local run=$state/runs/$name
 
-    local state=${XDG_CACHE_HOME:-$HOME/.cache}/lyra-wsl
-    local mirror=$state/mirror.git run=$state/runs/$name
-    mkdir -p "$state/runs" "$state/vcpkg"
-    find "$state/runs" -mindepth 1 -maxdepth 1 -type d -mtime +1 -exec rm -rf {} + 2>/dev/null || true
+    remove_unused "$state/runs" 1
+    exec 7>"$run.lock"
+    flock -n 7
 
     local src
     src=$(wslpath -u "$git_dir")
     local wants=("$sha")
     [ "$base" != - ] && wants+=("$base")
-    # Fetch by commit id: the Windows repo may have no ref naming the commit
-    # (a detached worktree HEAD), so upload-pack must allow any wanted id.
-    (
-        flock 9
-        [ -d "$mirror" ] || git init --quiet --bare "$mirror"
-        local missing=()
-        local w
-        for w in "${wants[@]}"; do
-            git -C "$mirror" cat-file -e "$w^{commit}" 2>/dev/null || missing+=("$w")
-        done
-        if [ ${#missing[@]} -gt 0 ]; then
-            git -C "$mirror" -c gc.auto=0 fetch --quiet --no-tags --no-write-fetch-head \
-                --upload-pack="git -c safe.directory='*' -c uploadpack.allowAnySHA1InWant=true upload-pack" \
-                "$src" "${missing[@]}"
-        fi
-    ) 9>"$state/mirror.lock"
-
-    if [ "$vcpkg" != - ]; then
-        ensure_vcpkg "$state" "$vcpkg"
-        export VCPKG_ROOT=$state/vcpkg/$vcpkg
-    fi
-
     local refspecs=("$sha:refs/heads/run")
     [ "$base" != - ] && refspecs+=("$base:refs/remotes/origin/main")
-    rm -rf "$run"
-    git init --quiet "$run"
-    git -C "$run" fetch --quiet --no-tags --no-write-fetch-head \
-        --upload-pack="git -c uploadpack.allowAnySHA1InWant=true upload-pack" \
-        "$mirror" "${refspecs[@]}"
+    (
+        flock 9
+        update_mirror "$state/mirror.git" "$src" "${wants[@]}"
+        # The clone reads the mirror under the lock too, so a repack or
+        # prune never runs while a clone is fetching.
+        rm -rf "$run"
+        git init --quiet "$run"
+        git -C "$run" fetch --quiet --no-tags --no-write-fetch-head \
+            "$state/mirror.git" "${refspecs[@]}"
+    ) 9>"$state/mirror.lock"
     git -C "$run" -c advice.detachedHead=false checkout --quiet --detach "$sha"
+
+    if [ "$vcpkg" != - ]; then
+        use_vcpkg "$state/vcpkg" "$vcpkg"
+        export VCPKG_ROOT=$state/vcpkg/$vcpkg
+    fi
 
     local status=0
     (cd "$run" && "$@") || status=$?
@@ -74,31 +87,91 @@ main() {
         echo "wsl: kept the run directory $run"
         echo "     from Windows: \\\\wsl.localhost\\${WSL_DISTRO_NAME:-<distro>}$(echo "$run" | tr / '\\')"
     else
-        rm -rf "$run"
+        rm -rf "$run" "$run.lock"
     fi
     return $status
 }
 
-# A shallow vcpkg checkout at commit $2, bootstrapped, under $1/vcpkg/$2.
-# Built in a temporary directory and renamed into place, under a lock, so a
-# concurrent run either waits or finds it complete.
-ensure_vcpkg() {
-    local state=$1 commit=$2
-    local dest=$state/vcpkg/$commit
-    [ -x "$dest/vcpkg" ] && return 0
-    (
-        flock 8
-        [ -x "$dest/vcpkg" ] && exit 0
-        local tmp=$dest.tmp
-        rm -rf "$tmp"
-        echo "wsl: fetching vcpkg $commit (once per vcpkg commit)" >&2
-        git init --quiet "$tmp"
-        git -C "$tmp" fetch --quiet --depth 1 https://github.com/microsoft/vcpkg "$commit"
-        git -C "$tmp" -c advice.detachedHead=false checkout --quiet --detach FETCH_HEAD
-        "$tmp/bootstrap-vcpkg.sh" -disableMetrics >&2
-        rm -rf "$dest"
-        mv "$tmp" "$dest"
-    ) 8>"$state/vcpkg.lock"
+# Fetch commits $3... from repo $2 into bare repo $1, each under a ref of its
+# own. The caller holds mirror.lock.
+update_mirror() {
+    local mirror=$1 src=$2
+    shift 2
+    [ -d "$mirror" ] || git init --quiet --bare "$mirror"
+    local refspecs=() w
+    for w in "$@"; do
+        if git -C "$mirror" cat-file -e "$w^{commit}" 2>/dev/null; then
+            git -C "$mirror" update-ref "refs/lyra-wsl/$w" "$w"
+        else
+            refspecs+=("+$w:refs/lyra-wsl/$w")
+        fi
+    done
+    if [ ${#refspecs[@]} -gt 0 ]; then
+        # Fetch by commit id: the Windows repo may have no ref naming the
+        # commit (a detached worktree HEAD), so upload-pack must allow any id.
+        git -C "$mirror" -c gc.auto=0 fetch --quiet --no-tags --no-write-fetch-head \
+            --upload-pack="git -c safe.directory='*' -c uploadpack.allowAnySHA1InWant=true upload-pack" \
+            "$src" "${refspecs[@]}"
+    fi
+    # Keep the newest refs, and never the ones this run needs.
+    local old ref
+    old=$(git -C "$mirror" for-each-ref --sort=-committerdate --format='%(refname)' refs/lyra-wsl/ \
+        | tail -n +$((MIRROR_REFS + 1)))
+    for ref in $old; do
+        for w in "$@"; do
+            [ "$ref" = "refs/lyra-wsl/$w" ] && continue 2
+        done
+        git -C "$mirror" update-ref -d "$ref"
+    done
+    local packs
+    packs=$(find "$mirror/objects/pack" -name '*.pack' 2>/dev/null | wc -l)
+    if [ "$packs" -gt "$MIRROR_PACKS" ]; then
+        git -C "$mirror" -c gc.reflogExpire=now -c gc.pruneExpire=now gc --quiet
+    fi
+}
+
+# Remove each directory in $1 (with its .lock) that no live run holds and
+# that is older than $2 days (-1: any age).
+remove_unused() {
+    local dir=$1 days=$2 d
+    for d in "$dir"/*/; do
+        [ -d "$d" ] || continue
+        d=${d%/}
+        # A half-built vcpkg (C.tmp) belongs to C and its lock.
+        local owner=${d%.tmp}
+        [ "$days" -lt 0 ] || [ -n "$(find "$d" -maxdepth 0 -mtime +"$days")" ] || continue
+        (
+            flock -n 5 || { echo "wsl: skipped $d: in use" >&2; exit 0; }
+            rm -rf "$d"
+            [ -e "$owner" ] || [ -e "$owner.tmp" ] || rm -f "$owner.lock"
+        ) 5>>"$owner.lock"
+    done
+}
+
+# Make sure $1/$2 is a bootstrapped vcpkg checkout at commit $2, then hold a
+# shared lock on it (fd 6) for the rest of the run, so --clean leaves it be.
+# It is built in a temporary directory and renamed into place under the
+# exclusive lock, so a concurrent run either waits or finds it complete.
+use_vcpkg() {
+    local dest=$1/$2
+    exec 6>>"$dest.lock"
+    while :; do
+        flock -s 6
+        [ -x "$dest/vcpkg" ] && return 0
+        flock -x 6
+        if [ ! -x "$dest/vcpkg" ]; then
+            local tmp=$dest.tmp
+            rm -rf "$tmp"
+            echo "wsl: fetching vcpkg $2 (once per vcpkg commit)" >&2
+            git init --quiet "$tmp"
+            git -C "$tmp" fetch --quiet --depth 1 https://github.com/microsoft/vcpkg "$2"
+            git -C "$tmp" -c advice.detachedHead=false checkout --quiet --detach FETCH_HEAD
+            "$tmp/bootstrap-vcpkg.sh" -disableMetrics >&2
+            rm -rf "$dest"
+            mv "$tmp" "$dest"
+        fi
+        # Back to shared; converting may briefly drop the lock, so check again.
+    done
 }
 
 # Called last, so bash has read the whole file before running any of it: the

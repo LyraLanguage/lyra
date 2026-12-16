@@ -11,8 +11,8 @@ yourself), and Python 3 on Windows. No pip packages.
                             VCPKG_ROOT set to vcpkg at the submodule's commit
   wsl.py run --no-tree -- CMD
                             run CMD in WSL, in the home directory, with no clone
-  wsl.py clean              remove every run directory and the vcpkg checkouts
-                            (vcpkg's binary cache is kept)
+  wsl.py clean              remove the run directories and vcpkg checkouts that
+                            no run is using (vcpkg's binary cache is kept)
 
 The clone is of the commit, not the working tree: commit (a WIP commit will
 do) before running. It lives on the Linux filesystem, never under /mnt/c,
@@ -193,8 +193,8 @@ def cmd_run(args):
 
 
 def cmd_clean(args):
-    return stream(wsl_cmd("sh", "-c", 'd="${XDG_CACHE_HOME:-$HOME/.cache}/lyra-wsl"; '
-                          'rm -rf "$d/runs" "$d/vcpkg" && echo "removed $d/runs and $d/vcpkg"'))
+    script = to_wsl_path(os.path.join(HERE, "wsl_run.sh"))
+    return stream(wsl_cmd("bash", "-c", 'exec bash "$(wslpath -u "$0")" --clean', script))
 
 
 def main(argv=None):
@@ -207,7 +207,7 @@ def main(argv=None):
     r.add_argument("--no-tree", action="store_true",
                    help="no clone: run in the WSL home directory")
     r.add_argument("cmd", nargs=argparse.REMAINDER)
-    sub.add_parser("clean", help="remove run directories and vcpkg checkouts")
+    sub.add_parser("clean", help="remove unused run directories and vcpkg checkouts")
     args = p.parse_args(argv)
     if args.action == "run" and args.cmd[:1] == ["--"]:
         args.cmd = args.cmd[1:]
