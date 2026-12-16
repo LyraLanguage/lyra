@@ -5,12 +5,18 @@
 # Table of languages and how to add one: .claude/README.md, "Other languages".
 #
 # Everything is pinned: the base image by digest, upstream downloads by version
-# and sha256, Debian packages by the Debian release the digest is (trixie).
+# and sha256, Debian packages by the snapshot.debian.org date the base image was built from,
+# Gleam and Rust packages by exact version and lock file, opam packages by an opam-repository commit.
 # The image holds only what running needs, with dependencies pre-fetched,
 # because lang.py runs it with no network.
 
 # --- build-only stage: Janet is built from source -----------------------------
 FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS janet-build
+# Debian packages come from the dated snapshot the base image itself was built from, not the
+# live archive, so a rebuild gets the same versions.
+ARG DEBIAN_SNAPSHOT=20261123T000000Z
+RUN sed -i "s|http://deb.debian.org/debian-security|http://snapshot.debian.org/archive/debian-security/${DEBIAN_SNAPSHOT}|; s|http://deb.debian.org/debian$|http://snapshot.debian.org/archive/debian/${DEBIAN_SNAPSHOT}|" /etc/apt/sources.list.d/debian.sources \
+ && echo 'Acquire::Check-Valid-Until "false";' > /etc/apt/apt.conf.d/99snapshot
 RUN apt-get update && apt-get install -y --no-install-recommends build-essential ca-certificates curl
 ARG JANET_VERSION=1.43.1
 ARG JANET_SHA256=01e82762eac894af315db2e1e0cecdf3a935a27e2cde79ec1b8840a8a5ae0e85
@@ -22,7 +28,13 @@ RUN curl -fsSL -o janet.tar.gz https://github.com/janet-lang/janet/archive/refs/
 # --- the image ---------------------------------------------------------------
 FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 
-# Languages from Debian trixie: versions are those of the pinned base's archive
+# Debian packages come from the dated snapshot the base image itself was built from, not the
+# live archive, so a rebuild gets the same versions.
+ARG DEBIAN_SNAPSHOT=20261123T000000Z
+RUN sed -i "s|http://deb.debian.org/debian-security|http://snapshot.debian.org/archive/debian-security/${DEBIAN_SNAPSHOT}|; s|http://deb.debian.org/debian$|http://snapshot.debian.org/archive/debian/${DEBIAN_SNAPSHOT}|" /etc/apt/sources.list.d/debian.sources \
+ && echo 'Acquire::Check-Valid-Until "false";' > /etc/apt/apt.conf.d/99snapshot
+
+# Languages from Debian trixie: versions are those of the pinned snapshot
 # (SBCL 2.5.2, Chez Scheme 10.0.0, Erlang/OTP 27, Elixir 1.18, Go 1.24, Rust 1.85,
 # OCaml 5.3, JDK 21); `lang.py --versions` prints what the image really has.
 # gcc is for Rust and Go's linkers.
@@ -90,7 +102,7 @@ ARG GLEAM_SHA256=2ba2afb66ca9f6dcc01a4a6e9169b6942963bad6483bec9571ddc078cfe6f41
 RUN fetch https://github.com/gleam-lang/gleam/releases/download/v${GLEAM_VERSION}/gleam-v${GLEAM_VERSION}-x86_64-unknown-linux-musl.tar.gz ${GLEAM_SHA256} /tmp/gleam.tgz \
  && tar xzf /tmp/gleam.tgz -C /usr/local/bin && rm /tmp/gleam.tgz
 RUN mkdir -p /opt/gleam-template/src && cd /opt/gleam-template \
- && printf 'name = "snippet"\nversion = "0.0.0"\n[dependencies]\ngleam_stdlib = ">= 0.34.0"\n' > gleam.toml \
+ && printf 'name = "snippet"\nversion = "0.0.0"\n[dependencies]\ngleam_stdlib = "== 1.3.2"\n' > gleam.toml \
  && printf 'pub fn main() { Nil }\n' > src/snippet.gleam \
  && gleam deps download && gleam build \
  && chown -R lang /opt/gleam-template
@@ -208,12 +220,17 @@ RUN fetch https://github.com/coursier/coursier/releases/download/v${COURSIER_VER
  && rm /tmp/cs && tr ':' '\n' < /opt/jvm-libs/kotlin.cp /opt/jvm-libs/scala.cp | sed 's|.*/||' | sort -u
 
 # OCaml: Eio, from opam into a switch that uses the system OCaml, installed read-only under /opt.
+# opam's package list is the opam-repository tarball of one commit (checked by sha256), not the live repository.
 ARG EIO_VERSION=1.3
-RUN export OPAMROOT=/opt/opam OPAMYES=1 OPAMCONFIRMLEVEL=unsafe-yes \
- && opam init --bare --disable-sandboxing --no-setup \
+ARG OPAM_REPO_COMMIT=99157f95cc18f9d3acb2656ef92c1e0df67d1968
+ARG OPAM_REPO_SHA256=93501be69c721d3a436a25710d1a877f80e65a825055d72c8f8cef98c519f332
+RUN fetch https://github.com/ocaml/opam-repository/archive/${OPAM_REPO_COMMIT}.tar.gz ${OPAM_REPO_SHA256} /tmp/opam-repo.tgz \
+ && mkdir /tmp/opam-repo && tar xzf /tmp/opam-repo.tgz -C /tmp/opam-repo --strip-components=1 && rm /tmp/opam-repo.tgz \
+ && export OPAMROOT=/opt/opam OPAMYES=1 OPAMCONFIRMLEVEL=unsafe-yes \
+ && opam init --bare --disable-sandboxing --no-setup default /tmp/opam-repo \
  && opam switch create default ocaml-system \
  && eval "$(opam env)" && opam install eio_main.${EIO_VERSION} \
- && opam clean -a -c -r && rm -rf /opt/opam/download-cache /opt/opam/repo/*/packages
+ && opam clean -a -c -r && rm -rf /opt/opam/download-cache /opt/opam/repo/*/packages /tmp/opam-repo
 
 COPY run.sh /opt/lang/run.sh
 RUN chmod +x /opt/lang/run.sh

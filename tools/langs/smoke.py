@@ -63,6 +63,7 @@ SNIPPETS = {
     "haskell+async": 'import Control.Concurrent.Async\nimport Control.Concurrent.STM\nmain :: IO ()\nmain = do\n  tv <- newTVarIO (0 :: Int)\n  a <- async (atomically (writeTVar tv 1))\n  wait a\n  v <- readTVarIO tv\n  putStrLn ("hello from haskell+async " ++ show v)\n',
     "scala+cats-effect": 'import cats.effect.{IO, IOApp}\nobject snippet extends IOApp.Simple { def run: IO[Unit] = IO.println("hello from scala+cats-effect") }\n',
     "scala+zio": 'import zio.*\nobject snippet extends ZIOAppDefault { def run = Console.printLine("hello from scala+zio") }\n',
+    "lean+partial-main": 'partial def main : IO Unit := IO.println "hello from lean+partial-main"\n',
     "ocaml+eio": '#use "topfind";;\n#require "eio_main";;\nlet () = Eio_main.run @@ fun _env -> print_endline "hello from ocaml+eio"\n',
 }
 

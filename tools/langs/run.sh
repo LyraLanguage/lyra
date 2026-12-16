@@ -124,7 +124,8 @@ case $lang in
     c)       cat > snippet.c; gcc -o snippet snippet.c -lm; exec ./snippet ;;
     cpp)     cat > snippet.cpp; g++ -std=c++23 -o snippet snippet.cpp; exec ./snippet ;;
     python)  cat > snippet.py; exec python3 snippet.py ;;
-    java)    # A source file with a main class runs directly (JEP 330 / 512).
+    java)    # JDK 21 launches a source file (JEP 330) by running the first top-level class it declares,
+             # which must have a `main`. (Instance main methods, JEP 512, need JDK 25.)
              cat > Snippet.java; exec java Snippet.java ;;
     kotlin)  cat > snippet.kt
              kotlinc -cp "$KOTLIN_CP" snippet.kt -include-runtime -d snippet.jar
@@ -153,7 +154,17 @@ case $lang in
              tsc --noEmit --strict --target es2023 --module nodenext --moduleResolution nodenext --lib es2023,dom snippet.ts
              exec node snippet.ts ;;
     lean)    cat > snippet.lean
-             if grep -q '^def main' snippet.lean; then exec lean --run snippet.lean; else exec lean snippet.lean; fi ;;
+             # With a `main` (def, partial def, unsafe def, private def, and so on) run it. Without one,
+             # only `#eval`, `#check` and `#print` produce output; if there is none, say so rather than
+             # print nothing and exit 0, which would read as a run.
+             if grep -Eq '^[[:space:]]*(@\[[^]]*\][[:space:]]*)?((partial|unsafe|private|protected|noncomputable)[[:space:]]+)*def[[:space:]]+main([^A-Za-z0-9_'"'"']|$)' snippet.lean; then
+                 exec lean --run snippet.lean
+             fi
+             lean snippet.lean > out.txt 2>&1; code=$?; cat out.txt
+             if [ "$code" = 0 ] && [ ! -s out.txt ]; then
+                 echo "lean: the file defines no main and prints nothing (#eval, #check, #print); add \`def main : IO Unit\` to run something" >&2; exit 1
+             fi
+             exit $code ;;
     roc)     # Apps need a platform; basic-cli 0.29.0 is cached, so only its URL works offline.
              # roc writes into its cache, so link the pre-filled one into /tmp.
              mkdir -p /tmp/roc-cache/roc/tmp
