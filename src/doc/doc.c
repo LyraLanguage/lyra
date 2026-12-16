@@ -714,10 +714,13 @@ static bool write_index(Closure *global, const char *dir) {
 
 bool doc_write_markdown(Closure *global, const char *dir) {
     global = root_of(global);
+    // The index goes first: if `dir` can't be written to, that is one error,
+    // not one per page.
+    if (!write_index(global, dir)) return false;
     PageWriter w = {global, dir, NULL, NULL, true};
     visit_entries(global, visit_write_page, &w);
     close_page(&w);
-    return write_index(global, dir) && w.ok;
+    return w.ok;
 }
 
 // ---- (doc name) ------------------------------------------------------------
