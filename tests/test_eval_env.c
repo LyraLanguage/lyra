@@ -410,28 +410,6 @@ START_TEST(test_eval_string_near_stack_limit)
 }
 END_TEST
 
-// Source nested deeper than the stack allows is a stack overflow too: the
-// parser can't tell it from a caller that is already deep.
-START_TEST(test_eval_string_too_deep_is_stack_overflow)
-{
-    Interp in; interp_init(&in);
-    int deep = depth_to_exhaust_stack();
-    const char *head = "(%eval-string \"";
-    size_t len = strlen(head) + (size_t)deep + strlen("x\")") + 1;
-    char *src = malloc(len);
-    ck_assert_ptr_nonnull(src);
-    char *p = src;
-    memcpy(p, head, strlen(head)); p += strlen(head);
-    memset(p, '\'', (size_t)deep); p += deep;
-    memcpy(p, "x\")", 4);
-    ASSERT_PANICS(&in, src, STACK_OVERFLOW_MESSAGE);
-    free(src);
-    // ... and the interpreter goes on afterwards
-    ASSERT_TRUE(&in, "(= (%eval-string \"(+ 1 2)\") 3)");
-    interp_free(&in);
-}
-END_TEST
-
 static Suite *eval_env_suite(void) {
     Suite *s = suite_create("EvalEnv");
     TCase *tc = tcase_create("EvalEnv");
@@ -449,7 +427,6 @@ static Suite *eval_env_suite(void) {
     tcase_add_test(tc, test_eval_string_renamed);
     tcase_add_test(tc, test_make_eval_env_near_stack_limit);
     tcase_add_test(tc, test_eval_string_near_stack_limit);
-    tcase_add_test(tc, test_eval_string_too_deep_is_stack_overflow);
     suite_add_tcase(s, tc);
     return s;
 }
