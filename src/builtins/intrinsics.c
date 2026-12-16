@@ -21,6 +21,7 @@
 #include "platform/platform_dir.h"
 #include "platform/platform_file.h"
 #include "panic/panic.h"
+#include "panic/stack_guard.h"
 #include "cli/program_args.h"
 
 // Enable debug output with -DDEBUG_LAMBDA
@@ -1037,9 +1038,11 @@ Value *intrinsic_eval_string(GC *gc, Closure *closure, Value *args) {
         ParseStatus status;
         Value *ast = parse_next(gc, &src, &status, false);
         if (status == PARSE_EOF) break;
+        // parse_next has returned (and freed its tokens) by now, so
+        // panicking here can't leak parser memory. Running out of stack
+        // is a stack overflow, not a parse error (#316).
+        if (status == PARSE_TOO_DEEP) stack_guard_overflow();
         if (status != PARSE_OK) {
-            // parse_next has returned (and freed its tokens) by now, so
-            // panicking here can't leak parser memory.
             lyra_panic("%%eval-string: parse error");
         }
         result = eval_s_expr(gc, closure, ast);

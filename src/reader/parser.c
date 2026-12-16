@@ -34,6 +34,10 @@ static bool diagnostics_enabled = true;
 // each parse_next_impl. It becomes PARSE_INCOMPLETE.
 static bool hit_end_of_input = false;
 
+// Set when the current parse failed because the stack guard tripped; reset
+// by each parse_next_impl. It becomes PARSE_TOO_DEEP.
+static bool hit_stack_limit = false;
+
 static void parse_diag(const char *fmt, ...) {
     if (!diagnostics_enabled) return;
     va_list ap;
@@ -825,6 +829,7 @@ static Value* parse_expr(GC *gc, Lexer *lex, Token *current) {
     if (stack_guard_exhausted()) {
         parse_diag("Parse error: nesting too deep (line %zu, column %zu)\n",
                    current->line, current->column);
+        hit_stack_limit = true;
         free_token(current);
         return NULL;
     }
@@ -881,6 +886,7 @@ void parse_source_init(ParseSource *src, const char *data, size_t length) {
 
 static Value *parse_next_impl(GC *gc, ParseSource *src, ParseStatus *status) {
     hit_end_of_input = false;
+    hit_stack_limit = false;
     skip_whitespace(src);
     form_start = *src;  // for report_unclosed
     Token tok = next_token(src);
@@ -892,7 +898,12 @@ static Value *parse_next_impl(GC *gc, ParseSource *src, ParseStatus *status) {
     }
 
     Value *result = parse_expr(gc, src, &tok);
-    if (status) *status = result ? PARSE_OK : hit_end_of_input ? PARSE_INCOMPLETE : PARSE_ERROR;
+    if (status) {
+        *status = result             ? PARSE_OK
+                  : hit_stack_limit  ? PARSE_TOO_DEEP
+                  : hit_end_of_input ? PARSE_INCOMPLETE
+                                     : PARSE_ERROR;
+    }
     return result;
 }
 
