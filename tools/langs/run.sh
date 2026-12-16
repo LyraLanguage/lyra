@@ -154,15 +154,17 @@ case $lang in
              tsc --noEmit --strict --target es2023 --module nodenext --moduleResolution nodenext --lib es2023,dom snippet.ts
              exec node snippet.ts ;;
     lean)    cat > snippet.lean
-             # With a `main` (def, partial def, unsafe def, private def, and so on) run it. Without one,
-             # only `#eval`, `#check` and `#print` produce output; if there is none, say so rather than
-             # print nothing and exit 0, which would read as a run.
-             if grep -Eq '^[[:space:]]*(@\[[^]]*\][[:space:]]*)?((partial|unsafe|private|protected|noncomputable)[[:space:]]+)*def[[:space:]]+main([^A-Za-z0-9_'"'"']|$)' snippet.lean; then
+             # With a `main` (def, partial def, unsafe def, with or without attributes), run it.
+             # Without one, only `#eval`, `#check` and `#print` produce output. A file that checks
+             # cleanly and prints nothing is not a run, so that is an error, not a silent exit 0.
+             if grep -Eq '^[[:space:]]*(@\[[^]]*\][[:space:]]*)?((partial|unsafe)[[:space:]]+)*def[[:space:]]+main([^A-Za-z0-9_'"'"']|$)' snippet.lean; then
                  exec lean --run snippet.lean
              fi
-             lean snippet.lean > out.txt 2>&1; code=$?; cat out.txt
+             # `|| code=$?`: under `set -e` a failing lean must not skip the `cat` that shows its errors.
+             code=0; lean snippet.lean > out.txt 2>&1 || code=$?
+             cat out.txt
              if [ "$code" = 0 ] && [ ! -s out.txt ]; then
-                 echo "lean: the file defines no main and prints nothing (#eval, #check, #print); add \`def main : IO Unit\` to run something" >&2; exit 1
+                 echo "lean: the file type-checked without errors, but there was no \`main\` to run and nothing was printed (#eval, #check, #print); add \`def main : IO Unit\` to run something" >&2; exit 1
              fi
              exit $code ;;
     roc)     # Apps need a platform; basic-cli 0.29.0 is cached, so only its URL works offline.

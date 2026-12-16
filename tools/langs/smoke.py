@@ -8,7 +8,7 @@ image or changing the Dockerfile:
 Prints pass/fail per language and exits non-zero if any fails. A language passes
 if its program prints `hello from <name>` and the header names a version. A key
 `lang+library` (rust+tokio) checks that a pre-installed library works offline.
-Add a language or a library by adding a snippet here. The seconds shown are
+Add a language or a library by adding a snippet here; `ERRORS` holds programs that must fail with their error text in the output. The seconds shown are
 cold-start run times, a guide for `--timeout`.
 """
 
@@ -68,21 +68,44 @@ SNIPPETS = {
 }
 
 
+# Programs that must fail, and the text of their error that must reach the output. A runner that
+# swallows a compiler's errors (as Lean's once did, under `set -e`) would pass every hello-world.
+ERRORS = {
+    "lean (type error)": ("lean", "theorem t : 1 + 1 = 3 := rfl\n", "error"),
+    "lean (nothing to run)": ("lean", "theorem t : 1 + 1 = 2 := rfl\n", "no `main` to run"),
+    "typescript (type error)": ("typescript", 'const n: number = "x";\nconsole.log(n);\n', "TS2322"),
+    "rust (compile error)": ("rust", "fn main() { let x: i32 = \"s\"; }\n", "mismatched types"),
+    "scala (compile error)": ("scala", "object snippet { def main(a: Array[String]): Unit = { val x: Int = \"s\" } }\n", "Found:"),
+}
+
+
+def run_one(lang, src):
+    t0 = time.time()
+    r = subprocess.run([sys.executable, LANG_PY, lang, "-", "--timeout", "180"], input=src,
+                       capture_output=True, text=True)
+    return r, time.time() - t0
+
+
 def main():
     failed = []
     for name, src in SNIPPETS.items():
-        lang = name.split("+")[0]
-        t0 = time.time()
-        r = subprocess.run([sys.executable, LANG_PY, lang, "-", "--timeout", "180"], input=src,
-                           capture_output=True, text=True)
-        secs = time.time() - t0
+        r, secs = run_one(name.split("+")[0], src)
         ok = r.returncode == 0 and f"hello from {name}" in r.stdout + r.stderr and r.stdout.startswith("# ran it: ")
         header = r.stdout.splitlines()[0] if r.stdout else r.stderr.strip()
         print(f"{'PASS' if ok else 'FAIL'}  {name:18} {secs:5.1f}s  {header}")
         if not ok:
             failed.append(name)
             print("      " + (r.stdout + r.stderr).strip().replace("\n", "\n      "))
-    print(f"\n{len(SNIPPETS) - len(failed)}/{len(SNIPPETS)} passed")
+    for name, (lang, src, text) in ERRORS.items():
+        r, secs = run_one(lang, src)
+        out = r.stdout + r.stderr
+        ok = r.returncode != 0 and text in out and "# exit 0" not in out
+        print(f"{'PASS' if ok else 'FAIL'}  {name:18} {secs:5.1f}s  fails with {text!r}")
+        if not ok:
+            failed.append(name)
+            print("      " + out.strip().replace("\n", "\n      "))
+    total = len(SNIPPETS) + len(ERRORS)
+    print(f"\n{total - len(failed)}/{total} passed")
     return 1 if failed else 0
 
 
