@@ -24,6 +24,12 @@ The model to follow is the re-evaluation of the compiler's blockers on #40: http
   - **Follow second-order effects:** what does this decision interact with that the briefing didn't mention, such as other open issues, the compiler (#40), tooling, the GC, concurrency?
   - **Look outside programming languages** when it fits: databases, OS practice, PL-usability studies, and designers' retrospectives (HOPL papers).
 
+## Running other languages
+
+A survey claim about how another language behaves is far stronger when you ran it. `python .claude/bin/lang.py <language> <file-or-source>` runs a snippet in a sandboxed container (no network, the repo not mounted) and prints the language and version it ran under; `--versions` lists what is available: Racket, Rhombus, Clojure, Julia, Zig, SBCL, Chez Scheme, Go, Rust, OCaml, Erlang, Elixir, Janet and Gleam. If the image isn't built, `lang.py` says how to build it (10 to 15 minutes, once). `.claude/README.md`, "Other languages", has the details and the version table. A language that is missing is a code change to `tools/langs/`, so propose it as an issue, don't work around it.
+
+**Mark each claim about another language's behaviour** as **ran it (Clojure 1.12.3)**, with the snippet and its output in the evidence, or as **from docs** with the link. Don't leave a claim unmarked, and don't write "ran it" for something you only read: #235's research held a wrong Erlang claim that running it would have caught. When docs and a run disagree, say so and trust the run, for that version.
+
 ## Research outside the repo
 
 Much of what Lyra needs next has been worked out elsewhere: closure conversion, shadow stacks, `musttail` versus trampolines, GC design, how other languages solved the same problem. Search the web when the question involves prior art, a compiler or runtime technique, or a performance claim you can't measure here. Use the web tools the harness gives you: WebSearch and WebFetch if you have them (load them with ToolSearch if they're deferred), otherwise the `web-fetch` agent.

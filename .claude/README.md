@@ -216,3 +216,40 @@ python .claude/bin/poll_github.py --interval 60 --exit-on-event
 It polls silently and exits as soon as it reports something, which wakes the coordinator exactly once. The coordinator handles the events and starts it again. A quiet stretch therefore costs no model tokens at all, so it can run all day while Ysanne is away. (Monitor would also work, but Monitor expires every 30 minutes, and each re-arm is a model turn.) Single failed polls go only to stderr. Five failures in a row produce a `[poller] failing` line and an exit, so a persistent problem still surfaces.
 
 Progress is saved in `poll_state.json` next to `GH_CONFIG_DIR`, so restarts neither drop nor repeat events. Only one poller can run per state file: it holds an OS lock on `poll_state.json.lock` and a second instance exits at once, naming the first one's pid (two instances split events between them, and one swallowed a merge on 2026-12-07, #150). The lock dies with its process, so a crash leaves nothing to clean up. The poller runs only while the Claude Code session is open. After a restart it reports everything since its last check.
+
+## Other languages (`lang.py`)
+
+Researchers cite how Clojure, Racket, Zig and others behave; `bin/lang.py` lets them run it instead of trusting docs (#297). It runs a snippet in a Docker image built from `tools/langs/Dockerfile`. Docker must be installed and running.
+
+```
+python .claude/bin/lang.py --build                 # once, 10 to 15 minutes, 4.9 GB on disk (1.2 GB compressed)
+python .claude/bin/lang.py clojure '(println (/ 1 3))'
+python .claude/bin/lang.py zig path/to/snippet.zig # a file, the source text itself, or - for stdin
+python .claude/bin/lang.py --versions
+python tools/langs/smoke.py                        # hello-world per language; local only, not CI
+```
+
+The output starts with `# ran it: <language and version>` and ends with `# exit N`, so a finding can cite "ran it (Clojure 1.12.3)". `--timeout S` (default 60) and `--memory` (default 2g) adjust the limits; `--quiet` drops the header and footer. A program is its own source: Go, Rust and Zig snippets need a `main`, Racket and Rhombus add `#lang racket` / `#lang rhombus` if there is no `#lang` line, and Gleam's `main` lives in `src/snippet.gleam` of a prepared project with `gleam_stdlib`. Aliases such as `clj`, `scheme` (Chez), `lisp` (SBCL) are in `lang.py`.
+
+**Sandbox.** The container runs with `--network none`, a read-only root filesystem, a 1 GB tmpfs `/tmp` (the only writable place), a memory limit, 512 processes, 2 CPUs, all capabilities dropped and a timeout that kills it. The repo is not mounted, and nothing else from the host is: the source goes in on stdin. This guards against accidents, not a determined attacker, so don't run code you haven't read.
+
+| Language | Version | From |
+|---|---|---|
+| Racket | 9.3 (CS) | upstream installer, sha256 pinned |
+| Rhombus | `rhombus-lib` from the Rhombus catalog, on Racket 9.3 | `raco pkg`; **not version-pinned** (the catalog is "current"), `lang.py` prints its checksum |
+| Clojure | 1.12.3, CLI 1.12.8.1686, on OpenJDK 21 | upstream installer, sha256 pinned; Clojure itself pre-fetched |
+| Julia | 1.13.5 | upstream tarball, sha256 pinned |
+| Zig | 0.17.1 | upstream tarball, sha256 pinned |
+| SBCL | 2.5.2 | Debian trixie |
+| Chez Scheme | 10.0.0 | Debian trixie |
+| Go | 1.24.4 | Debian trixie |
+| Rust | 1.85.1 (`rustc` only, no cargo) | Debian trixie |
+| OCaml | 5.3.0 | Debian trixie |
+| Erlang/OTP | 27 | Debian trixie |
+| Elixir | 1.18.3 | Debian trixie |
+| Janet | 1.43.1 | built from the pinned source tarball |
+| Gleam | 1.19.2 (compiles to Erlang) | upstream binary, sha256 pinned |
+
+The base image is pinned by digest, so the Debian packages are those of one trixie snapshot. **Chez over Guile** for the Scheme: Racket CS is built on Chez, so it is the Scheme closest to the Racket one researchers will already be running, and the implementation compiler work on Lyra is most likely to learn from. Koka is not included (no static release binary, it wants Haskell to build): a follow-up. The `lang.py --versions` output is the authority on versions, since the image records each at build time (`/opt/lang/versions`); keep this table in step.
+
+**Adding a language** touches three files, all under `tools/langs/`: the `Dockerfile` (install it pinned, with a sha256 for any download, and pre-fetch any dependency, since runs have no network; anything it writes at run time must go to `/tmp`, e.g. a cache directory set by an `export` in `run.sh`), `run.sh` (a name in `LANGS`, a `version` line and a `run` branch that reads the program from stdin), and `smoke.py` (a hello-world). Then rebuild, run `smoke.py`, and add a row above. Use a multi-stage build when the language needs a compiler only to build.
