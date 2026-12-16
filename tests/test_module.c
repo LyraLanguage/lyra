@@ -605,6 +605,11 @@ START_TEST(test_windows_unc_paths)
                   "import: could not open \"//?/Q:/m.lyra\"");
     ASSERT_PANICS(&in, "(import \"\\\\\\\\?\\\\UNC\\\\localhost\\\\nosuchshare_zz\\\\..\\\\m.lyra\" (x))",
                   "import: could not open \"//?/UNC/localhost/nosuchshare_zz/m.lyra\"");
+    // Odd edges, pinned literally: the share name is taken as written, even `..`; bare roots
+    ASSERT_PANICS(&in, "(import \"//localhost/../x.lyra\" (x))", "import: could not open \"//localhost/../x.lyra\"");
+    ASSERT_PANICS(&in, "(import \"//?/./x.lyra\" (x))", "import: could not open \"//?/./x.lyra\"");
+    ASSERT_PANICS(&in, "(import \"\\\\\\\\?\\\\\" (x))", "import: could not open \"//?/\"");
+    ASSERT_PANICS(&in, "(import \"//localhost\" (x))", "import: could not open \"//localhost\"");
     // A drive path still folds normally
     ASSERT_PANICS(&in, "(import \"Q:\\\\d\\\\..\\\\..\\\\m.lyra\" (x))", "import: could not open \"Q:/m.lyra\"");
     interp_free(&in);
@@ -639,7 +644,51 @@ START_TEST(test_windows_unc_entry_file_imports)
             }
         }
     }
+    else {
+        fprintf(stderr, "test_windows_unc_entry_file_imports: skipped (no admin share)\n");
+    }
     free(abs);
+    cleanup();
+}
+END_TEST
+
+// A directory deeper than MAX_PATH, created through `\\?\` (no registry setting
+// needed): the entry file and a relative import both open through the
+// normalized `//?/...` spelling, which must reach Windows as `\\?\`.
+START_TEST(test_windows_verbatim_long_path)
+{
+    dir("modt_long");
+    char *abs = platform_canonical_path("modt_long");
+    ck_assert_ptr_nonnull(abs);
+    char path[1500];
+    snprintf(path, sizeof path, "\\\\?\\%s", abs);
+    size_t base_len = strlen(path);
+    free(abs);
+    while (strlen(path) < 330) {
+        strcat(path, "\\dddddddddddddddddddddddddddddddddddddddd");
+        ck_assert_msg(_mkdir(path) == 0, "could not create %s", path);
+    }
+    char file[1600];
+    snprintf(file, sizeof file, "%s\\lib.lyra", path);
+    FILE *f = fopen(file, "wb");
+    ck_assert_msg(f != NULL, "could not create the long file");
+    fputs("(export x)\n(define x 9)\n", f);
+    fclose(f);
+    char entry[1700];
+    snprintf(entry, sizeof entry, "%s\\main.lyra", path);
+    Interp in; interp_init(&in);
+    module_set_entry_file(&in.gc, in.global, entry);
+    run(&in, "(import \"lib.lyra\" (x))");
+    ASSERT_REPR(&in, "x", "9");
+    interp_free(&in);
+    // Remove the deep tree, deepest first
+    char del[1600];
+    snprintf(del, sizeof del, "%s\\lib.lyra", path);
+    remove(del);
+    while (strlen(path) > base_len) {
+        _rmdir(path);
+        *strrchr(path, '\\') = '\0';
+    }
     cleanup();
 }
 END_TEST
@@ -668,6 +717,7 @@ static Suite *module_suite(void) {
 #ifdef _WIN32
     tcase_add_test(tc, test_windows_unc_paths);
     tcase_add_test(tc, test_windows_unc_entry_file_imports);
+    tcase_add_test(tc, test_windows_verbatim_long_path);
 #endif
     tcase_add_test(tc, test_bookkeeping_out_of_reach);
     tcase_add_test(tc, test_spellings_are_one_module);

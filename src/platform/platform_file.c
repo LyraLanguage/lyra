@@ -8,6 +8,16 @@
 #include <stdlib.h>
 #include <string.h>
 
+// Windows reads `//?/` as an ordinary path and normalizes it (so it stays
+// under MAX_PATH); only `\\?\` with backslashes is verbatim. The loader shows
+// `\\?\` paths as `//?/...`, so turn the separators back before opening.
+static void verbatim_backslashes(wchar_t *wpath) {
+    if (wcsncmp(wpath, L"//?/", 4) != 0) return;
+    for (wchar_t *c = wpath; *c; c++) {
+        if (*c == L'/') *c = L'\\';
+    }
+}
+
 FILE *platform_fopen_utf8(const char *path, const char *mode) {
     int wpath_len = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, NULL, 0);
     if (wpath_len <= 0) {
@@ -18,6 +28,7 @@ FILE *platform_fopen_utf8(const char *path, const char *mode) {
         return NULL;
     }
     MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wpath, wpath_len);
+    verbatim_backslashes(wpath);
 
     wchar_t wmode[16];
     size_t i = 0;
@@ -41,6 +52,7 @@ char *platform_canonical_path(const char *path) {
         return NULL;
     }
     MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wpath, wpath_len);
+    verbatim_backslashes(wpath);
     // Opening the file and asking for its final path resolves symlinks,
     // `..`, short (8.3) names and the case of every component.
     HANDLE file = CreateFileW(wpath, 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
