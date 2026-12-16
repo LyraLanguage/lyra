@@ -1738,10 +1738,10 @@ START_TEST(test_not_is_a_function)
     ck_assert_int_eq(eval_string(&gc, closure, "n")->data.as_int, 1);
 
     // Arity errors, directly and through apply.
-    ck_assert_panics(&gc, closure, "(not)", "not expects exactly one argument, but got 0");
-    ck_assert_panics(&gc, closure, "(not 1 2)", "not expects exactly one argument, but got 2");
-    ck_assert_panics(&gc, closure, "(apply not '())", "not expects exactly one argument, but got 0");
-    ck_assert_panics(&gc, closure, "(apply not '(1 2))", "not expects exactly one argument, but got 2");
+    ck_assert_panics(&gc, closure, "(not)", "not expects exactly 1 argument, but got 0");
+    ck_assert_panics(&gc, closure, "(not 1 2)", "not expects exactly 1 argument, but got 2");
+    ck_assert_panics(&gc, closure, "(apply not '())", "not expects exactly 1 argument, but got 0");
+    ck_assert_panics(&gc, closure, "(apply not '(1 2))", "not expects exactly 1 argument, but got 2");
 
     gc_free_all(&gc);
 }
@@ -2148,6 +2148,9 @@ START_TEST(test_literals_cannot_be_bound)
     ck_assert_panics(&gc, closure, "(define true (panic \"evaluated\"))", "`true` is a literal and can't be bound");
     // Other non-symbols keep their messages, and near-miss names bind fine
     ck_assert_panics(&gc, closure, "(define 5 1)", "define expects a symbol as its name, but got 5");
+    ck_assert_panics(&gc, closure, "(define (f x) x)",
+                     "define expects a symbol as its name, but got (f x); to define a function, write (fn f (...) ...)");
+    ck_assert_panics(&gc, closure, "(define (1 2) 3)", "define expects a symbol as its name, but got (1 2)");
     ck_assert_panics(&gc, closure, "(lambda (5) 1)", "invalid parameter: 5");
     assert_eval_repr(&gc, closure, "(let ((truex 1) (-nan 2) (nil? 3)) (list truex -nan nil?))",
                      "(1 2 3)");
@@ -2777,7 +2780,7 @@ START_TEST(test_panic_with_status)
     // Argument errors are ordinary panics (status 1)
     ck_assert_panics(&gc, closure, "(panic-with-status)", "panic-with-status expects at least 1 argument, but got 0");
     ck_assert_panics(&gc, closure, "(panic-with-status \"oops\")",
-                     "panic-with-status requires an int exit status, got \"oops\"");
+                     "panic-with-status expects an int exit status, but got \"oops\"");
     ck_assert_panics(&gc, closure, "(panic-with-status 0 \"ok?\")",
                      "panic-with-status exit status must be between 1 and 255, got 0");
     ck_assert_panics(&gc, closure, "(panic-with-status 256)",
@@ -2815,8 +2818,8 @@ START_TEST(test_panic_programmer_errors)
     ck_assert_panics(&gc, closure, "(\"s\" 2)", "not callable: \"s\"");
 
     // Arity and type errors in intrinsics
-    ck_assert_panics(&gc, closure, "(not)", "not expects exactly one argument, but got 0");
-    ck_assert_panics(&gc, closure, "(get-var 42)", "get-var requires a symbol argument");
+    ck_assert_panics(&gc, closure, "(not)", "not expects exactly 1 argument, but got 0");
+    ck_assert_panics(&gc, closure, "(get-var 42)", "get-var expects a symbol argument, but got 42");
     ck_assert_panics(&gc, closure, "(symbol \"a\" \"b\")", "symbol expects exactly 1 argument, but got 2");
     ck_assert_panics(&gc, closure, "(symbol)", "symbol expects exactly 1 argument, but got 0");
     ck_assert_panics(&gc, closure, "(gensym 1)", "gensym expects exactly 0 arguments, but got 1");
@@ -2825,8 +2828,13 @@ START_TEST(test_panic_programmer_errors)
     ck_assert_panics(&gc, closure, "(symbol 42)", "symbol: cannot convert 42 to a symbol");
     ck_assert_panics(&gc, closure, "(expand-macro-once)",
                      "expand-macro-once expects exactly 1 argument, but got 0");
-    ck_assert_panics(&gc, closure, "(load-file 42)", "load-file requires a string filename");
-    ck_assert_panics(&gc, closure, "(define-macro m 5)", "define-macro requires a function");
+    ck_assert_panics(&gc, closure, "(load-file 42)", "load-file expects a string filename, but got 42");
+    ck_assert_panics(&gc, closure, "(read-file 7)", "read-file expects a string path, but got 7");
+    ck_assert_panics(&gc, closure, "(write-file 7 \"x\")", "write-file expects a string path, but got 7");
+    ck_assert_panics(&gc, closure, "(write-file \"f\" 7)", "write-file expects a string to write, but got 7");
+    ck_assert_panics(&gc, closure, "(list-directory 7)", "list-directory expects a string path, but got 7");
+    ck_assert_panics(&gc, closure, "(%eval-string)", "%eval-string expects at least 1 argument, but got 0");
+    ck_assert_panics(&gc, closure, "(define-macro m 5)", "define-macro expects a function, but got 5");
     ck_assert_panics(&gc, closure, "(lambda (*xs y) xs)", "variadic parameter *xs must be the last parameter");
     ck_assert_panics(&gc, closure, "(lambda (1) 1)", "invalid parameter: 1");
     // `**` is reserved (#280), also in destructuring, fn, let-free macro definitions
@@ -2843,7 +2851,7 @@ START_TEST(test_panic_programmer_errors)
     // %eval-string: parse errors panic, and panics inside the evaluated code propagate
     ck_assert_panics(&gc, closure, "(%eval-string \"(+ 1\")", "%eval-string: parse error");
     ck_assert_panics(&gc, closure, "(%eval-string \"(panic \\\"inner\\\")\")", "inner");
-    ck_assert_panics(&gc, closure, "(%eval-string 1)", "%eval-string requires a string argument");
+    ck_assert_panics(&gc, closure, "(%eval-string 1)", "%eval-string expects a string argument, but got 1");
 
     gc_free_all(&gc);
 }
@@ -3204,8 +3212,8 @@ START_TEST(test_loud_comparison)
     ck_assert_panics(&gc, closure, "(<= 1 2 3)", "<= expects exactly 2 arguments, but got 3");
     ck_assert_panics(&gc, closure, "(> 1)", "> expects exactly 2 arguments, but got 1");
     ck_assert_panics(&gc, closure, "(>=)", ">= expects exactly 2 arguments, but got 0");
-    ck_assert_panics(&gc, closure, "(< 1 \"a\")", "< expects numbers, but got \"a\"");
-    ck_assert_panics(&gc, closure, "(> \"a\" 1)", "> expects numbers, but got \"a\"");
+    ck_assert_panics(&gc, closure, "(< 1 \"a\")", "< expects two numbers or two strings, but got 1 and \"a\"");
+    ck_assert_panics(&gc, closure, "(> \"a\" 1)", "> expects two numbers or two strings, but got \"a\" and 1");
     ck_assert_str_eq(eval_repr(&gc, closure, "(> \"b\" \"a\")"), "true");  // strings compare bytewise
     ck_assert_panics(&gc, closure, "(< 1 2.0)", "< cannot compare 1 and 2.0: mixed int and float");
 
@@ -3250,6 +3258,9 @@ START_TEST(test_loud_eval_and_special_forms)
     ck_assert_panics(&gc, closure, "(define)", "define expects exactly 2 arguments, but got 0");
     ck_assert_panics(&gc, closure, "(define x)", "define expects exactly 2 arguments, but got 1");
     ck_assert_panics(&gc, closure, "(define 5 1)", "define expects a symbol as its name, but got 5");
+    ck_assert_panics(&gc, closure, "(define (f x) x)",
+                     "define expects a symbol as its name, but got (f x); to define a function, write (fn f (...) ...)");
+    ck_assert_panics(&gc, closure, "(define (1 2) 3)", "define expects a symbol as its name, but got (1 2)");
     ck_assert_panics(&gc, closure, "(define-macro m)", "define-macro expects exactly 2 arguments, but got 1");
     ck_assert_panics(&gc, closure, "(lambda)", "lambda expects a parameter list");
 
