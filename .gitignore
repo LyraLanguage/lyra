@@ -28,3 +28,4 @@ __pycache__/
 # Fixture directories test_module writes into its working directory; a crashed
 # run skips their cleanup (tests/test_module.c)
 /modt_*/
+/modfz_*/
