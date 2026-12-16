@@ -75,6 +75,16 @@ static ParseStatus ref_form(Ref *r, bool top) {
         if (d == ')') return PARSE_ERROR;
         return ref_form(r, false);
     }
+    // `*` before more of a token is a spread prefix (#295), and `**` there an error
+    if (c == '*' && r->pos + 1 < r->n) {
+        int d = r->s[r->pos + 1];
+        bool delim = d == 0 || ref_is_ws(d) || d == '(' || d == ')' || d == '"' || d == '#' || d == ';';
+        if (!delim) {
+            if (d == '*') return PARSE_ERROR;
+            r->pos++;
+            return ref_form(r, false);
+        }
+    }
     bool escaped_symbol = c == '@' && r->pos + 1 < r->n && r->s[r->pos + 1] == '"';
     if (escaped_symbol) {
         r->pos++;
@@ -116,6 +126,7 @@ static const char *const FRAGMENTS[] = {
     "\x01", "#", ";", "'", " ", "a", "b", "ab", "\"x\"", "\"a\\nb\"", "\xc3\xa9", "\xff", "\x80",
     "\t", "(a ", "\"ab", "#c\n", "#", "<f>", "<=", "<",
     "@", "@\"", "@\"a b\"", "nan", "na", "n", "true", "nil",
+    "*", "**", "*a", "a*",
 };
 #define NFRAG (sizeof FRAGMENTS / sizeof FRAGMENTS[0])
 

@@ -185,6 +185,15 @@ run("file: ; is a syntax error that points to #, and nothing runs" EXPECT_STATUS
 run("-c: nan is a syntax error, since Lyra has no NaN (#93)" EXPECT_STATUS 1
     EXPECT_ERR_CONTAINS "Syntax error: nan is not a value (line 1, column 9): Lyra has no NaN; a float operation whose result would be NaN panics instead"
     ARGS -c "(list 1 nan)")
+run("-c: ** is reserved, and the error suggests one star (#295)" EXPECT_STATUS 1
+    EXPECT_ERR_CONTAINS "Syntax error: `**` is reserved (line 1, column 12): write a rest parameter or a spread with one star, as *opts"
+    ARGS -c "(lambda (a **opts) a)")
+run("-c: a bare ** suggests *rest (#295)" EXPECT_STATUS 1
+    EXPECT_ERR_CONTAINS "Syntax error: `**` is reserved (line 1, column 2): write a rest parameter or a spread with one star, as *rest"
+    ARGS -c "(**)")
+run("-c: *xs spreads a list into a call (#295)" EXPECT_STATUS 0
+    EXPECT_OUT "(1 2 3 4 5 6)"
+    ARGS -c "(define xs (list 1 2 3)) (print (list *xs 4 5 6))")
 run("-c: binding a literal names it (#93)" EXPECT_STATUS 1
     EXPECT_ERR_CONTAINS "panic: `true` is a literal and can't be bound"
     ARGS -c "(define true 5)")

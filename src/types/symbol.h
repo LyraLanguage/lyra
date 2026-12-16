@@ -33,8 +33,4 @@ bool symbol_eq(Value *a, Value *b);
 /// Use this, not strcmp on the body, to recognise special forms and keywords.
 bool symbol_is(Value *val, const char *name);
 
-/// @brief Copy of `key` without its first `skip` bytes, keeping the hidden
-/// serial of an uninterned key (used to strip the `*` of variadic names).
-UT_string *symbol_key_suffix(GC *gc, UT_string *key, size_t skip);
-
 Value *make_variadic_marker(GC *gc, UT_string *name);

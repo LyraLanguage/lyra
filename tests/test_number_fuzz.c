@@ -312,6 +312,12 @@ static ParseStatus m_form(Model *m, bool top) {
         if (m->ncur < MAXN) m->cur[m->ncur++] = r;
         return PARSE_OK;
     }
+    // `*` before more of a token is a spread prefix (#295), and `**` there an error
+    if (c == '*' && m->pos + 1 < m->n && !number_delims(m->s[m->pos + 1])) {
+        if (m->s[m->pos + 1] == '*') { if (!m->first_err) m->first_err = K_OTHER; return PARSE_ERROR; }
+        m->pos++;
+        return m_form(m, false);
+    }
     if (c == '\'' || c == '`' || c == ',') {
         m->pos++;
         if (c == ',' && m_peek(m) == '@') m->pos++;
