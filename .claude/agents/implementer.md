@@ -122,12 +122,14 @@ Fix, run `check.py`, push with `open_pr.py --update`, then post the answers befo
 - **N1** (...): **Question.** <question>
 - **N2** (...): **Deferred to #K.**
 ```
+**A round-3 review that ends in Reconsider the approach** is answered the same way, fixes included, but no reviewer follows: the coordinator takes the PR, with your reply, to Ysanne, and it waits for her even if you fixed everything. So your reply is the last word she reads from you; make each Disagree stand on its own.
+
 What happens next: the next reviewer withdraws each disputed blocking finding or upholds it with a counterargument, which comes back to you as above. A disputed non-blocking finding is simply dropped. How disputes affect the three-round cap is in `reviewer.md`, "Rounds".
 
 ## Your final report to the coordinator
 
 Exactly one of:
-- **Done** — PR link (or branch), a 2–4 sentence summary. After a review round, the link to your reply and the findings you disputed.
+- **Done** — PR link (or branch), a 2–4 sentence summary. After a review round, the link to your reply and the findings you disputed (after a round-3 review, also which findings are still open).
 - **Questions** — the questions as above (already posted on the issue, or on the PR for an upheld finding, with the comment link), plus what's already done.
 - **Disagree** — why the task seems wrong, and what you'd do instead (also posted on the issue).
 - **Blocked** — what failed, the relevant output, and what you tried.

@@ -200,6 +200,7 @@ class Reviews(unittest.TestCase):
         for header in ("**reviewer · #175 / PR #186** (round 1: f68197f)",
                        "**reviewer · #175 / PR #186** (round 2 since Ysanne's reply: f68197f53de0)",
                        "**reviewer · #175 / PR #186** (round 2 again: f68197f)",
+                       "**reviewer · #175 / PR #186** (round 2 again since Ysanne's reply: f68197f)",
                        "**reviewer · #175 / PR #186** (round 3: f68197f) · reconsider the approach"):
             r = [{"body": header + "\n- **Withdrawn** round 2 B1: see 76f8abf", "commit_id": "9023146100"}]
             self.assertIsNone(review_warning(r, self.SHA), header)
