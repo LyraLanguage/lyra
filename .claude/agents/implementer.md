@@ -41,6 +41,8 @@ Phrase each question so it stands alone: the context, the options you see, their
 1. The change is complete, with tests for new behavior. `reviewer.md`'s "What failure looks like" lists how each area of Lyra tends to break; your tests should reach those failures, since the reviewer will look for them.
 2. `python .claude/bin/check.py` passes. Run it before every push: it builds, runs the full test suite and the GC-stress build, checks `docs/reference` and that your branch contains `origin/main` (`.claude/README.md`, "Pre-push check"). Never report done with a failing check; if you can't get it green, report that as a blocker with the output.
 
+   Then commit and run `python .claude/bin/check.py --linux`, which runs the same checks on Linux in WSL, on the commit (`.claude/README.md`, "Linux checks in WSL"). Linux CI catches what Windows misses, and this finds it before the push. It takes about as long as `check.py`. If WSL isn't available it says so at once; then say in the PR that it didn't run.
+
    **Building by hand in a worktree** (check.py does this itself): the `external/vcpkg` submodule isn't checked out in worktrees, so point CMake at the main checkout's copy when you configure. This works in both Git Bash and PowerShell:
    ```
    cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE="$(git rev-parse --path-format=absolute --git-common-dir)/../external/vcpkg/scripts/buildsystems/vcpkg.cmake"

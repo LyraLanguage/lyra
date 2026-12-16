@@ -72,6 +72,29 @@ Implementers, qa and the custodian run `python .claude/bin/check.py` before ever
 
 `--skip gc,docs` skips checks, `--heavy` adds the heavy tier, and `--quick` limits the GC-stress run to the test files changed since `origin/main`, for iterating; the run before a push is the full one. A failing check prints the relevant part of its output and the path to its full log. The full check takes about 2.5 minutes on a warm Windows Debug build, most of it the GC-stress run of `test_eval`. CI runs the script tests too, in the Linux and Windows CMake jobs.
 
+## Linux checks in WSL
+
+Several PRs have passed `check.py` on Windows and then failed on Linux CI. On a Windows machine with WSL 2, `python .claude/bin/check.py --linux` runs the same checks on Linux, before the push (#298). It takes the other flags too (`--skip`, `--quick`, `--heavy`, `--jobs`), plus `--cc gcc|clang` for the compiler (gcc by default, as in CI).
+
+- **What it checks: the commit, not the working tree.** HEAD is cloned onto the Linux filesystem and `check.py` runs there, so commit first (a WIP commit will do); the summary warns about uncommitted changes it left out. The build is the Linux CI one: Unix Makefiles, Debug, `-DLYRA_HEAVY_TESTS=ON`, then the GC-stress build. The branch check compares against the `origin/main` the Windows side has just fetched.
+- **Not CI's compilers.** The distro is Fedora, whose GCC and Clang are newer than the Ubuntu runner's, so a warning or a bug can show up in one and not the other. CI stays the authority; this catches Linux-only failures early.
+- **Timing:** on this machine (a 4-core i5-8350U, shared with other agents), the first run took about 15 minutes, 5 of them vcpkg building the dependencies once into its binary cache; later runs take about 10. Nearly all of that is the GC-stress run of `test_eval` (5 minutes of CPU alone; CI's runner does it in one), so it costs about what the Windows check does. `--skip gc` makes it about a minute, for iterating; the run before a push is the full one. Provisioning took 2 minutes.
+- **Failures** print as on Windows. The run's directory is then kept, at the path printed, which is also reachable from Windows as `\\wsl.localhost\<distro>\...`, so the full logs can be read. Kept and stale runs are swept after two days; `python .claude/bin/wsl.py clean` removes them now.
+
+**Setting up.** WSL 2 must be installed (`wsl --install`, by Ysanne: it needs admin and a reboot). The default distro is used; set `LYRA_WSL_DISTRO` to pick another, but not `docker-desktop`, Docker's internal one. Then, once per machine:
+
+```
+python .claude/bin/wsl.py provision
+```
+
+It installs the toolchain as root with `dnf` (`wsl_provision.sh`; root needs no password in WSL). Re-running it is safe and takes a second when nothing is missing; a later tool (valgrind, perf, AFL++) is one more line in its package list. It targets Fedora; another distro would need its own package list.
+
+**When WSL isn't available**, `check.py --linux` fails at once with what to do: install WSL (`wsl.exe` not found), install a distro, provision it (names the missing tools), or restart WSL with `wsl --shutdown` if it doesn't answer within two minutes. It never hangs on a missing WSL. Then rely on `check.py` and Linux CI, and say in the PR that the Linux check didn't run.
+
+**Other commands in WSL.** `.claude/bin/wsl.sh run -- CMD...` runs any command in a fresh Linux-side clone of HEAD, with `VCPKG_ROOT` set to vcpkg at the submodule's commit, and exits with CMD's status (`--keep always` keeps the clone; `--no-tree` runs in the WSL home directory instead). Call `wsl.sh` from Git Bash rather than `python wsl.py`: Git Bash rewrites arguments that look like POSIX paths (`/usr/bin` becomes `C:/Program Files/Git/usr/bin`) when it starts a Windows program, and `wsl.sh` turns that off. `wsl.py` refuses arguments that look rewritten.
+
+**How it works**, for whoever extends it (sanitizers, fuzzing and perf are #298's later deliverables). `wsl.py` runs `wsl_run.sh` in the distro, which keeps its state under `~/.cache/lyra-wsl/`: a bare `mirror.git` that commits are fetched into from the Windows repo (only new objects cross `/mnt/c`), shallow vcpkg checkouts per submodule commit, bootstrapped once, and `runs/<worktree>-<commit>-<pid>-<random>/`, one clone per run. vcpkg's binary cache (`~/.cache/vcpkg/archives`) keeps built packages across runs. Shared state is written under `flock`, and vcpkg locks its own root, so concurrent runs from different worktrees are safe.
+
 ## File references on GitHub
 
 Ysanne reads agent text on GitHub and wants to click through to the code, so in anything an agent writes there (issue comments, PR bodies including the Reviewer's summary block, reviews, research findings), a reference to a file and line is a permalink pinned to a commit, with a line or range anchor: `https://github.com/LyraLanguage/lyra/blob/<commit_sha>/src/builtins/intrinsics.c#L785` (a range is `#L10-L15`). The link text can stay short: [`src/builtins/intrinsics.c:785`](https://github.com/LyraLanguage/lyra/blob/<commit_sha>/src/builtins/intrinsics.c#L785).
