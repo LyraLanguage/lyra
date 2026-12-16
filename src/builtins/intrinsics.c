@@ -290,8 +290,13 @@ Value *intrinsic_define(GC *gc, Closure *closure, Value *args) {
     reject_literal_binding(list_head(args));
     reject_spread_name(gc, "define", list_head(args));
     if (list_head(args)->type != TYPE_SYMBOL) {
-        lyra_panic("define expects a symbol as its name, but got %s",
-                   utstring_body(repr(gc, list_head(args))));
+        Value *name = list_head(args);
+        // (define (f x) ...) is Scheme's function shorthand; point at `fn`.
+        if (name->type == TYPE_CONS && list_head(name)->type == TYPE_SYMBOL) {
+            lyra_panic("define expects a symbol as its name, but got %s; to define a function, write (fn %s (...) ...)",
+                       utstring_body(repr(gc, name)), utstring_body(list_head(name)->data.as_symbol));
+        }
+        lyra_panic("define expects a symbol as its name, but got %s", utstring_body(repr(gc, name)));
     }
 
     reject_throwaway_name("define", "define", list_head(args));
@@ -328,7 +333,9 @@ Value *intrinsic_define_macro(GC *gc, Closure *closure, Value *args) {
     }
 
     if (!macro_value) {
-        lyra_panic("define-macro requires a function");
+        GC_ROOT(gc, function);
+        lyra_panic("define-macro expects a function, but got %s",
+                   utstring_body(repr(gc, function ? function : NIL)));
     }
     macro_value->data.as_macro->name = name;  // for messages (value.h)
 
@@ -383,7 +390,7 @@ Value *intrinsic_not(GC *gc, Closure *closure, Value *args) {
     (void)closure;
     int length = list_length(args);
     if (length != 1) {
-        lyra_panic("not expects exactly one argument, but got %d", length);
+        lyra_panic("not expects exactly 1 argument, but got %d", length);
     }
     return boolean_not(truthiness(list_head(args)));
 }
@@ -426,6 +433,12 @@ static void expect_list(GC *gc, const char *name, Value *v) {
     if (v->type != TYPE_CONS) {
         lyra_panic("%s expects a list, but got %s", name, utstring_body(repr(gc, v)));
     }
+}
+
+// Panic with "<name> expects <what>, but got <repr of v>". `what` includes
+// its article, e.g. "a string path".
+LYRA_NORETURN static void panic_expected(GC *gc, const char *name, const char *what, Value *v) {
+    lyra_panic("%s expects %s, but got %s", name, what, utstring_body(repr(gc, v)));
 }
 
 // Panic with `fmt`, which takes three strings: `name`, then the reprs of `a`
@@ -650,8 +663,9 @@ static Value *compare_numbers(GC *gc, const char *name, CmpOp op, Value *args) {
         int c = string_compare(a, b);
         return (op == CMP_LT ? c < 0 : op == CMP_LE ? c <= 0 : op == CMP_GT ? c > 0 : c >= 0) ? TRUE : FALSE;
     }
-    expect_number(gc, name, a);
-    expect_number(gc, name, b);
+    if ((a->type != TYPE_INT && a->type != TYPE_FLOAT) || (b->type != TYPE_INT && b->type != TYPE_FLOAT)) {
+        panic_with_reprs(gc, "%s expects two numbers or two strings, but got %s and %s", name, a, b);
+    }
     if (a->type != b->type) {
         panic_with_reprs(gc, "%s cannot compare %s and %s: mixed int and float", name, a, b);
     }
@@ -879,7 +893,7 @@ Value *intrinsic_load_file(GC *gc, Closure *closure, Value *args) {
 
     Value *filename_val = list_index(args, 0);
     if (filename_val->type != TYPE_STRING) {
-        lyra_panic("load-file requires a string filename");
+        panic_expected(gc, "load-file", "a string filename", filename_val);
     }
 
     const char *filename = path_arg("load-file", filename_val);
@@ -931,7 +945,7 @@ Value *intrinsic_read_file(GC *gc, Closure *closure, Value *args) {
     expect_arity("read-file", args, 1);
     Value *path_val = list_head(args);
     if (path_val->type != TYPE_STRING) {
-        lyra_panic("read-file requires a string path");
+        panic_expected(gc, "read-file", "a string path", path_val);
     }
 
     FILE *file = platform_fopen_utf8(path_arg("read-file", path_val), "rb");
@@ -985,10 +999,10 @@ Value *intrinsic_write_file(GC *gc, Closure *closure, Value *args) {
     Value *path_val = list_index(args, 0);
     Value *contents_val = list_index(args, 1);
     if (path_val->type != TYPE_STRING) {
-        lyra_panic("write-file requires a string path");
+        panic_expected(gc, "write-file", "a string path", path_val);
     }
     if (contents_val->type != TYPE_STRING) {
-        lyra_panic("write-file requires a string to write");
+        panic_expected(gc, "write-file", "a string to write", contents_val);
     }
 
     FILE *file = platform_fopen_utf8(path_arg("write-file", path_val), "wb");
@@ -1009,12 +1023,12 @@ Value *intrinsic_eval_string(GC *gc, Closure *closure, Value *args) {
     // in the interpreter uses it now, only tests. `name`, a file path, names the source in panic locations
     // (types/srcpos.h, #66); without it the code's positions are unnamed.
     if (list_length(args) < 1) {
-        lyra_panic("%%eval-string requires a string argument");
+        lyra_panic("%%eval-string expects at least 1 argument, but got 0");
     }
 
     Value *code_val = list_index(args, 0);
     if (code_val->type != TYPE_STRING) {
-        lyra_panic("%%eval-string requires a string argument");
+        panic_expected(gc, "%eval-string", "a string argument", code_val);
     }
     uint16_t source_id = 0;
     if (list_length(args) >= 2) {
@@ -1165,8 +1179,7 @@ Value *intrinsic_panic_with_status(GC *gc, Closure *closure, Value *args) {
     }
     Value *status = list_head(args);
     if (status->type != TYPE_INT) {
-        lyra_panic("panic-with-status requires an int exit status, got %s",
-                   utstring_body(repr(gc, status)));
+        panic_expected(gc, "panic-with-status", "an int exit status", status);
     }
     if (status->data.as_int < 1 || status->data.as_int > 255) {
         lyra_panic("panic-with-status exit status must be between 1 and 255, got %d",
@@ -1220,7 +1233,7 @@ Value *intrinsic_get_var(GC *gc, Closure *closure, Value *args) {
 
     Value *sym = list_index(args, 0);
     if (sym->type != TYPE_SYMBOL) {
-        lyra_panic("get-var requires a symbol argument");
+        panic_expected(gc, "get-var", "a symbol argument", sym);
     }
 
     reject_throwaway_name("get-var", "read", sym);
@@ -1339,7 +1352,7 @@ Value *intrinsic_list_directory(GC *gc, Closure *closure, Value *args) {
 
     Value *path_val = list_index(args, 0);
     if (path_val->type != TYPE_STRING) {
-        lyra_panic("list-directory requires a string path");
+        panic_expected(gc, "list-directory", "a string path", path_val);
     }
 
     const char *path = path_arg("list-directory", path_val);

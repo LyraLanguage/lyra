@@ -11,7 +11,8 @@ set(failures 0)
 # run(<name> EXPECT_STATUS n [EXPECT_OUT text] [EXPECT_ERR_CONTAINS text]
 #     [STDIN text] ARGS ...)
 # Runs lyra with ARGS in ${WORK}. Output is compared after stripping trailing
-# whitespace (CRLF on Windows).
+# whitespace (CRLF on Windows). A ";" can't appear in ARGS or EXPECT_*: CMake
+# splits lists at it, so the text arrives as separate arguments (#262).
 function(run name)
     cmake_parse_arguments(R "" "EXPECT_STATUS;EXPECT_OUT;EXPECT_ERR_CONTAINS;STDIN" "ARGS" ${ARGN})
     # An empty value ("EXPECT_OUT \"\"") leaves the variable undefined, which
@@ -367,6 +368,18 @@ set(reference "${CMAKE_CURRENT_LIST_DIR}/../docs/reference")
 file(REMOVE_RECURSE "${WORK}/reference")
 file(MAKE_DIRECTORY "${WORK}/reference")
 run("doc --markdown writes the reference" EXPECT_STATUS 0 ARGS doc --markdown reference)
+# A directory that doesn't exist is reported once, not once per page.
+execute_process(COMMAND "${LYRA}" doc --markdown no-such-dir/nested
+    WORKING_DIRECTORY "${WORK}" RESULT_VARIABLE missing_status ERROR_VARIABLE missing_err)
+string(REGEX MATCHALL "Error: " missing_errors "${missing_err}")
+list(LENGTH missing_errors missing_error_count)
+if(missing_status EQUAL 0 OR NOT missing_error_count EQUAL 1)
+    message("FAIL: doc --markdown into a missing directory: status ${missing_status}, "
+            "${missing_error_count} errors (want non-zero and 1): ${missing_err}")
+    math(EXPR failures "${failures} + 1")
+else()
+    message("ok: doc --markdown into a missing directory reports one error")
+endif()
 file(GLOB generated RELATIVE "${WORK}/reference" "${WORK}/reference/*")
 file(GLOB committed RELATIVE "${reference}" "${reference}/*")
 list(SORT generated)
