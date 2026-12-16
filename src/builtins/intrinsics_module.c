@@ -143,20 +143,52 @@ static Value *normalize_path(GC *gc, const char *dir, const char *rel) {
     memcpy(joined + dir_len, rel, rel_len);
     joined[dir_len + rel_len] = '\0';
 
-    // The root: "/", "C:" or "C:/" (Windows), or nothing
+    // The root: "/", "C:" or "C:/" (Windows), or nothing. On Windows, two or
+    // more leading separators start a UNC path (`//server/share`) or a
+    // `\\?\` / `\\.\` device path; the root keeps both separators and the
+    // segments that name it, and `..` never folds above them (#317).
     size_t o = 0;
     const char *p = joined;
+    size_t root_segs = 0;  // leading segments `..` must not fold away
+    size_t nsegs = 0;
 #ifdef _WIN32
     if (is_absolute(p) && p[1] == ':') {
         out[o++] = p[0];
         out[o++] = ':';
         p += 2;
     }
-#endif
+    bool rooted = is_separator(*p);
+    if (rooted && is_separator(p[1]) && o == 0) {
+        while (is_separator(*p)) p++;
+        if ((p[0] == '?' || p[0] == '.') && (is_separator(p[1]) || p[1] == '\0')) {
+            // `\\?\C:\x`, `\\?\UNC\server\share\x`, `\\.\COM1`: the prefix, then
+            // the volume (`C:`, or `UNC` with its server and share)
+            out[o++] = '/'; out[o++] = '/'; out[o++] = p[0]; out[o++] = '/';
+            p++;
+            while (is_separator(*p)) p++;
+            root_segs = (p[0] == 'U' || p[0] == 'u') && (p[1] == 'N' || p[1] == 'n') &&
+                        (p[2] == 'C' || p[2] == 'c') && is_separator(p[3]) ? 3 : 1;
+        } else {
+            out[o++] = '/'; out[o++] = '/';
+            root_segs = 2;  // server and share
+        }
+        for (size_t i = 0; i < root_segs; i++) {
+            const char *start = p;
+            while (*p && !is_separator(*p)) p++;
+            if (p == start) { root_segs = i; break; }
+            segs[nsegs] = start;
+            seg_lens[nsegs] = (size_t)(p - start);
+            nsegs++;
+            while (is_separator(*p)) p++;
+        }
+    } else if (rooted) {
+        out[o++] = '/';
+    }
+#else
     bool rooted = is_separator(*p);
     if (rooted) out[o++] = '/';
+#endif
 
-    size_t nsegs = 0;
     while (*p) {
         while (is_separator(*p)) p++;
         const char *start = p;
@@ -166,7 +198,7 @@ static Value *normalize_path(GC *gc, const char *dir, const char *rel) {
         if (len == 2 && start[0] == '.' && start[1] == '.') {
             bool last_is_up = nsegs > 0 && seg_lens[nsegs - 1] == 2 && segs[nsegs - 1][0] == '.' &&
                               segs[nsegs - 1][1] == '.';
-            if (nsegs > 0 && !last_is_up) {
+            if (nsegs > root_segs && !last_is_up) {
                 nsegs--;
                 continue;
             }
