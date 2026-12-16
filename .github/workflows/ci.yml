@@ -16,10 +16,10 @@ permissions:
 jobs:
   # Decides whether the C build matters for this change. The build jobs below
   # always run (so their check names always report, which the main ruleset
-  # requires) but skip every step when this says no. A job-level `if:` on the
-  # matrix job is not an option: a skipped matrix job reports under the
-  # unexpanded name "${{ matrix.name }}", so the required checks would stay
-  # Pending. For the same reason there is no workflow-level `paths:` filter.
+  # requires) but skip every step when this says an explicit "false". A failed
+  # `changes` job leaves the output empty, which builds. There is no
+  # workflow-level `paths:` filter: GitHub leaves a required check skipped that
+  # way Pending.
   changes:
     name: Changed files
     runs-on: ubuntu-latest
@@ -29,29 +29,44 @@ jobs:
     outputs:
       c: ${{ steps.filter.outputs.c }}
     steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/scripts
       - id: filter
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
           PR: ${{ github.event.pull_request.number }}
+          CHANGED: ${{ github.event.pull_request.changed_files }}
         run: |
-          # Anything not matched here is assumed irrelevant to the C build, so
-          # when in doubt add a path. Pushes to main and manual runs always build.
-          relevant='^(src|tests|bench|cmake|lib|external|docs/reference|\.github)/|^(CMakeLists\.txt|vcpkg[^/]*\.json|\.gitmodules|\.gitattributes)$|^\.claude/bin/|\.lyra$'
+          # Fail open: any doubt means "true". Pushes to main and manual runs
+          # always build.
           if [ "$EVENT" != "pull_request" ]; then
             echo "c=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
-          files=$(gh api --paginate "repos/${{ github.repository }}/pulls/$PR/files" \
+          # The files API silently stops at 3000 files: build for such PRs.
+          if [ "${CHANGED:-3000}" -ge 3000 ]; then
+            echo "c=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          files=$(gh api --paginate "repos/${{ github.repository }}/pulls/$PR/files?per_page=100" \
                     --jq '.[] | .filename, (.previous_filename // empty)') || { echo "c=true" >> "$GITHUB_OUTPUT"; exit 0; }
+          # File names come from the PR author, so keep them from being read
+          # as workflow commands.
+          token=$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')
+          echo "::stop-commands::$token"
           echo "$files"
-          if echo "$files" | grep -Eq "$relevant"; then c=true; else c=false; fi
+          echo "::$token::"
+          c=$(bash .github/scripts/c_relevant.sh <<< "$files") || c=true
           echo "C build needed: $c"
           echo "c=$c" >> "$GITHUB_OUTPUT"
 
   build-and-test:
     name: ${{ matrix.name }}
     needs: changes
+    # Run even if `changes` failed (steps then see an empty output and build);
+    # not when the run is cancelled.
+    if: ${{ !cancelled() }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -79,21 +94,21 @@ jobs:
       VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}/.vcpkg-binary-cache,readwrite
 
     steps:
-      - if: needs.changes.outputs.c == 'true'
+      - if: needs.changes.outputs.c != 'false'
         uses: actions/checkout@v4
         with:
           submodules: recursive
 
       - name: Prepare vcpkg cache
         id: vcpkg-key
-        if: needs.changes.outputs.c == 'true'
+        if: needs.changes.outputs.c != 'false'
         shell: bash
         run: |
           mkdir -p .vcpkg-binary-cache
           echo "vcpkg-sha=$(git rev-parse HEAD:external/vcpkg)" >> "$GITHUB_OUTPUT"
 
       - name: Cache vcpkg binaries
-        if: needs.changes.outputs.c == 'true'
+        if: needs.changes.outputs.c != 'false'
         uses: actions/cache@v4
         with:
           path: .vcpkg-binary-cache
@@ -106,7 +121,7 @@ jobs:
       # siblings), on Linux and Windows since agents run them on both. Once
       # per OS: skipped in the GC-stress job, which has nothing to add.
       - name: Agent script tests
-        if: needs.changes.outputs.c == 'true' && matrix.build == 'cmake' && !matrix.cmake_flags
+        if: needs.changes.outputs.c != 'false' && matrix.build == 'cmake' && !matrix.cmake_flags
         shell: bash
         run: |
           py=python3; [ "$RUNNER_OS" = "Windows" ] && py=python
@@ -123,7 +138,7 @@ jobs:
       # the heavy test tier, which local builds skip by default. cmake_flags
       # is empty except in the GC-stress job.
       - name: Configure (CMake)
-        if: needs.changes.outputs.c == 'true' && matrix.build == 'cmake'
+        if: needs.changes.outputs.c != 'false' && matrix.build == 'cmake'
         shell: bash
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then
@@ -133,13 +148,13 @@ jobs:
           fi
 
       - name: Build (CMake)
-        if: needs.changes.outputs.c == 'true' && matrix.build == 'cmake'
+        if: needs.changes.outputs.c != 'false' && matrix.build == 'cmake'
         run: cmake --build build --config Debug --parallel
 
       - name: Test (CMake)
-        if: needs.changes.outputs.c == 'true' && matrix.build == 'cmake'
+        if: needs.changes.outputs.c != 'false' && matrix.build == 'cmake'
         run: ctest --test-dir build -C Debug --output-on-failure -LE heavy
 
       - name: Heavy tests (CMake)
-        if: needs.changes.outputs.c == 'true' && matrix.build == 'cmake'
+        if: needs.changes.outputs.c != 'false' && matrix.build == 'cmake'
         run: ctest --test-dir build -C Debug --output-on-failure -L heavy --no-tests=error
