@@ -18,9 +18,11 @@
 #   mirror.git      bare repo the Windows checkout's commits are fetched into.
 #                   Each fetched commit keeps a ref, refs/lyra-wsl/<sha>, so a
 #                   later fetch negotiates against them and reads only the new
-#                   objects from /mnt/c. The newest $LYRA_WSL_MIRROR_REFS refs
-#                   (by commit date) are kept, and the mirror is repacked and
-#                   pruned once it has more than $LYRA_WSL_MIRROR_PACKS packs.
+#                   objects from /mnt/c. Every fetch lands as one pack (never
+#                   as loose objects), the newest $LYRA_WSL_MIRROR_REFS refs
+#                   (by commit date) are kept, and once there are more than
+#                   $LYRA_WSL_MIRROR_PACKS packs, gc repacks the mirror and
+#                   drops the objects only pruned refs reached.
 #   vcpkg/<commit>  vcpkg checkouts, bootstrapped, one per submodule commit
 #   runs/<NAME>     one clone per run, removed afterwards (see KEEP); runs
 #                   older than two days are swept at the start of every run
@@ -29,10 +31,13 @@
 #
 # Locks (flock; the kernel drops them when a process dies, so none go stale):
 #   mirror.lock       held while writing to or reading from mirror.git
-#   runs/NAME.lock    held by run NAME for its whole life
+#   runs/NAME/        the run directory itself, locked by its run for its
+#                     whole life; it is created and locked as runs/.new-NAME
+#                     and then renamed, so no one else can lock it first
 #   vcpkg/C.lock      shared by every run using vcpkg C, exclusive to create it
 # --clean and the sweep remove only what they can lock exclusively, so they
-# never pull a tree out from under a live run.
+# never pull a tree out from under a live run. Lock files are never deleted:
+# a process waiting on a deleted one would hold a lock that guards nothing.
 
 MIRROR_REFS=${LYRA_WSL_MIRROR_REFS:-200}
 MIRROR_PACKS=${LYRA_WSL_MIRROR_PACKS:-20}
@@ -54,8 +59,11 @@ main() {
     local run=$state/runs/$name
 
     remove_unused "$state/runs" 1
-    exec 7>"$run.lock"
+    rm -rf "$state/runs/.new-$name"
+    mkdir "$state/runs/.new-$name"
+    exec 7<"$state/runs/.new-$name"
     flock -n 7
+    mv "$state/runs/.new-$name" "$run"
 
     local src
     src=$(wslpath -u "$git_dir")
@@ -68,7 +76,6 @@ main() {
         update_mirror "$state/mirror.git" "$src" "${wants[@]}"
         # The clone reads the mirror under the lock too, so a repack or
         # prune never runs while a clone is fetching.
-        rm -rf "$run"
         git init --quiet "$run"
         git -C "$run" fetch --quiet --no-tags --no-write-fetch-head \
             "$state/mirror.git" "${refspecs[@]}"
@@ -87,7 +94,7 @@ main() {
         echo "wsl: kept the run directory $run"
         echo "     from Windows: \\\\wsl.localhost\\${WSL_DISTRO_NAME:-<distro>}$(echo "$run" | tr / '\\')"
     else
-        rm -rf "$run" "$run.lock"
+        rm -rf "$run"
     fi
     return $status
 }
@@ -109,7 +116,7 @@ update_mirror() {
     if [ ${#refspecs[@]} -gt 0 ]; then
         # Fetch by commit id: the Windows repo may have no ref naming the
         # commit (a detached worktree HEAD), so upload-pack must allow any id.
-        git -C "$mirror" -c gc.auto=0 fetch --quiet --no-tags --no-write-fetch-head \
+        git -C "$mirror" -c gc.auto=0 -c fetch.unpackLimit=1 fetch --quiet --no-tags --no-write-fetch-head \
             --upload-pack="git -c safe.directory='*' -c uploadpack.allowAnySHA1InWant=true upload-pack" \
             "$src" "${refspecs[@]}"
     fi
@@ -130,21 +137,22 @@ update_mirror() {
     fi
 }
 
-# Remove each directory in $1 (with its .lock) that no live run holds and
-# that is older than $2 days (-1: any age).
+# Remove each directory in $1 that no live run holds and that is older than
+# $2 days (-1: any age). A run directory is its own lock; a vcpkg checkout C
+# (and a half-built C.tmp) is guarded by C.lock, which stays.
 remove_unused() {
     local dir=$1 days=$2 d
-    for d in "$dir"/*/; do
+    for d in "$dir"/*/ "$dir"/.new-*/; do
         [ -d "$d" ] || continue
         d=${d%/}
-        # A half-built vcpkg (C.tmp) belongs to C and its lock.
-        local owner=${d%.tmp}
         [ "$days" -lt 0 ] || [ -n "$(find "$d" -maxdepth 0 -mtime +"$days")" ] || continue
-        (
-            flock -n 5 || { echo "wsl: skipped $d: in use" >&2; exit 0; }
-            rm -rf "$d"
-            [ -e "$owner" ] || [ -e "$owner.tmp" ] || rm -f "$owner.lock"
-        ) 5>>"$owner.lock"
+        # Errors are hidden (and don't stop the script under set -e): the
+        # directory may vanish between the glob and the open.
+        if [ "$(basename "$dir")" = runs ]; then
+            ( flock -n 5 && rm -rf "$d" || echo "wsl: skipped $d: in use" ) 5<"$d" 2>/dev/null || true
+        else
+            ( flock -n 5 && rm -rf "$d" || echo "wsl: skipped $d: in use" ) 5>>"${d%.tmp}.lock" 2>/dev/null || true
+        fi
     done
 }
 

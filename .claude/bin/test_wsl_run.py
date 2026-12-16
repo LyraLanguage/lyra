@@ -122,19 +122,31 @@ class WslRun(unittest.TestCase):
         refs = self.mirror("for-each-ref", "--format=%(refname)").splitlines()
         self.assertIn(f"refs/lyra-wsl/{second}", refs)
 
-    def test_the_mirror_keeps_few_refs_and_repacks(self):
+    def test_the_mirror_prunes_refs_and_gc_drops_their_objects(self):
         small = {"LYRA_WSL_MIRROR_REFS": "2", "LYRA_WSL_MIRROR_PACKS": "1"}
-        for i, sha in enumerate(self.commits[-4:]):
+        # A commit on a side branch: once its ref is pruned, nothing in the
+        # mirror reaches it, so only a gc that really ran removes it.
+        self.git("checkout", "--quiet", "-b", "side", self.commits[0])
+        side = self.commit("side-only")
+        self.git("checkout", "--quiet", "-")
+        p = self.run_script("true", sha=side, name="side", extra_env=small)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        mains = [self.commit(f"main{i}") for i in range(3)]
+        for i, sha in enumerate(mains):
             p = self.run_script("true", sha=sha, name=f"r{i}", extra_env=small)
             self.assertEqual(p.returncode, 0, p.stderr)
         refs = self.mirror("for-each-ref", "--format=%(refname)").splitlines()
-        self.assertEqual(sorted(refs), sorted(f"refs/lyra-wsl/{s}" for s in self.commits[-2:]))
+        self.assertEqual(sorted(refs), sorted(f"refs/lyra-wsl/{s}" for s in mains[-2:]))
+        gone = subprocess.run(["git", "-C", os.path.join(self.state, "mirror.git"),
+                               "cat-file", "-e", side], env=self.env, capture_output=True)
+        self.assertNotEqual(gone.returncode, 0, "gc didn't run: the pruned commit is still there")
         packs = [f for f in os.listdir(os.path.join(self.state, "mirror.git", "objects", "pack"))
                  if f.endswith(".pack")]
-        self.assertLessEqual(len(packs), 1)
-        # An old commit whose ref was pruned can still be checked again.
-        p = self.run_script("true", sha=self.commits[0], name="old", extra_env=small)
-        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(len(packs), 1)
+        # A commit whose ref and objects were pruned can be checked again.
+        p = self.run_script("sh", "-c", "test -f side-only", sha=side, name="again",
+                            extra_env=small)
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 
     # --- clean and sweep ----------------------------------------------------
 
@@ -155,7 +167,7 @@ class WslRun(unittest.TestCase):
             p = subprocess.run(["bash", SCRIPT, "--clean"], env=self.env, capture_output=True,
                                text=True, timeout=30)
             self.assertEqual(p.returncode, 0, p.stderr)
-            self.assertIn("in use", p.stderr)
+            self.assertIn("in use", p.stdout)
             self.assertTrue(os.path.isdir(self.run_dir("live")))
             self.assertFalse(os.path.exists(self.run_dir("dead")))
         finally:
@@ -163,6 +175,16 @@ class WslRun(unittest.TestCase):
             out, _ = live.communicate(timeout=30)
         self.assertEqual(live.returncode, 0, out)
         self.assertFalse(os.path.exists(self.run_dir("live")))
+
+    def test_clean_removes_vcpkg_checkouts_but_never_lock_files(self):
+        vcpkg = os.path.join(self.state, "vcpkg")
+        os.makedirs(os.path.join(vcpkg, "abc"))
+        os.makedirs(os.path.join(vcpkg, "def.tmp"))
+        p = subprocess.run(["bash", SCRIPT, "--clean"], env=self.env, capture_output=True,
+                           text=True, timeout=30)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        # A run waiting on a deleted lock file would hold a lock guarding nothing.
+        self.assertEqual(sorted(os.listdir(vcpkg)), ["abc.lock", "def.lock"])
 
     def test_old_runs_are_swept(self):
         stale, fresh = self.run_dir("stale"), self.run_dir("fresh")
