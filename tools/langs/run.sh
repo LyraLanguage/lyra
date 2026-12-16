@@ -30,7 +30,7 @@ if [ "$mode" = version ]; then
     if [ -z "$VERSION_LIVE" ] && [ -f "/opt/lang/versions/$lang" ]; then cat "/opt/lang/versions/$lang"; exit 0; fi
     case $lang in
         racket)  echo "Racket $(racket --version | sed 's/.*Racket v\([^ ]*\) \[\(.*\)\]\./\1 (\2)/')" ;;
-        rhombus) echo "Rhombus (rhombus-lib catalog checksum $(raco pkg show -a | awk '/^ *rhombus-lib /{print substr($2,1,8)}')) on Racket $(racket --version | sed 's/.*Racket v\([^ ]*\) .*/\1/')" ;;
+        rhombus) echo "Rhombus ${RHOMBUS_VERSION:-1.1} (rhombus-lib checksum $(raco pkg show -a | awk '/^ *rhombus-lib /{print substr($2,1,8)}')) on Racket $(racket --version | sed 's/.*Racket v\([^ ]*\) .*/\1/')" ;;
         clojure) echo "Clojure $(clojure -M -e '(print (clojure-version))') (CLI $(clojure --version | sed 's/.*version //'))" ;;
         julia)   julia --version ;;
         zig)     echo "Zig $(zig version)" ;;
@@ -48,7 +48,12 @@ if [ "$mode" = version ]; then
     exit 0
 fi
 
-# run: the source arrives on stdin.
+# run: the source arrives on stdin. The whole run, compile included, is killed
+# after LANG_TIMEOUT seconds from inside the container, so a runaway program
+# dies even if the client that started it is gone.
+if [ -z "$IN_TIMEOUT" ]; then
+    IN_TIMEOUT=1 exec timeout -s KILL "${LANG_TIMEOUT:-60}" "$0" "$@"
+fi
 d=$(mktemp -d /tmp/snippet.XXXXXX)
 cd "$d"
 case $lang in

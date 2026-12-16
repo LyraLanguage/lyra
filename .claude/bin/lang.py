@@ -20,11 +20,16 @@ mounted and no host directory is: the source goes in on stdin. Don't run code
 you don't understand on the strength of this alone; it is a guard against
 accidents and a stray `rm -rf`, not a hardened sandbox.
 
+Git Bash on Windows rewrites an argument that starts with `/` before Python
+sees it (a Julia `//` comment, Zig's `/(6,3)`), so give such source as a file
+or on stdin (`-`), not inline.
+
 Needs Docker running. Stdlib only.
 """
 
 import argparse
 import os
+import re
 import subprocess
 import sys
 import uuid
@@ -73,15 +78,19 @@ def container_args(memory):
 def run_in_container(lang, mode, source, timeout, memory):
     """Run `run.sh lang mode` with `source` on stdin. Returns (exit code, timed_out)."""
     name = "lyra-lang-" + uuid.uuid4().hex[:12]
-    cmd = ["docker"] + container_args(memory) + ["--name", name, IMAGE, lang, mode]
+    # The container also kills the program after `timeout` seconds itself
+    # (LANG_TIMEOUT, in run.sh), so it dies even if this client is killed first.
+    cmd = ["docker"] + container_args(memory) + ["--name", name, "-e", f"LANG_TIMEOUT={timeout}", IMAGE, lang, mode]
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE)
     try:
-        p.communicate(source, timeout=timeout)
-        return p.returncode, False
+        p.communicate(source, timeout=timeout + 10)
+        # 137 is `timeout -s KILL` firing inside the container.
+        return (124, True) if p.returncode == 137 else (p.returncode, False)
     except subprocess.TimeoutExpired:
-        docker(["kill", name], capture_output=True)
-        p.wait()
+        p.kill()
         return 124, True
+    finally:
+        docker(["rm", "-f", name], capture_output=True)
 
 
 def capture(lang, mode):
@@ -90,12 +99,19 @@ def capture(lang, mode):
     return r.returncode, r.stdout.strip(), r.stderr.strip()
 
 
+def looks_like_path(arg):
+    """True for a single token with a slash or a file extension, e.g. `a/b`, `x.clj`."""
+    return not any(c.isspace() for c in arg) and bool(re.search(r"[\\/]|^[\w.-]+\.\w{1,6}$", arg))
+
+
 def read_source(arg):
     if arg == "-":
         return sys.stdin.buffer.read()
     if os.path.isfile(arg):
         with open(arg, "rb") as f:
             return f.read()
+    if looks_like_path(arg):
+        sys.exit(f"lang: no such file: {arg}\n(If that is source text, pass it on stdin with `-`.)")
     return arg.encode("utf-8")
 
 

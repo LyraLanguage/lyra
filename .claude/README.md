@@ -231,12 +231,14 @@ python tools/langs/smoke.py                        # hello-world per language; l
 
 The output starts with `# ran it: <language and version>` and ends with `# exit N`, so a finding can cite "ran it (Clojure 1.12.3)". `--timeout S` (default 60) and `--memory` (default 2g) adjust the limits; `--quiet` drops the header and footer. A program is its own source: Go, Rust and Zig snippets need a `main`, Racket and Rhombus add `#lang racket` / `#lang rhombus` if there is no `#lang` line, and Gleam's `main` lives in `src/snippet.gleam` of a prepared project with `gleam_stdlib`. Aliases such as `clj`, `scheme` (Chez), `lisp` (SBCL) are in `lang.py`.
 
-**Sandbox.** The container runs with `--network none`, a read-only root filesystem, a 1 GB tmpfs `/tmp` (the only writable place), a memory limit, 512 processes, 2 CPUs, all capabilities dropped and a timeout that kills it. The repo is not mounted, and nothing else from the host is: the source goes in on stdin. This guards against accidents, not a determined attacker, so don't run code you haven't read.
+**Sandbox.** The container runs with `--network none`, a read-only root filesystem, a 1 GB tmpfs `/tmp` (the only writable place), a memory limit, 512 processes, 2 CPUs, all capabilities dropped and a timeout that kills it. The repo is not mounted, and nothing else from the host is: the source goes in on stdin. This guards against accidents, not a determined attacker, so don't run code you haven't read. The program is also killed by `timeout` inside the container, so it stops even if the client is killed first (the Bash tool's 2-minute default, Esc), and `lang.py` removes the container on the way out.
+
+In Git Bash on Windows an inline argument that starts with `/` is rewritten before Python sees it (`//` comments, Zig's `/(6,3)`): give such source as a file or on stdin (`-`). An argument that looks like a path (a slash, or an extension, and no spaces) but isn't a file is an error rather than being run as source.
 
 | Language | Version | From |
 |---|---|---|
 | Racket | 9.3 (CS) | upstream installer, sha256 pinned |
-| Rhombus | `rhombus-lib` from the Rhombus catalog, on Racket 9.3 | `raco pkg`; **not version-pinned** (the catalog is "current"), `lang.py` prints its checksum |
+| Rhombus | 1.1 (`rhombus-lib`, checksum `d88ba1cd`), on Racket 9.3 | `raco pkg` from the pinned `releases/1.1` and Racket 9.3 catalogs |
 | Clojure | 1.12.3, CLI 1.12.8.1686, on OpenJDK 21 | upstream installer, sha256 pinned; Clojure itself pre-fetched |
 | Julia | 1.13.5 | upstream tarball, sha256 pinned |
 | Zig | 0.17.1 | upstream tarball, sha256 pinned |

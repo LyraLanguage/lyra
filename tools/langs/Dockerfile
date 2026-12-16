@@ -46,7 +46,13 @@ RUN fetch https://download.racket-lang.org/installers/${RACKET_VERSION}/racket-m
  && sh /tmp/racket.sh --create-dir --unix-style --dest /opt/racket \
  && rm /tmp/racket.sh
 ENV PATH=/opt/racket/bin:$PATH
-RUN raco pkg install --auto --scope installation --no-docs rhombus-lib
+ARG RHOMBUS_VERSION=1.1
+ENV RHOMBUS_VERSION=${RHOMBUS_VERSION}
+# Rhombus is pinned by its release catalog (releases/1.1), not the moving "current" one.
+RUN raco pkg config --installation --set catalogs \
+        https://download.racket-lang.org/releases/${RACKET_VERSION}/catalog/ \
+        https://download.rhombus-lang.org/releases/${RHOMBUS_VERSION}/catalog/ \
+ && raco pkg install --auto --scope installation --no-docs rhombus-lib
 
 # Clojure: JDK above plus the CLI; deps (Clojure itself) are fetched into HOME now.
 ARG CLOJURE_CLI_VERSION=1.12.8.1686
@@ -94,7 +100,12 @@ RUN chmod +x /opt/lang/run.sh
 # Record each language's version now, so `lang.py` can print it without starting the language.
 RUN mkdir /opt/lang/versions && chown lang /opt/lang/versions
 USER lang
-RUN for l in $(/opt/lang/run.sh list); do VERSION_LIVE=1 /opt/lang/run.sh $l version > /opt/lang/versions/$l; done
+# A failing or empty version fails the build.
+RUN set -e; for l in $(/opt/lang/run.sh list); do \
+        v=$(VERSION_LIVE=1 /opt/lang/run.sh $l version); \
+        [ -n "$v" ] || { echo "no version for $l" >&2; exit 1; }; \
+        echo "$v" > /opt/lang/versions/$l; \
+    done
 
 USER lang
 WORKDIR /home/lang
