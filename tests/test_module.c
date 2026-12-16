@@ -7,6 +7,7 @@
 #include <check.h>
 #include <stdlib.h>
 #include <stdio.h>
+#include <errno.h>
 #include <string.h>
 #include <stdbool.h>
 #ifdef _WIN32
@@ -625,13 +626,18 @@ START_TEST(test_windows_unc_entry_file_imports)
     write_file("modt_unc/lib.lyra", "(export x)\n(define x 7)\n");
     char *abs = platform_canonical_path("modt_unc");
     ck_assert_ptr_nonnull(abs);
+    char unc[1024] = "", spell[1100];
+    FILE *probe = NULL;
     if (abs[1] == ':' && abs[2] == '\\') {
-        char unc[1024], spell[1100];
         snprintf(unc, sizeof unc, "\\\\localhost\\%c$%s", abs[0], abs + 2);
         snprintf(spell, sizeof spell, "%s\\lib.lyra", unc);
-        FILE *probe = fopen(spell, "rb");
-        if (probe != NULL) {
-            fclose(probe);
+        probe = fopen(spell, "rb");
+    }
+    if (probe == NULL) {
+        fprintf(stderr, "test_windows_unc_entry_file_imports: skipped (no administrative share)\n");
+    } else {
+        fclose(probe);
+        {
             for (int verbatim = 0; verbatim < 2; verbatim++) {
                 char entry[1200];
                 if (verbatim) snprintf(entry, sizeof entry, "\\\\?\\UNC\\localhost\\%c$%s\\main.lyra", abs[0], abs + 2);
@@ -644,51 +650,73 @@ START_TEST(test_windows_unc_entry_file_imports)
             }
         }
     }
-    else {
-        fprintf(stderr, "test_windows_unc_entry_file_imports: skipped (no admin share)\n");
-    }
     free(abs);
     cleanup();
 }
 END_TEST
 
-// A directory deeper than MAX_PATH, created through `\\?\` (no registry setting
-// needed): the entry file and a relative import both open through the
-// normalized `//?/...` spelling, which must reach Windows as `\\?\`.
+// A directory deeper than MAX_PATH, created through `\\?\` (no registry
+// setting needed). The loader shows such a path as `//?/...`, which Windows
+// would normalize and cap at MAX_PATH; it must reach Windows as `\\?\` both to
+// open a file (the relative import) and to find its canonical path (module
+// identity: two spellings of the file are one module).
+#define LONG_DEPTH 8
+#define LONG_SEG "\\dddddddddddddddddddddddddddddddddddddddd"
+
+// The tree's directories, shallowest first, each a prefix of the next
+static void long_tree_paths(char paths[LONG_DEPTH][1024]) {
+    char *abs = platform_canonical_path("modt_long");
+    ck_assert_ptr_nonnull(abs);
+    char path[1024];
+    snprintf(path, sizeof path, "\\\\?\\%s", abs);
+    free(abs);
+    for (int i = 0; i < LONG_DEPTH; i++) {
+        strcat(path, LONG_SEG);
+        snprintf(paths[i], sizeof paths[i], "%s", path);
+    }
+}
+
+// Remove what a run (or a failed earlier run) left, deepest first
+static void long_tree_remove(char paths[LONG_DEPTH][1024]) {
+    char file[1100];
+    for (int i = LONG_DEPTH - 1; i >= 0; i--) {
+        snprintf(file, sizeof file, "%s\\lib.lyra", paths[i]);
+        remove(file);
+        snprintf(file, sizeof file, "%s\\main.lyra", paths[i]);
+        remove(file);
+        _rmdir(paths[i]);
+    }
+}
+
 START_TEST(test_windows_verbatim_long_path)
 {
     dir("modt_long");
-    char *abs = platform_canonical_path("modt_long");
-    ck_assert_ptr_nonnull(abs);
-    char path[1500];
-    snprintf(path, sizeof path, "\\\\?\\%s", abs);
-    size_t base_len = strlen(path);
-    free(abs);
-    while (strlen(path) < 330) {
-        strcat(path, "\\dddddddddddddddddddddddddddddddddddddddd");
-        ck_assert_msg(_mkdir(path) == 0, "could not create %s", path);
+    char paths[LONG_DEPTH][1024];
+    long_tree_paths(paths);
+    long_tree_remove(paths);
+    for (int i = 0; i < LONG_DEPTH; i++) {
+        ck_assert_msg(_mkdir(paths[i]) == 0 || errno == EEXIST, "could not create %s (errno %d)", paths[i], errno);
     }
-    char file[1600];
-    snprintf(file, sizeof file, "%s\\lib.lyra", path);
+    ck_assert_uint_gt(strlen(paths[LONG_DEPTH - 1]), 300);
+    char file[1100];
+    snprintf(file, sizeof file, "%s\\lib.lyra", paths[LONG_DEPTH - 1]);
     FILE *f = fopen(file, "wb");
     ck_assert_msg(f != NULL, "could not create the long file");
     fputs("(export x)\n(define x 9)\n", f);
     fclose(f);
-    char entry[1700];
-    snprintf(entry, sizeof entry, "%s\\main.lyra", path);
+    snprintf(file, sizeof file, "%s\\main.lyra", paths[LONG_DEPTH - 1]);
+    f = fopen(file, "wb");
+    ck_assert_msg(f != NULL, "could not create the long entry file");
+    fclose(f);
     Interp in; interp_init(&in);
-    module_set_entry_file(&in.gc, in.global, entry);
+    module_set_entry_file(&in.gc, in.global, file);
     run(&in, "(import \"lib.lyra\" (x))");
     ASSERT_REPR(&in, "x", "9");
+    // Another spelling of the same file (the name's case) is the same module
+    run(&in, "(import \"LIB.LYRA\" (x))");
+    ck_assert_uint_eq(module_loaded_count(&in.gc, in.global), 1);
     interp_free(&in);
-    // Remove the deep tree, deepest first
-    char del[1600];
-    snprintf(del, sizeof del, "%s\\lib.lyra", path);
-    remove(del);
-    while (strlen(path) > base_len) {
-        _rmdir(path);
-        *strrchr(path, '\\') = '\0';
-    }
+    long_tree_remove(paths);
     cleanup();
 }
 END_TEST

@@ -238,13 +238,36 @@ static Value *dir_of(GC *gc, const char *path) {
     return make_string(gc, s);
 }
 
+// A normalized path as the OS should open it (a malloc'd copy, NULL when out
+// of memory). The loader shows a `\\?\` path as `//?/...`, but Windows reads
+// `//?/` as an ordinary path and normalizes it (so it stays under MAX_PATH);
+// only `\\?\` with backslashes is verbatim. So a leading `//?/` goes back to
+// backslashes here, and only for paths the loader normalized: other file
+// functions (`read-file`) pass user paths through untouched. Elsewhere a copy.
+static char *os_path(const char *normalized) {
+    size_t n = strlen(normalized);
+    char *copy = malloc(n + 1);
+    if (copy == NULL) return NULL;
+    memcpy(copy, normalized, n + 1);
+#ifdef _WIN32
+    if (strncmp(copy, "//?/", 4) == 0) {
+        for (char *c = copy; *c; c++) {
+            if (*c == '/') *c = '\\';
+        }
+    }
+#endif
+    return copy;
+}
+
 // A module's identity, the registry key and what the cycle check compares:
 // the file's canonical absolute path, so every spelling of one file (absolute
 // or relative, `..`, a symlink, drive-letter or name case on Windows) is one
 // module. A file that can't be resolved (it doesn't exist) falls back to its
 // normalized path, and opening it then fails with that name.
 static Value *module_id(GC *gc, Value *path) {
-    char *canonical = platform_canonical_path(string_body(path));
+    char *os = os_path(string_body(path));
+    char *canonical = os == NULL ? NULL : platform_canonical_path(os);
+    free(os);
     if (canonical == NULL) return path;
     UT_string *s = gc_alloc_string(gc);
     utstring_printf(s, "%s", canonical);
@@ -354,7 +377,9 @@ LYRA_NORETURN static void panic_cycle(GC *gc, Value *chain, Value *id, Value *pa
 }
 
 static Value *read_module_file(GC *gc, Value *path, const char *library) {
-    FILE *file = platform_fopen_utf8(string_body(path), "rb");
+    char *os = os_path(string_body(path));
+    FILE *file = os == NULL ? NULL : platform_fopen_utf8(os, "rb");
+    free(os);
     if (file == NULL) {
         if (library != NULL) {
             lyra_panic("import: no library `%s` (looked for \"%s\")", library, string_body(path));
