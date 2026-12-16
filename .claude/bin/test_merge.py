@@ -195,6 +195,14 @@ class Reviews(unittest.TestCase):
         r = [{"body": "**reviewer · #175 / PR #186**, round 2, head `f68197f`\nbody", "commit_id": "9023146100"}]
         self.assertIsNone(review_warning(r, self.SHA))
 
+    def test_round_header_forms_name_sha(self):
+        # The header forms agents/reviewer.md ("Rounds") prescribes, round 1 included.
+        for header in ("**reviewer · #175 / PR #186** (round 1: f68197f)",
+                       "**reviewer · #175 / PR #186** (round 2 since Ysanne's reply: f68197f53de0)",
+                       "**reviewer · #175 / PR #186** (round 3: f68197f) · reconsider the approach"):
+            r = [{"body": header + "\n- **Withdrawn** round 2 B1: see 76f8abf", "commit_id": "9023146100"}]
+            self.assertIsNone(review_warning(r, self.SHA), header)
+
     def test_sha_mentioned_below_header_does_not_count(self):
         r = [{"body": "**reviewer · #175 / PR #186**, round 2, head `76f8abf`\n"
                       "The bug came in with f68197f, see below.", "commit_id": "9023146100"}]
