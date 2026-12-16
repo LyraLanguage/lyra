@@ -40,6 +40,7 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           CHANGED: ${{ github.event.pull_request.changed_files }}
         run: |
+          exit 1
           # Fail open: any doubt means "true". Pushes to main and manual runs
           # always build.
           if [ "$EVENT" != "pull_request" ]; then
