@@ -2,6 +2,7 @@
 
 Needs bash; skipped without it. Run: python .claude/bin/test_c_relevant.py
 """
+import os
 import shutil
 import subprocess
 import sys
@@ -13,9 +14,12 @@ SCRIPT = Path(__file__).resolve().parents[2] / ".github" / "scripts" / "c_releva
 BASH = shutil.which("bash")
 
 
-def gate(paths):
+def gate(paths, pattern=None):
+    env = dict(os.environ)
+    if pattern is not None:
+        env["C_RELEVANT_PATTERN"] = pattern
     r = subprocess.run([BASH, "-o", "pipefail", str(SCRIPT)], input="\n".join(paths) + "\n",
-                       capture_output=True, text=True, check=True)
+                       capture_output=True, text=True, check=True, env=env)
     return r.stdout.strip()
 
 
@@ -38,6 +42,11 @@ class CRelevant(unittest.TestCase):
 
     def test_large_irrelevant_list_skips(self):
         self.assertEqual(gate([f"docs/other/{i}.md" for i in range(60000)]), "false")
+
+    def test_broken_pattern_builds(self):
+        # grep exits 2 on a bad regex; that must not read as "no match".
+        self.assertEqual(gate(["README.md"], pattern="("), "true")
+        self.assertEqual(gate(["README.md"], pattern="^nomatch$"), "false")
 
 
 if __name__ == "__main__":
