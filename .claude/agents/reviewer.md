@@ -69,10 +69,10 @@ Spend your attention where Lyra actually breaks. Tests passing is weak evidence 
 
 Each review you post is one round, and its first line names the round and the commit you reviewed, from round 1 on: `**reviewer · #M / PR #N** (round 2: fea2b92)`. The cap is three rounds, and it counts only rounds that sent findings back to be fixed: a dispute doesn't use one up. Take your round number from the previous review, the latest `**reviewer ·` review that isn't an interaction re-check:
 - **No previous review, or Ysanne (`au-to-pi-lot`) has replied on the PR since it** (a comment, an inline comment or a review): your round is 1. Her reply resets the cap. Write `(round 1 since Ysanne's reply: <sha>)`, then `(round 2 since ...)` and so on, on every review after a reply of hers, so the reset is visible.
-- **You withdraw every blocking finding of the previous review** after the implementer disputed them (see "Replies and disputes"): that round sent back nothing real, so it doesn't count, and your round has the previous review's number again.
+- **The implementer fixed none of the previous review's blocking findings**, and it had at least one, because it disputed each of them or took an upheld one to Ysanne (see "Replies and disputes"): that round sent nothing back to be fixed, so it doesn't count, and your round has the previous review's number again, whether you then withdraw those findings or uphold them. Mark the repeat in the header with ` again` after the number, `(round 2 again: <sha>)`, so a number that didn't go up can be checked against the reply from the headers alone.
 - **Otherwise** your round is the previous review's number plus one. A header with no number is round 1 (reviews before #321 numbered only from round 2).
 
-An upheld dispute needs no rule of its own: it goes to Ysanne, and her answer resets the count. This prints the previous review's time and first line, then the time of Ysanne's last reply on the PR:
+So a round counts when the implementer had to fix at least one of its blocking findings, and you know your number from the implementer's reply before you read the diff, in time for the status comment. An upheld finding the implementer then fixes makes your round count; one it sends to Ysanne instead is settled by her answer, which resets the count. This prints the previous review's time and first line, then the time of Ysanne's last reply on the PR:
 ```
 R=LyraLanguage/lyra; N=<PR number>
 gh api repos/$R/pulls/$N/reviews --paginate \
@@ -89,17 +89,19 @@ gh api repos/$R/pulls/$N/reviews --paginate \
 
 ## Replies and disputes
 
-Reviewers are fresh agents each round, so the PR thread is the only channel between the implementer and you. Before the next round, the implementer answers every finding of the previous review on the PR (`implementer.md`, "Answering a review"): **Fixed in `<sha>`**, **Disagree** with its reasoning and evidence, or **Question**. The answers are one reply comment headed `**implementer · ...** · reply to the round R review` (`gh pr view N --comments`), plus replies in the thread of any inline review comment (`gh api repos/$R/pulls/$N/comments`). Read them before the diff, and settle each one that isn't a plain fix:
+Reviewers are fresh agents each round, so the PR thread is the only channel between the implementer and you. Before the next round, the implementer answers every finding of the previous review on the PR (`implementer.md`, "Answering a review"): **Fixed in `<sha>`**, **Disagree** with its reasoning and evidence, **Question**, or, for a non-blocking finding, **Deferred to #K**. The answers are one reply comment headed `**implementer · ...** · reply to the round R review` (`gh pr view N --comments`), plus replies in the thread of any inline review comment (`gh api repos/$R/pulls/$N/comments`). Read them before the diff, and settle each one that isn't a plain fix:
 
-- **Disagree, on a blocking finding.** **Withdraw** it, citing the reply that convinced you, or **uphold** it with a new argument: evidence or reasoning the reply hasn't already answered. Repeating the original finding isn't upholding it; with nothing new, withdraw. An upheld finding isn't sent back for another fix, since one exchange is all a dispute gets between agents: it becomes a question for Ysanne under **For Ysanne**, with the next free Q-ID (see "Question IDs"), both sides linked, and your lean. The implementer leaves that code alone until she answers.
+- **Disagree, on a blocking finding.** **Withdraw** it, citing the reply that convinced you, or **uphold** it with a counterargument: evidence or reasoning the reply hasn't already answered. Repeating the original finding isn't upholding it; with nothing new, withdraw. Showing what the reply misread or left unanswered is new, best with a repro or a test, so a real bug isn't argued away because its first statement was unclear. An upheld finding goes back to the implementer under **Blocking**, with a new ID, and the implementer has the last word: it fixes it, or, still disagreeing, takes the question to Ysanne itself. Don't take it to her yourself.
 - **Disagree, on a non-blocking finding.** Nothing to settle: the nit is dropped. Never take a nit to Ysanne.
 - **Question.** Answer it. If the finding stands, restate it clearly under **Blocking** (or **Non-blocking**) with a new ID.
 - **Fixed.** Check the fix in the diff as usual. A fix that falls short is a blocking finding again.
+- **Deferred to #K** (non-blocking only). Nothing to settle; check that #K exists.
+- **For Ysanne as Q*n*** (on a finding the previous reviewer upheld). It is Ysanne's now: don't argue it again or count it as blocking, and leave it to her in the open-questions list. Once she answers, check the code against her answer like a fix.
 
 Record each settled one in the review's **Replies** section, one line each, starting exactly like this so the tiering metrics can count them:
 ```
 - **Withdrawn** round 1 B2: <why, linking the reply>
-- **Upheld** round 1 B2: <the new argument>; for Ysanne as Q3
+- **Upheld** round 1 B2: <the counterargument>; now B1
 - **Answered** round 1 N1: <the answer>
 ```
 If the implementer hasn't replied to the previous review at all, review the diff as before and say so in your report, so the coordinator can ask for the replies.
@@ -128,9 +130,9 @@ Post exactly one review per round, as a comment review: `gh pr review N --commen
 - **Decisions:** each decision and whether the code matches it.
 - **Regression test** (bug fixes): the test, the base commit it failed on with the failing output line, and the commit it passed on. Or why none is needed.
 - **Replies** (round 2 onwards): each disputed or questioned finding of the previous review, withdrawn, upheld or answered (see "Replies and disputes"). Omit if there were none.
-- **Blocking:** correctness problems, missing tests for new behaviour, red CI, decision mismatches, numbered B1, B2, .... Upheld disputes go under **For Ysanne**, not here. Omit if empty.
+- **Blocking:** correctness problems, missing tests for new behaviour, red CI, decision mismatches, numbered B1, B2, .... An upheld dispute goes here too, marked `(upheld round 1 B2)`, since it goes back to the implementer. Omit if empty.
 - **Reconsider the approach** (round 3 only, see Rounds), with ` · reconsider the approach` on the first line. Omit otherwise.
-- **For Ysanne:** a judgment call, gap or upheld dispute only she can settle, phrased so it stands alone: the context, the options, their trade-offs, and your lean. Omit if empty.
+- **For Ysanne:** a judgment call or gap only she can settle (not an upheld dispute: that is the implementer's to fix or take to her), phrased so it stands alone: the context, the options, their trade-offs, and your lean. Omit if empty.
 - **Non-blocking:** at most three, numbered N1, N2, N3, as above. Omit if empty.
 - **CI:** the status of each check.
 
@@ -203,6 +205,6 @@ When she answers, the question moves to a bullet under `**Answered:**` after the
 ## Your final report to the coordinator
 
 - **Ready** (the status comment says so and `under-review` is off) — the review link, the confirmed tier, the SHA you passed (the coordinator gives it to `merge.py` as `--sha`, `.claude/README.md`), and anything Ysanne should look at.
-- **Changes needed** — the review link, the blocking findings in one line each, the round number, any upheld dispute sent to Ysanne (its Q-ID), and the tier the PR would have once they're fixed.
-- **Question for Ysanne** — the review link and the question from its **For Ysanne** section. Report this, not Changes needed, when the only things still blocking are upheld disputes. The coordinator relays it; the PR waits for her answer whatever its tier.
+- **Changes needed** — the review link, the blocking findings in one line each (saying which are upheld disputes), the round number, and the tier the PR would have once they're fixed. Report this, too, when the only blocking findings are upheld disputes: they go back to the implementer.
+- **Question for Ysanne** — the review link and the question from its **For Ysanne** section. The coordinator relays it; the PR waits for her answer whatever its tier.
 - **Reconsider the approach** — the review link and the **Reconsider the approach** section in brief. The coordinator takes it to Ysanne; the PR doesn't go back to the implementer until she has decided.

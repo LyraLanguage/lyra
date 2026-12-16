@@ -106,6 +106,11 @@ Answer every finding of the review, blocking (B1, B2, ...) and non-blocking (N1,
 - **Fixed in `<sha>`**, with a short note on how. For a class of bug, say which other instances you found.
 - **Disagree**, with your reasoning and evidence: a test, a repro, a Decision or a spec citation. Don't change code for that finding. Disagree because you think the finding is wrong, not to save work.
 - **Question**, when you can't tell what the finding asks for. Ask instead of guessing; the next round's reviewer answers it. Fix the rest meanwhile. The same goes for any question you have for the reviewer, at any point.
+- **Deferred to #K**, for a non-blocking finding you agree with that is out of this PR's scope: open issue #K for it (with a permalink to the finding) instead of fixing it here.
+
+A finding the reviewer **upheld** after you disputed it (marked `(upheld round R B<n>)` under **Blocking**, with its counterargument under **Replies**) gets no second Disagree, since one exchange is all a dispute gets between agents. You have the last word, with one of:
+- **Fixed in `<sha>`**, if the counterargument convinced you.
+- **For Ysanne as Q*n***, if it didn't. Post the question on the PR yourself, as its own comment headed `**implementer · #M / PR #N** · Q<n> for Ysanne`: what the finding is, both sides linked (the finding, your reply, the counterargument), the options, their trade-offs and your lean, with the next free Q-ID (`reviewer.md`, "Question IDs"). Link it from your reply line, add it to the open-questions list in the PR description (`reviewer.md`, "Open questions"), leave that code alone until she answers, and report **Questions** with the comment's link.
 
 Fix, run `check.py`, push with `open_pr.py --update`, then post the answers before you report back, so every `<sha>` is on GitHub. A finding made as an inline review comment gets its answer in that comment's thread (above); the rest go in one comment on the PR, posted with `comment.py`:
 ```
@@ -113,14 +118,16 @@ Fix, run `check.py`, push with `open_pr.py --update`, then post the answers befo
 
 - **B1** (<a few words naming the finding>): **Fixed in `<sha>`.** <how>
 - **B2** (...): **Disagree.** <reasoning and evidence>
+- **B3** (...): **For Ysanne as Q4.** [question](<link>)
 - **N1** (...): **Question.** <question>
+- **N2** (...): **Deferred to #K.**
 ```
-What happens next: the next reviewer withdraws each disputed blocking finding or upholds it with a new argument. An upheld one goes to Ysanne as a question rather than back to you, so leave that code alone until she answers. A disputed non-blocking finding is simply dropped. Disputes don't use up any of the three review rounds (`reviewer.md`, "Rounds").
+What happens next: the next reviewer withdraws each disputed blocking finding or upholds it with a counterargument, which comes back to you as above. A disputed non-blocking finding is simply dropped. How disputes affect the three-round cap is in `reviewer.md`, "Rounds".
 
 ## Your final report to the coordinator
 
 Exactly one of:
 - **Done** — PR link (or branch), a 2–4 sentence summary. After a review round, the link to your reply and the findings you disputed.
-- **Questions** — the questions as above (already posted on the issue, with the comment link), plus what's already done.
+- **Questions** — the questions as above (already posted on the issue, or on the PR for an upheld finding, with the comment link), plus what's already done.
 - **Disagree** — why the task seems wrong, and what you'd do instead (also posted on the issue).
 - **Blocked** — what failed, the relevant output, and what you tried.

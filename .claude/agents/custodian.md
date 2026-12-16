@@ -20,7 +20,7 @@ Read CLAUDE.md first, then `.claude/README.md`. You'll usually be told what's me
 - **Tiering metrics, every run.** Review tiers let mechanical PRs merge without Ysanne reading them. Whether more work can safely go that way is a question for numbers, not impressions, so each run you measure:
   - **reverts and follow-up fixes** on PRs merged as `tier: mechanical`, the guardrail: if these rise, the tiers are too loose;
   - **review rounds** per PR, and which PRs hit the three-round cap;
-  - **disputes**: findings the implementer disputed that the next reviewer withdrew, and those it upheld and sent to Ysanne;
+  - **disputes**: findings the implementer disputed that the next reviewer withdrew, those it upheld, and the upheld ones the implementer took to Ysanne rather than fixing;
   - **PRs that reached Ysanne**, by tier, against those merged without her;
   - **update churn**: branch updates and interaction re-reviews per merged PR, which decide when to move to a merge queue.
 

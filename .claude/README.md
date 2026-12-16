@@ -143,19 +143,20 @@ Updates cost O(n^2) CI runs in the number of open PRs, which is fine at two or t
 
 The reviewer posts one review per round, and the PR thread carries the dialogue between rounds, since each round's reviewer is a fresh agent:
 1. The coordinator relays the review to the implementer (below).
-2. The implementer answers every finding on the PR, **Fixed in `<sha>`**, **Disagree** or **Question**, and pushes its fixes (`agents/implementer.md`, "Answering a review").
-3. The next round's reviewer reads those answers before the diff. It withdraws each disputed finding or upholds it with a new argument, and answers questions. An upheld finding goes to Ysanne as a question instead of back for another fix (`agents/reviewer.md`, "Replies and disputes").
+2. The implementer answers every finding on the PR, **Fixed in `<sha>`**, **Disagree** or **Question** (or **Deferred to #K** for a nit), and pushes its fixes (`agents/implementer.md`, "Answering a review").
+3. The next round's reviewer reads those answers before the diff. It withdraws each disputed finding or upholds it with a counterargument, and answers questions (`agents/reviewer.md`, "Replies and disputes").
+4. An upheld finding goes back to the implementer, which has the last word: it fixes it, or posts it on the PR as a question for Ysanne and reports **Questions**.
 
-Three rounds at most, counted since Ysanne's (`au-to-pi-lot`) last comment or review on the PR: each reply from her resets the count. Disputes don't count: a round whose blocking findings were all disputed and withdrawn doesn't use one up, and an upheld dispute goes to Ysanne, whose answer resets the count. Each review names its round in its first line (`agents/reviewer.md`, "Rounds"). A round-3 review that still has blocking findings ends with **Reconsider the approach** instead of going back to the implementer. The coordinator then puts the PR on the decision board as Needs decision, with the reviewer's account of what kept going wrong, and the PR waits for Ysanne: one more fix, a different approach, or closing it.
+Three rounds at most, counted since Ysanne's (`au-to-pi-lot`) last comment or review on the PR: each reply from her resets the count. Disputes don't count: a round counts only when the implementer fixed at least one of its blocking findings, and a dispute that reaches Ysanne is settled by her answer, which resets the count. Each review names its round in its first line (`agents/reviewer.md`, "Rounds"). A round-3 review that still has blocking findings ends with **Reconsider the approach** instead of going back to the implementer. The coordinator then puts the PR on the decision board as Needs decision, with the reviewer's account of what kept going wrong, and the PR waits for Ysanne: one more fix, a different approach, or closing it.
 
 **The coordinator relays, it doesn't paraphrase.** Restated as instructions, findings reach the implementer as orders it can't question, and its reasoning never reaches GitHub. So:
 - Send the implementer the review's link and a one-line summary of the verdict, and say that it may disagree with a finding on the PR.
 - Never present a finding as your own instruction, or restate it as what to do: the review is the reviewer's, and the implementer answers it.
 - Label any requirement of your own (scope, priorities, merge order) as yours, apart from the review.
-- A review that ends in **Question for Ysanne**, an upheld dispute included, goes to her like any other question (board, the PR's open-questions list). If the review also has blocking findings, the implementer fixes those meanwhile and leaves the disputed code alone.
+- A review that ends in **Question for Ysanne**, and an implementer's **Questions** report on an upheld finding, go to her like any other question (board, the PR's open-questions list). The implementer fixes the review's other blocking findings meanwhile and leaves the code in question alone; the next round's reviewer checks those fixes and leaves the question to her.
 - If the implementer reports back without replying on the PR, send it back to post the replies before starting the next reviewer.
 
-**Each round gets a fresh reviewer, not a resumed one** (implementers are still resumed with `SendMessage`). Brief it with the link to the previous review, the commit that review reviewed and the implementer's reply to it, and, when the previous review was a **Question for Ysanne**, with her answer. It is cheaper than resuming (the 2026-12-08 token numbers on #155) and avoids the "worktree could not be verified" resume failures (#150).
+**Each round gets a fresh reviewer, not a resumed one** (implementers are still resumed with `SendMessage`). Brief it with the link to the previous review, the commit that review reviewed and the implementer's reply to it, and, when the previous review was a **Question for Ysanne** or the implementer took a finding to her, with her answer. It is cheaper than resuming (the 2026-12-08 token numbers on #155) and avoids the "worktree could not be verified" resume failures (#150).
 
 ### Open questions for Ysanne
 
@@ -187,11 +188,13 @@ done
 ```
 These are raw totals, not reset by Ysanne's replies or adjusted for disputes. For closed PRs, report the median and maximum, and list every PR at three rounds or more. Report open PRs with two or more rounds separately, as currently looping. PRs with no reviewer review predate the reviewer agent, or haven't been reviewed yet; leave them out.
 
-**Disputes.** For the same PRs, count the disputed findings the reviewer withdrew and those it upheld, which went to Ysanne (`agents/reviewer.md`, "Replies and disputes"). Many withdrawals suggest reviews that are too quick to block; many upholds, disputes agents can't settle between themselves:
+**Disputes.** For the same PRs, count the disputed findings the reviewer withdrew and those it upheld, and among the upheld ones those the implementer took to Ysanne rather than fixing (`agents/reviewer.md`, "Replies and disputes"). Many withdrawals suggest reviews that are too quick to block; many taken to Ysanne, disputes agents can't settle between themselves:
 ```
 for n in <the PR numbers above>; do
   gh api repos/$R/pulls/$n/reviews --paginate \
     --jq '.[] | select(.body|startswith("**reviewer")) | .body | scan("(?m)^- \\*\\*(Withdrawn|Upheld)\\*\\*") | "'"$n"'\t\(.[0])"'
+  gh api repos/$R/issues/$n/comments --paginate \
+    --jq '.[] | select(.body|startswith("**implementer")) | .body | scan("(?m)^- \\*\\*B[0-9]+\\*\\* \\(.*\\): \\*\\*For Ysanne as") | "'"$n"'\tFor Ysanne"'
 done | sort | uniq -c
 ```
 
