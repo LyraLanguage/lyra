@@ -49,6 +49,10 @@ ALIASES = {
     "common-lisp": "sbcl", "lisp": "sbcl", "cl": "sbcl", "rs": "rust",
     "ml": "ocaml", "jl": "julia", "ex": "elixir", "exs": "elixir",
     "erl": "erlang", "rhm": "rhombus", "golang": "go",
+    "c++": "cpp", "cxx": "cpp", "cs": "csharp", "c#": "csharp", "fs": "fsharp", "f#": "fsharp",
+    "hs": "haskell", "ghc": "haskell", "kt": "kotlin", "js": "node", "javascript": "node",
+    "nodejs": "node", "ts": "typescript", "py": "python", "python3": "python", "trio": "python",
+    "rb": "ruby", "cr": "crystal", "fnl": "fennel", "lean4": "lean", "dotnet": "csharp",
 }
 
 
@@ -65,7 +69,7 @@ def check_docker():
     if r.returncode != 0:
         err = r.stderr.decode(errors="replace")
         if "No such image" in err:
-            sys.exit(f"lang: the image {IMAGE} isn't built. Build it (about 10 minutes, once):\n"
+            sys.exit(f"lang: the image {IMAGE} isn't built. Build it (30 to 45 minutes, once):\n"
                      f"    {BUILD_CMD}")
         sys.exit("lang: Docker isn't running (start Docker Desktop, or the docker service).\n" + err.strip())
 

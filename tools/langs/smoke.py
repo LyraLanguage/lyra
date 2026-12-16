@@ -6,13 +6,16 @@ image or changing the Dockerfile:
     python tools/langs/smoke.py
 
 Prints pass/fail per language and exits non-zero if any fails. A language passes
-if its program prints `hello from <lang>` and the header names a version.
-Add a language by adding a snippet here.
+if its program prints `hello from <name>` and the header names a version. A key
+`lang+library` (rust+tokio) checks that a pre-installed library works offline.
+Add a language or a library by adding a snippet here. The seconds shown are
+cold-start run times, a guide for `--timeout`.
 """
 
 import os
 import subprocess
 import sys
+import time
 
 sys.dont_write_bytecode = True
 
@@ -33,19 +36,50 @@ SNIPPETS = {
     "elixir": 'IO.puts("hello from elixir")\n',
     "janet": '(print "hello from janet")',
     "gleam": 'import gleam/io\npub fn main() { io.println("hello from gleam") }\n',
+    "c": '#include <stdio.h>\nint main(void) { puts("hello from c"); return 0; }\n',
+    "cpp": '#include <print>\nint main() { std::println("hello from cpp"); }\n',
+    "python": 'import trio\nasync def main():\n    await trio.sleep(0)\n    print("hello from python")\ntrio.run(main)\n',
+    "java": 'public class Snippet {\n    public static void main(String[] a) { System.out.println("hello from java"); }\n}\n',
+    "kotlin": 'fun main() { println("hello from kotlin") }\n',
+    "scala": 'object snippet { def main(args: Array[String]): Unit = println("hello from scala") }\n',
+    "csharp": 'System.Console.WriteLine("hello from csharp");\n',
+    "fsharp": 'printfn "hello from fsharp"\n',
+    "haskell": 'main :: IO ()\nmain = putStrLn "hello from haskell"\n',
+    "swift": 'print("hello from swift")\n',
+    "nim": 'echo "hello from nim"\n',
+    "ruby": 'puts "hello from ruby"\n',
+    "node": 'console.log("hello from node");\n',
+    "typescript": 'const greet = (who: string): string => `hello from ${who}`;\nconsole.log(greet("typescript"));\n',
+    "lean": 'def main : IO Unit := IO.println "hello from lean"\n',
+    "roc": 'app [main!] { pf: platform "https://github.com/roc-lang/basic-cli/releases/download/0.29.0/9WyaGWRAjfxQYBS6Q1BkXR3F1mauDvLUzQDaQmLVAWWC.tar.zst" }\nimport pf.Stdout\nmain! = |_args| {\n    Stdout.line!("hello from roc")?\n    Ok({})\n}\n',
+    "fennel": '(print "hello from fennel")\n',
+    "hy": '(print "hello from hy")\n',
+    "crystal": 'puts "hello from crystal"\n',
+    "r": 'cat("hello from r\\n")\n',
+    # Pre-installed libraries
+    "python+anyio": 'import anyio\nasync def main():\n    await anyio.sleep(0)\n    print("hello from python+anyio")\nanyio.run(main)\n',
+    "rust+tokio": 'use std::time::Duration;\n#[tokio::main]\nasync fn main() {\n    tokio::time::sleep(Duration::from_millis(1)).await;\n    let v = futures::future::ready(1).await;\n    println!("hello from rust+tokio {v}");\n}\n',
+    "kotlin+coroutines": 'import kotlinx.coroutines.*\nfun main() = runBlocking { delay(1); println("hello from kotlin+coroutines") }\n',
+    "haskell+async": 'import Control.Concurrent.Async\nimport Control.Concurrent.STM\nmain :: IO ()\nmain = do\n  tv <- newTVarIO (0 :: Int)\n  a <- async (atomically (writeTVar tv 1))\n  wait a\n  v <- readTVarIO tv\n  putStrLn ("hello from haskell+async " ++ show v)\n',
+    "scala+cats-effect": 'import cats.effect.{IO, IOApp}\nobject snippet extends IOApp.Simple { def run: IO[Unit] = IO.println("hello from scala+cats-effect") }\n',
+    "scala+zio": 'import zio.*\nobject snippet extends ZIOAppDefault { def run = Console.printLine("hello from scala+zio") }\n',
+    "ocaml+eio": '#use "topfind";;\n#require "eio_main";;\nlet () = Eio_main.run @@ fun _env -> print_endline "hello from ocaml+eio"\n',
 }
 
 
 def main():
     failed = []
-    for lang, src in SNIPPETS.items():
+    for name, src in SNIPPETS.items():
+        lang = name.split("+")[0]
+        t0 = time.time()
         r = subprocess.run([sys.executable, LANG_PY, lang, "-", "--timeout", "180"], input=src,
                            capture_output=True, text=True)
-        ok = r.returncode == 0 and f"hello from {lang}" in r.stdout + r.stderr and r.stdout.startswith("# ran it: ")
+        secs = time.time() - t0
+        ok = r.returncode == 0 and f"hello from {name}" in r.stdout + r.stderr and r.stdout.startswith("# ran it: ")
         header = r.stdout.splitlines()[0] if r.stdout else r.stderr.strip()
-        print(f"{'PASS' if ok else 'FAIL'}  {lang:8} {header}")
+        print(f"{'PASS' if ok else 'FAIL'}  {name:18} {secs:5.1f}s  {header}")
         if not ok:
-            failed.append(lang)
+            failed.append(name)
             print("      " + (r.stdout + r.stderr).strip().replace("\n", "\n      "))
     print(f"\n{len(SNIPPETS) - len(failed)}/{len(SNIPPETS)} passed")
     return 1 if failed else 0
