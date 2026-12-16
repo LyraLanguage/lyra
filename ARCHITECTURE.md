@@ -49,6 +49,7 @@ Where things are tested:
 |---|---|
 | `test_eval.c` | evaluation, special forms, macros and per-call-site expansion, quasiquote, recursion, tail calls, frames, `match`, print, panics, the stack guard, GC under deep and long data |
 | `test_module.c` | file modules: `import`/`export`, module scope, re-export, cycles, paths and libraries, loading once, the definitions-only rule, the Q9 gap |
+| `test_module_fuzz.c` | seeded fuzz of the loader against a reference model: random module graphs (load order, loaded once, cycles, hoisting, faults, values bound), malformed `import`/`export` forms, path normalization; `LYRA_MODULE_FUZZ_ITERS`, `_SEED`, `_MODS` and `_TRACE` run more or show the scenarios |
 | `test_eval_env.c` | `%make-eval-env`/`%eval`: isolation, persistence, hygiene, tail position, GC, `import` in a context |
 | `test_parser.c` | lexing and parsing: literals and bounds, `true`/`nil`/`inf` and the `nan` error, `@"..."` escaped symbols, `#` comments, the `;` and `<letter` errors, NUL bytes, positions across forms, line endings, unbalanced-paren diagnostics, nesting depth |
 | `test_reader_fuzz.c` | seeded fuzz of the reader against a small reference model |
@@ -72,7 +73,7 @@ The module system is covered by `test_module.c` (loading, exports, cycles, paths
 - **Linux (CMake)** and **Windows (CMake, MSVC)**: configure with `-DLYRA_HEAVY_TESTS=ON` (Windows passes no `-G`, so it follows the runner's newest Visual Studio), build, then `ctest -LE heavy` and `ctest -L heavy --no-tests=error` as separate steps. Both also run the `.claude/bin` script tests (`python -m unittest discover -s .claude/bin -p "test_*.py"`).
 - **Linux (CMake, GC stress)**: both tiers under `-DLYRA_GC_STRESS=ON`.
 
-Checkout is recursive, for `external/vcpkg`. vcpkg builds every dependency from source, so its binary cache (`VCPKG_BINARY_SOURCES`) is kept with `actions/cache`, keyed by OS, vcpkg commit and `vcpkg.json`, with prefix restore keys. Locally, `.claude/bin/check.py` runs the same build, tests, GC stress and `docs/reference` checks before a push ([.claude/README.md](.claude/README.md), "Pre-push check").
+Checkout is recursive, for `external/vcpkg`. vcpkg builds every dependency from source, so its binary cache (`VCPKG_BINARY_SOURCES`) is kept with `actions/cache`, keyed by OS, vcpkg commit and `vcpkg.json`, with prefix restore keys. Locally, `.claude/bin/check.py` runs the same build, tests, GC stress and `docs/reference` checks before a push ([.claude/README.md](.claude/README.md), "Pre-push check"). On Windows, `check.py --linux` runs them in WSL as well, on Fedora, whose GCC is newer than the Ubuntu runner's, so CI stays the authority ([.claude/README.md](.claude/README.md), "Linux checks in WSL").
 
 ## Benchmarks
 `lyra_bench` ([bench/bench.c](bench/bench.c)) is built by CMake but not run by the tests: `lyra_bench WORKLOAD [N]`, `lyra_bench list`, or `bench/run.sh PATH/TO/lyra_bench [N]` for all of them. It reports GC objects and bytes per iteration (from the GC's cumulative counters), peak process memory growth per iteration and wall time. Add a workload to the table in bench.c. GC measurement workloads and their driver are in [bench/gc/](bench/gc/README.md).

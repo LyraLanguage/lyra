@@ -38,7 +38,16 @@ submodule is empty, the vcpkg toolchain comes from the main checkout.
 
 There is no line-width check: the repo has no line-width rule to enforce.
 
-Usage: check.py [--skip CHECKS] [--quick] [--heavy] [--jobs N]
+--linux runs the same checks on Linux, in WSL, from Windows (#298): wsl.py
+clones HEAD onto the Linux filesystem and runs this script there, which
+configures and builds as Linux CI does (Unix Makefiles, Debug). It checks the
+commit, not the working tree, so commit first; the summary warns about
+uncommitted changes. The branch check compares against the origin/main this
+side has just fetched. --cc picks the compiler there (gcc, the default, as in
+CI, or clang). Fedora's compilers are newer than CI's Ubuntu ones, so CI stays
+the authority; this catches Linux-only failures before a push.
+
+Usage: check.py [--skip CHECKS] [--quick] [--heavy] [--jobs N] [--linux [--cc CC]]
 """
 
 import argparse
@@ -54,6 +63,8 @@ CHECKS = ["branch", "eol", "scripts", "build", "tests", "docs", "gc"]
 BUILD_DIR = "build-check"
 GC_BUILD_DIR = "build-check-gc"
 TOOLCHAIN = os.path.join("external", "vcpkg", "scripts", "buildsystems", "vcpkg.cmake")
+# --cc: the C compiler, and the C++ compiler that goes with it (replxx is C++).
+COMPILERS = {"gcc": "g++", "clang": "clang++"}
 # Untracked files here pass locally but are missing from the pushed commit.
 WATCHED = ("src/", "tests/", "docs/", ".claude/bin/")
 SHOW_LINES = 60  # most lines of a failing check's output to print
@@ -116,7 +127,8 @@ def find_cmake():
 
 
 def find_toolchain(root):
-    """The vcpkg toolchain file: this checkout's, or the main checkout's in a worktree."""
+    """The vcpkg toolchain file: this checkout's, the main checkout's in a
+    worktree, or else $VCPKG_ROOT's (which wsl.py sets in WSL)."""
     local = os.path.join(root, TOOLCHAIN)
     if os.path.exists(local):
         return local
@@ -124,6 +136,11 @@ def find_toolchain(root):
     main = os.path.join(os.path.dirname(common), TOOLCHAIN)
     if os.path.exists(main):
         return main
+    vcpkg_root = os.environ.get("VCPKG_ROOT")
+    if vcpkg_root:
+        env = os.path.join(vcpkg_root, "scripts", "buildsystems", "vcpkg.cmake")
+        if os.path.exists(env):
+            return env
     raise CheckFailed("vcpkg toolchain not found",
                       f"Looked for {local} and {main}.\n"
                       "Check out the submodule in the main checkout: git submodule update --init")
@@ -134,6 +151,9 @@ class Checker:
         self.root = root
         self.args = args
         self.jobs = str(args.jobs)
+        self.env = None  # the environment for configure, if not ours
+        if args.cc:
+            self.env = dict(os.environ, CC=args.cc, CXX=COMPILERS[args.cc])
         self.cmake_exe = None
         self.ctest_exe = None
 
@@ -153,9 +173,10 @@ class Checker:
     # --- branch -------------------------------------------------------------
 
     def check_branch(self):
-        status, out = run(["git", "fetch", "--quiet", "origin", "main"], self.root)
-        if status != 0:
-            raise CheckFailed("git fetch origin main failed", out.strip())
+        if not self.args.in_wsl:  # in WSL, origin/main is what Windows fetched
+            status, out = run(["git", "fetch", "--quiet", "origin", "main"], self.root)
+            if status != 0:
+                raise CheckFailed("git fetch origin main failed", out.strip())
         behind = git(self.root, "rev-list", "--count", "HEAD..origin/main")
         main = git(self.root, "rev-parse", "--short", "origin/main")
         if behind != "0":
@@ -201,7 +222,7 @@ class Checker:
                      "-DLYRA_HEAVY_TESTS=ON",
                      f"-DLYRA_GC_STRESS={'ON' if gc_stress else 'OFF'}"]
         configure += ["-A", "x64"] if os.name == "nt" else ["-DCMAKE_BUILD_TYPE=Debug"]
-        status, out = run(configure, self.root, log)
+        status, out = run(configure, self.root, log, env=self.env)
         if status != 0:
             raise CheckFailed("configure failed", self.build_errors(out, log))
         cmd = [cmake, "--build", os.path.join(self.root, build_dir), "--config", "Debug",
@@ -357,13 +378,23 @@ def parse_args(argv):
                    help="GC stress: only the test files changed since origin/main")
     p.add_argument("--heavy", action="store_true",
                    help="also run the heavy test tier (CI runs it)")
-    p.add_argument("--jobs", type=int, default=os.cpu_count() or 2,
+    p.add_argument("--jobs", type=int, default=None,
                    help="parallel build and test jobs (default: CPU count)")
+    p.add_argument("--linux", action="store_true",
+                   help="run the checks on Linux, in WSL, on the commit HEAD")
+    p.add_argument("--cc", choices=sorted(COMPILERS),
+                   help="with --linux: the compiler (default: CMake's choice, gcc)")
+    p.add_argument("--in-wsl", action="store_true", help=argparse.SUPPRESS)
     args = p.parse_args(argv)
+    args.skip_arg = args.skip
     args.skip = {s.strip() for s in args.skip.split(",") if s.strip()}
     unknown = args.skip - set(CHECKS)
     if unknown:
         p.error(f"unknown check(s) in --skip: {', '.join(sorted(unknown))}")
+    if args.cc and not (args.linux or args.in_wsl):
+        p.error("--cc needs --linux (a Windows clang-cl build is #300)")
+    if args.jobs is None and not args.linux:
+        args.jobs = os.cpu_count() or 2
     return args
 
 
@@ -406,6 +437,59 @@ def failures(results):
     return [n for n in CHECKS if results[n][0] in ("FAIL", "not run")]
 
 
+def linux_args(args):
+    """check.py's arguments for the run inside WSL."""
+    inner = ["--in-wsl"]
+    if args.skip_arg:
+        inner += ["--skip", args.skip_arg]
+    for flag in ("quick", "heavy"):
+        if getattr(args, flag):
+            inner.append("--" + flag)
+    if args.jobs is not None:
+        inner += ["--jobs", str(args.jobs)]
+    if args.cc:
+        inner += ["--cc", args.cc]
+    return inner
+
+
+def dirty(porcelain):
+    """Changes in `git status --porcelain` output that a commit would not carry."""
+    return [l[3:] for l in porcelain.splitlines()
+            if l[:2] != "??" or l[3:].startswith(WATCHED)]
+
+
+def main_linux(root, args):
+    """check.py --linux: run this script in WSL, in a Linux-side clone of HEAD."""
+    import wsl
+    sha = git(root, "rev-parse", "--short", "HEAD")
+    status, out = run(["git", "status", "--porcelain", "--untracked-files=all"], root)
+    loose = dirty(out) if status == 0 else []
+    base = None
+    if "branch" not in args.skip or args.quick:
+        status, out = run(["git", "fetch", "--quiet", "origin", "main"], root)
+        if status != 0:
+            print("warning: git fetch origin main failed; using the local origin/main\n"
+                  + out.strip())
+        status, out = run(["git", "rev-parse", "--verify", "--quiet", "origin/main"], root)
+        base = out.strip() if status == 0 else None
+    print(f"linux: checking commit {sha} in WSL", flush=True)
+    start = time.monotonic()
+    try:
+        wsl.check_ready()
+        status = wsl.run_in_tree(["python3", ".claude/bin/check.py", *linux_args(args)],
+                                 root=root, base=base)
+    except wsl.WslError as e:
+        print(f"check --linux: {e}")
+        return 1
+    if loose:
+        shown = ", ".join(loose[:8]) + (f" and {len(loose) - 8} more" if len(loose) > 8 else "")
+        print(f"warning: --linux checked the commit {sha}, without these uncommitted "
+              f"changes: {shown}")
+    print(f"check --linux: {'ok' if status == 0 else 'FAIL'} in "
+          f"{time.monotonic() - start:.0f}s, including the sync")
+    return 0 if status == 0 else 1
+
+
 def main(argv=None):
     args = parse_args(sys.argv[1:] if argv is None else argv)
     root = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True,
@@ -413,6 +497,14 @@ def main(argv=None):
     root = os.path.normpath(root) if root else root
     if not root:
         sys.exit("check: not inside a git checkout")
+    if args.linux:
+        if os.name != "nt":
+            sys.exit("check: --linux is for Windows; on Linux, run check.py without it")
+        try:
+            return main_linux(root, args)
+        except CheckFailed as e:
+            print(f"check --linux: {e.note}\n{e.detail}".rstrip())
+            return 1
     checker = Checker(root, args)
     total = time.monotonic()
     results = run_checks(lambda name: getattr(checker, "check_" + name)(), args.skip)
@@ -421,7 +513,7 @@ def main(argv=None):
         secs = f"{secs:.0f}s" if secs is not None else "-"
         print(f"{name:<7} {status:<8} {secs:>5}  {note}")
     status, out = run(["git", "status", "--porcelain", "--untracked-files=all"], root)
-    loose = untracked(out) if status == 0 else []
+    loose = untracked(out) if status == 0 and not args.in_wsl else []
     if loose:
         print("warning: untracked, so not in what CI tests (git add them?): " + ", ".join(loose))
     failed = failures(results)
