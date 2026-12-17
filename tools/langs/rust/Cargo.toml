@@ -1,0 +1,11 @@
+[package]
+name = "libs"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.85"
+
+# The crates researchers can `use`. Cargo.lock pins every version; to add or bump a
+# crate, edit this file, regenerate the lock (see .claude/README.md), and rebuild.
+[dependencies]
+tokio = { version = "1", features = ["full"] }
+futures = "0.3"
