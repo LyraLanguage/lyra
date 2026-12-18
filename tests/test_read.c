@@ -12,6 +12,7 @@
 #include "builtins/intrinsics.h"
 #include "types/repr.h"
 #include "panic/panic.h"
+#include "panic/stack_guard.h"
 #include "types/value.h"
 #include "types/list.h"
 #include "types/string.h"
@@ -284,10 +285,11 @@ static char *deep_string_call(const char *head, int depth) {
     return buf;
 }
 
-// Source nested deeper than the C stack allows is an ordinary parse failure
-// on every path that parses at run time: `read`/`read-many` give `missing`,
-// `%eval-string` panics with its parse-error message. The depth comes from the
-// real stack (test_support.h), as in test_parser.c.
+// Source nested deeper than the C stack allows fails without a crash on
+// every path that parses at run time: `read`/`read-many` give `missing`, and
+// `%eval-string` panics with the stack-overflow message, since the parser
+// can't tell deep text from a caller already deep in the stack (#316). The
+// depth comes from the real stack (test_support.h), as in test_parser.c.
 START_TEST(test_nesting_too_deep_is_parse_failure)
 {
     Interp in; interp_init(&in);
@@ -304,7 +306,7 @@ START_TEST(test_nesting_too_deep_is_parse_failure)
     bool panicked = eval_panics(&in, src);
     free(src);
     ck_assert(panicked);
-    ck_assert_str_eq(panic_message(), "%eval-string: parse error");
+    ck_assert_str_eq(panic_message(), STACK_OVERFLOW_MESSAGE);
 
     // The interpreter is still usable afterwards
     ASSERT_TRUE(&in, "(= (read \"((1))\") '((1)))");

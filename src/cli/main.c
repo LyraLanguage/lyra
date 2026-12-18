@@ -84,7 +84,7 @@ static EntryState classify_entry(GC *gc, const char *text, size_t length) {
         parse_next(gc, &src, &status, true);
         if (status == PARSE_EOF) return any ? ENTRY_READY : ENTRY_BLANK;
         if (status == PARSE_INCOMPLETE) return ENTRY_INCOMPLETE;
-        if (status == PARSE_ERROR) return ENTRY_INVALID;
+        if (status == PARSE_ERROR || status == PARSE_TOO_DEEP) return ENTRY_INVALID;
         any = true;
     }
 }

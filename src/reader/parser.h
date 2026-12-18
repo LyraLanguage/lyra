@@ -57,10 +57,16 @@ typedef enum ParseStatus {
     PARSE_OK,     // a form was returned
     PARSE_EOF,    // nothing but whitespace/comments left (returns NULL)
     PARSE_ERROR,  // malformed input (returns NULL)
-    PARSE_INCOMPLETE  // the input ended inside a form: an unclosed '(' or a quote
-                      // prefix with nothing
-                      // after it. More text could complete it (returns NULL).
-                      // Everything else malformed is PARSE_ERROR.
+    PARSE_INCOMPLETE,  // the input ended inside a form: an unclosed '(' or a quote
+                       // prefix with nothing after it. More text could complete
+                       // it (returns NULL). Everything else malformed is
+                       // PARSE_ERROR.
+    PARSE_TOO_DEEP     // the C stack ran out (stack_guard_exhausted) before the
+                       // form was read: it nests too deeply, or the caller was
+                       // already deep in the stack. Not a verdict on the text
+                       // (returns NULL). Callers that can panic and have no
+                       // syntax error to report turn it into the stack-overflow
+                       // panic (#316); the others report it like PARSE_ERROR.
 } ParseStatus;
 
 // Start reading `length` bytes at `data`. The buffer must outlive the
@@ -68,7 +74,9 @@ typedef enum ParseStatus {
 void parse_source_init(ParseSource *src, const char *data, size_t length);
 
 // Parse the next form from `src` and advance past it. *status (may be NULL)
-// tells end of input apart from a parse error; both return NULL. With
+// tells end of input apart from a parse error; both return NULL. A caller
+// that passes NULL must know the text is well formed and the stack deep
+// enough, since a NULL form then can't be told from end of input. With
 // quiet=true the error message isn't printed to stderr. Never panics; tokens
 // are freed on every path. After PARSE_ERROR the position is unspecified.
 Value *parse_next(GC *gc, ParseSource *src, ParseStatus *status, bool quiet);

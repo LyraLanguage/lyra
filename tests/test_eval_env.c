@@ -13,6 +13,7 @@
 #include "types/repr.h"
 #include "panic/panic.h"
 #include "panic/stack_guard.h"
+#include "panic/exec_context.h"
 #include "types/value.h"
 #include "test_support.h"
 
@@ -349,6 +350,76 @@ START_TEST(test_eval_string_renamed)
 }
 END_TEST
 
+// ---- Near the end of the stack (#316) ----
+// `%make-eval-env` runs the prelude, which parses Lyra source, and
+// `%eval-string` parses its argument, so with the stack nearly used up the
+// parser's own guard can trip inside either. That must be the ordinary
+// stack-overflow panic: not a crash (the prelude used to evaluate the NULL
+// form a failed parse returns) and not a parse error for good code. The
+// stack is shrunk by raising the guard's limit, over a sweep of budgets fine
+// enough to land inside each parse; some budgets must succeed and some
+// overflow, or the sweep missed the window it is for.
+//
+// Under LYRA_GC_STRESS every allocation collects, so each `%make-eval-env`
+// (a whole prelude) is slow; the sweep takes coarser steps there, and the
+// ordinary build keeps the fine ones that land inside each parse.
+#ifdef LYRA_GC_STRESS
+#define STACK_SWEEP_STEP 512
+#else
+#define STACK_SWEEP_STEP 64
+#endif
+
+static void sweep_near_stack_limit(const char *src) {
+    Interp in; interp_init(&in);
+    Value *form = parse(&in.gc, src);
+    ck_assert_msg(form != NULL, "parse failed: %s", src);
+    GC_ROOT(&in.gc, form);
+    uintptr_t saved = exec_context_current()->stack_guard_limit;
+    int worked = 0, overflowed = 0;
+    for (int budget = 2048; budget <= 96 * 1024; budget += STACK_SWEEP_STEP) {
+        bool panicked = false;
+        PanicHandler handler;
+        panic_push(&handler, &in.gc);
+        if (setjmp(handler.env) == 0) {
+            char probe;
+            exec_context_current()->stack_guard_limit = (uintptr_t)&probe - (uintptr_t)budget;
+            eval_s_expr(&in.gc, in.global, form);
+            exec_context_current()->stack_guard_limit = saved;
+            panic_pop(&handler);
+        } else {
+            exec_context_current()->stack_guard_limit = saved;
+            panicked = true;
+        }
+        if (panicked) {
+            ck_assert_msg(strcmp(panic_message(), STACK_OVERFLOW_MESSAGE) == 0,
+                          "%s with a %d-byte budget panicked with \"%s\"", src, budget, panic_message());
+            overflowed++;
+        } else {
+            worked++;
+        }
+    }
+    ck_assert_msg(overflowed > 0 && worked > 0, "%s: %d overflowed, %d worked", src, overflowed, worked);
+    interp_free(&in);
+}
+
+START_TEST(test_make_eval_env_near_stack_limit)
+{
+    sweep_near_stack_limit("(%make-eval-env)");
+}
+END_TEST
+
+START_TEST(test_eval_string_near_stack_limit)
+{
+    // 200 nested quotes: a parse deep enough to span many budgets, and an
+    // evaluation that is shallow (it returns the data).
+    char src[512];
+    int n = snprintf(src, sizeof src, "(%%eval-string \"");
+    for (int i = 0; i < 200; i++) src[n++] = '\'';
+    snprintf(src + n, sizeof src - (size_t)n, "x\")");
+    sweep_near_stack_limit(src);
+}
+END_TEST
+
 static Suite *eval_env_suite(void) {
     Suite *s = suite_create("EvalEnv");
     TCase *tc = tcase_create("EvalEnv");
@@ -365,6 +436,13 @@ static Suite *eval_env_suite(void) {
     tcase_add_test(tc, test_import_is_hygienic);
     tcase_add_test(tc, test_eval_string_renamed);
     suite_add_tcase(s, tc);
+
+    // Each sweep runs ~1500 evaluations (a prelude each, for %make-eval-env)
+    TCase *sweeps = tcase_create("EvalEnvStackSweeps");
+    tcase_set_timeout(sweeps, 60);
+    tcase_add_test(sweeps, test_make_eval_env_near_stack_limit);
+    tcase_add_test(sweeps, test_eval_string_near_stack_limit);
+    suite_add_tcase(s, sweeps);
     return s;
 }
 
