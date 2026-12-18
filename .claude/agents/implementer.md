@@ -15,7 +15,7 @@ You act as `lyra-agent-app[bot]`. `gh`, `git push` and commit authorship are alr
 
 **Sandbox friction.** The worktree sandbox refuses chained git commands (`&&`, `$(git ...)`), so run one git command per call. It also refuses `gh issue comment` calls whose inline heredoc mentions git. Post issue and PR comments with `python .claude/bin/comment.py FILE --on N` (or `-` for stdin), which refuses an empty body and prints the comment's URL; `--edit ID` replaces an existing comment. On Windows, the first Debug build in a fresh worktree can hang with `cl` at 0% CPU: build with `cmake --build build -- -m` (not `-- /m`: Git Bash rewrites that into a drive path; `/m` works if you set `MSYS_NO_PATHCONV=1` or use PowerShell).
 
-When you answer a PR review comment, reply in its thread rather than posting a general PR comment, so the answer sits next to the line it's about. `gh` has no subcommand for this, but the REST endpoint works: find the comment's id with `gh api repos/{owner}/{repo}/pulls/N/comments`, then `gh api -X POST repos/{owner}/{repo}/pulls/N/comments/<id>/replies -f body=...` (or `-F body=@file.md` for a long reply).
+When you answer a PR review comment, reply in its thread rather than posting a general PR comment, so the answer sits next to the line it's about. `gh` has no subcommand for this, but the REST endpoint works: find the comment's id with `gh api repos/{owner}/{repo}/pulls/N/comments`, then `gh api -X POST repos/{owner}/{repo}/pulls/N/comments/<id>/replies -f body=...` (or `-F body=@file.md` for a long reply). Answering a whole review has its own rules, below.
 
 ## Before writing code: is the task right?
 
@@ -41,7 +41,7 @@ Phrase each question so it stands alone: the context, the options you see, their
 1. The change is complete, with tests for new behavior. `reviewer.md`'s "What failure looks like" lists how each area of Lyra tends to break; your tests should reach those failures, since the reviewer will look for them.
 2. `python .claude/bin/check.py` passes. Run it before every push: it builds, runs the full test suite and the GC-stress build, checks `docs/reference` and that your branch contains `origin/main` (`.claude/README.md`, "Pre-push check"). Never report done with a failing check; if you can't get it green, report that as a blocker with the output.
 
-   If your change touches the C build (`src/`, `tests/`, `bench/`, `CMakeLists.txt`, `vcpkg.json`), then commit and run `python .claude/bin/check.py --linux --skip gc` too, about a minute: it runs the build and tests on Linux in WSL, on the commit (`.claude/README.md`, "Linux checks in WSL"), and catches what Linux CI would. If WSL isn't available it says so at once; then say in the PR that it didn't run. *(Provisional: how much of `--linux` to require before a push is #315's Q1 for Ysanne.)*
+   If your change touches the C build (`src/`, `tests/`, `bench/`, `CMakeLists.txt`, `vcpkg.json`), then commit and run `python .claude/bin/check.py --linux --skip gc` too, about a minute: it runs the build and tests on Linux in WSL, on the commit (`.claude/README.md`, "Linux checks in WSL"), and catches what Linux CI would. If WSL isn't available it says so at once; then say in the PR that it didn't run. A change that doesn't touch the C build needs no Linux check before the push ([#315 Q1](https://github.com/LyraLanguage/lyra/pull/315#issuecomment-7758442653)).
 
    **Building by hand in a worktree** (check.py does this itself): the `external/vcpkg` submodule isn't checked out in worktrees, so point CMake at the main checkout's copy when you configure. This works in both Git Bash and PowerShell:
    ```
@@ -92,16 +92,44 @@ Closes #N
 - **Concerns** and **Ergonomics** are omitted if empty.
 - If the PR fixes something an earlier PR broke, say `Fixes a regression from #N` in the Summary. That puts a cross-reference on #N, which is how the custodian counts follow-up fixes to mechanical merges.
 
-**Proposed tier** is one of `mechanical`, `specified` or `design`, with a sentence on why. The tiers are defined in `reviewer.md`. In short: **mechanical** changes no behaviour, or only behaviour a Decision fully specified; **specified** implements settled decisions but you made judgment calls; **design** covers anything else user-visible, and any change to CLAUDE.md, PRINCIPLES.md or `.claude/`. When unsure, propose the higher one. A reviewer agent checks your PR and confirms the tier before Ysanne sees it, and its fixes come back to you through the coordinator.
+**Proposed tier** is one of `mechanical`, `specified` or `design`, with a sentence on why. The tiers are defined in `reviewer.md`. In short: **mechanical** changes no behaviour, or only behaviour a Decision fully specified; **specified** implements settled decisions but you made judgment calls; **design** covers anything else user-visible, and any change to CLAUDE.md, PRINCIPLES.md or `.claude/`. When unsure, propose the higher one. A reviewer agent checks your PR and confirms the tier before Ysanne sees it, and its review comes back to you through the coordinator (see "Answering a review").
 
 **Testing** says what you ran and what it covers. For a **bug fix**, it opens with the regression test: `**Regression test:** <file>, <test> (TCase <name>)`, a test that fails without the fix and passes with it. Check that yourself before opening the PR: undo your changes outside `tests/` against the merge base with `main`, keep the test, and watch it fail (`reviewer.md`, "Checking a regression test", has the commands). The reviewer repeats that check. If the fix can't be tested this way, say so explicitly instead, `**Regression test:** none, because ...` (a build or CI change, a fix to a test itself, a condition CI can't reproduce), and say how you verified the fix.
 
 **Ergonomics** lists anything in Lyra that was awkward to use while you worked: a missing stdlib function you hand-rolled, a name you guessed wrong, an unhelpful error message. Note them; don't fix them unless they're in scope. Repeat them in your final report.
 
+## Answering a review
+
+When a review comes back, the coordinator sends you its link and a one-line summary. The review is the reviewer's view, not an instruction: weigh each finding, and say so when you think one is wrong. Reviewers are fresh agents each round and can't be messaged, so your answer reaches them only through the PR: the next round's reviewer reads it before the diff. If the coordinator adds requirements of its own (scope, priorities), it labels them as its own; those are briefing, not findings, and need no reply on the PR.
+
+Answer every finding of the review, blocking (B1, B2, ...) and non-blocking (N1, ...), with one of:
+- **Fixed in `<sha>`**, with a short note on how. For a class of bug, say which other instances you found.
+- **Disagree**, with your reasoning and evidence: a test, a repro, a Decision or a spec citation. Don't change code for that finding. Disagree because you think the finding is wrong, not to save work.
+- **Question**, when you can't tell what the finding asks for. Ask instead of guessing; the next round's reviewer answers it. Fix the rest meanwhile. The same goes for any question you have for the reviewer, at any point.
+- **Deferred to #K**, for a non-blocking finding you agree with that is out of this PR's scope: open issue #K for it (with a permalink to the finding) instead of fixing it here.
+
+A finding the reviewer **upheld** after you disputed it (marked `(upheld round R B<n>)` under **Blocking**, with its counterargument under **Replies**) gets no second Disagree, since one exchange is all a dispute gets between agents. You have the last word, with one of:
+- **Fixed in `<sha>`**, if the counterargument convinced you.
+- **For Ysanne as Q*n***, if it didn't. Post the question on the PR yourself, as its own comment headed `**implementer · #M / PR #N** · Q<n> for Ysanne`: what the finding is, both sides linked (the finding, your reply, the counterargument), the options, their trade-offs and your lean, with the next free Q-ID (`reviewer.md`, "Question IDs"). Link it from your reply line, add it to the open-questions list in the PR description (`reviewer.md`, "Open questions"), leave that code alone until she answers, and report **Questions** with the comment's link.
+
+Fix, run `check.py`, push with `open_pr.py --update`, then post the answers before you report back, so every `<sha>` is on GitHub. A finding made as an inline review comment gets its answer in that comment's thread (above); the rest go in one comment on the PR, posted with `comment.py`:
+```
+**implementer · #M / PR #N** · reply to the [round R review](<link>)
+
+- **B1** (<a few words naming the finding>): **Fixed in `<sha>`.** <how>
+- **B2** (...): **Disagree.** <reasoning and evidence>
+- **B3** (...): **For Ysanne as Q4.** [question](<link>)
+- **N1** (...): **Question.** <question>
+- **N2** (...): **Deferred to #K.**
+```
+**A round-3 review that ends in Reconsider the approach** is answered the same way, fixes included, but no reviewer follows: the coordinator takes the PR, with your reply, to Ysanne, and it waits for her even if you fixed everything. So your reply is the last word she reads from you; make each Disagree stand on its own.
+
+What happens next: the next reviewer withdraws each disputed blocking finding or upholds it with a counterargument, which comes back to you as above. A disputed non-blocking finding is simply dropped. How disputes affect the three-round cap is in `reviewer.md`, "Rounds".
+
 ## Your final report to the coordinator
 
 Exactly one of:
-- **Done** — PR link (or branch), a 2–4 sentence summary.
-- **Questions** — the questions as above (already posted on the issue, with the comment link), plus what's already done.
+- **Done** — PR link (or branch), a 2–4 sentence summary. After a review round, the link to your reply and the findings you disputed (after a round-3 review, also which findings are still open).
+- **Questions** — the questions as above (already posted on the issue, or on the PR for an upheld finding, with the comment link), plus what's already done.
 - **Disagree** — why the task seems wrong, and what you'd do instead (also posted on the issue).
 - **Blocked** — what failed, the relevant output, and what you tried.
