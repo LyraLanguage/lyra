@@ -1051,7 +1051,6 @@ START_TEST(test_parse_spread)
     // `*` alone, inside a token, or before a delimiter: the symbol `*`
     ck_assert_str_eq(forms_text(&gc, "(* 2 3)", out, sizeof out), "(* 2 3)");
     ck_assert_str_eq(forms_text(&gc, "(a*b list*xs a* *)", out, sizeof out), "(a*b list*xs a* *)");
-    ck_assert_str_eq(forms_text(&gc, "*(a)", out, sizeof out), "* (a)");
     ck_assert_str_eq(forms_text(&gc, "(*)", out, sizeof out), "(*)");
     ck_assert_str_eq(forms_text(&gc, "* \"s\"", out, sizeof out), "* \"s\"");
     ck_assert_str_eq(forms_text(&gc, "*\"s\"", out, sizeof out), "* \"s\"");
@@ -1071,7 +1070,7 @@ START_TEST(test_parse_spread)
     // `**` is reserved (Q3 (a)), whatever follows it; so are the old reader
     // errors after the star
     const char *errors[] = {"**", "**opts", "(lambda (a **opts) a)", "(f **xs)", "***x", "*nan", "*<f>",
-                            "*;", "(*a **)"};
+                            "*;", "(*a **)", "*(f x)", "(g *(rest xs))", "(g *())", "(f *(", "'*(a)"};
     for (size_t i = 0; i < sizeof errors / sizeof *errors; i++) {
         ck_assert_msg(strcmp(forms_text(&gc, errors[i], out, sizeof out), "ERROR") == 0, "%s", errors[i]);
         ParseSource src;
@@ -1080,8 +1079,14 @@ START_TEST(test_parse_spread)
         while (parse_next(&gc, &src, &st, true) != NULL) {}
         ck_assert_msg(st == PARSE_ERROR, "%s: an error, not incomplete", errors[i]);
     }
-    // `*` then `;` is the symbol `*` then the `;` error, so it is an error too;
-    // `*(` and `*` at the end of the input are just the symbol
+    // `*(` is reserved (Q6 (c)), but `*` alone, `*` before a space or `)`, and a
+    // `*` inside a token are still the symbol, and `(* (+ 1 2) 4)` still multiplies
+    ck_assert_str_eq(forms_text(&gc, "(* (+ 1 2) 4)", out, sizeof out), "(* (+ 1 2) 4)");
+    ck_assert_str_eq(forms_text(&gc, "*", out, sizeof out), "*");
+    ck_assert_str_eq(forms_text(&gc, "(f * x)", out, sizeof out), "(f * x)");
+    ck_assert_str_eq(forms_text(&gc, "(f *)", out, sizeof out), "(f *)");
+    ck_assert_str_eq(forms_text(&gc, "a*(b)", out, sizeof out), "a* (b)");
+    // `*` then `;` is the symbol `*` then the `;` error, so it is an error too
     ParseSource src;
     parse_source_init(&src, BYTES("*"));
     ck_assert_int_eq(next_status(&gc, &src), PARSE_OK);

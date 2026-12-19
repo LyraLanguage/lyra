@@ -2413,8 +2413,8 @@ START_TEST(test_spread_errors)
     ck_assert_panics(&gc, closure, "(list *5)", "spread *5 expects a list, but got 5");
     ck_assert_panics(&gc, closure, "((lambda (a) a) *\"s\")", "wrong number of arguments: expected 1, but got 2");
     ck_assert_panics(&gc, closure, "(list 1 *true)", "spread *true expects a list, but got true");
-    // `*(` is the symbol `*` and a list, not a spread
-    assert_eval_repr(&gc, closure, "(*(+ 1 2) 4)", "12");
+    // `*(` is a read error (reader/README.md); with a space it is multiplication
+    assert_eval_repr(&gc, closure, "(* (+ 1 2) 4)", "12");
     ck_assert_panics(&gc, closure, "(list *undefined-name)", "undefined variable: `undefined-name`");
     // Evaluated anywhere else: as a value, as a special form's operand
     const char *msg = "*xs can't be used here: a spread can only be a function call's argument, or a rest "

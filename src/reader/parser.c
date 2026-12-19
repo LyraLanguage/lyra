@@ -544,6 +544,18 @@ static Token next_token(Lexer* lex) {
         return tok;
     }
 
+    if (peek(lex) == '*' && peek_at(lex, 1) == '(') {
+        // `*(` is reserved (#295 Q6): `(g *(rest xs))` would otherwise read as
+        // `(g * (rest xs))` and silently pass the multiplication symbol. It
+        // is an error, so that spreading an expression's value can be added
+        // later. `(* (+ 1 2) 4)`, with a space, is unaffected.
+        parse_diag("Syntax error: `*(` is reserved (line %zu, column %zu): "
+                   "for multiplication write `(* ...)` with a space after the `*`; "
+                   "to spread a value, bind it to a name first and write *name\n",
+                   line, col);
+        return make_token(TOKEN_ERROR, NULL, line, col);
+    }
+
     if (at_token_prefix(lex, "*", 1)) {
         // A spread (#295): `*x` reads as (%spread x). Only at the start of a
         // token and before more of it, so `*` alone stays the multiplication
