@@ -63,6 +63,7 @@
 #define LY_O_WRITE O_WRONLY
 #endif
 #include "eval/eval.h"
+#include "eval/body.h"
 #include "reader/parser.h"
 #include "builtins/prelude.h"
 #include "builtins/module.h"
@@ -138,7 +139,7 @@ static bool eval_catching(Interp *in, const char *src, char *msg, size_t msg_cap
     PanicHandler handler;
     panic_push(&handler, &in->gc);
     if (setjmp(handler.env) == 0) {
-        Value *v = eval_s_expr(&in->gc, in->global, form);
+        Value *v = eval_top_level(&in->gc, in->global, form);
         if (out) snprintf(out, out_cap, "%s", utstring_body(repr(&in->gc, v)));
         panic_pop(&handler);
         gc_root_restore(&in->gc, roots);
@@ -825,15 +826,23 @@ static void run_scenario(const char *ctx) {
         ck_assert_msg((int)module_loaded_count(&in.gc, in.global) == model_registered_count(),
                       "attempt %d: %d modules registered, model says %d\n%s", attempt,
                       (int)module_loaded_count(&in.gc, in.global), model_registered_count(), scenario);
-        // What the import bound, or that it bound nothing
+        // What the import bound, or that it bound nothing (reading the
+        // name then panics as undefined)
         for (int k = 0; k < entry.nnames; k++) {
-            char expr[128], got[1024] = "";
-            snprintf(expr, sizeof expr, "(get-var (quote %s))", entry.names[k]);
-            bool p = eval_catching(&in, expr, msg, sizeof msg, got, sizeof got);
-            ck_assert_msg(!p, "get-var panicked: %s", msg);
-            const char *want = model_ok ? repr_of(entry.names[k]) : "()";
-            ck_assert_msg(strcmp(got, want) == 0, "attempt %d: `%s` is %s, model says %s\n%s", attempt,
-                          entry.names[k], got, want, scenario);
+            char got[1024] = "", unbound[160];
+            bool p = eval_catching(&in, entry.names[k], msg, sizeof msg, got, sizeof got);
+            if (model_ok) {
+                ck_assert_msg(!p, "attempt %d: reading `%s` panicked: %s\n%s", attempt, entry.names[k], msg,
+                              scenario);
+                const char *want = repr_of(entry.names[k]);
+                ck_assert_msg(strcmp(got, want) == 0, "attempt %d: `%s` is %s, model says %s\n%s", attempt,
+                              entry.names[k], got, want, scenario);
+            } else {
+                snprintf(unbound, sizeof unbound, "undefined variable: `%s`", entry.names[k]);
+                ck_assert_msg(p && strcmp(msg, unbound) == 0,
+                              "attempt %d: `%s` should be unbound, but reading it gave %s\n%s", attempt,
+                              entry.names[k], p ? msg : got, scenario);
+            }
         }
         if (attempt == 0) {
             if (model_ok) tally_ok++;
@@ -1194,7 +1203,7 @@ START_TEST(test_load_near_stack_limit)
         if (setjmp(handler.env) == 0) {
             char probe;
             exec_context_current()->stack_guard_limit = (uintptr_t)&probe - (uintptr_t)budget;
-            eval_s_expr(&in.gc, in.global, form);
+            eval_top_level(&in.gc, in.global, form);
             exec_context_current()->stack_guard_limit = saved;
             panic_pop(&handler);
         } else {

@@ -1,6 +1,7 @@
 #include "eval/eval.h"
 #include "eval/call.h"
 #include "eval/closure.h"
+#include "eval/body.h"
 #include "types/list.h"
 #include "types/symbol.h"
 #include <stdio.h>
@@ -352,7 +353,7 @@ static Closure *bind_arg_exprs(GC *gc, Closure *caller, Derived *derived, Value 
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, caller);
     GC_ROOT(gc, arg_exprs);
-    Closure *frame = make_frame(gc, derived->closure, slots);
+    Closure *frame = make_frame(gc, derived->closure, slots + derived->local_count);
     GC_ROOT(gc, frame);
     Value *p = derived->params;
     for (size_t i = 0; i < fixed; i++, p = list_tail(p), arg_exprs = list_tail(arg_exprs)) {
@@ -416,6 +417,19 @@ static bool is_macro_own_name(Callable *macro, Value *symbol) {
            memcmp(utstring_body(name), utstring_body(key), utstring_len(key)) == 0;
 }
 
+// A body local (#121) read before its `define` has run: the local covers
+// the whole body, so the read doesn't fall back to an outer binding, which
+// the message mentions if there is one (the likely surprise).
+LYRA_NORETURN static void panic_used_before_definition(Closure *closure, Value *symbol) {
+    UT_string *key = symbol->data.as_symbol;
+    Closure *frame = find_binding_closure(closure, key);
+    bool outer = frame != NULL && frame->parent != NULL && get_var(frame->parent, key) != NULL;
+    note_symbol_position(symbol);
+    lyra_panic("`%s` is used before its definition%s", utstring_body(key),
+               outer ? ": a `define` in a body covers the whole body, so the outer binding isn't visible here"
+                     : "");
+}
+
 static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Value *args) {
     // Once per C frame, before this frame roots anything: tail calls loop
     // below in the same frame, so only nested (non-tail) evaluation reaches
@@ -443,10 +457,14 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
             // ---- Evaluate `expr` in `closure` ----
             if (expr->type == TYPE_SYMBOL) {
                 reject_throwaway_read(expr);
-                Value *value = get_var(closure, expr->data.as_symbol);
+                bool is_param;
+                Value *value = get_var_binding(closure, expr->data.as_symbol, &is_param);
                 if (value == NULL) {
                     note_symbol_position(expr);
                     lyra_panic("undefined variable: `%s`", utstring_body(expr->data.as_symbol));
+                }
+                if (value == UNINITIALIZED) {
+                    panic_used_before_definition(closure, expr);
                 }
                 RUN_RETURN(value);
             }
@@ -494,6 +512,9 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
                 // Normal function/macro lookup
                 reject_throwaway_read(head);
                 value = get_var_binding(closure, head->data.as_symbol, &head_is_param);
+                if (value == UNINITIALIZED) {
+                    panic_used_before_definition(closure, head);
+                }
                 if (value == NULL) {
                     // Only reached when nothing is bound to the name, so a user
                     // definition of `unquote` still works as a function
@@ -570,9 +591,9 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
                 Derived *derived = &target->data.as_derived;
                 closure = frame != NULL
                         ? frame
-                        : bind_args(gc, derived->closure, derived->params, args);
+                        : bind_args(gc, derived->closure, derived->params, args, derived->local_count);
                 frame = NULL;
-                result = eval_body_tail(gc, closure, derived->definition);
+                result = eval_lambda_body(gc, closure, derived, true);
                 break;
             }
             case DERIVED_MACRO:
@@ -617,6 +638,6 @@ Value *eval(GC *gc, Closure *closure, char *lyra) {
     GC_ROOT(gc, closure);
     Value *s_expr = parse(gc, lyra);
     gc_root_restore(gc, roots);
-    Value *value = eval_s_expr(gc, closure, s_expr);
+    Value *value = eval_top_level(gc, closure, s_expr);
     return value;
 }
