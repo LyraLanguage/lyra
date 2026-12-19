@@ -334,6 +334,12 @@ START_TEST(test_shadowed_macro_names)
     // the local would cover that call too
     ASSERT_PANICS(&in, "(lambda () (sq 3) (define sq 1))",
                   "`sq` is defined in a body that calls it earlier as a macro: give the definition another name");
+    // ...also when the same `lambda` is evaluated again, its call memoized
+    run_repr(&in, "(fn make () (lambda () (sq 3) (define sq 1)))");
+    ASSERT_PANICS(&in, "(make)",
+                  "`sq` is defined in a body that calls it earlier as a macro: give the definition another name");
+    ASSERT_PANICS(&in, "(make)",
+                  "`sq` is defined in a body that calls it earlier as a macro: give the definition another name");
     interp_free(&in);
 }
 END_TEST

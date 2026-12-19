@@ -82,6 +82,11 @@ static FormKind resolve(GC *gc, Closure *closure, Value *form, bool expand, Scan
     FormKind kind = FORM_EXPRESSION;
     for (;;) {
         while (form->type == TYPE_CONS && !is_nil(form) && form->data.as_cons->expansion != NULL) {
+            // An expansion memoized by an earlier scan of this body (the same
+            // `lambda` evaluated again) counts as expanded through its head
+            if (scan != NULL && list_head(form)->type == TYPE_SYMBOL) {
+                scan->expanded = gc_alloc_cons_value(gc, list_head(form), scan->expanded);
+            }
             form = form->data.as_cons->expansion;
         }
         if (form->type != TYPE_CONS || is_nil(form) || list_head(form)->type != TYPE_SYMBOL) break;
