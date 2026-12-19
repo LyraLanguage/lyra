@@ -173,6 +173,13 @@ struct Derived {
     Value *params;
     /// @brief S-expression function definition.
     Value *definition;
+    /// @brief The names the body defines at body level (#121), as the name
+    /// symbols written in its `define`s, in order; nil if none. Found when
+    /// the `lambda` is evaluated (eval/body.h, scan_body). Every call frame
+    /// binds them all, uninitialized, before the body runs (letrec*).
+    Value *locals;
+    /// @brief How many names `locals` holds.
+    size_t local_count;
 };
 
 /// @brief Discriminated union over CallableType.

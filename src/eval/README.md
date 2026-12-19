@@ -1,6 +1,6 @@
 # eval/: the evaluator
 
-`eval.c` is the evaluator (`run`), `call.c` binds arguments and expands macros, `closure.c` is environment frames. The special forms themselves are intrinsics in [../builtins/](../builtins/README.md).
+`eval.c` is the evaluator (`run`), `call.c` binds arguments and expands macros, `body.c` runs bodies and top-level forms (where `define` is allowed), `closure.c` is environment frames. The special forms themselves are intrinsics in [../builtins/](../builtins/README.md).
 
 ## Proper tail calls are a guarantee
 Lyra guarantees proper tail calls, as Scheme does (#48). It's a semantic promise every backend must keep: a loop written as recursion runs in constant C stack. Don't break it to simplify something.
@@ -11,12 +11,20 @@ Lyra guarantees proper tail calls, as Scheme does (#48). It's a semantic promise
 - **GC:** `run` roots `closure`, `expr`, `callable`, `args`, the callable being applied, the frame `bind_arg_exprs` is filling, and the `pending` slot, which it clears after reading. This is why intrinsics can treat their `closure` and `args` as rooted (see [../gc/README.md](../gc/README.md)).
 
 ## Macros are expanded once per call site (#120)
-- The first time `run` evaluates a call whose head symbol names a derived macro, it expands it (`expand_derived_macro`) and stores the expansion in the call's cons, in the hidden `Cons.expansion` field. Later evaluations of that cons use the expansion without looking the head up. So redefining a macro affects only code expanded afterwards.
+- The first time `run` evaluates a call whose head symbol names a derived macro, it expands it (`expand_derived_macro`) and stores the expansion in the call's cons, in the hidden `Cons.expansion` field. Later evaluations of that cons use the expansion without looking the head up. So redefining a macro affects only code expanded afterwards. A call at the top level of a body is expanded earlier, when the body's `lambda` is evaluated (`scan_body`, #121), into the same memo.
 - **Only the evaluator reads `expansion`.** `car`/`cdr`, `=`, `repr`, hashing and `expand-macro` must not, so a list that shares structure with code reads as before. The GC traces it. Don't move it into a side table (that needs weak keys) or rewrite the cons in place (a macro like `assert` that quotes and evaluates the same argument would see its quoted copy change).
 - **Code that is data the caller holds must be copied before evaluating** (`%eval` does, with `copy_code`), or memos leak into a later evaluation of it in another context.
 - **Applying a macro at run time panics** (`panic_macro_as_value`): `apply` on a macro or special form, a call head that is an expression, a head bound by a lambda parameter, `let` or `match` (bindings made with `set_param`, which sets `is_param`), and an alias under another name (`is_macro_own_name`). Memoizing through such a binding would stick one caller's expansion onto shared code like the prelude's `map`.
 - Known gaps, kept on purpose: a cons used at two places in code shares one memo, and a local `define` of a macro value under the macro's own name is memoized (#121).
 - **Expansion scope:** the transformer runs in a child of the macro's *definition-site* closure; the expansion is evaluated in the caller's closure. `macroexpand_1`/`macroexpand` (call.h) expand only derived macros, only at the head, and never touch memos.
+
+## Static block scope for `define` (#121)
+`body.h` states the rules; how the code keeps them:
+- **A definition is performed by whoever runs a body or a top level, never by the special form.** `run_forms` (`body.c`) resolves each form at that level (`resolve_form`: follow the memo, splice `begin`, expand a macro call at the head) and calls `perform_define`/`perform_define_macro` for a definition. The `define` and `define-macro` intrinsics are reached only from anywhere else, so they check the form and panic. So **C code that evaluates a top-level form must call `eval_top_level`** (or `eval_top_level_tail`), not `eval_s_expr`, or a `define` in it panics: the REPL, `-c`, the module loader, the prelude, `%eval`, `%eval-string` at a top level, `eval()` and the tests' helpers do.
+- **A body's definitions are found when its `lambda` is evaluated** (`scan_body`, from `intrinsic_lambda`; a `match` clause's when the clause is chosen), into `Derived.locals`. The scan expands body-level macro calls then (and memoizes them, so the body's run finds them expanded), except a call whose head is a parameter or a name defined earlier in the body. It panics on a repeated name, a name that is a parameter, a malformed definition, and a name an earlier call used as a macro, all at definition time (P11). At run time `run_forms` only follows memos (`expand` false), so a macro defined after the `lambda` was evaluated is expanded by `run` as usual, and a definition it expands to panics.
+- **Every frame binds its body's locals to `UNINITIALIZED` before the first form** (`eval_scoped_body`, `declare_local`); frames are sized for parameters plus locals. `get_var_binding` returns the marker and `run` turns it into "used before its definition"; `get_var` and `get_own_var` return NULL for it, so no other caller ever sees it. It is a static: `gc.c`'s `is_static_value` knows it.
+- **Bodies without definitions take the old path** (`eval_body_tail`), so most calls pay nothing; a body with definitions is run by `run_forms`, which looks each form's head up once more.
+- **A top-level definition is checked against the file's earlier ones** by `module_note_definition` (`builtins/module.h`), which does nothing at the REPL or in a context.
 
 ## Source positions (#66)
 See [../types/README.md](../types/README.md#source-positions-srcposc-66) for what a position is.
@@ -31,10 +39,10 @@ See [../types/README.md](../types/README.md#source-positions-srcposc-66) for wha
 
 ## Closures (frames)
 - A frame is one GC block: `parent`, a fixed number of inline `Binding` slots sized at creation, and a uthash `defs` table allocated only when a binding doesn't fit (#61). A key lives in exactly one of the two. Keys are the symbol's identity key, compared by length and bytes, so uninterned symbols are their own variables.
-- `make_frame(gc, parent, n)` sizes a frame; a call's frame is sized by `count_param_slots` (throwaway `_`/`*_` take none). `set_var` (`define`) replaces, appends to a slot, or spills to the table, and clears `is_param`; `set_param` (argument and pattern binding) sets it. `get_var` walks the parent chain.
+- `make_frame(gc, parent, n)` sizes a frame; a call's frame is sized by `count_param_slots` (throwaway `_`/`*_` take none) plus the body's `local_count`. `set_var` (`define`) replaces, appends to a slot, or spills to the table, and clears `is_param`; `set_param` (argument and pattern binding) sets it. `get_var` walks the parent chain.
 - **Direct argument binding:** for a derived function with a plain parameter list and a matching argument count, `run` evaluates each argument straight into the new frame's slots (`bind_arg_exprs`). Everything else takes the general path, `eval_args` then `assign_args`, which raises the arity panic only after evaluating every argument. Keep the two paths' semantics identical.
 - **Reading `_` panics when the read is evaluated** (``` `_` is a throwaway and cannot be read ```, in `run`'s variable lookup), not when the enclosing function is defined. That is deliberate: a definition-time scan of unexpanded bodies can't tell a read of `_` from `_` used as macro syntax, quoted data or a `match` pattern. A static lint for it belongs to future tooling.
-- **`begin` doesn't create a scope,** so a `define` in a macro's expansion lands in the caller's scope. Prelude macros rely on it.
+- **`begin` doesn't create a scope,** so a `define` in a macro's expansion lands in the caller's scope, when the call is at the top level of a body or a file (#121). Prelude macros rely on it.
 
 ## Debug output
 Configure with `-DCMAKE_C_FLAGS="-DDEBUG_LAMBDA -DDEBUG_MACRO -DDEBUG_QUASIQUOTE"` (any subset) in a separate build directory to trace lambda creation, macro expansion and quasiquote processing.

@@ -6,6 +6,7 @@
 #include <string.h>
 #include "cli/cli.h"
 #include "eval/eval.h"
+#include "eval/body.h"
 #include "reader/parser.h"
 #include "builtins/prelude.h"
 #include "eval/closure.h"
@@ -184,7 +185,7 @@ END_TEST
 // ---- (command-line-args) and (exit) ------------------------------------
 
 static const char *eval_repr(GC *gc, Closure *closure, const char *input) {
-    Value *result = eval_s_expr(gc, closure, parse(gc, input));
+    Value *result = eval_top_level(gc, closure, parse(gc, input));
     ck_assert_ptr_nonnull(result);
     return utstring_body(repr(gc, result));
 }
@@ -206,9 +207,9 @@ START_TEST(test_command_line_args_default_and_set) {
     ck_assert_str_eq(eval_repr(&gc, closure, "(count (command-line-args))"), "4");
 
     // A fresh list each call, so one caller can't see another's changes.
-    Value *first = eval_s_expr(&gc, closure, parse(&gc, "(command-line-args)"));
+    Value *first = eval_top_level(&gc, closure, parse(&gc, "(command-line-args)"));
     GC_ROOT(&gc, first);  // held while the second list is built
-    Value *second = eval_s_expr(&gc, closure, parse(&gc, "(command-line-args)"));
+    Value *second = eval_top_level(&gc, closure, parse(&gc, "(command-line-args)"));
     ck_assert_ptr_ne(first, second);
     ck_assert_ptr_ne(first->data.as_cons, second->data.as_cons);
 
@@ -222,7 +223,7 @@ static bool panics(GC *gc, Closure *closure, const char *input) {
     PanicHandler handler;
     panic_push(&handler, gc);
     if (setjmp(handler.env) == 0) {
-        eval_s_expr(gc, closure, parsed);
+        eval_top_level(gc, closure, parsed);
         panic_pop(&handler);
         return false;
     }

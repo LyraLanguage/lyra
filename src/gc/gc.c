@@ -15,6 +15,7 @@
 #include "types/champ.h"
 #include "types/boolean.h"
 #include "builtins/intrinsics.h"
+#include "eval/closure.h"
 #include "gc/gc_stats.h"
 
 // Source positions live in padding (types/srcpos.h, #66): Value.pos between
@@ -237,9 +238,10 @@ ChampNode *gc_alloc_champ_node(GC *gc, size_t nslots) {
 // the GC and is reused by every collection.
 
 // The few Values that are statics rather than GC objects (no header in front):
-// nil, true, false and `missing`. They reference no GC objects.
+// nil, true, false, `missing` and a body local's uninitialized marker
+// (eval/closure.h). They reference no GC objects.
 static bool is_static_value(const Value *v) {
-    return v == NIL || v == TRUE || v == FALSE || v == MISSING;
+    return v == NIL || v == TRUE || v == FALSE || v == MISSING || v == UNINITIALIZED;
 }
 
 bool gc_is_static_value(const Value *v) {
@@ -344,6 +346,7 @@ static void gc_trace(GC *gc, void *obj, GCObjectType type) {
                 push_object(gc, derived->closure);
                 push_value(gc, derived->params);
                 push_value(gc, derived->definition);
+                push_value(gc, derived->locals);
             }
             break;
         }

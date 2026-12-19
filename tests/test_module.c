@@ -20,6 +20,7 @@
 #define remove_dir(path) rmdir(path)
 #endif
 #include "eval/eval.h"
+#include "eval/body.h"
 #include "reader/parser.h"
 #include "builtins/prelude.h"
 #include "builtins/module.h"
@@ -58,7 +59,7 @@ static Value *run(Interp *in, const char *src) {
         Value *form = parse_next(&in->gc, &ps, &status, false);
         if (status == PARSE_EOF) break;
         ck_assert_msg(status == PARSE_OK, "parse failed: %s", src);
-        result = eval_s_expr(&in->gc, in->global, form);
+        result = eval_top_level(&in->gc, in->global, form);
         ck_assert_msg(result != NULL, "evaluation failed: %s", src);
     }
     return result;
@@ -146,7 +147,7 @@ START_TEST(test_function_sees_its_own_module)
     run(&in, "(import \"modt_own/parity.lyra\" (is-even))");
     ASSERT_REPR(&in, "(list (is-even 10) (is-even 3))", "(true false)");
     // is-odd stays private
-    ASSERT_REPR(&in, "(get-var 'is-odd)", "()");
+    ASSERT_PANICS(&in, "is-odd", "undefined variable: `is-odd`");
     interp_free(&in);
     cleanup();
 }
@@ -178,7 +179,7 @@ START_TEST(test_macro_transformer_sees_its_module)
     Interp in; interp_init(&in);
     run(&in, "(import \"modt_macro/m.lyra\" (twice))");
     ASSERT_REPR(&in, "(twice 21)", "42");
-    ASSERT_REPR(&in, "(get-var 'dbl)", "()");
+    ASSERT_PANICS(&in, "dbl", "undefined variable: `dbl`");
     interp_free(&in);
     cleanup();
 }
@@ -244,7 +245,7 @@ START_TEST(test_import_unexported_is_error)
     // the bad one
     ASSERT_PANICS(&in, "(import \"modt_unexp/parity.lyra\" (is-even nope))",
                   "import: \"modt_unexp/parity.lyra\" does not export `nope` (it exports `is-even`)");
-    ASSERT_REPR(&in, "(get-var 'is-even)", "()");
+    ASSERT_PANICS(&in, "is-even", "undefined variable: `is-even`");
     interp_free(&in);
     cleanup();
 }
