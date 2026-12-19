@@ -21,6 +21,35 @@
 // Forward declaration
 Value *eval_quasiquote(GC *gc, Closure *closure, Value *expr);
 
+// Whether the argument expression `arg` is a spread, `*xs` (#295). The type
+// test comes first and inline: it is made for every argument of every call.
+static inline bool is_spread_arg(Value *arg) {
+    return arg->type == TYPE_CONS && reader_is_spread(arg);
+}
+
+// Evaluate the operand of the spread argument `form` (`*xs`, read as
+// `(%spread xs)`) in `closure`, and return the list it gives, panicking if it
+// gives anything else.
+static Value *eval_spread(GC *gc, Closure *closure, Value *form) {
+    Value *operand = spread_operand(form);
+    Value *list = eval_s_expr(gc, closure, operand);
+    if (list->type != TYPE_CONS) {
+        // The panic drops these roots (gc/README.md)
+        GC_ROOT(gc, list);
+        UT_string *written = repr(gc, operand);
+        GC_ROOT(gc, written);
+        lyra_panic("spread *%s expects a list, but got %s",
+                   utstring_body(written), utstring_body(repr(gc, list)));
+    }
+    return list;
+}
+
+// Evaluate a call's argument expressions, left to right, into a fresh list. A
+// spread argument `*xs` contributes the elements of the list `xs` (#295).
+// Every spread but a final one copies its list's cells; a final one becomes
+// the tail of the result itself, as `append` shares its last argument. Lists
+// are immutable, so the sharing can't be observed, and `apply` already
+// passes its list on as the arguments.
 Value *eval_args(GC *gc, Closure *closure, Value *args) {
     // If the args are nil, nothing to do
     if (is_nil(args)) {
@@ -29,17 +58,43 @@ Value *eval_args(GC *gc, Closure *closure, Value *args) {
 
     Value *result = NULL;
     Value *end = NULL;
+    Value *spread = NIL;
     // `result` keeps `end` alive; `args` is the rest still to evaluate
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, closure);
     GC_ROOT(gc, args);
     GC_ROOT(gc, result);
+    GC_ROOT(gc, spread);
 
     // Walk the list
     for (; !is_nil(args); args = list_tail(args)) {
+        Value *arg = list_head(args);
+        if (is_spread_arg(arg)) {
+            spread = eval_spread(gc, closure, arg);
+            if (is_nil(list_tail(args))) {
+                // The final argument: share the list as the tail
+                if (result == NULL) {
+                    result = spread;
+                } else {
+                    end->data.as_cons->cdr = spread;
+                }
+                break;
+            }
+            for (Value *item = spread; !is_nil(item); item = list_tail(item)) {
+                Value *next = gc_alloc_cons_value(gc, list_head(item), NIL);
+                if (result == NULL) {
+                    result = end = next;
+                } else {
+                    end->data.as_cons->cdr = next;
+                    end = next;
+                }
+            }
+            continue;
+        }
+
         // Evaluate the item first, then append a cell holding it (which
         // keeps the value alive across its own allocation)
-        Value *value = eval_s_expr(gc, closure, list_head(args));
+        Value *value = eval_s_expr(gc, closure, arg);
         Value *next = gc_alloc_cons_value(gc, value, NIL);
 
         // Add cons to end of result list
@@ -52,7 +107,7 @@ Value *eval_args(GC *gc, Closure *closure, Value *args) {
     }
 
     gc_root_restore(gc, roots);
-    return result;
+    return result != NULL ? result : NIL;
 }
 
 // ---- Quasiquote --------------------------------------------------------------
@@ -340,6 +395,9 @@ static Closure *bind_arg_exprs(GC *gc, Closure *caller, Derived *derived, Value 
     }
     size_t given = 0;
     for (Value *a = arg_exprs; !is_nil(a); a = list_tail(a)) {
+        if (is_spread_arg(list_head(a))) {
+            return NULL;  // the argument count is only known once it is evaluated
+        }
         given++;
     }
     if (variadic ? given < fixed : given != fixed) {
@@ -502,6 +560,15 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
                     }
                     if (symbol_is(head, "unquote-splicing")) {
                         lyra_panic("unquote-splicing (,@) used outside a quasiquote template");
+                    }
+                    if (reader_is_spread(expr)) {
+                        // A spread evaluated as an expression: it is not a
+                        // function call's argument (#295), e.g. `(define x *xs)`
+                        // or an operand of a special form such as `if`.
+                        Value *operand = spread_operand(expr);
+                        lyra_panic("*%s can't be used here: a spread can only be a function call's "
+                                   "argument, or a rest parameter or pattern",
+                                   utstring_body(repr(gc, operand)));
                     }
                     lyra_panic("undefined variable used as function/macro: `%s`",
                                utstring_body(head->data.as_symbol));
