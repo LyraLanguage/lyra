@@ -18,7 +18,8 @@ N > 1, the spread), --only SUBSTRING (benchmarks whose name contains it).
 first. --base REF is a commit, branch or tag the clone can resolve; with
 --linux, `origin/main` is the fetched main (other refs: use a SHA).
 
-Benchmarks: `startup` (an empty program: prelude load), the `lyra_bench`
+Benchmarks: `startup` (an empty program: prelude load), `macros` (1000
+macros and functions using them, never called), the `lyra_bench`
 workloads, and each bench/gc/*.lyra. One present in only one of the two
 commits is listed with its count and no delta.
 """
@@ -60,11 +61,27 @@ def build(tree, jobs):
     return out
 
 
-def benchmarks(tree, build_dir, startup_file):
+def macro_dense(n=1000):
+    """A file of n macros and n functions that use `let`, `match` and a macro,
+    never called: the cost of defining (and, if eager, expanding) code (#167)."""
+    out = ["(define-macro twice (lambda (x) `(+ ,x ,x)))"]
+    for i in range(n):
+        out.append(f"(define-macro m{i} (lambda (x) `(twice ,x)))")
+        out.append(f"(fn f{i} (a b) (let ((c (m{i} a)) (d (+ b {i}))) "
+                   f"(match (list c d) ((x y) (twice x)) (_ (m{i} d)))))")
+    return "\n".join(out) + "\n"
+
+
+def benchmarks(tree, build_dir, scratch):
     """name -> command, for the benchmarks this tree has."""
     lyra = os.path.join(build_dir, "lyra")
     bench = os.path.join(build_dir, "lyra_bench")
-    b = {"startup": [lyra, startup_file]}
+    startup, macros = os.path.join(scratch, "startup.lyra"), os.path.join(scratch, "macros.lyra")
+    with open(startup, "w") as f:
+        f.write("(+ 1 1)\n")
+    with open(macros, "w") as f:
+        f.write(macro_dense())
+    b = {"startup": [lyra, startup], "macros": [lyra, macros]}
     for w in ("tail-loop", "fn-loop", "map"):
         b["bench:" + w] = [bench, w, BENCH_N]
     for f in sorted(glob.glob(os.path.join(tree, "bench", "gc", "*.lyra"))):
@@ -97,19 +114,15 @@ def measure(cmd, tool, cwd):
 
 def run_all(tree, jobs, tool, repeat, only):
     build_dir = build(tree, jobs)
-    with tempfile.NamedTemporaryFile("w", suffix=".lyra", delete=False) as f:
-        f.write("(+ 1 1)\n")
-    try:
+    with tempfile.TemporaryDirectory() as scratch:
         result = {}
-        for name, cmd in benchmarks(tree, build_dir, f.name).items():
+        for name, cmd in benchmarks(tree, build_dir, scratch).items():
             if only and only not in name:
                 continue
             runs = [measure(cmd, tool, tree) for _ in range(repeat)]
             result[name] = runs
             print(f"  {name}: {statistics.median(runs):,.0f}", file=sys.stderr, flush=True)
         return result
-    finally:
-        os.unlink(f.name)
 
 
 def cell(runs):
