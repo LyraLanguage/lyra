@@ -477,12 +477,15 @@ END_TEST
 START_TEST(test_import_fifo_does_not_block)
 {
     dir("modt_fifo");
+    unlink("modt_fifo/ff");  // a leftover from a failed run
     ck_assert_int_eq(mkfifo("modt_fifo/ff", 0600), 0);
     track("modt_fifo/ff", false);
     fflush(NULL);
     pid_t pid = fork();
     ck_assert_int_ge(pid, 0);
     if (pid == 0) {
+        // Check installs a SIGALRM handler that kills the process group.
+        signal(SIGALRM, SIG_DFL);
         alarm(10);
         PlatformFileKind kind = PLATFORM_FILE_REGULAR;
         FILE *f = platform_fopen_regular_utf8("modt_fifo/ff", &kind);
@@ -512,6 +515,7 @@ START_TEST(test_import_errors)
     // A FIFO. This test holds it open read-write, so even a blocking open
     // would not wait for a writer: the test can't hang. That the open itself
     // never blocks is test_import_fifo_does_not_block.
+    unlink("modt_err/ff");  // a leftover from a failed run
     ck_assert_int_eq(mkfifo("modt_err/ff", 0600), 0);
     track("modt_err/ff", false);
     int ff = open("modt_err/ff", O_RDWR | O_NONBLOCK);
