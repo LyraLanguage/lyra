@@ -71,9 +71,10 @@ if [ "${LYRA_FUZZ_GC_STRESS:-0}" = 1 ]; then
     build=$root/build-fuzz-stress
     stress=ON
 fi
-log=$build.log
+log=$build/build.log
 if [ ! -f "$build/CMakeCache.txt" ]; then
     # -O1: libFuzzer's usual level, several times faster than -O0 under ASan.
+    mkdir -p "$build"
     cmake -S "$root" -B "$build" -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_FLAGS=-O1 \
         -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
         -DCMAKE_TOOLCHAIN_FILE="$toolchain" -DLYRA_FUZZ=ON -DLYRA_GC_STRESS=$stress \
@@ -124,10 +125,11 @@ worker() {
             -max_total_time="$left" -timeout=10 -max_len=4096 -close_fd_mask=2 \
             -artifact_prefix="$state/artifacts/" -print_final_stats=1 "$@" || status=$?
         [ "$status" -ne 0 ] || break
-        # Failing again at once means a corpus or seed input fails: stop
-        # rather than save the same artifact over and over.
+        # Failing again at once means a corpus or seed input fails, or the
+        # same shallow bug was found again: stop rather than save artifacts
+        # for it over and over.
         if [ $((deadline - $(date +%s))) -gt $((left - 5)) ]; then
-            echo "run.sh: failed within 5s of starting; a corpus input fails (see above)" >&2
+            echo "run.sh: failed within 5s of starting: a corpus input fails, or the same bug was found again at once (see above)" >&2
             break
         fi
     done
@@ -154,5 +156,10 @@ fi
 after=$(ls "$state/artifacts" | wc -l)
 echo "fuzz: $target done; corpus $(ls "$state/corpus" | wc -l) inputs;" \
      "$((after - before)) new artifact(s) in $state/artifacts"
-[ "$after" -eq "$before" ] || ls -t "$state/artifacts" | head -n $((after - before))
+if [ "$after" -ne "$before" ]; then
+    ls -t "$state/artifacts" | head -n $((after - before))
+    # A clean restart after a failure resets the worker's status; new
+    # artifacts still mean this run found something.
+    [ "$status" -ne 0 ] || status=1
+fi
 exit $status

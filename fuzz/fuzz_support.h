@@ -6,6 +6,16 @@
 #include <stdlib.h>
 #include <stddef.h>
 #include <stdint.h>
+#include "types/value.h"
+
+// The C types of Lyra's int and float, taken from the Value fields, so a
+// change of width (float becomes double, #328) reaches every check. Use
+// sizeof(LyraFloat), never a literal, for the float's width.
+typedef __typeof__(((Value *)0)->data.as_int) LyraInt;
+typedef __typeof__(((Value *)0)->data.as_float) LyraFloat;
+
+// strtof or strtod, whichever reads a LyraFloat.
+#define lyra_strtofloat(s, end) _Generic((LyraFloat)0, float: strtof, double: strtod)(s, end)
 
 // ASan's defaults for every target, so running a binary by hand behaves as
 // run.sh does. ASAN_OPTIONS still overrides them.

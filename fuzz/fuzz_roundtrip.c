@@ -9,9 +9,9 @@
 //      must read back as that symbol, and repr must print the bare name
 //      exactly when reader_symbol_name_is_bare says it reads back (#93).
 //   2  string contents, NUL bytes included: must read back equal.
-//   3  a float's bits (4 bytes, NaN skipped: Lyra has none): must read back
-//      bit for bit, so -0.0 stays -0.0.
-//   4  an int's bits (4 bytes): must read back equal.
+//   3  a float's bits (sizeof(LyraFloat) bytes, NaN skipped: Lyra has none):
+//      must read back bit for bit, so -0.0 stays -0.0.
+//   4  an int's bits (sizeof(LyraInt) bytes): must read back equal.
 // Run it with fuzz/run.sh roundtrip SECONDS (fuzz/README.md).
 
 #include <math.h>
@@ -101,9 +101,9 @@ static void string_contents(GC *gc, const uint8_t *data, size_t size) {
 }
 
 static void float_bits(GC *gc, const uint8_t *data, size_t size) {
-    if (size < 4) return;
-    float f;
-    memcpy(&f, data, 4);
+    LyraFloat f;
+    if (size < sizeof f) return;
+    memcpy(&f, data, sizeof f);
     if (isnan(f)) return;
     Value *v = make_float(gc, f);
     size_t roots = gc_root_depth(gc);
@@ -116,16 +116,16 @@ static void float_bits(GC *gc, const uint8_t *data, size_t size) {
     Value *back = parse_next(gc, &src, &status, true);
     FUZZ_CHECK(status == PARSE_OK && back->type == TYPE_FLOAT,
                "float printed as `%s` doesn't read back as a float", utstring_body(text));
-    FUZZ_CHECK(memcmp(&back->data.as_float, &f, 4) == 0,
+    FUZZ_CHECK(memcmp(&back->data.as_float, &f, sizeof f) == 0,
                "float %a printed as `%s` reads back as %a", (double)f, utstring_body(text),
                (double)back->data.as_float);
     gc_root_restore(gc, roots);
 }
 
 static void int_bits(GC *gc, const uint8_t *data, size_t size) {
-    if (size < 4) return;
-    int n;
-    memcpy(&n, data, 4);
+    LyraInt n;
+    if (size < sizeof n) return;
+    memcpy(&n, data, sizeof n);
     Value *v = make_int(gc, n);
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, v);

@@ -18,7 +18,7 @@ There is no target for `read`/`read-many` through the interpreter: they are thin
 .claude/bin/wsl.sh run -- fuzz/run.sh TARGET [SECONDS]          # from Windows
 fuzz/run.sh TARGET [SECONDS]                                     # on Linux
 ```
-`run.sh` builds the target in `build-fuzz/` (clang, `-O1`, Debug) and fuzzes it for SECONDS (default 60). Its header documents the options: `--repro FILE` to rerun a crash with the parser's diagnostics, `LYRA_FUZZ_JOBS` for parallel jobs, and `LYRA_FUZZ_GC_STRESS=1` to build with `-DLYRA_GC_STRESS=ON`, so a value the parser forgot to root is freed under it and ASan reports the use.
+`run.sh` builds the target in `build-fuzz/` (clang, `-O1`, Debug; the build's output goes to `build-fuzz/build.log`) and fuzzes it for SECONDS (default 60). Its header documents the options: `--repro FILE` to rerun a crash with the parser's diagnostics, `LYRA_FUZZ_JOBS` for parallel jobs, and `LYRA_FUZZ_GC_STRESS=1` to build with `-DLYRA_GC_STRESS=ON`, so a value the parser forgot to root is freed under it and ASan reports the use.
 
 What it needs on Fedora: `clang`, `compiler-rt` (the libFuzzer and sanitizer runtimes) and, for readable stacks, `llvm` (`llvm-symbolizer`). `run.sh` says which is missing.
 
@@ -29,7 +29,7 @@ What it needs on Fedora: `clang`, `compiler-rt` (the libFuzzer and sanitizer run
 Each run also reads the seeds in `fuzz/corpus/` and every tracked `.lyra` file, and uses the token dictionary `fuzz/lyra.dict`.
 
 ## Triage
-A failure becomes a bug issue with a minimized input, the stack and the platform (QA's rule: issues, not failing tests). To shrink an input:
+A failure becomes a bug issue with a minimized input, the stack and the platform (QA's rule: issues, not failing tests). The run log shows only the stack: `-close_fd_mask=2` hides stderr, `FUZZ_CHECK`'s message included, so rerun the artifact with `--repro FILE` to see which property failed. A run that saved any new artifact exits non-zero. To shrink an input:
 ```
 fuzz/run.sh TARGET --repro FILE -- -minimize_crash=1 -runs=100000
 ```
@@ -37,6 +37,7 @@ libFuzzer writes the smallest input that still fails to `minimized-from-*` in th
 
 ## Rules for changing it
 - **A new target is a new `fuzz_<name>.c`**: `fuzz/CMakeLists.txt` picks it up. Include `fuzz_support.h` and report broken properties with `FUZZ_CHECK`, which aborts, so libFuzzer saves the input.
+- **Never hard-code a value's width**: use `LyraInt`, `LyraFloat`, `sizeof` and `lyra_strtofloat` (`fuzz_support.h`), which follow `Value`'s fields. A literal `4` would still compile after a width change and turn every float input into a false crash.
 - **Write each model from the decided rules, not from the parser**, as `fuzz_number.c` does, or the model can't disagree with the code it checks. When a reader rule changes, change the model in the same PR.
 - **Free everything per input** (`gc_free_all`): state carried between inputs makes failures unreproducible and shows up as leaks.
 - **`detect_stack_use_after_return` stays off** (`fuzz_support.h`): ASan's fake stack would put locals off the real stack, and the stack guard would switch itself off.
