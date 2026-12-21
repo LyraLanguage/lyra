@@ -17,9 +17,10 @@
 # Each run also reads the committed seeds in fuzz/corpus/ and the repo's
 # .lyra files, and uses the token dictionary fuzz/lyra.dict.
 #
-# LYRA_FUZZ_JOBS (default 1) runs that many fuzzing processes (libFuzzer's
-# -fork); the machine is shared, so raise it only when it is idle. Fork mode
-# keeps going after a crash, so one run can find several.
+# A crash, leak or timeout saves its input and fuzzing starts again, so one
+# run can find several. LYRA_FUZZ_JOBS (default 1) runs that many fuzzing
+# processes on the shared corpus; the machine is shared, so raise it only
+# when it is idle.
 #
 # LYRA_FUZZ_GC_STRESS=1 builds with -DLYRA_GC_STRESS=ON (src/gc/README.md):
 # every allocation collects, so a value the parser forgot to root is freed
@@ -97,17 +98,59 @@ while IFS= read -r -d '' f; do
     cp "$f" "$seeds/lyra-$n.lyra"
 done < <(cd "$root" && git ls-files -z '*.lyra')
 
+command -v llvm-symbolizer >/dev/null ||
+    echo "run.sh: no llvm-symbolizer, so stacks will show addresses, not functions" \
+         "(Fedora: dnf install llvm)" >&2
+
 jobs=${LYRA_FUZZ_JOBS:-1}
-echo "fuzz: $target for ${seconds}s, $jobs job(s), GC stress $stress; corpus $state/corpus ($(ls "$state/corpus" | wc -l) inputs)"
+echo "fuzz: $target for ${seconds}s, $jobs job(s), GC stress $stress;" \
+     "corpus $state/corpus ($(ls "$state/corpus" | wc -l) inputs)"
 before=$(ls "$state/artifacts" | wc -l)
+deadline=$(($(date +%s) + seconds))
+
+# One fuzzing process, restarted after each crash, leak or timeout until the
+# deadline, so one run can find several bugs. (libFuzzer's own -fork mode
+# would do this, but its parent process segfaults in
+# GlobalEnv::secondsSinceProcessStartUp with clang 23.) The first corpus
+# directory is where new inputs go; the seeds are read-only, and -reload
+# picks up what the other jobs add. -close_fd_mask=2 silences the parser's
+# diagnostics (libFuzzer keeps its own report on a copy of stderr); --repro
+# shows them.
+worker() {
+    local status=0 left
+    while left=$((deadline - $(date +%s))); [ "$left" -gt 0 ]; do
+        status=0
+        "$bin" "$state/corpus" "$seeds" -dict="$root/fuzz/lyra.dict" \
+            -max_total_time="$left" -timeout=10 -max_len=4096 -close_fd_mask=2 \
+            -artifact_prefix="$state/artifacts/" -print_final_stats=1 "$@" || status=$?
+        [ "$status" -ne 0 ] || break
+        # Failing again at once means a corpus or seed input fails: stop
+        # rather than save the same artifact over and over.
+        if [ $((deadline - $(date +%s))) -gt $((left - 5)) ]; then
+            echo "run.sh: failed within 5s of starting; a corpus input fails (see above)" >&2
+            break
+        fi
+    done
+    return "$status"
+}
+
 status=0
-# The first corpus directory is where new inputs go; the seeds are read-only.
-# -close_fd_mask=2 silences the parser's diagnostics (libFuzzer keeps its
-# own report on a copy of stderr); --repro shows them.
-"$bin" "$state/corpus" "$seeds" -dict="$root/fuzz/lyra.dict" \
-    -max_total_time="$seconds" -fork="$jobs" -ignore_crashes=1 -ignore_timeouts=1 \
-    -ignore_ooms=1 -timeout=10 -max_len=4096 -close_fd_mask=2 \
-    -artifact_prefix="$state/artifacts/" -print_final_stats=1 "$@" || status=$?
+if [ "$jobs" -eq 1 ]; then
+    worker "$@" || status=$?
+else
+    # Each job logs to its own file; their interleaved output is unreadable.
+    mkdir -p "$state/logs"
+    pids=()
+    for k in $(seq "$jobs"); do
+        worker "$@" >"$state/logs/job-$k.log" 2>&1 &
+        pids+=($!)
+    done
+    for pid in "${pids[@]}"; do wait "$pid" || status=$?; done
+    for k in $(seq "$jobs"); do
+        echo "--- job $k ($state/logs/job-$k.log)"
+        grep -E '^(#[0-9]+.*(DONE|pulse)|stat::)' "$state/logs/job-$k.log" | tail -6
+    done
+fi
 after=$(ls "$state/artifacts" | wc -l)
 echo "fuzz: $target done; corpus $(ls "$state/corpus" | wc -l) inputs;" \
      "$((after - before)) new artifact(s) in $state/artifacts"
