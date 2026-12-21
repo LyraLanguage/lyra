@@ -410,11 +410,13 @@ END_TEST
 
 START_TEST(test_eval_string_near_stack_limit)
 {
-    // 200 nested quotes: a parse deep enough to span many budgets, and an
-    // evaluation that is shallow (it returns the data).
-    char src[512];
+    // A few nested quotes: a parse spanning several budgets, and an
+    // evaluation that is shallow (it returns the data). Kept shallow so the
+    // sweep, which trips the parser's loud diagnostic on every budget inside
+    // the parse, prints dozens of lines to stderr rather than hundreds.
+    char src[128];
     int n = snprintf(src, sizeof src, "(%%eval-string \"");
-    for (int i = 0; i < 200; i++) src[n++] = '\'';
+    for (int i = 0; i < 8; i++) src[n++] = '\'';
     snprintf(src + n, sizeof src - (size_t)n, "x\")");
     sweep_near_stack_limit(src);
 }

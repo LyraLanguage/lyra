@@ -466,6 +466,46 @@ START_TEST(test_library_import)
 }
 END_TEST
 
+// A module file nested deeper than the stack allows is the file's fault, and
+// the panic must name it and say why (#316). The caller here is shallow, so
+// the parser's depth when the guard trips is large. (The other side, a good
+// module imported with the stack nearly used up, is a stack overflow: see
+// test_load_near_stack_limit in test_module_fuzz.c.)
+START_TEST(test_import_too_deeply_nested_file)
+{
+    dir("modt_deep");
+    int deep = depth_to_exhaust_stack();
+    char *text = malloc((size_t)deep * 2 + 32);
+    ck_assert(text != NULL);
+    size_t n = 0;
+    for (int i = 0; i < deep; i++) text[n++] = '(';
+    for (int i = 0; i < deep; i++) text[n++] = ')';
+    text[n] = '\0';
+    write_file("modt_deep/d.lyra", text);
+    free(text);
+
+    Interp in; interp_init(&in);
+    const char *src = "(import \"modt_deep/d.lyra\" (x))";
+    PanicHandler handler;
+    panic_push(&handler, &in.gc);
+    if (setjmp(handler.env) == 0) {
+        run(&in, src);
+        panic_pop(&handler);
+        ck_abort_msg("expected a panic");
+    }
+    const char *prefix = "import: could not parse \"modt_deep/d.lyra\": nesting too deep (depth ";
+    ck_assert_msg(strncmp(panic_message(), prefix, strlen(prefix)) == 0, "panicked with \"%s\"", panic_message());
+    size_t depth = (size_t)strtoul(panic_message() + strlen(prefix), NULL, 10);
+    ck_assert_msg(depth >= PARSE_TEXT_TOO_DEEP_DEPTH, "depth %zu", depth);
+    ck_assert_msg(strstr(panic_message(), " at line 1)") != NULL, "panicked with \"%s\"", panic_message());
+
+    // The interpreter is still usable afterwards
+    ASSERT_REPR(&in, "(+ 1 2)", "3");
+    interp_free(&in);
+    cleanup();
+}
+END_TEST
+
 START_TEST(test_import_errors)
 {
     dir("modt_err");
@@ -742,6 +782,7 @@ static Suite *module_suite(void) {
     tcase_add_test(tc, test_failed_load_retried);
     tcase_add_test(tc, test_library_import);
     tcase_add_test(tc, test_import_errors);
+    tcase_add_test(tc, test_import_too_deeply_nested_file);
 #ifdef _WIN32
     tcase_add_test(tc, test_windows_unc_paths);
     tcase_add_test(tc, test_windows_unc_entry_file_imports);

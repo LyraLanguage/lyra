@@ -287,8 +287,8 @@ static char *deep_string_call(const char *head, int depth) {
 
 // Source nested deeper than the C stack allows fails without a crash on
 // every path that parses at run time: `read`/`read-many` give `missing`, and
-// `%eval-string` panics with the stack-overflow message, since the parser
-// can't tell deep text from a caller already deep in the stack (#316). The
+// `%eval-string` panics naming the nesting depth, since the text is far
+// deeper than any caller's own recursion could explain (#316). The
 // depth comes from the real stack (test_support.h), as in test_parser.c.
 START_TEST(test_nesting_too_deep_is_parse_failure)
 {
@@ -306,7 +306,8 @@ START_TEST(test_nesting_too_deep_is_parse_failure)
     bool panicked = eval_panics(&in, src);
     free(src);
     ck_assert(panicked);
-    ck_assert_str_eq(panic_message(), STACK_OVERFLOW_MESSAGE);
+    const char *prefix = "%eval-string: parse error: nesting too deep (depth ";
+    ck_assert_msg(strncmp(panic_message(), prefix, strlen(prefix)) == 0, "panicked with \"%s\"", panic_message());
 
     // The interpreter is still usable afterwards
     ASSERT_TRUE(&in, "(= (read \"((1))\") '((1)))");

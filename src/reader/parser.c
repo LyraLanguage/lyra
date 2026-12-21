@@ -38,6 +38,10 @@ static bool hit_end_of_input = false;
 // by each parse_next_impl. It becomes PARSE_TOO_DEEP.
 static bool hit_stack_limit = false;
 
+// How many parse_expr levels are active now (reset by each parse_next_impl);
+// the depth at which the stack guard trips is reported through ParseSource.
+static size_t nesting_depth = 0;
+
 static void parse_diag(const char *fmt, ...) {
     if (!diagnostics_enabled) return;
     va_list ap;
@@ -819,8 +823,18 @@ static Value *wrap_form(GC *gc, Lexer *lex, char *head, Value *expr, size_t line
     return result;
 }
 
-// Parse a single expression
+static Value* parse_expr_level(GC *gc, Lexer *lex, Token *current);
+
+// Parse a single expression, counting the nesting level for the diagnostic
+// that says how deep the text was when the stack guard tripped (#316).
 static Value* parse_expr(GC *gc, Lexer *lex, Token *current) {
+    nesting_depth++;
+    Value *result = parse_expr_level(gc, lex, current);
+    nesting_depth--;
+    return result;
+}
+
+static Value* parse_expr_level(GC *gc, Lexer *lex, Token *current) {
     // Each nesting level ('(' or a quote shorthand) recurses through here.
     // The parser can't panic (manual tokens), so it fails like any other
     // parse error: this level frees its token, and every enclosing level
@@ -830,6 +844,8 @@ static Value* parse_expr(GC *gc, Lexer *lex, Token *current) {
         parse_diag("Parse error: nesting too deep (line %zu, column %zu)\n",
                    current->line, current->column);
         hit_stack_limit = true;
+        lex->too_deep_depth = nesting_depth;
+        lex->too_deep_line = current->line;
         free_token(current);
         return NULL;
     }
@@ -882,11 +898,16 @@ void parse_source_init(ParseSource *src, const char *data, size_t length) {
     src->column = 1;
     src->source_id = 0;
     src->positions = true;
+    src->too_deep_depth = 0;
+    src->too_deep_line = 0;
 }
 
 static Value *parse_next_impl(GC *gc, ParseSource *src, ParseStatus *status) {
     hit_end_of_input = false;
     hit_stack_limit = false;
+    nesting_depth = 0;
+    src->too_deep_depth = 0;
+    src->too_deep_line = 0;
     skip_whitespace(src);
     form_start = *src;  // for report_unclosed
     Token tok = next_token(src);

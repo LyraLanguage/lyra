@@ -1039,9 +1039,14 @@ Value *intrinsic_eval_string(GC *gc, Closure *closure, Value *args) {
         Value *ast = parse_next(gc, &src, &status, false);
         if (status == PARSE_EOF) break;
         // parse_next has returned (and freed its tokens) by now, so
-        // panicking here can't leak parser memory. Running out of stack
-        // is a stack overflow, not a parse error (#316).
-        if (status == PARSE_TOO_DEEP) stack_guard_overflow();
+        // panicking here can't leak parser memory. Running out of stack is
+        // a parse error only if the text itself nests deeply; otherwise the
+        // caller was already deep and it is a stack overflow (#316).
+        if (status == PARSE_TOO_DEEP) {
+            if (!parse_text_too_deep(&src)) stack_guard_overflow();
+            lyra_panic("%%eval-string: parse error: nesting too deep (depth %zu at line %zu)",
+                       src.too_deep_depth, src.too_deep_line);
+        }
         if (status != PARSE_OK) {
             lyra_panic("%%eval-string: parse error");
         }
