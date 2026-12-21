@@ -599,6 +599,9 @@ run("-c: defining a prelude name twice is" EXPECT_STATUS 1
 run("REPL: (doc name) finds a prelude function from the session's frame" EXPECT_STATUS 0
     EXPECT_OUT "reverse: function\n  (reverse lst)\n\nA list of the elements of `lst` in reverse order.\n\n`(reverse '(1 2 3))` is `(3 2 1)`.\n()"
     STDIN "(doc reverse)\n")
+run("REPL: (doc name) suggests the session's own names, not just the prelude's" EXPECT_STATUS 0
+    EXPECT_OUT "1\ndoc: nothing named `myfun`\nDid you mean: myfunc\n`lyra doc --all` lists every name.\n()"
+    STDIN "(define myfunc 1)\n(doc myfun)\n")
 
 if(failures GREATER 0)
     message(FATAL_ERROR "${failures} CLI process test(s) failed")
