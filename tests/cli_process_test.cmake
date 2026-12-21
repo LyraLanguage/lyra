@@ -424,8 +424,10 @@ run("file: a BOM in the middle is not stripped" EXPECT_STATUS 1 EXPECT_OUT "a"
     EXPECT_ERR_CONTAINS "undefined variable" ARGS bom-mid.lyra)
 run("-c: a leading BOM is not stripped" EXPECT_STATUS 1
     EXPECT_ERR_CONTAINS "undefined variable" ARGS -c "﻿(print 1)")
-run("read: a BOM in the string is not stripped" EXPECT_STATUS 1
-    EXPECT_ERR_CONTAINS "undefined variable" ARGS -c "(eval (read \"﻿x\"))")
+# `read` yields the symbol, so compare it with `'x`: a stripped BOM would make both lines `true`.
+file(WRITE "${WORK}/bom-read.lyra" "(print (repr (= (read \"x\") 'x)))\n(print (repr (= (read \"﻿x\") 'x)))\n")
+run("read: a BOM in the string is not stripped" EXPECT_STATUS 0 EXPECT_OUT "true
+false" ARGS bom-read.lyra)
 
 # ---- a CR-only file reports positions by line (#179) ----
 file(WRITE "${WORK}/cr-only.lyra" "(print 1)\r# a comment\r)\r")
