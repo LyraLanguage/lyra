@@ -18,6 +18,7 @@
 #include "types/repr.h"
 #include "types/srcpos.h"
 #include "panic/panic.h"
+#include "panic/exec_context.h"
 #include "types/value.h"
 #include "types/list.h"
 #include "types/boolean.h"
@@ -527,7 +528,17 @@ START_TEST(test_runtime_loop_macro_never_stops_expanding)
     Interp in; interp_init(&in);
     run(&in, "(define-macro run-loop (lambda (i n)\n"
              "  `(if (< ,i ,n) (begin ,i (run-loop ,(+ i 1) ,n)) ,i)))");
-    ck_assert(source_panics(&in, NULL, "(fn f () (run-loop 0 3))"));
+    // A 64 KiB stack budget reaches the guard quickly: using up the real
+    // stack (8 MiB on Linux) takes over an hour under GC stress, where every
+    // allocation marks the heap the expansion keeps growing. (The guard
+    // trips below stack_guard_limit, so raising the limit to just under this
+    // frame shrinks the stack it allows.)
+    uintptr_t saved_limit = exec_context_current()->stack_guard_limit;
+    char probe;
+    exec_context_current()->stack_guard_limit = (uintptr_t)&probe - 64 * 1024;
+    bool panicked = source_panics(&in, NULL, "(fn f () (run-loop 0 3))");
+    exec_context_current()->stack_guard_limit = saved_limit;
+    ck_assert(panicked);
     ck_assert_str_eq(panic_message(), "stack overflow: recursion too deep");
     ck_assert_msg(strstr(panic_location(), "while expanding `run-loop`") != NULL, "%s", panic_location());
     interp_free(&in);
