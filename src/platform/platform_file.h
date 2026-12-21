@@ -40,6 +40,12 @@ FILE *platform_fopen_regular_utf8(const char *path, PlatformFileKind *kind);
 // two spellings of one file give the same string; on Windows the case of
 // each component is the one on disk. The module loader keys modules by it.
 // Windows: CreateFileW + GetFinalPathNameByHandleW; elsewhere realpath.
+//
+// Neither function rewrites its path: on Windows `//?/x` is read as an
+// ordinary path (normalized, limited to MAX_PATH), and only `\\?\x` with
+// backslashes is verbatim. A caller that shows `\\?\` paths with `/` (the
+// module loader) converts back before calling. The canonical path of a
+// `\\?\C:\x` file is `C:\x`, and of `\\?\UNC\s\x` is `\\s\x`.
 char *platform_canonical_path(const char *path);
 
 // Length of a UTF-8 byte order mark (EF BB BF) at the start of `data`, or 0.
