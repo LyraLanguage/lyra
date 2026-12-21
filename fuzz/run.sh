@@ -20,11 +20,15 @@
 # LYRA_FUZZ_JOBS (default 1) runs that many fuzzing processes (libFuzzer's
 # -fork); the machine is shared, so raise it only when it is idle. Fork mode
 # keeps going after a crash, so one run can find several.
+#
+# LYRA_FUZZ_GC_STRESS=1 builds with -DLYRA_GC_STRESS=ON (src/gc/README.md):
+# every allocation collects, so a value the parser forgot to root is freed
+# under it and ASan reports the use after free. Several times slower.
 
 set -euo pipefail
 
 usage() {
-    sed -n '2,23p' "$0" >&2
+    sed -n '2,27p' "$0" >&2
     exit 2
 }
 
@@ -53,16 +57,29 @@ toolchain=$root/external/vcpkg/scripts/buildsystems/vcpkg.cmake
 if [ ! -f "$toolchain" ] && [ -n "${VCPKG_ROOT:-}" ]; then
     toolchain=$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake
 fi
+# libFuzzer's runtime is in compiler-rt, which a clang install may lack.
+if ! ls "$(clang -print-resource-dir 2>/dev/null)"/lib/*/libclang_rt.fuzzer*.a >/dev/null 2>&1; then
+    echo "run.sh: clang's libFuzzer runtime is missing; install compiler-rt" \
+         "(Fedora: dnf install compiler-rt)" >&2
+    exit 1
+fi
+
 build=$root/build-fuzz
+stress=OFF
+if [ "${LYRA_FUZZ_GC_STRESS:-0}" = 1 ]; then
+    build=$root/build-fuzz-stress
+    stress=ON
+fi
+log=$build.log
 if [ ! -f "$build/CMakeCache.txt" ]; then
     # -O1: libFuzzer's usual level, several times faster than -O0 under ASan.
     cmake -S "$root" -B "$build" -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_FLAGS=-O1 \
         -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
-        -DCMAKE_TOOLCHAIN_FILE="$toolchain" -DLYRA_FUZZ=ON >"$root/build-fuzz.log" 2>&1 ||
-        { tail -40 "$root/build-fuzz.log"; exit 1; }
+        -DCMAKE_TOOLCHAIN_FILE="$toolchain" -DLYRA_FUZZ=ON -DLYRA_GC_STRESS=$stress \
+        >"$log" 2>&1 || { tail -40 "$log"; exit 1; }
 fi
-cmake --build "$build" --target "fuzz_$target" -j "$(nproc)" >>"$root/build-fuzz.log" 2>&1 ||
-    { tail -40 "$root/build-fuzz.log"; exit 1; }
+cmake --build "$build" --target "fuzz_$target" -j "$(nproc)" >>"$log" 2>&1 ||
+    { tail -40 "$log"; exit 1; }
 bin=$build/fuzz/fuzz_$target
 
 if [ -n "$repro" ]; then
@@ -81,7 +98,7 @@ while IFS= read -r -d '' f; do
 done < <(cd "$root" && git ls-files -z '*.lyra')
 
 jobs=${LYRA_FUZZ_JOBS:-1}
-echo "fuzz: $target for ${seconds}s, $jobs job(s); corpus $state/corpus ($(ls "$state/corpus" | wc -l) inputs)"
+echo "fuzz: $target for ${seconds}s, $jobs job(s), GC stress $stress; corpus $state/corpus ($(ls "$state/corpus" | wc -l) inputs)"
 before=$(ls "$state/artifacts" | wc -l)
 status=0
 # The first corpus directory is where new inputs go; the seeds are read-only.
