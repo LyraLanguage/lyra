@@ -7,6 +7,7 @@
 #include <check.h>
 #include <stdlib.h>
 #include <stdio.h>
+#include <errno.h>
 #include <string.h>
 #include <stdbool.h>
 #ifdef _WIN32
@@ -591,6 +592,137 @@ START_TEST(test_import_export_literals)
 }
 END_TEST
 
+#ifdef _WIN32
+// A UNC path and a `\\?\` path keep both leading separators, and `..` doesn't
+// fold above the share (#317, #269). The server is `localhost`, so nothing
+// leaves the machine.
+START_TEST(test_windows_unc_paths)
+{
+    Interp in; interp_init(&in);
+    ASSERT_PANICS(&in, "(import \"\\\\\\\\localhost\\\\nosuchshare_zz\\\\d\\\\m.lyra\" (x))",
+                  "import: could not open \"//localhost/nosuchshare_zz/d/m.lyra\"");
+    ASSERT_PANICS(&in, "(import \"//localhost/nosuchshare_zz/d/../../../m.lyra\" (x))",
+                  "import: could not open \"//localhost/nosuchshare_zz/m.lyra\"");
+    ASSERT_PANICS(&in, "(import \"\\\\\\\\?\\\\Q:\\\\d\\\\..\\\\..\\\\m.lyra\" (x))",
+                  "import: could not open \"//?/Q:/m.lyra\"");
+    ASSERT_PANICS(&in, "(import \"\\\\\\\\?\\\\UNC\\\\localhost\\\\nosuchshare_zz\\\\..\\\\m.lyra\" (x))",
+                  "import: could not open \"//?/UNC/localhost/nosuchshare_zz/m.lyra\"");
+    // Odd edges, pinned literally: the share name is taken as written, even `..`; bare roots
+    ASSERT_PANICS(&in, "(import \"//localhost/../x.lyra\" (x))", "import: could not open \"//localhost/../x.lyra\"");
+    ASSERT_PANICS(&in, "(import \"//?/./x.lyra\" (x))", "import: could not open \"//?/./x.lyra\"");
+    ASSERT_PANICS(&in, "(import \"\\\\\\\\?\\\\\" (x))", "import: could not open \"//?/\"");
+    ASSERT_PANICS(&in, "(import \"//localhost\" (x))", "import: could not open \"//localhost\"");
+    // A drive path still folds normally
+    ASSERT_PANICS(&in, "(import \"Q:\\\\d\\\\..\\\\..\\\\m.lyra\" (x))", "import: could not open \"Q:/m.lyra\"");
+    interp_free(&in);
+}
+END_TEST
+
+// End to end, when the machine has the administrative share of the working
+// directory's drive (not guaranteed, so the test passes without it): the
+// entry file is spelled with a UNC path and imports a sibling relatively.
+START_TEST(test_windows_unc_entry_file_imports)
+{
+    dir("modt_unc");
+    write_file("modt_unc/lib.lyra", "(export x)\n(define x 7)\n");
+    char *abs = platform_canonical_path("modt_unc");
+    ck_assert_ptr_nonnull(abs);
+    char unc[1024] = "", spell[1100];
+    FILE *probe = NULL;
+    if (abs[1] == ':' && abs[2] == '\\') {
+        snprintf(unc, sizeof unc, "\\\\localhost\\%c$%s", abs[0], abs + 2);
+        snprintf(spell, sizeof spell, "%s\\lib.lyra", unc);
+        probe = fopen(spell, "rb");
+    }
+    if (probe == NULL) {
+        fprintf(stderr, "test_windows_unc_entry_file_imports: skipped (no administrative share)\n");
+    } else {
+        fclose(probe);
+        {
+            for (int verbatim = 0; verbatim < 2; verbatim++) {
+                char entry[1200];
+                if (verbatim) snprintf(entry, sizeof entry, "\\\\?\\UNC\\localhost\\%c$%s\\main.lyra", abs[0], abs + 2);
+                else snprintf(entry, sizeof entry, "%s\\main.lyra", unc);
+                Interp in; interp_init(&in);
+                module_set_entry_file(&in.gc, in.global, entry);
+                run(&in, "(import \"lib.lyra\" (x))");
+                ASSERT_REPR(&in, "x", "7");
+                interp_free(&in);
+            }
+        }
+    }
+    free(abs);
+    cleanup();
+}
+END_TEST
+
+// A directory deeper than MAX_PATH, created through `\\?\` (no registry
+// setting needed). The loader shows such a path as `//?/...`, which Windows
+// would normalize and cap at MAX_PATH; it must reach Windows as `\\?\` both to
+// open a file (the relative import) and to find its canonical path (module
+// identity: two spellings of the file are one module).
+#define LONG_DEPTH 8
+#define LONG_SEG "\\dddddddddddddddddddddddddddddddddddddddd"
+
+// The tree's directories, shallowest first, each a prefix of the next
+static void long_tree_paths(char paths[LONG_DEPTH][1024]) {
+    char *abs = platform_canonical_path("modt_long");
+    ck_assert_ptr_nonnull(abs);
+    char path[1024];
+    snprintf(path, sizeof path, "\\\\?\\%s", abs);
+    free(abs);
+    for (int i = 0; i < LONG_DEPTH; i++) {
+        strcat(path, LONG_SEG);
+        snprintf(paths[i], sizeof paths[i], "%s", path);
+    }
+}
+
+// Remove what a run (or a failed earlier run) left, deepest first
+static void long_tree_remove(char paths[LONG_DEPTH][1024]) {
+    char file[1100];
+    for (int i = LONG_DEPTH - 1; i >= 0; i--) {
+        snprintf(file, sizeof file, "%s\\lib.lyra", paths[i]);
+        remove(file);
+        snprintf(file, sizeof file, "%s\\main.lyra", paths[i]);
+        remove(file);
+        _rmdir(paths[i]);
+    }
+}
+
+START_TEST(test_windows_verbatim_long_path)
+{
+    dir("modt_long");
+    char paths[LONG_DEPTH][1024];
+    long_tree_paths(paths);
+    long_tree_remove(paths);
+    for (int i = 0; i < LONG_DEPTH; i++) {
+        ck_assert_msg(_mkdir(paths[i]) == 0 || errno == EEXIST, "could not create %s (errno %d)", paths[i], errno);
+    }
+    ck_assert_uint_gt(strlen(paths[LONG_DEPTH - 1]), 300);
+    char file[1100];
+    snprintf(file, sizeof file, "%s\\lib.lyra", paths[LONG_DEPTH - 1]);
+    FILE *f = fopen(file, "wb");
+    ck_assert_msg(f != NULL, "could not create the long file");
+    fputs("(export x)\n(define x 9)\n", f);
+    fclose(f);
+    snprintf(file, sizeof file, "%s\\main.lyra", paths[LONG_DEPTH - 1]);
+    f = fopen(file, "wb");
+    ck_assert_msg(f != NULL, "could not create the long entry file");
+    fclose(f);
+    Interp in; interp_init(&in);
+    module_set_entry_file(&in.gc, in.global, file);
+    run(&in, "(import \"lib.lyra\" (x))");
+    ASSERT_REPR(&in, "x", "9");
+    // Another spelling of the same file (the name's case) is the same module
+    run(&in, "(import \"LIB.LYRA\" (x))");
+    ck_assert_uint_eq(module_loaded_count(&in.gc, in.global), 1);
+    interp_free(&in);
+    long_tree_remove(paths);
+    cleanup();
+}
+END_TEST
+#endif
+
 static Suite *module_suite(void) {
     Suite *s = suite_create("Module");
     TCase *tc = tcase_create("Module");
@@ -611,6 +743,11 @@ static Suite *module_suite(void) {
     tcase_add_test(tc, test_failed_load_retried);
     tcase_add_test(tc, test_library_import);
     tcase_add_test(tc, test_import_errors);
+#ifdef _WIN32
+    tcase_add_test(tc, test_windows_unc_paths);
+    tcase_add_test(tc, test_windows_unc_entry_file_imports);
+    tcase_add_test(tc, test_windows_verbatim_long_path);
+#endif
     tcase_add_test(tc, test_bookkeeping_out_of_reach);
     tcase_add_test(tc, test_spellings_are_one_module);
     tcase_add_test(tc, test_import_export_literals);
