@@ -13,7 +13,8 @@
 //     error (00.5 is fine)
 //   * a token starting with a digit, or '-' and a digit, must be a well-formed
 //     number or it is a syntax error
-//   * repr prints plain decimal and `read (repr v)` gives v back
+//   * repr prints plain decimal (exponent form below 1e-6 and from 1e21 up,
+//     #325) and `read (repr v)` gives v back
 // What is compared: accept vs reject, the final parse status, the number of
 // forms, every number in every form (in order), the error kind (read from the
 // diagnostic text) and the line/column it names. Seeded; the seed and the input
@@ -399,7 +400,8 @@ static void check_round_trip(GC *gc, Value *v, const Num *want, const char *ctx)
     char shown[200];
     escaped(shown, sizeof shown, (const unsigned char *)t, tl);
 
-    // plain decimal: -?digits, or -?digits.digits for floats (inf has no reader syntax: unsettled)
+    // plain decimal: -?digits, or -?digits.digits for floats, or exponent form
+    // for very large and small floats; inf and -inf print as the reader's literals
     bool inf = (strcmp(t, "inf") == 0 || strcmp(t, "-inf") == 0);
     if (inf) {
         ck_assert_msg(want->is_float, "%s: repr of an int is %s", ctx, shown);
@@ -413,11 +415,32 @@ static void check_round_trip(GC *gc, Value *v, const Num *want, const char *ctx)
     while (i < tl && t[i] >= '0' && t[i] <= '9') i++;
     ck_assert_msg(i > d0, "%s: repr is not plain decimal: %s", ctx, shown);
     if (want->is_float) {
-        ck_assert_msg(i < tl && t[i] == '.', "%s: repr of a float lacks '.': %s", ctx, shown);
-        i++;
-        size_t f0 = i;
-        while (i < tl && t[i] >= '0' && t[i] <= '9') i++;
-        ck_assert_msg(i > f0, "%s: repr of a float has no fraction digits: %s", ctx, shown);
+        // From 1e-6 up to below 1e21, positional with a '.'; outside it,
+        // exponent form d[.ddd]e<exp> (#325 Q1), like JavaScript's.
+        double mag; memcpy(&mag, &want->fbits, sizeof mag);
+        mag = mag < 0 ? -mag : mag;
+        bool expo = mag != 0.0 && (mag >= 1e21 || mag < 1e-6);
+        if (expo) {
+            ck_assert_msg(i == d0 + 1 && t[d0] != '0', "%s: exponent-form repr should have one leading digit, not 0: %s", ctx, shown);
+            if (i < tl && t[i] == '.') {
+                i++;
+                size_t f0 = i;
+                while (i < tl && t[i] >= '0' && t[i] <= '9') i++;
+                ck_assert_msg(i > f0 && t[i - 1] != '0', "%s: exponent-form fraction is empty or ends in 0: %s", ctx, shown);
+            }
+            ck_assert_msg(i < tl && t[i] == 'e', "%s: repr of %g should use exponent form: %s", ctx, mag, shown);
+            i++;
+            if (i < tl && t[i] == '-') i++;
+            size_t x0 = i;
+            while (i < tl && t[i] >= '0' && t[i] <= '9') i++;
+            ck_assert_msg(i > x0 && t[x0] != '0', "%s: malformed exponent in repr: %s", ctx, shown);
+        } else {
+            ck_assert_msg(i < tl && t[i] == '.', "%s: repr of a float lacks '.': %s", ctx, shown);
+            i++;
+            size_t f0 = i;
+            while (i < tl && t[i] >= '0' && t[i] <= '9') i++;
+            ck_assert_msg(i > f0, "%s: repr of a float has no fraction digits: %s", ctx, shown);
+        }
     }
     ck_assert_msg(i == tl, "%s: repr is not plain decimal: %s", ctx, shown);
 
