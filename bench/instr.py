@@ -12,7 +12,7 @@ prints the counts; with --base it builds a second commit and prints the change.
 
 Options: --tool perf|callgrind (default perf; callgrind needs no hardware
 counter but is ~50x slower), --repeat N (runs per benchmark; the table shows the median and, if
-N > 1, the spread, as ± half the range), --only SUBSTRING (benchmarks whose name contains it).
+N > 1, the spread as +/- half the range), --only SUBSTRING (benchmarks whose name contains it).
 
 --linux runs this script in a Linux-side clone of HEAD (wsl.py), so commit
 first. --base REF is any commit, branch or tag that resolves on Windows
