@@ -29,8 +29,7 @@
 (fn depths (d)
   (if (> d max-depth)
       nil
-      (begin
-        (define iterations (pow2 (+ (- max-depth d) min-depth)))
+      (let ((iterations (pow2 (+ (- max-depth d) min-depth))))
         (print (string iterations "\t trees of depth " d "\t check: "
                        (sum-checks iterations d 0)))
         (depths (+ d 2)))))

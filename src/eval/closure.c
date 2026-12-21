@@ -6,6 +6,15 @@
 // its inline `slots` plus, only if they overflowed, the `defs` hash table.
 // set_var keeps each key in exactly one of the two.
 
+// A symbol no reader or `symbol` call can make (its key has the uninterned
+// layout with a non-numeric suffix, like `missing`'s), so that if it ever
+// leaked it couldn't pass for a user's value.
+static char uninitialized_key_bytes[] = "uninitialized\0builtin";
+static UT_string UNINITIALIZED_KEY = {.d = uninitialized_key_bytes, .n = sizeof uninitialized_key_bytes,
+                                      .i = sizeof uninitialized_key_bytes - 1};
+static Value UNINITIALIZED_VALUE = {.type = TYPE_SYMBOL, .data = {.as_symbol = &UNINITIALIZED_KEY}};
+Value *const UNINITIALIZED = &UNINITIALIZED_VALUE;
+
 Closure *make_closure(GC *gc, Closure *parent) {
     return make_frame(gc, parent, 0);
 }
@@ -86,6 +95,26 @@ void set_param(GC *gc, Closure *closure, UT_string *key, Value *value) {
     bind_var(gc, closure, key, value, true);
 }
 
+void declare_local(GC *gc, Closure *closure, UT_string *key) {
+    if (closure->count < closure->capacity) {
+        Binding *slot = &closure->slots[closure->count++];
+        slot->key = key;
+        slot->value = UNINITIALIZED;
+        slot->is_param = false;
+        return;
+    }
+    bind_var(gc, closure, key, UNINITIALIZED, false);
+}
+
+Closure *find_binding_closure(Closure *closure, UT_string *key) {
+    for (; closure != NULL; closure = closure->parent) {
+        if (find_slot(closure, key) != NULL || find_def(closure, key) != NULL) {
+            return closure;
+        }
+    }
+    return NULL;
+}
+
 Value *get_var_binding(Closure *closure, UT_string *key, bool *is_param) {
     for (; closure != NULL; closure = closure->parent) {
         Binding *slot = find_slot(closure, key);
@@ -105,16 +134,20 @@ Value *get_var_binding(Closure *closure, UT_string *key, bool *is_param) {
 
 Value *get_var(Closure *closure, UT_string *key) {
     bool is_param;
-    return get_var_binding(closure, key, &is_param);
+    Value *value = get_var_binding(closure, key, &is_param);
+    return value == UNINITIALIZED ? NULL : value;
 }
 
 Value *get_own_var(Closure *closure, UT_string *key) {
     Binding *slot = find_slot(closure, key);
+    Value *value = NULL;
     if (slot != NULL) {
-        return slot->value;
+        value = slot->value;
+    } else {
+        Variable *def = find_def(closure, key);
+        value = def != NULL ? def->value : NULL;
     }
-    Variable *def = find_def(closure, key);
-    return def != NULL ? def->value : NULL;
+    return value == UNINITIALIZED ? NULL : value;
 }
 
 void del_var(Closure *closure, UT_string *key) {

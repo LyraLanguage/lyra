@@ -9,6 +9,22 @@ Value *intrinsic_if(GC *gc, Closure *closure, Value *args);
 Value *intrinsic_define(GC *gc, Closure *closure, Value *args);
 Value *intrinsic_define_macro(GC *gc, Closure *closure, Value *args);
 
+// Definitions where they are allowed (#121, eval/body.h): `args` is the tail
+// of a `(define name value)` / `(define-macro name transformer)` form, which
+// is performed in `closure` and its value returned. `top_level`: a top-level
+// definition, checked against the file's earlier ones first
+// (module_note_definition). The `define` and `define-macro` special forms
+// themselves are reached only from where definitions aren't allowed, and
+// panic.
+Value *perform_define(GC *gc, Closure *closure, Value *args, bool top_level);
+Value *perform_define_macro(GC *gc, Closure *closure, Value *args, bool top_level);
+
+// Check a `define` / `define-macro` form's tail `args` (arity, a symbol name
+// that is no literal or `_`), panicking with the form's own message, and
+// return the name symbol.
+Value *check_define_args(GC *gc, Value *args);
+Value *check_define_macro_args(GC *gc, Value *args);
+
 // Boolean operators
 Value *intrinsic_and(GC *gc, Closure *closure, Value *args);
 Value *intrinsic_or(GC *gc, Closure *closure, Value *args);
@@ -72,7 +88,6 @@ Value *intrinsic_command_line_args(GC *gc, Closure *closure, Value *args);
 Value *intrinsic_exit(GC *gc, Closure *closure, Value *args);
 
 // Variable access
-Value *intrinsic_get_var(GC *gc, Closure *closure, Value *args);
 
 // Sequencing
 Value *intrinsic_begin(GC *gc, Closure *closure, Value *args);

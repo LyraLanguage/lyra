@@ -31,6 +31,7 @@
 #include <string.h>
 #include <stdint.h>
 #include "eval/eval.h"
+#include "eval/body.h"
 #include "reader/parser.h"
 #include "builtins/prelude.h"
 #include "eval/closure.h"
@@ -272,7 +273,7 @@ static void check_round_trip(Interp *in, uint64_t seed, int it, Value *v, bool e
     ck_assert_msg(parse_next(gc, &src, &st2, true) == NULL && st2 == PARSE_EOF,
                   SEEDMSG ": the printed text is more than one form: %s", SEEDARGS, shown);
     if (evaluable) {
-        back = eval_s_expr(gc, in->global, back);
+        back = eval_top_level(gc, in->global, back);
         ck_assert_msg(back != NULL, SEEDMSG ": the printed text does not evaluate: %s", SEEDARGS, shown);
         ck_assert_msg(values_equal(back, v), SEEDMSG ": evaluating the printed text gives a different value: %s",
                       SEEDARGS, shown);
@@ -389,7 +390,7 @@ static Value *make_unreadables(Interp *in) {
         "(begin (define-macro props-m (lambda (x) x)) "
         "(list (lambda (x) x) car if props-m (%make-eval-env) (unique 'x) (gensym) missing (unique \"a b\")))");
     ck_assert_ptr_nonnull(code);
-    return eval_s_expr(&in->gc, in->global, code);
+    return eval_top_level(&in->gc, in->global, code);
 }
 
 // `v` with `u` put in at a random place: as the value itself, or as an
