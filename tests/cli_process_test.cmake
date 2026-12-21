@@ -415,8 +415,10 @@ run("file: a BOM in the middle is not stripped" EXPECT_STATUS 1 EXPECT_OUT "a"
     EXPECT_ERR_CONTAINS "undefined variable" ARGS bom-mid.lyra)
 run("-c: a leading BOM is not stripped" EXPECT_STATUS 1
     EXPECT_ERR_CONTAINS "undefined variable" ARGS -c "﻿(print 1)")
-run("read: a BOM in the string is not stripped" EXPECT_STATUS 1
-    EXPECT_ERR_CONTAINS "undefined variable" ARGS -c "(eval (read \"﻿x\"))")
+# `read` yields the symbol, so compare it with `'x`: a stripped BOM would make both lines `true`.
+file(WRITE "${WORK}/bom-read.lyra" "(print (repr (= (read \"x\") 'x)))\n(print (repr (= (read \"﻿x\") 'x)))\n")
+run("read: a BOM in the string is not stripped" EXPECT_STATUS 0 EXPECT_OUT "true
+false" ARGS bom-read.lyra)
 
 # ---- a CR-only file reports positions by line (#179) ----
 file(WRITE "${WORK}/cr-only.lyra" "(print 1)\r# a comment\r)\r")
@@ -552,6 +554,24 @@ run("syntax: an error at the end of a -c string runs none of it" EXPECT_STATUS 1
 run("file: an error in a prelude function is reported at the user's call" EXPECT_STATUS 1
     EXPECT_ERR_CONTAINS "panic: car expects a list, but got 1
   at line 1, column 1" ARGS -c "(map car (list 1 2))")
+
+# ---- a name is defined once per file; only the REPL may redefine (#121) ----
+file(WRITE "${WORK}/redefine.lyra" "(fn helper () \"old\")\n(fn user () (helper))\n(fn helper () \"new\")\n(print (user))\n")
+run("file: defining a name twice at the top level is an error" EXPECT_STATUS 1 EXPECT_OUT ""
+    EXPECT_ERR_CONTAINS "panic: `helper` is defined twice at the top level (first at redefine.lyra:1:5)\; only the REPL allows redefinition
+  at redefine.lyra:3:5" ARGS redefine.lyra)
+file(WRITE "${WORK}/redefine-module.lyra" "(define x 1)\n(define x 2)\n")
+run("file: a module run directly defines each name once too" EXPECT_STATUS 1
+    EXPECT_ERR_CONTAINS "`x` is defined twice at the top level (first at redefine-module.lyra:1:9)" ARGS redefine-module.lyra)
+run("-c: defining a name twice is an error" EXPECT_STATUS 1 EXPECT_OUT ""
+    EXPECT_ERR_CONTAINS "`x` is defined twice at the top level (first at line 1, column 9)" ARGS -c "(define x 1) (define x 2)")
+run("REPL: may redefine a name" EXPECT_STATUS 0 EXPECT_OUT "<function>
+<function>
+<function>
+\"new\""
+    STDIN "(fn helper () \"old\")\n(fn user () (helper))\n(fn helper () \"new\")\n(user)\n")
+run("REPL: a define inside an expression is an error" EXPECT_STATUS 0
+    EXPECT_ERR_CONTAINS "panic: define is only allowed at the top level of a body or a file" STDIN "(if true (define x 1))\n")
 
 if(failures GREATER 0)
     message(FATAL_ERROR "${failures} CLI process test(s) failed")
