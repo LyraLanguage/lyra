@@ -23,9 +23,10 @@ bool is_throwaway_param(Value *param);
 // patterns counted by their leaves): the inline slots its call frame needs.
 size_t count_param_slots(Value *params);
 
-// A new frame under `parent`, sized for `params`, with `args` bound to them
+// A new frame under `parent`, sized for `params` plus `extra_slots` (the
+// body's definitions, Derived.local_count), with `args` bound to them
 // (assign_args).
-Closure *bind_args(GC *gc, Closure *parent, Value *params, Value *args);
+Closure *bind_args(GC *gc, Closure *parent, Value *params, Value *args, size_t extra_slots);
 
 // Run derived macro `macro`'s body against the (unevaluated) arguments of
 // the call `form` in a child of its definition closure and return the

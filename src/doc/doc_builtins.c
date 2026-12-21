@@ -95,9 +95,20 @@ const BuiltinDoc builtin_docs[] = {
     {"define", "definitions", DOC_SPECIAL_FORM, "(define name value)",
      "Bind `name` to the value of `value` in the current scope, and return that value.\n"
      "\n"
-     "Rebinding an existing name in the same scope replaces it. Inside a function body, `define` makes a "
-     "local binding; inside `begin` it affects the enclosing scope. Defining `_` panics. Use `fn` to "
-     "define a recursive function."},
+     "A `define` must stand at the top level of a body (a `lambda`, `fn` or `let` body) or of a file: "
+     "written there, inside a `begin` that is, or as the expansion of a macro call that is. Anywhere "
+     "else, such as an `if` branch or an argument, it panics; use `let` there.\n"
+     "\n"
+     "- **In a body**, a definition's scope is the whole body, as in Scheme's `letrec*`: the forms run in "
+     "order, functions defined in one body can call each other, and reading a local before its "
+     "`define` has run panics rather than reading an outer binding of the same name. Defining a name "
+     "twice in one body, or defining one of the function's parameters, is an error when the `lambda` "
+     "is evaluated.\n"
+     "- **At the top level** of a file (or `-c` code) a name can be defined only once; a second "
+     "`define`, `define-macro` or `import` of it panics. Top-level forms run in order, and a top-level "
+     "function may call one defined later in the file. Only the REPL allows redefining a name.\n"
+     "\n"
+     "Defining `_` panics. Use `fn` to define a recursive function."},
     {"define-macro", "definitions", DOC_SPECIAL_FORM, "(define-macro name transformer)",
      "Define a macro: a function from a call's unevaluated arguments to the code that runs instead.\n"
      "\n"
@@ -109,8 +120,11 @@ const BuiltinDoc builtin_docs[] = {
      "`(swap 1 -)` expands to `(- 1)` and gives `-1`. Macros usually build their expansion with a "
      "`quasiquote` template.\n"
      "\n"
-     "Macros are compile-time only. Each call site is expanded once, the first time it is evaluated, "
-     "and the expansion is kept: evaluating the site again (in a loop, or on each call of the function "
+     "Like `define`, `define-macro` must stand at the top level of a body or a file.\n"
+     "\n"
+     "Macros are compile-time only. Each call site is expanded once, the first time it is evaluated "
+     "(or, for a call at the top level of a function body, when the `lambda` is evaluated, so that "
+     "definitions it expands to are known before the body runs), and the expansion is kept: evaluating the site again (in a loop, or on each call of the function "
      "it is in) reuses it without running `transformer` again. So redefining a macro, at the REPL or "
      "anywhere else, affects only code expanded afterwards: a function whose body has already run keeps "
      "the old expansion. A macro can't be applied at run time: call it by its own name. `apply` on a "
@@ -133,9 +147,10 @@ const BuiltinDoc builtin_docs[] = {
     {"begin", "definitions", DOC_SPECIAL_FORM, "(begin *forms)",
      "Evaluate forms in order and return the last one's value (`nil` if there are none).\n"
      "\n"
-     "Unlike a `lambda` body, `begin` makes no new scope, so a `define` inside it binds in the "
-     "surrounding scope. That makes it the way for a macro to expand into several definitions. The "
-     "last form is in tail position."},
+     "Unlike a `lambda` body, `begin` makes no new scope: a `begin` at the top level of a body or a "
+     "file has its forms at that level too, so a `define` inside it binds in the surrounding scope. "
+     "That makes it the way for a macro to expand into several definitions. A `begin` anywhere else is "
+     "an expression, and a `define` inside it panics. The last form is in tail position."},
     {"match", "definitions", DOC_SPECIAL_FORM, "(match expr *clauses)",
      "Evaluate `expr` once, then run the first clause whose pattern matches it.\n"
      "\n"
@@ -535,10 +550,6 @@ const BuiltinDoc builtin_docs[] = {
      "\n"
      "Only the head is ever expanded: subforms are never touched, so a macro call nested inside the result stays unexpanded. Like `expand-macro-once`, special forms, calls and atoms come back "
      "unchanged, and it always uses the macros' current definitions."},
-    {"get-var", "meta", DOC_FUNCTION, "(get-var sym)",
-     "The value bound to the symbol `sym` in the current scope, or `nil` if it is unbound.\n"
-     "\n"
-     "`(get-var 'car)` is the `car` function. Reading `_` panics."},
     {"read", "meta", DOC_FUNCTION, "(read text)",
      "Parse the first form in string `text` into data, without evaluating it.\n"
      "\n"
