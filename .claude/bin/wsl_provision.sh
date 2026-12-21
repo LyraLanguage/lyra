@@ -27,7 +27,13 @@ PACKAGES=(
     unzip
     tar
     pkgconf-pkg-config
-    # Later deliverables of #298 add theirs here, e.g. valgrind, perf, aflplusplus.
+    # Sanitizer runtimes, for check.py --sanitize (gcc's, then clang's)
+    libasan
+    libubsan
+    liblsan
+    compiler-rt
+    valgrind      # memcheck by hand (check.py uses ASan); callgrind for perf work
+    # Later deliverables of #298 add theirs here, e.g. perf, aflplusplus.
 )
 
 main() {

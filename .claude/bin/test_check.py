@@ -41,6 +41,103 @@ class ParseArgs(unittest.TestCase):
         self.assertEqual(e.exception.code, 2)
 
 
+class Sanitize(unittest.TestCase):
+    def parse(self, *argv):
+        return check.parse_args(["--in-wsl", *argv])
+
+    def test_list_is_deduplicated_and_sorted(self):
+        self.assertEqual(self.parse("--sanitize", "ubsan,address, ubsan").sanitize,
+                         ["address", "ubsan"])
+
+    def test_unknown_sanitizer_is_a_usage_error(self):
+        for bad in ("thread", "undefined"):
+            with contextlib.redirect_stderr(io.StringIO()) as err, \
+                    self.assertRaises(SystemExit) as e:
+                self.parse("--sanitize", bad)
+            self.assertEqual(e.exception.code, 2)
+            self.assertIn("unknown sanitizer", err.getvalue())
+
+    def test_sanitize_with_skip_sanitize_is_a_usage_error(self):
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.parse("--sanitize", "ubsan", "--skip", "sanitize")
+
+    def test_sanitize_check_is_skipped_without_the_flag(self):
+        self.assertEqual(check.skips(self.parse("--skip", "gc")),
+                         {"gc": "--skip", "sanitize": "no --sanitize"})
+        self.assertEqual(check.skips(self.parse("--sanitize", "address")), {})
+
+    def test_build_dir_and_flags(self):
+        checker = check.Checker(".", self.parse("--sanitize", "ubsan,address"))
+        calls = []
+        checker.build = lambda d, gc_stress, targets=None, sanitize="": calls.append(
+            (d, gc_stress, sanitize))
+        checker.ctest = lambda d, names=None: "9 passed"
+        self.assertEqual(checker.check_sanitize(), "address+ubsan: 9 passed")
+        self.assertEqual(calls, [("build-check-san-address-ubsan", False, "address,undefined")])
+
+
+    def test_missing_runtime_in_the_build_log(self):
+        with tempfile.TemporaryDirectory() as d:
+            log = os.path.join(d, "build.log")
+            self.assertFalse(check.missing_runtime(log))  # no log at all
+            for text, want in [("/usr/bin/ld: cannot find -lubsan: No such file\n", True),
+                               ("ld: cannot find /usr/lib/clang/23/lib/libclang_rt.asan.a\n", True),
+                               ("collect2: error: ld returned 1 exit status\n", False)]:
+                with open(log, "w", encoding="utf-8") as f:
+                    f.write(text)
+                self.assertEqual(check.missing_runtime(log), want, text)
+
+
+SANITIZER_OUTPUT = """\
+ 2/3 Test  #4: test_eval ........................***Failed    1.20 sec
+Running suite(s): Eval
+src/builtins/intrinsics.c:540:22: runtime error: signed integer overflow: 2147483647 + 1 cannot be represented in type 'int'
+    #0 0x4a5b in int_add src/builtins/intrinsics.c:540
+    #1 0x4a6c in apply src/eval/eval.c:100
+SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior src/builtins/intrinsics.c:540:22
+=================================================================
+==4242==ERROR: LeakSanitizer: detected memory leaks
+
+Direct leak of 32 byte(s) in 1 object(s) allocated from:
+    #0 0x1 in malloc
+    #1 0x2 in f1
+    #2 0x3 in f2
+    #3 0x4 in f3
+    #4 0x5 in f4
+    #5 0x6 in f5
+    #6 0x7 in f6
+    #7 0x8 in f7
+    #8 0x9 in f8
+    #9 0xa in f9
+
+SUMMARY: AddressSanitizer: 32 byte(s) leaked in 1 allocation(s).
+==4243==ERROR: LeakSanitizer: detected memory leaks
+    #0 0x1 in malloc
+SUMMARY: AddressSanitizer: 32 byte(s) leaked in 1 allocation(s).
+==4091==ERROR: AddressSanitizer: SEGV on unknown address 0x000000000000 (pc 0x664da9 bp 0x7ffe4b6bb370 sp 0x7ffe4b6bb080 T0)
+SUMMARY: AddressSanitizer: SEGV src/eval/body.c:84:27 in resolve
+==4093==ERROR: AddressSanitizer: SEGV on unknown address 0x000000000000 (pc 0x664da9 bp 0x7ffe4b6bb2d0 sp 0x7ffe4b6bafe0 T0)
+SUMMARY: AddressSanitizer: SEGV src/eval/body.c:84:27 in resolve
+"""
+
+
+class SanitizerReports(unittest.TestCase):
+    def test_keeps_each_report_head_and_summary(self):
+        shown = check.sanitizer_reports(SANITIZER_OUTPUT.splitlines())
+        self.assertEqual(shown[0], SANITIZER_OUTPUT.splitlines()[2])
+        self.assertIn("    #1 0x4a6c in apply src/eval/eval.c:100", shown)
+        self.assertIn("==4242==ERROR: LeakSanitizer: detected memory leaks", shown)
+        self.assertIn("    #7 0x8 in f7", shown)
+        self.assertNotIn("    #8 0x9 in f8", shown)  # SANITIZER_FRAMES per report
+        self.assertEqual(sum(l.startswith("SUMMARY: ") for l in shown), 3)
+        self.assertEqual(sum("SEGV on unknown address" in l for l in shown), 1)
+        # The same report from another process (another forked test) shows once.
+        self.assertNotIn("==4243==ERROR: LeakSanitizer: detected memory leaks", shown)
+
+    def test_none_in_an_ordinary_failure(self):
+        self.assertEqual(check.sanitizer_reports(CTEST_FAIL.splitlines()), [])
+
+
 class TestsFor(unittest.TestCase):
     def test_changed_test_files(self):
         self.assertEqual(check.tests_for(["tests/test_eval.c", "README.md"]), ["test_eval"])

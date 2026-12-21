@@ -97,6 +97,22 @@ class LinuxArgs(unittest.TestCase):
             check.parse_args(["--cc", "clang"])
         self.assertEqual(e.exception.code, 2)
 
+    def test_sanitize_passes_through_normalized(self):
+        args = check.parse_args(["--linux", "--sanitize", "ubsan, address,ubsan"])
+        self.assertEqual(check.linux_args(args), ["--in-wsl", "--sanitize", "address,ubsan"])
+
+    def test_sanitize_on_windows_needs_linux(self):
+        with mock.patch.object(check.os, "name", "nt"), \
+                contextlib.redirect_stderr(io.StringIO()) as err, \
+                self.assertRaises(SystemExit) as e:
+            check.parse_args(["--sanitize", "ubsan"])
+        self.assertEqual(e.exception.code, 2)
+        self.assertIn("--sanitize needs --linux", err.getvalue())
+
+    def test_sanitize_on_linux_runs_natively(self):
+        with mock.patch.object(check.os, "name", "posix"):
+            self.assertEqual(check.parse_args(["--sanitize", "address"]).sanitize, ["address"])
+
     def test_cc_sets_both_compilers(self):
         args = check.parse_args(["--in-wsl", "--cc", "clang", "--jobs", "1"])
         env = check.Checker(".", args).env

@@ -39,6 +39,47 @@ if(LYRA_GC_STRESS)
     set(LYRA_TEST_ENV CK_TIMEOUT_MULTIPLIER=20)
 endif()
 
+# Sanitizers (GCC/Clang only): a comma-separated list of `undefined` (UBSan)
+# and `address` (ASan, with LeakSanitizer), e.g.
+#   cmake -S . -B build-san -DLYRA_SANITIZE=undefined,address
+# Under ctest every finding fails the test that hit it: ASan always stops,
+# and UBSan stops through halt_on_error=1 in the UBSAN_OPTIONS set on each
+# ctest entry below. That, rather than -fno-sanitize-recover, because UBSan's
+# non-recovering checks abort even on a report its suppression file matches.
+# Run a binary by hand with UBSAN_OPTIONS=halt_on_error=1 for the same effect.
+# Suppressions, each with its reason, are in tests/sanitizers/.
+set(LYRA_SANITIZE "" CACHE STRING "Sanitizers to build with: undefined, address, or both, comma-separated (GCC/Clang)")
+if(LYRA_SANITIZE)
+    if(MSVC)
+        message(FATAL_ERROR "LYRA_SANITIZE is for GCC and Clang (Linux); this is MSVC. "
+            "On Windows, run it in WSL: python .claude/bin/check.py --linux --sanitize ...")
+    endif()
+    string(REPLACE "," ";" LYRA_SANITIZE_LIST "${LYRA_SANITIZE}")
+    foreach(SAN ${LYRA_SANITIZE_LIST})
+        if(NOT SAN MATCHES "^(undefined|address)$")
+            message(FATAL_ERROR "LYRA_SANITIZE: unknown sanitizer '${SAN}' (expected undefined, address)")
+        endif()
+    endforeach()
+    list(JOIN LYRA_SANITIZE_LIST "," LYRA_SANITIZE_FLAGS)
+    set(SAN_DIR "${CMAKE_CURRENT_SOURCE_DIR}/tests/sanitizers")
+    add_compile_options(-fsanitize=${LYRA_SANITIZE_FLAGS} -fno-omit-frame-pointer)
+    add_link_options(-fsanitize=${LYRA_SANITIZE_FLAGS})
+    # Instrumented code runs a few times slower; scale Check's timeouts as
+    # for GC stress (which sets its own, larger multiplier above).
+    if(NOT LYRA_GC_STRESS)
+        list(APPEND LYRA_TEST_ENV CK_TIMEOUT_MULTIPLIER=5)
+    endif()
+    if("undefined" IN_LIST LYRA_SANITIZE_LIST)
+        list(APPEND LYRA_TEST_ENV
+            "UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1:suppressions=${SAN_DIR}/ubsan.supp")
+    endif()
+    if("address" IN_LIST LYRA_SANITIZE_LIST)
+        list(APPEND LYRA_TEST_ENV
+            "ASAN_OPTIONS=detect_leaks=1:detect_stack_use_after_return=0:strict_string_checks=1"
+            "LSAN_OPTIONS=suppressions=${SAN_DIR}/lsan.supp:print_suppressions=0")
+    endif()
+endif()
+
 find_path(UTHASH_INCLUDE_DIR NAMES uthash.h REQUIRED)
 find_package(Threads REQUIRED)
 find_package(replxx CONFIG REQUIRED)
@@ -130,3 +171,6 @@ add_test(NAME cli_process_test
     COMMAND ${CMAKE_COMMAND} -DLYRA=$<TARGET_FILE:lyra> -DWORK=${CMAKE_BINARY_DIR}/cli_process_test
             -DGC_STRESS=${LYRA_GC_STRESS}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_process_test.cmake)
+if(LYRA_TEST_ENV)
+    set_tests_properties(cli_process_test PROPERTIES ENVIRONMENT "${LYRA_TEST_ENV}")
+endif()
