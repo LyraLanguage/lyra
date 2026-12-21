@@ -568,9 +568,9 @@ START_TEST(test_import_uninterned_library)
     const char *msg = "import: an uninterned symbol (from `gensym` or `unique`) cannot name a library, "
                       "because it has no spelling to find a file by; use an ordinary symbol or a path string";
     // import does not evaluate its first argument, so a macro supplies the symbol
-    run(&in, "(define-macro imp-gensym () `(import ,(gensym) (x)))");
-    run(&in, "(define-macro imp-u () `(import ,(unique 'u) (x)))");
-    run(&in, "(define-macro imp-unique () `(import ,(unique) (x)))");
+    run(&in, "(define-macro imp-gensym (lambda () `(import ,(gensym) (x))))");
+    run(&in, "(define-macro imp-u (lambda () `(import ,(unique 'u) (x))))");
+    run(&in, "(define-macro imp-unique (lambda () `(import ,(unique) (x))))");
     ASSERT_PANICS(&in, "(imp-gensym)", msg);
     ASSERT_PANICS(&in, "(imp-u)", msg);
     ASSERT_PANICS(&in, "(imp-unique)", msg);
