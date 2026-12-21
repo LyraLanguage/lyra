@@ -2336,11 +2336,9 @@ START_TEST(test_spread_call_site)
     assert_eval_repr(&gc, closure, "(f3 *xs)", "6");
     assert_eval_repr(&gc, closure, "(apply f3 (list *ys 1))", "16");
     // Arguments are still evaluated left to right around a spread
-    assert_eval_repr(&gc, closure, "(define log nil)", "()");
-    assert_eval_repr(&gc, closure,
-                     "(list (begin (define log (cons 'a log)) 1) *ys (begin (define log (cons 'c log)) 2))",
-                     "(1 7 8 2)");
-    assert_eval_repr(&gc, closure, "(reverse log)", "(a c)");
+    ck_assert_panics(&gc, closure, "(list *undefined-name (panic \"later\"))", "undefined variable: `undefined-name`");
+    ck_assert_panics(&gc, closure, "(list (panic \"earlier\") *undefined-name)", "earlier");
+    ck_assert_panics(&gc, closure, "(list *ys (panic \"later\") *undefined-name)", "later");
     // The arity check counts the spread elements
     ck_assert_panics(&gc, closure, "((lambda (a b) a) *xs)", "wrong number of arguments: expected 2, but got 3");
     ck_assert_panics(&gc, closure, "((lambda (a b *r) a) *nil 1)",
