@@ -466,15 +466,18 @@ START_TEST(test_expansion_table_is_bounded)
 }
 END_TEST
 
-// A macro that expands into another call of itself (the usual loop macro)
-// opens each expansion inside the previous one. Each would be a new record,
+// A macro that expands into another call of itself (a loop macro) opens
+// each expansion inside the previous one. Each would be a new record,
 // growing the table by one per iteration for the life of the process (#288);
 // the chain cap makes the records repeat. Returns how many records `n`
-// iterations added, run from a new call site (after `line` newlines).
+// iterations added, run from a new call site (after `line` newlines). The
+// loop stops at expansion time: every call is expanded before the code runs
+// (#167), so one whose loop stops only at run time never stops expanding
+// (test_runtime_loop_macro_never_stops_expanding).
 static size_t loop_macro_records(Interp *in, long n, int line) {
     // The counter is carried in the expansion: `define` can't rebind it (#121)
     run(in, "(define-macro my-loop (lambda (i n)\n"
-            "  `(if (< ,i ,n) (begin ,i (my-loop ,(+ i 1) ,n)) ,i)))");
+            "  (if (< i n) `(my-loop ,(+ i 1) ,n) i)))");
     char src[200];
     memset(src, '\n', (size_t)line);
     snprintf(src + line, sizeof src - (size_t)line, "(my-loop 0 %ld)", n);
@@ -511,6 +514,22 @@ START_TEST(test_self_reexpanding_macro_is_bounded)
     size_t before = srcpos_expansion_count();
     run(&in, "\n\n\n(count-down 2000)");
     ck_assert_uint_le(srcpos_expansion_count() - before, LOOP_RECORDS_MAX);
+    interp_free(&in);
+}
+END_TEST
+
+// A loop macro whose loop stops only at run time, in the branch of an `if`
+// the expansion contains, worked when macros were expanded on first run.
+// Now every call is expanded before the code runs (#167), so its expansion
+// never ends: the stack guard stops it, with the expansion chain.
+START_TEST(test_runtime_loop_macro_never_stops_expanding)
+{
+    Interp in; interp_init(&in);
+    run(&in, "(define-macro run-loop (lambda (i n)\n"
+             "  `(if (< ,i ,n) (begin ,i (run-loop ,(+ i 1) ,n)) ,i)))");
+    ck_assert(source_panics(&in, NULL, "(fn f () (run-loop 0 3))"));
+    ck_assert_str_eq(panic_message(), "stack overflow: recursion too deep");
+    ck_assert_msg(strstr(panic_location(), "while expanding `run-loop`") != NULL, "%s", panic_location());
     interp_free(&in);
 }
 END_TEST
@@ -606,6 +625,7 @@ static Suite *srcpos_suite(void) {
     tcase_add_test(tc, test_eval_keeps_positions);
     tcase_add_test(tc, test_expansion_table_is_bounded);
     tcase_add_test(tc, test_positions_survive_collections);
+    tcase_add_test(tc, test_runtime_loop_macro_never_stops_expanding);
     tcase_add_test(tc, test_self_reexpanding_macro_is_bounded);
     tcase_add_test(tc, test_capped_chains_keep_the_innermost_lines);
     suite_add_tcase(s, tc);

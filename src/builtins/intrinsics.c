@@ -372,7 +372,7 @@ Value *intrinsic_define(GC *gc, Closure *closure, Value *args) {
 Value *intrinsic_define_macro(GC *gc, Closure *closure, Value *args) {
     (void)closure;
     check_define_macro_args(gc, args);
-    lyra_panic("define-macro is " DEFINITION_PLACE);
+    lyra_panic("define-macro is " DEFINE_MACRO_PLACE);  // the expander reports it first
 }
 
 Value *intrinsic_and(GC *gc, Closure *closure, Value *args) {
@@ -1095,7 +1095,12 @@ Value *intrinsic_eval_string(GC *gc, Closure *closure, Value *args) {
         }
         // At a top level its forms are top-level forms, so they may define
         // names; inside a body they are expressions (#121)
-        result = top_level ? eval_top_level(gc, closure, ast) : eval_s_expr(gc, closure, ast);
+        if (top_level) {
+            result = eval_top_level(gc, closure, ast);
+        } else {
+            expand_expression(gc, closure, ast);
+            result = eval_s_expr(gc, closure, ast);
+        }
         if (result == NULL) {
             gc_root_restore(gc, roots);
             return NIL;

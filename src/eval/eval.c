@@ -476,10 +476,11 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
                 srcpos_current = srcpos_of(expr);
             }
 
-            // A derived-macro call evaluated before: carry on with its
-            // memoized expansion, in its place (#120). Checked before the head
-            // is looked up, so a call site stays expanded even if its head is
-            // later rebound, to a new macro or to anything else.
+            // A derived-macro call, expanded before its top-level form ran
+            // (#167): carry on with the expansion, in its place. Checked
+            // before the head is looked up, so a call site stays expanded
+            // even if its head is later rebound, to a new macro or to
+            // anything else.
             Value *memo = expr->data.as_cons->expansion;
             if (memo != NULL) {
                 expr = memo;
@@ -557,18 +558,14 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
                     panic_macro_as_value("", macro);
                 }
                 if (macro->type == DERIVED_MACRO) {
-                    // Expand this call site once and memoize the expansion
-                    // on it (Cons.expansion, value.h), then evaluate the
-                    // expansion in the CALLER's closure, in the macro call's
-                    // own (tail) position. expand_derived_macro roots the
-                    // macro's parts; `expr` is rooted above.
-                    Value *expansion = expand_derived_macro(gc, macro, expr);
-                    if (expansion == NULL) {
-                        RUN_RETURN(NULL);
-                    }
-                    expr->data.as_cons->expansion = expansion;
-                    expr = expansion;
-                    continue;
+                    // Every macro call was expanded before its top-level
+                    // form ran (#167), so this one wasn't a macro call
+                    // then: the macro was defined later (Q3). Never expand
+                    // here, so an entry point that skips the expander
+                    // fails loudly instead of silently expanding lazily.
+                    lyra_panic("`%s` is a macro defined after this code was expanded: "
+                               "define macros before using them",
+                               utstring_body(head->data.as_symbol));
                 }
                 callable = macro;  // a special form: applied to its unevaluated arguments
                 args = list_tail(expr);
