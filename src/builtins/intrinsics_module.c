@@ -35,6 +35,7 @@
 #include "builtins/prelude.h"
 #include "eval/eval.h"
 #include "eval/call.h"
+#include "eval/body.h"
 #include "eval/closure.h"
 #include "panic/panic.h"
 #include "panic/stack_guard.h"
@@ -65,6 +66,9 @@
 #define KEY_REGISTRY "%\0modules"
 #define KEY_EXPORTED "%\0module-exported"
 #define KEY_FIRST_CODE "%\0module-first-code"
+#define KEY_TRACKED "%\0module-tracked"
+// Followed by a name's key: where a tracked top level first defined it
+#define KEY_DEFINED "%\0module-defined:"
 #define HIDDEN(key) key, sizeof(key) - 1
 
 // The libraries a bare symbol names live in this directory, beside the
@@ -143,20 +147,52 @@ static Value *normalize_path(GC *gc, const char *dir, const char *rel) {
     memcpy(joined + dir_len, rel, rel_len);
     joined[dir_len + rel_len] = '\0';
 
-    // The root: "/", "C:" or "C:/" (Windows), or nothing
+    // The root: "/", "C:" or "C:/" (Windows), or nothing. On Windows, two or
+    // more leading separators start a UNC path (`//server/share`) or a
+    // `\\?\` / `\\.\` device path; the root keeps both separators and the
+    // segments that name it, and `..` never folds above them (#317).
     size_t o = 0;
     const char *p = joined;
+    size_t root_segs = 0;  // leading segments `..` must not fold away
+    size_t nsegs = 0;
 #ifdef _WIN32
     if (is_absolute(p) && p[1] == ':') {
         out[o++] = p[0];
         out[o++] = ':';
         p += 2;
     }
-#endif
+    bool rooted = is_separator(*p);
+    if (rooted && is_separator(p[1]) && o == 0) {
+        while (is_separator(*p)) p++;
+        if ((p[0] == '?' || p[0] == '.') && (is_separator(p[1]) || p[1] == '\0')) {
+            // `\\?\C:\x`, `\\?\UNC\server\share\x`, `\\.\COM1`: the prefix, then
+            // the volume (`C:`, or `UNC` with its server and share)
+            out[o++] = '/'; out[o++] = '/'; out[o++] = p[0]; out[o++] = '/';
+            p++;
+            while (is_separator(*p)) p++;
+            root_segs = (p[0] == 'U' || p[0] == 'u') && (p[1] == 'N' || p[1] == 'n') &&
+                        (p[2] == 'C' || p[2] == 'c') && is_separator(p[3]) ? 3 : 1;
+        } else {
+            out[o++] = '/'; out[o++] = '/';
+            root_segs = 2;  // server and share
+        }
+        for (size_t i = 0; i < root_segs; i++) {
+            const char *start = p;
+            while (*p && !is_separator(*p)) p++;
+            if (p == start) { root_segs = i; break; }
+            segs[nsegs] = start;
+            seg_lens[nsegs] = (size_t)(p - start);
+            nsegs++;
+            while (is_separator(*p)) p++;
+        }
+    } else if (rooted) {
+        out[o++] = '/';
+    }
+#else
     bool rooted = is_separator(*p);
     if (rooted) out[o++] = '/';
+#endif
 
-    size_t nsegs = 0;
     while (*p) {
         while (is_separator(*p)) p++;
         const char *start = p;
@@ -166,7 +202,7 @@ static Value *normalize_path(GC *gc, const char *dir, const char *rel) {
         if (len == 2 && start[0] == '.' && start[1] == '.') {
             bool last_is_up = nsegs > 0 && seg_lens[nsegs - 1] == 2 && segs[nsegs - 1][0] == '.' &&
                               segs[nsegs - 1][1] == '.';
-            if (nsegs > 0 && !last_is_up) {
+            if (nsegs > root_segs && !last_is_up) {
                 nsegs--;
                 continue;
             }
@@ -206,13 +242,36 @@ static Value *dir_of(GC *gc, const char *path) {
     return make_string(gc, s);
 }
 
+// A normalized path as the OS should open it (a malloc'd copy, NULL when out
+// of memory). The loader shows a `\\?\` path as `//?/...`, but Windows reads
+// `//?/` as an ordinary path and normalizes it (so it stays under MAX_PATH);
+// only `\\?\` with backslashes is verbatim. So a leading `//?/` goes back to
+// backslashes here, and only for paths the loader normalized: other file
+// functions (`read-file`) pass user paths through untouched. Elsewhere a copy.
+static char *os_path(const char *normalized) {
+    size_t n = strlen(normalized);
+    char *copy = malloc(n + 1);
+    if (copy == NULL) return NULL;
+    memcpy(copy, normalized, n + 1);
+#ifdef _WIN32
+    if (strncmp(copy, "//?/", 4) == 0) {
+        for (char *c = copy; *c; c++) {
+            if (*c == '/') *c = '\\';
+        }
+    }
+#endif
+    return copy;
+}
+
 // A module's identity, the registry key and what the cycle check compares:
 // the file's canonical absolute path, so every spelling of one file (absolute
 // or relative, `..`, a symlink, drive-letter or name case on Windows) is one
 // module. A file that can't be resolved (it doesn't exist) falls back to its
 // normalized path, and opening it then fails with that name.
 static Value *module_id(GC *gc, Value *path) {
-    char *canonical = platform_canonical_path(string_body(path));
+    char *os = os_path(string_body(path));
+    char *canonical = os == NULL ? NULL : platform_canonical_path(os);
+    free(os);
     if (canonical == NULL) return path;
     UT_string *s = gc_alloc_string(gc);
     utstring_printf(s, "%s", canonical);
@@ -322,7 +381,9 @@ LYRA_NORETURN static void panic_cycle(GC *gc, Value *chain, Value *id, Value *pa
 }
 
 static Value *read_module_file(GC *gc, Value *path, const char *library) {
-    FILE *file = platform_fopen_utf8(string_body(path), "rb");
+    char *os = os_path(string_body(path));
+    FILE *file = os == NULL ? NULL : platform_fopen_utf8(os, "rb");
+    free(os);
     if (file == NULL) {
         if (library != NULL) {
             lyra_panic("import: no library `%s` (looked for \"%s\")", library, string_body(path));
@@ -454,40 +515,29 @@ Value *module_hoist_imports(GC *gc, Closure *closure, Value *forms) {
 static bool eval_top_level_form(GC *gc, Closure *defs, Value *form, bool module_only) {
     stack_guard_check();
     bool definition = true;
+    Value *resolved = NULL;
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, form);
-    for (;;) {
-        Value *bound = head_binding(defs, form);
-        if (is_special_form(bound, &intrinsic_define) || is_special_form(bound, &intrinsic_define_macro) ||
-            is_special_form(bound, &intrinsic_export) || is_special_form(bound, &intrinsic_import)) {
-            eval_s_expr(gc, defs, form);
-            break;
+    GC_ROOT(gc, resolved);
+    FormKind kind = resolve_form(gc, defs, form, true, &resolved);
+    Value *bound = head_binding(defs, resolved);
+    if (kind == FORM_DEFINE || kind == FORM_DEFINE_MACRO || is_special_form(bound, &intrinsic_export) ||
+        is_special_form(bound, &intrinsic_import)) {
+        eval_top_level(gc, defs, resolved);
+    } else if (kind == FORM_BEGIN) {
+        for (Value *rest = list_tail(resolved); !is_nil(rest); rest = list_tail(rest)) {
+            if (!eval_top_level_form(gc, defs, list_head(rest), module_only)) definition = false;
         }
-        if (is_special_form(bound, &intrinsic_begin)) {
-            for (Value *rest = list_tail(form); !is_nil(rest); rest = list_tail(rest)) {
-                if (!eval_top_level_form(gc, defs, list_head(rest), module_only)) definition = false;
-            }
-            break;
-        }
-        if (bound != NULL && bound->type == TYPE_MACRO && bound->data.as_macro->type == DERIVED_MACRO) {
-            bool expanded = false;
-            Value *expansion = macroexpand_1(gc, defs, form, &expanded);
-            if (expansion != NULL && expanded) {
-                form = expansion;
-                continue;
-            }
-        }
-        if (!module_only) {
-            note_script_form(gc, defs, form);
-            eval_s_expr(gc, defs, form);
-            definition = false;
-            break;
-        }
-        SrcLoc at = srcpos_of(form);
+    } else if (!module_only) {
+        note_script_form(gc, defs, resolved);
+        eval_s_expr(gc, defs, form);
+        definition = false;
+    } else {
+        SrcLoc at = srcpos_of(resolved);
         if (at.pos != 0) srcpos_current = at;
         lyra_panic("a module may contain only definitions (define, define-macro, fn, export, import) at its "
                    "top level, but got %s",
-                   utstring_body(repr(gc, form)));
+                   utstring_body(repr(gc, resolved)));
     }
     gc_root_restore(gc, roots);
     return definition;
@@ -540,6 +590,7 @@ static Value *load_module(GC *gc, Closure *program, Value *chain, Value *path, V
     set_hidden(gc, meta, HIDDEN(KEY_PROGRAM), program_env);
     set_hidden(gc, meta, HIDDEN(KEY_FRAME), frame_env);
     set_hidden(gc, meta, HIDDEN(KEY_EXPORTS), NIL);
+    module_track_definitions(gc, defs);  // a name may be defined once (#121)
 
     SrcLoc saved = srcpos_current;
     // Literal top-level imports first (module_hoist_imports), so every
@@ -621,6 +672,10 @@ static void import_names(GC *gc, TopLevel *top, Value *path, Value *names, const
             if (at.pos != 0) srcpos_current = at;
             panic_not_exported(gc, path, name, module_defs, exports);
         }
+    }
+    // An import defines its names here: at a file's top level, once (#121)
+    for (Value *rest = names; !is_nil(rest); rest = list_tail(rest)) {
+        module_note_definition(gc, top->defs, list_head(rest));
     }
     for (; !is_nil(names); names = list_tail(names)) {
         Value *name = list_head(names);
@@ -740,6 +795,44 @@ Value *intrinsic_export(GC *gc, Closure *closure, Value *args) {
     set_hidden(gc, top.meta, HIDDEN(KEY_EXPORTS), list_reverse(gc, added));
     gc_root_restore(gc, roots);
     return NIL;
+}
+
+// ---- Top levels --------------------------------------------------------------
+
+bool module_is_top_level(GC *gc, Closure *closure) {
+    return closure->parent == NULL || module_meta_of(gc, closure) != NULL;
+}
+
+void module_track_definitions(GC *gc, Closure *defs) {
+    set_hidden(gc, defs, HIDDEN(KEY_TRACKED), TRUE);
+}
+
+void module_note_definition(GC *gc, Closure *defs, Value *name) {
+    if (get_hidden(gc, defs, HIDDEN(KEY_TRACKED)) == NULL) return;
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, defs);
+    GC_ROOT(gc, name);
+    UT_string *key = key_of(gc, HIDDEN(KEY_DEFINED));
+    GC_ROOT(gc, key);
+    UT_string *name_key = name->data.as_symbol;
+    utstring_bincpy(key, utstring_body(name_key), utstring_len(name_key));
+    Value *first = get_own_var(defs, key);
+    if (first != NULL) {
+        char where[300] = "";
+        SrcLoc first_at = srcpos_of(first);
+        if (first_at.pos != 0) {
+            char at[256];
+            srcpos_format_where(at, sizeof at, first_at);
+            snprintf(where, sizeof where, " (first at %s)", at);
+        }
+        SrcLoc again_at = srcpos_of(name);
+        if (again_at.pos != 0) srcpos_current = again_at;
+        // utstring_body stops at an uninterned name's NUL: the print name
+        lyra_panic("`%s` is defined twice at the top level%s; only the REPL allows redefinition",
+                   utstring_body(name_key), where);
+    }
+    set_var(gc, defs, key, name);
+    gc_root_restore(gc, roots);
 }
 
 // ---- Running a file directly ----------------------------------------------
