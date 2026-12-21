@@ -1,6 +1,7 @@
 #include "eval/call.h"
 #include "eval/closure.h"
 #include "eval/eval.h"
+#include "eval/body.h"
 #include "types/list.h"
 #include "gc/gc.h"
 #include "types/repr.h"
@@ -58,11 +59,11 @@ size_t count_param_slots(Value *params) {
     return count;
 }
 
-Closure *bind_args(GC *gc, Closure *parent, Value *params, Value *args) {
+Closure *bind_args(GC *gc, Closure *parent, Value *params, Value *args, size_t extra_slots) {
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, params);
     GC_ROOT(gc, args);
-    Closure *frame = make_frame(gc, parent, count_param_slots(params));
+    Closure *frame = make_frame(gc, parent, count_param_slots(params) + extra_slots);
     GC_ROOT(gc, frame);
     assign_args(gc, frame, params, args);
     gc_root_restore(gc, roots);
@@ -166,16 +167,12 @@ Value *expand_derived_macro(GC *gc, Callable *macro, Value *form) {
         srcpos_expanding = fallback.expansion;
     }
 
-    Closure *new_closure = bind_args(gc, callable->closure, callable->params, list_tail(form));
+    Closure *new_closure = bind_args(gc, callable->closure, callable->params, list_tail(form),
+                                     callable->local_count);
     GC_ROOT(gc, new_closure);
 
-    // Evaluate body to get expansion (`macro` keeps `body` alive)
-    Value *expansion = NIL;
-    Value *body = callable->definition;
-    while (!is_nil(body)) {
-        expansion = eval_s_expr(gc, new_closure, list_head(body));
-        body = list_tail(body);
-    }
+    // Evaluate the body to get the expansion (`macro` keeps `callable` alive)
+    Value *expansion = eval_lambda_body(gc, new_closure, callable, false);
     srcpos_expanding = saved_expanding;
     if (expansion != NULL) {
         expansion = srcpos_stamp_expansion(gc, expansion, fallback);

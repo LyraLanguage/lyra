@@ -55,7 +55,12 @@ Define a named function that can call itself.
 
 Bind `name` to the value of `value` in the current scope, and return that value.
 
-Rebinding an existing name in the same scope replaces it. Inside a function body, `define` makes a local binding; inside [`begin`](#begin) it affects the enclosing scope. Defining `_` panics. Use [`fn`](#fn) to define a recursive function.
+A `define` must stand at the top level of a body (a [`lambda`](#lambda), [`fn`](#fn) or [`let`](#let) body) or of a file: written there, inside a [`begin`](#begin) that is, or as the expansion of a macro call that is. Anywhere else, such as an [`if`](#if) branch or an argument, it panics; use [`let`](#let) there.
+
+- **In a body**, a definition's scope is the whole body, as in Scheme's `letrec*`: the forms run in order, functions defined in one body can call each other, and reading a local before its `define` has run panics rather than reading an outer binding of the same name. Defining a name twice in one body, or defining one of the function's parameters, is an error when the [`lambda`](#lambda) is evaluated.
+- **At the top level** of a file (or `-c` code) a name can be defined only once; a second `define`, [`define-macro`](#define-macro) or [`import`](modules.md#import) of it panics. Top-level forms run in order, and a top-level function may call one defined later in the file. Only the REPL allows redefining a name.
+
+Defining `_` panics. Use [`fn`](#fn) to define a recursive function.
 
 <a id="define-macro"></a>
 
@@ -71,7 +76,9 @@ Define a macro: a function from a call's unevaluated arguments to the code that 
 
 `transformer` is usually a [`lambda`](#lambda); it receives the arguments as data and returns a form. That expansion is evaluated in the caller's scope, in the macro call's own position. `transformer` must evaluate to a function written in Lyra (a C intrinsic panics). Returns the macro. Symbols a template introduces should come from [`gensym`](meta.md#gensym) so they can't capture the caller's names. Example: after `(define-macro swap (lambda (a b) (cons b (cons a nil))))`, `(swap 1 -)` expands to `(- 1)` and gives `-1`. Macros usually build their expansion with a [`quasiquote`](quoting.md#quasiquote) template.
 
-Macros are compile-time only. Each call site is expanded once, the first time it is evaluated, and the expansion is kept: evaluating the site again (in a loop, or on each call of the function it is in) reuses it without running `transformer` again. So redefining a macro, at the REPL or anywhere else, affects only code expanded afterwards: a function whose body has already run keeps the old expansion. A macro can't be applied at run time: call it by its own name. [`apply`](functions.md#apply) on a macro panics, and so does calling one through a function parameter, a [`let`](#let) binding or a [`match`](#match) variable, whatever its name (`(map twice xs)` panics), or through a [`define`](#define) under another name (an alias). An imported macro is called by its own name and works like any other. Not yet caught: a local [`define`](#define) that gives a macro value the macro's own name, e.g. `(define f m)` inside a function, for a macro named `f`.
+Like [`define`](#define), `define-macro` must stand at the top level of a body or a file.
+
+Macros are compile-time only. Each call site is expanded once, the first time it is evaluated (or, for a call at the top level of a function body, when the [`lambda`](#lambda) is evaluated, so that definitions it expands to are known before the body runs), and the expansion is kept: evaluating the site again (in a loop, or on each call of the function it is in) reuses it without running `transformer` again. So redefining a macro, at the REPL or anywhere else, affects only code expanded afterwards: a function whose body has already run keeps the old expansion. A macro can't be applied at run time: call it by its own name. [`apply`](functions.md#apply) on a macro panics, and so does calling one through a function parameter, a [`let`](#let) binding or a [`match`](#match) variable, whatever its name (`(map twice xs)` panics), or through a [`define`](#define) under another name (an alias). An imported macro is called by its own name and works like any other. Not yet caught: a local [`define`](#define) that gives a macro value the macro's own name, e.g. `(define f m)` inside a function, for a macro named `f`.
 
 <a id="let"></a>
 
@@ -114,7 +121,7 @@ Only [`false`](logic.md#false) and [`nil`](lists.md#nil) are falsy. With no `els
 
 Evaluate forms in order and return the last one's value ([`nil`](lists.md#nil) if there are none).
 
-Unlike a [`lambda`](#lambda) body, `begin` makes no new scope, so a [`define`](#define) inside it binds in the surrounding scope. That makes it the way for a macro to expand into several definitions. The last form is in tail position.
+Unlike a [`lambda`](#lambda) body, `begin` makes no new scope: a `begin` at the top level of a body or a file has its forms at that level too, so a [`define`](#define) inside it binds in the surrounding scope. That makes it the way for a macro to expand into several definitions. A `begin` anywhere else is an expression, and a [`define`](#define) inside it panics. The last form is in tail position.
 
 <a id="match"></a>
 

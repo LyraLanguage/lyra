@@ -1,6 +1,7 @@
 #include <check.h>
 #include <stdlib.h>
 #include "eval/eval.h"
+#include "eval/body.h"
 #include "reader/parser.h"
 #include "builtins/prelude.h"
 #include "eval/closure.h"
@@ -37,7 +38,24 @@
 static Value* eval_string(GC *gc, Closure *closure, const char *input) {
     Value *parsed = parse(gc, input);
     if (!parsed) return NULL;
-    return eval_s_expr(gc, closure, parsed);
+    return eval_top_level(gc, closure, parsed);
+}
+
+// Evaluate `input` and return what it wrote with `write`/`print` (in a
+// static buffer). Counting writes is how a test sees how often something is
+// evaluated, now that `define` can't be used as a counter (#121).
+static const char *eval_output(GC *gc, Closure *closure, const char *input) {
+    static char buf[1024];
+    FILE *tmp = tmpfile();
+    ck_assert_ptr_nonnull(tmp);
+    intrinsic_set_print_stream(tmp);
+    eval_string(gc, closure, input);
+    intrinsic_set_print_stream(NULL);
+    rewind(tmp);
+    size_t n = fread(buf, 1, sizeof(buf) - 1, tmp);
+    buf[n] = '\0';
+    fclose(tmp);
+    return buf;
 }
 
 // Parse and evaluate `input`, catching a panic instead of letting it reach
@@ -54,7 +72,7 @@ static bool eval_panics(GC *gc, Closure *closure, const char *input, Value **res
     PanicHandler handler;
     panic_push(&handler, gc);
     if (setjmp(handler.env) == 0) {
-        Value *value = eval_s_expr(gc, closure, parsed);
+        Value *value = eval_top_level(gc, closure, parsed);
         panic_pop(&handler);
         if (result) *result = value;
         return false;
@@ -597,7 +615,7 @@ static void assert_eval_result_repr(GC *gc, Closure *closure, const char *input,
     Value *code = eval_string(gc, closure, input);
     ck_assert_msg(code != NULL, "evaluation failed: %s", input);
     GC_ROOT(gc, code);
-    Value *result = eval_s_expr(gc, closure, code);
+    Value *result = eval_top_level(gc, closure, code);
     const char *got = utstring_body(repr(gc, result));
     ck_assert_msg(strcmp(got, expected) == 0, "%s then its result gave %s, expected %s", input, got, expected);
     gc_root_restore(gc, roots);
@@ -1733,9 +1751,7 @@ START_TEST(test_not_is_a_function)
     ck_assert_ptr_eq(eval_string(&gc, closure, "(negate false)"), TRUE);
 
     // The argument is evaluated exactly once, before the call.
-    eval_string(&gc, closure, "(define n 0)");
-    eval_string(&gc, closure, "(not (begin (define n (+ n 1)) false))");
-    ck_assert_int_eq(eval_string(&gc, closure, "n")->data.as_int, 1);
+    ck_assert_str_eq(eval_output(&gc, closure, "(not (begin (write \"x\") false))"), "x");
 
     // Arity errors, directly and through apply.
     ck_assert_panics(&gc, closure, "(not)", "not expects exactly 1 argument, but got 0");
@@ -3086,7 +3102,6 @@ START_TEST(test_panic_programmer_errors)
 
     // Arity and type errors in intrinsics
     ck_assert_panics(&gc, closure, "(not)", "not expects exactly 1 argument, but got 0");
-    ck_assert_panics(&gc, closure, "(get-var 42)", "get-var expects a symbol argument, but got 42");
     ck_assert_panics(&gc, closure, "(symbol \"a\" \"b\")", "symbol expects exactly 1 argument, but got 2");
     ck_assert_panics(&gc, closure, "(symbol)", "symbol expects exactly 1 argument, but got 0");
     ck_assert_panics(&gc, closure, "(gensym 1)", "gensym expects exactly 0 arguments, but got 1");
@@ -4788,6 +4803,14 @@ START_TEST(test_tail_positions_in_special_forms)
     assert_tail_loop(
         "(define f (lambda (n) (define m (- n 1)) (if (< m 0) 'done (f m))))",
         "(f %d)", tail_loop_short, "done");
+    // ...and the last form of a body-level `begin` holding definitions (#121)
+    assert_tail_loop(
+        "(define f (lambda (n) (begin (define m (- n 1)) (if (< m 0) 'done (f m)))))",
+        "(f %d)", tail_loop_short, "done");
+    // ...and of a `match` clause body with a definition
+    assert_tail_loop(
+        "(define f (lambda (n) (match n (k (define m (- k 1)) (if (< m 0) 'done (f m))))))",
+        "(f %d)", tail_loop_short, "done");
     // let body (let is a prelude macro expanding to a lambda call)
     assert_tail_loop(
         "(define f (lambda (n) (if (= n 0) 'done (let ((m (- n 1))) (+ m 1) (f m)))))",
@@ -5010,12 +5033,10 @@ START_TEST(test_throwaway_cannot_be_read)
                         "define-macro cannot define `_`: it is a throwaway and cannot be read");
     assert_frame_panics("(fn _ (x) x)", "define cannot define `_`: it is a throwaway and cannot be read");
     // Other ways to read or export `_` by name
-    assert_frame_panics("(get-var '_)", "get-var cannot read `_`: it is a throwaway and cannot be read");
     assert_frame_panics("(export _)", "export cannot export `_`: it is a throwaway and cannot be read");
     assert_frame_panics("(export x _)", "export cannot export `_`: it is a throwaway and cannot be read");
     assert_frame_panics("(import \"m.lyra\" (_))", "import cannot import `_`: it is a throwaway and cannot be read");
     assert_frame_panics("(%eval-string \"_\")", "`_` is a throwaway and cannot be read");
-    assert_frame_eval("(begin (define x 1) (get-var 'x))", "1");
     // The name is rejected before the value is evaluated (no side effects)
     assert_frame_eval("(begin (define n 0) (if false (define _ (define n 1)) 0) n)", "0");
     assert_frame_panics("(begin (define n 0) (define _ (define n 1)))",
@@ -5029,25 +5050,22 @@ START_TEST(test_throwaway_cannot_be_read)
 }
 END_TEST
 
+// What evaluating `src` in a fresh interpreter writes.
+static void assert_frame_output(const char *src, const char *expected) {
+    TailInterp in;
+    tail_interp_init(&in);
+    ck_assert_str_eq(eval_output(&in.gc, in.global, src), expected);
+    gc_free_all(&in.gc);
+}
+
 START_TEST(test_throwaway_arguments_are_still_evaluated)
 {
-    // Direct path (plain parameter list)
-    // An argument expression runs in the caller's scope, so `(define n ...)`
-    // there bumps the global n: each throwaway argument still ran.
-    assert_frame_eval(
-        "(begin (define n 0)"
-        "  ((lambda (_ _ x) x) (define n (+ n 1)) (define n (+ n 1)) 3)"
-        "  n)", "2");
+    // Direct path (plain parameter list): each throwaway argument still ran
+    assert_frame_output("((lambda (_ _ x) (write x)) (write 1) (write 2) 3)", "123");
     // A variadic throwaway evaluates its arguments too
-    assert_frame_eval(
-        "(begin (define n 0)"
-        "  ((lambda (a *_) a) 1 (define n (+ n 1)) (define n (+ n 1)) (define n (+ n 1)))"
-        "  n)", "3");
+    assert_frame_output("((lambda (a *_) (write a)) 1 (write 2) (write 3) (write 4))", "2341");
     // General path (destructuring forces it)
-    assert_frame_eval(
-        "(begin (define n 0)"
-        "  ((lambda ((a) _ *_) a) '(1) (define n (+ n 1)) (define n (+ n 1)))"
-        "  n)", "2");
+    assert_frame_output("((lambda ((a) _ *_) (write a)) (list (write 1)) (write 2) (write 3))", "123()");
 }
 END_TEST
 
@@ -5071,29 +5089,24 @@ END_TEST
 
 START_TEST(test_frame_define_in_body)
 {
-    // Rebinding a parameter replaces its slot
-    assert_frame_eval("((lambda (x) (define x 5) x) 1)", "5");
-    // New names beyond the parameters spill into the frame's hash table
+    // New names beyond the parameters fill the frame's extra slots
     assert_frame_eval("((lambda (a) (define b 2) (define c 3) (+ a (+ b c))) 1)", "6");
-    // A zero-parameter frame has no slots at all
+    // A zero-parameter frame gets slots for its body's definitions
     assert_frame_eval("((lambda () (define b 2) b))", "2");
-    // A closure sees a later define in the frame it captured
+    // A closure sees a later define in the frame it captured (letrec*)
     assert_frame_eval("((lambda () (define f (lambda () y)) (define y 9) (f)))", "9");
-    // `begin` and `%eval-string` define into the calling frame
+    // A body-level `begin` defines into the calling frame
     assert_frame_eval("((lambda (x) (begin (define y 2)) (+ x y)) 1)", "3");
-    assert_frame_eval("((lambda (x) (%eval-string \"(define y 10)\") (+ x y)) 1)", "11");
-    assert_frame_eval("((lambda (x) (%eval-string \"(define x 10)\") x) 1)", "10");
-    // `get-var` sees parameters and body defines alike
-    assert_frame_eval("((lambda (p) (define q 2) `(,(get-var 'p) ,(get-var 'q))) 1)", "(1 2)");
     // `match` clause frames, including a define in the clause body
     assert_frame_eval("(match '(1 2) ((a b) (define c 3) (+ a (+ b c))))", "6");
 
     // None of these leak into the global scope
     TailInterp in;
     tail_interp_init(&in);
-    eval_string(&in.gc, in.global, "((lambda (a) (define b 2) (%eval-string \"(define c 3)\")) 1)");
-    ck_assert_str_eq(eval_repr(&in.gc, in.global, "`(,(get-var 'a) ,(get-var 'b) ,(get-var 'c))"),
-                     "(() () ())");
+    eval_string(&in.gc, in.global, "((lambda (a) (define b 2) (begin (define c 3)) c) 1)");
+    ck_assert_panics(&in.gc, in.global, "a", "undefined variable: `a`");
+    ck_assert_panics(&in.gc, in.global, "b", "undefined variable: `b`");
+    ck_assert_panics(&in.gc, in.global, "c", "undefined variable: `c`");
     gc_free_all(&in.gc);
 }
 END_TEST
@@ -5119,12 +5132,23 @@ START_TEST(test_frame_arity_mismatch_evaluates_arguments_first)
     TailInterp in;
     tail_interp_init(&in);
     // Arguments are still all evaluated, left to right, before the arity panic
-    ck_assert_panics(&in.gc, in.global, "((lambda (x) x) (define z1 1) (define z2 2))",
-                     "wrong number of arguments: expected 1, but got 2");
-    ck_assert_str_eq(eval_repr(&in.gc, in.global, "`(,z1 ,z2)"), "(1 2)");
-    ck_assert_panics(&in.gc, in.global, "((lambda (a b *r) a) (define z3 3))",
-                     "wrong number of arguments: expected at least 2, but got 1");
-    ck_assert_str_eq(eval_repr(&in.gc, in.global, "z3"), "3");
+    FILE *tmp = tmpfile();
+    ck_assert_ptr_nonnull(tmp);
+    intrinsic_set_print_stream(tmp);
+    bool first = eval_panics(&in.gc, in.global, "((lambda (x) x) (write 1) (write 2))", NULL);
+    char first_message[200];
+    snprintf(first_message, sizeof first_message, "%s", panic_message());
+    bool second = eval_panics(&in.gc, in.global, "((lambda (a b *r) a) (write 3))", NULL);
+    intrinsic_set_print_stream(NULL);
+    rewind(tmp);
+    char out[64] = {0};
+    out[fread(out, 1, sizeof out - 1, tmp)] = '\0';
+    fclose(tmp);
+    ck_assert(first);
+    ck_assert_str_eq(first_message, "wrong number of arguments: expected 1, but got 2");
+    ck_assert(second);
+    ck_assert_str_eq(panic_message(), "wrong number of arguments: expected at least 2, but got 1");
+    ck_assert_str_eq(out, "123");
     gc_free_all(&in.gc);
 }
 END_TEST
@@ -5142,9 +5166,10 @@ START_TEST(test_fn_self_reference)
     // Inside the body, the name is the very function bound outside
     assert_frame_eval("(begin (fn f (n) f) (= (f 0) f))", "true");
     // fn in a body defines into that frame only
-    assert_frame_eval(
-        "(begin ((lambda () (fn local (n) (if (= n 0) 0 (local (- n 1)))) (local 5))) "
-        "       (get-var 'local))", "()");
+    assert_frame_eval("((lambda () (fn local (n) (if (= n 0) 0 (local (- n 1)))) (local 5)))", "0");
+    assert_frame_panics(
+        "(begin ((lambda () (fn local (n) (if (= n 0) 0 (local (- n 1)))) (local 5))) local)",
+        "undefined variable: `local`");
     // fn doesn't depend on the global Z
     assert_frame_eval("(begin (define Z 0) (fn f (n) (if (= n 0) 'ok (f (- n 1)))) (f 3))", "ok");
     // Mutual recursion between fns still resolves through the global scope
@@ -5160,11 +5185,8 @@ END_TEST
 START_TEST(test_fn_multiple_body_forms)
 {
     assert_frame_eval("(begin (fn f (x) 1 2 (+ x 10)) (f 5))", "15");
-    // Side effects happen in order (the log is built by successive defines)
-    assert_frame_eval(
-        "(begin (define log nil) "
-        "       (fn f () (define log (cons 1 log)) (define log (cons 2 log)) (define log (cons 3 log)) log) "
-        "       (f))", "(3 2 1)");
+    // Side effects happen in order
+    assert_frame_output("(begin (fn f () (write 1) (write 2) (write 3)) (f))", "123");
     // Body defines are local to the call and visible to later forms
     assert_frame_eval("(begin (fn f (x) (define y (* x 2)) (+ x y)) (f 4))", "12");
     // Destructuring and *rest still work with a multi-form body
@@ -5292,20 +5314,20 @@ START_TEST(test_macro_apply_panics)
         "apply: `twice` is a macro, which can only be called by name: "
         "macros are expanded at compile time, not applied at run time");
     // The example from #120, and the other ways to get a macro as a value
-    ck_assert_panics(&in.gc, in.global, "(apply (get-var 'let) '(((a 1)) a))",
+    ck_assert_panics(&in.gc, in.global, "(apply let '(((a 1)) a))",
         "apply: `let` is a macro, which can only be called by name: "
         "macros are expanded at compile time, not applied at run time");
     ck_assert_panics(&in.gc, in.global, "(apply if '(false 1 2))",
         "apply: `if` is a special form, which can only be called by name: "
         "macros are expanded at compile time, not applied at run time");
-    ck_assert_panics(&in.gc, in.global, "((get-var 'let) ((a 1)) a)",
+    ck_assert_panics(&in.gc, in.global, "((if true let let) ((a 1)) a)",
         "`let` is a macro, which can only be called by name: "
         "macros are expanded at compile time, not applied at run time");
     ck_assert_panics(&in.gc, in.global, "((if true twice twice) 3)",
         "`twice` is a macro, which can only be called by name: "
         "macros are expanded at compile time, not applied at run time");
     // The name is the one define-macro bound, wherever the value travels
-    MACRO_RUN(&in, "(define alias (get-var 'twice))");
+    MACRO_RUN(&in, "(define alias twice)");
     ck_assert_panics(&in.gc, in.global, "(apply alias '(3))",
         "apply: `twice` is a macro, which can only be called by name: "
         "macros are expanded at compile time, not applied at run time");
