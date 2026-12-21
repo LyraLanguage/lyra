@@ -3,6 +3,8 @@
 #include "eval/eval.h"
 #include "eval/closure.h"
 #include "eval/call.h"
+#include "eval/body.h"
+#include "builtins/module.h"
 #include "reader/parser.h"
 #include "types/repr.h"
 #include "types/list.h"
@@ -217,14 +219,25 @@ Value *intrinsic_lambda(GC *gc, Closure *closure, Value *args) {
     check_params_unique(processed_params);
     walk_param_names(processed_params, reject_reserved_key, NULL);
 
+    // The body's definitions (#121), found now so a repeated one is an error
+    // at definition time
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, processed_params);
+    size_t local_count = 0;
+    Value *locals = scan_body(gc, closure, processed_params, list_tail(args), &local_count);
+    GC_ROOT(gc, locals);
+
     Value *result = make_derived_function(
         gc,
         (Derived){
             .closure = closure,          // Capture current environment
             .params = processed_params,
-            .definition = list_tail(args)
+            .definition = list_tail(args),
+            .locals = locals,
+            .local_count = local_count
         }
     );
+    gc_root_restore(gc, roots);
 
     return result;
 }
@@ -264,11 +277,14 @@ static void reject_throwaway_name(const char *form, const char *verb, Value *nam
     }
 }
 
-Value *intrinsic_define(GC *gc, Closure *closure, Value *args) {
-    // (define name value)
-    // args->car = name (symbol)
-    // args->cdr->car = value expression (to be evaluated)
+// `define` and `define-macro` (#121). A definition is allowed only at the top
+// level of a body or a file (eval/body.h), and there the evaluator performs
+// it itself with perform_define/perform_define_macro. The special forms are
+// reached only from anywhere else (an `if` branch, an argument), so they
+// check the form, to report a malformed one as such, then panic.
 
+Value *check_define_args(GC *gc, Value *args) {
+    // (define name value)
     expect_arity("define", args, 2);
     reject_literal_binding(list_head(args));
     if (list_head(args)->type != TYPE_SYMBOL) {
@@ -280,27 +296,45 @@ Value *intrinsic_define(GC *gc, Closure *closure, Value *args) {
         }
         lyra_panic("define expects a symbol as its name, but got %s", utstring_body(repr(gc, name)));
     }
-
     reject_throwaway_name("define", "define", list_head(args));
-    UT_string *name = list_head(args)->data.as_symbol;
-    Value *value = eval_s_expr(gc, closure, list_index(args, 1));
-
-    set_var(gc, closure, name, value);
-
-    // Return the defined value
-    return value;
+    return list_head(args);
 }
 
-Value *intrinsic_define_macro(GC *gc, Closure *closure, Value *args) {
+Value *check_define_macro_args(GC *gc, Value *args) {
     expect_arity("define-macro", args, 2);
     reject_literal_binding(list_head(args));
     if (list_head(args)->type != TYPE_SYMBOL) {
         lyra_panic("define-macro expects a symbol as its name, but got %s",
                    utstring_body(repr(gc, list_head(args))));
     }
-
     reject_throwaway_name("define-macro", "define", list_head(args));
-    UT_string *name = list_head(args)->data.as_symbol;
+    return list_head(args);
+}
+
+Value *perform_define(GC *gc, Closure *closure, Value *args, bool top_level) {
+    Value *name = check_define_args(gc, args);
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, closure);
+    GC_ROOT(gc, args);
+    if (top_level) {
+        module_note_definition(gc, closure, name);
+    }
+    Value *value = eval_s_expr(gc, closure, list_index(args, 1));
+    set_var(gc, closure, name->data.as_symbol, value);
+    gc_root_restore(gc, roots);
+    // Return the defined value
+    return value;
+}
+
+Value *perform_define_macro(GC *gc, Closure *closure, Value *args, bool top_level) {
+    Value *name_symbol = check_define_macro_args(gc, args);
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, closure);
+    GC_ROOT(gc, args);
+    if (top_level) {
+        module_note_definition(gc, closure, name_symbol);
+    }
+    UT_string *name = name_symbol->data.as_symbol;
     Value *function = eval_s_expr(gc, closure, list_index(args, 1));
 
     // Convert function to macro
@@ -309,6 +343,7 @@ Value *intrinsic_define_macro(GC *gc, Closure *closure, Value *args) {
         Callable *func_callable = function->data.as_function;
         if (func_callable->type == DERIVED_FUNCTION) {
             // Create a derived macro from the derived function
+            GC_ROOT(gc, function);
             macro_value = make_derived_macro(gc, func_callable->data.as_derived);
         }
     }
@@ -321,9 +356,24 @@ Value *intrinsic_define_macro(GC *gc, Closure *closure, Value *args) {
     macro_value->data.as_macro->name = name;  // for messages (value.h)
 
     set_var(gc, closure, name, macro_value);
+    gc_root_restore(gc, roots);
 
     // Return the defined macro
     return macro_value;
+}
+
+#define DEFINITION_PLACE "only allowed at the top level of a body or a file, not inside an expression"
+
+Value *intrinsic_define(GC *gc, Closure *closure, Value *args) {
+    (void)closure;
+    check_define_args(gc, args);
+    lyra_panic("define is " DEFINITION_PLACE "; to bind a name inside one, use `let`");
+}
+
+Value *intrinsic_define_macro(GC *gc, Closure *closure, Value *args) {
+    (void)closure;
+    check_define_macro_args(gc, args);
+    lyra_panic("define-macro is " DEFINITION_PLACE);
 }
 
 Value *intrinsic_and(GC *gc, Closure *closure, Value *args) {
@@ -1031,6 +1081,7 @@ Value *intrinsic_eval_string(GC *gc, Closure *closure, Value *args) {
     src.source_id = source_id;
 
     // Evaluate all expressions in the string
+    bool top_level = module_is_top_level(gc, closure);
     Value *result = NIL;
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, result);  // held across the next form's parse
@@ -1045,7 +1096,9 @@ Value *intrinsic_eval_string(GC *gc, Closure *closure, Value *args) {
         if (status != PARSE_OK) {
             lyra_panic("%%eval-string: parse error");
         }
-        result = eval_s_expr(gc, closure, ast);
+        // At a top level its forms are top-level forms, so they may define
+        // names; inside a body they are expressions (#121)
+        result = top_level ? eval_top_level(gc, closure, ast) : eval_s_expr(gc, closure, ast);
         if (result == NULL) {
             gc_root_restore(gc, roots);
             return NIL;
@@ -1207,24 +1260,6 @@ Value *intrinsic_exit(GC *gc, Closure *closure, Value *args) {
         status = code->data.as_int;
     }
     lyra_exit(status);
-}
-
-Value *intrinsic_get_var(GC *gc, Closure *closure, Value *args) {
-    (void)gc;
-    // (get-var 'symbol)
-    expect_arity("get-var", args, 1);
-
-    Value *sym = list_index(args, 0);
-    if (sym->type != TYPE_SYMBOL) {
-        panic_expected(gc, "get-var", "a symbol argument", sym);
-    }
-
-    reject_throwaway_name("get-var", "read", sym);
-    Value *value = get_var(closure, sym->data.as_symbol);
-    if (value == NULL) {
-        return NIL;
-    }
-    return value;
 }
 
 Value *intrinsic_begin(GC *gc, Closure *closure, Value *args) {
@@ -1445,10 +1480,13 @@ Value *intrinsic_match(GC *gc, Closure *closure, Value *args) {
             // Bind pattern variables
             pattern_bind_vars(gc, match_closure, pattern, value);
 
-            // Evaluate body (rest of clause after pattern); its last form
-            // is in tail position.
+            // Evaluate body (rest of clause after pattern), a body like a
+            // `let`'s that may define names (#121); its last form is in
+            // tail position.
+            size_t local_count = 0;
+            Value *locals = scan_clause_body(gc, match_closure, list_tail(clause), &local_count);
             gc_root_restore(gc, roots);
-            return eval_body_tail(gc, match_closure, list_tail(clause));
+            return eval_scoped_body(gc, match_closure, list_tail(clause), locals, true);
         }
     }
 

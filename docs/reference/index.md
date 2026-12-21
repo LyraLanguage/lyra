@@ -74,7 +74,6 @@ Every built-in name: special forms, functions, macros, values and literals. From
 | [`from-bytes`](strings.md#from-bytes) | function | The string made of the bytes in `lst`, a list of ints 0-255. |
 | [`gensym`](meta.md#gensym) | function | A fresh uninterned symbol, for names a macro introduces. |
 | [`get`](dicts.md#get) | function | The value stored under `key` in dict `d`, or [`missing`](dicts.md#missing) (or `default`, if given) when absent. |
-| [`get-var`](meta.md#get-var) | function | The value bound to the symbol `sym` in the current scope, or [`nil`](lists.md#nil) if it is unbound. |
 | [`if`](definitions.md#if) | special form | Evaluate `then` if `test` is truthy, otherwise `else`. |
 | [`import`](modules.md#import) | special form | Load a module and bind the listed names, which it must export, in the current file. |
 | [`inf`](arithmetic.md#inf) | literal | Positive infinity, a float. |

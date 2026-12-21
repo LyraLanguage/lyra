@@ -29,8 +29,7 @@
 (fn iterate (k u v)
   (if (= k 0)
       (cons u (cons v nil))
-      (begin
-        (define v2 (mul-ata u))
+      (let ((v2 (mul-ata u)))
         (iterate (- k 1) (mul-ata v2) v2))))
 
 (fn dot (x y acc) (if (is-nil x) acc (dot (cdr x) (cdr y) (+ acc (* (car x) (car y))))))

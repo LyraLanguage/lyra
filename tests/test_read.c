@@ -5,6 +5,7 @@
 #include <string.h>
 #include <stdbool.h>
 #include "eval/eval.h"
+#include "eval/body.h"
 #include "reader/parser.h"
 #include "builtins/prelude.h"
 #include "eval/closure.h"
@@ -37,7 +38,7 @@ static void interp_free(Interp *in) {
 static Value *run(Interp *in, const char *src) {
     Value *parsed = parse(&in->gc, src);
     ck_assert_msg(parsed != NULL, "parse failed: %s", src);
-    Value *result = eval_s_expr(&in->gc, in->global, parsed);
+    Value *result = eval_top_level(&in->gc, in->global, parsed);
     ck_assert_msg(result != NULL, "evaluation failed: %s", src);
     return result;
 }
@@ -54,7 +55,7 @@ static bool eval_panics(Interp *in, const char *src) {
     PanicHandler handler;
     panic_push(&handler, &in->gc);
     if (setjmp(handler.env) == 0) {
-        eval_s_expr(&in->gc, in->global, parsed);
+        eval_top_level(&in->gc, in->global, parsed);
         panic_pop(&handler);
         return false;
     }

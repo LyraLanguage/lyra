@@ -12,8 +12,6 @@
   (lambda (k acc)
     (if (= k 0)
         acc
-        (begin
-          (define ds (fill 2000 (dict) (set)))
-          (define d (car ds))
-          (run-round (- k 1) (+ acc (sum-lookups 2000 d 0) (count (car (cdr ds)))))))))
+        (let ((ds (fill 2000 (dict) (set))))
+          (run-round (- k 1) (+ acc (sum-lookups 2000 (car ds) 0) (count (car (cdr ds)))))))))
 (print (string (run-round 15 0)))
