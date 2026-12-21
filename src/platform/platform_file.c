@@ -59,9 +59,17 @@ char *platform_canonical_path(const char *path) {
             free(result);
             result = NULL;
         }
-        // Drop the `\\?\` prefix of a drive path: `\\?\C:\x` is `C:\x`
-        if (result && strncmp(result, "\\\\?\\", 4) == 0 && result[5] == ':') {
-            memmove(result, result + 4, strlen(result + 4) + 1);
+        // Drop the `\\?\` prefix of a drive path (`\\?\C:\x` is `C:\x`) and
+        // turn `\\?\UNC\server\share\x` into `\\server\share\x`, so each spelling of
+        // a file has one canonical form. The length checks keep a path that
+        // is just the prefix from being read past its end.
+        if (result && strncmp(result, "\\\\?\\", 4) == 0) {
+            size_t n = strlen(result);
+            if (n >= 6 && result[5] == ':') {
+                memmove(result, result + 4, n - 4 + 1);
+            } else if (n >= 8 && strncmp(result + 4, "UNC\\", 4) == 0) {
+                memmove(result + 2, result + 8, n - 8 + 1);
+            }
         }
     }
     free(wfinal);

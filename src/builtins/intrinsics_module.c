@@ -143,20 +143,52 @@ static Value *normalize_path(GC *gc, const char *dir, const char *rel) {
     memcpy(joined + dir_len, rel, rel_len);
     joined[dir_len + rel_len] = '\0';
 
-    // The root: "/", "C:" or "C:/" (Windows), or nothing
+    // The root: "/", "C:" or "C:/" (Windows), or nothing. On Windows, two or
+    // more leading separators start a UNC path (`//server/share`) or a
+    // `\\?\` / `\\.\` device path; the root keeps both separators and the
+    // segments that name it, and `..` never folds above them (#317).
     size_t o = 0;
     const char *p = joined;
+    size_t root_segs = 0;  // leading segments `..` must not fold away
+    size_t nsegs = 0;
 #ifdef _WIN32
     if (is_absolute(p) && p[1] == ':') {
         out[o++] = p[0];
         out[o++] = ':';
         p += 2;
     }
-#endif
+    bool rooted = is_separator(*p);
+    if (rooted && is_separator(p[1]) && o == 0) {
+        while (is_separator(*p)) p++;
+        if ((p[0] == '?' || p[0] == '.') && (is_separator(p[1]) || p[1] == '\0')) {
+            // `\\?\C:\x`, `\\?\UNC\server\share\x`, `\\.\COM1`: the prefix, then
+            // the volume (`C:`, or `UNC` with its server and share)
+            out[o++] = '/'; out[o++] = '/'; out[o++] = p[0]; out[o++] = '/';
+            p++;
+            while (is_separator(*p)) p++;
+            root_segs = (p[0] == 'U' || p[0] == 'u') && (p[1] == 'N' || p[1] == 'n') &&
+                        (p[2] == 'C' || p[2] == 'c') && is_separator(p[3]) ? 3 : 1;
+        } else {
+            out[o++] = '/'; out[o++] = '/';
+            root_segs = 2;  // server and share
+        }
+        for (size_t i = 0; i < root_segs; i++) {
+            const char *start = p;
+            while (*p && !is_separator(*p)) p++;
+            if (p == start) { root_segs = i; break; }
+            segs[nsegs] = start;
+            seg_lens[nsegs] = (size_t)(p - start);
+            nsegs++;
+            while (is_separator(*p)) p++;
+        }
+    } else if (rooted) {
+        out[o++] = '/';
+    }
+#else
     bool rooted = is_separator(*p);
     if (rooted) out[o++] = '/';
+#endif
 
-    size_t nsegs = 0;
     while (*p) {
         while (is_separator(*p)) p++;
         const char *start = p;
@@ -166,7 +198,7 @@ static Value *normalize_path(GC *gc, const char *dir, const char *rel) {
         if (len == 2 && start[0] == '.' && start[1] == '.') {
             bool last_is_up = nsegs > 0 && seg_lens[nsegs - 1] == 2 && segs[nsegs - 1][0] == '.' &&
                               segs[nsegs - 1][1] == '.';
-            if (nsegs > 0 && !last_is_up) {
+            if (nsegs > root_segs && !last_is_up) {
                 nsegs--;
                 continue;
             }
@@ -206,13 +238,36 @@ static Value *dir_of(GC *gc, const char *path) {
     return make_string(gc, s);
 }
 
+// A normalized path as the OS should open it (a malloc'd copy, NULL when out
+// of memory). The loader shows a `\\?\` path as `//?/...`, but Windows reads
+// `//?/` as an ordinary path and normalizes it (so it stays under MAX_PATH);
+// only `\\?\` with backslashes is verbatim. So a leading `//?/` goes back to
+// backslashes here, and only for paths the loader normalized: other file
+// functions (`read-file`) pass user paths through untouched. Elsewhere a copy.
+static char *os_path(const char *normalized) {
+    size_t n = strlen(normalized);
+    char *copy = malloc(n + 1);
+    if (copy == NULL) return NULL;
+    memcpy(copy, normalized, n + 1);
+#ifdef _WIN32
+    if (strncmp(copy, "//?/", 4) == 0) {
+        for (char *c = copy; *c; c++) {
+            if (*c == '/') *c = '\\';
+        }
+    }
+#endif
+    return copy;
+}
+
 // A module's identity, the registry key and what the cycle check compares:
 // the file's canonical absolute path, so every spelling of one file (absolute
 // or relative, `..`, a symlink, drive-letter or name case on Windows) is one
 // module. A file that can't be resolved (it doesn't exist) falls back to its
 // normalized path, and opening it then fails with that name.
 static Value *module_id(GC *gc, Value *path) {
-    char *canonical = platform_canonical_path(string_body(path));
+    char *os = os_path(string_body(path));
+    char *canonical = os == NULL ? NULL : platform_canonical_path(os);
+    free(os);
     if (canonical == NULL) return path;
     UT_string *s = gc_alloc_string(gc);
     utstring_printf(s, "%s", canonical);
@@ -322,7 +377,9 @@ LYRA_NORETURN static void panic_cycle(GC *gc, Value *chain, Value *id, Value *pa
 }
 
 static Value *read_module_file(GC *gc, Value *path, const char *library) {
-    FILE *file = platform_fopen_utf8(string_body(path), "rb");
+    char *os = os_path(string_body(path));
+    FILE *file = os == NULL ? NULL : platform_fopen_utf8(os, "rb");
+    free(os);
     if (file == NULL) {
         if (library != NULL) {
             lyra_panic("import: no library `%s` (looked for \"%s\")", library, string_body(path));
