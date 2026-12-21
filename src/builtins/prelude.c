@@ -6,6 +6,7 @@
 #include "types/macro.h"
 #include "types/function.h"
 #include "eval/eval.h"
+#include "eval/body.h"
 #include "doc/doc.h"
 #include "reader/parser.h"
 #include "panic/panic.h"
@@ -63,7 +64,7 @@ static Value *prelude_eval(GC *gc, Closure *closure, const char *code) {
         lyra_panic("internal error: the prelude's Lyra source failed to parse: %.80s", code);
     }
     gc_root_restore(gc, roots);
-    return eval_s_expr(gc, closure, form);
+    return eval_top_level(gc, closure, form);
 }
 
 void prelude(GC *gc, Closure *closure) {
@@ -126,7 +127,6 @@ void prelude(GC *gc, Closure *closure) {
     define_intrinsic_function(gc, closure, "panic-with-status", &intrinsic_panic_with_status);
     define_intrinsic_function(gc, closure, "command-line-args", &intrinsic_command_line_args);
     define_intrinsic_function(gc, closure, "exit", &intrinsic_exit);
-    define_intrinsic_function(gc, closure, "get-var", &intrinsic_get_var);  // Just reads
     define_intrinsic_macro(gc, closure, "doc", &intrinsic_doc);  // Prints documentation (doc.h)
 
     // Type predicates

@@ -33,5 +33,18 @@ void module_finish_entry(GC *gc, Closure *root, bool is_module);
 // before anything else runs, as the compiler will.
 Value *module_hoist_imports(GC *gc, Closure *closure, Value *forms);
 
+// Whether `closure` is a top level where definitions go: a program root (no
+// parent) or a module's frame.
+bool module_is_top_level(GC *gc, Closure *closure);
+
+// Defining a name twice at a file's top level is an error (#121); only the
+// REPL (and an evaluation context) may redefine. module_track_definitions
+// marks `defs` (the top level of a file or `-c` code being run) so that
+// module_note_definition, which every top-level definition and import calls
+// before binding `name` (a symbol) in `defs`, panics if `defs` already got
+// `name` from one. It does nothing for a top level that isn't marked.
+void module_track_definitions(GC *gc, Closure *defs);
+void module_note_definition(GC *gc, Closure *defs, Value *name);
+
 // How many modules the program root `program` has loaded (for tests).
 size_t module_loaded_count(GC *gc, Closure *program);

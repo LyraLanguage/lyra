@@ -6,6 +6,7 @@
 #include <string.h>
 #include <replxx.h>
 #include "eval/eval.h"
+#include "eval/body.h"
 #include "reader/parser.h"
 #include "types/repr.h"
 #include "builtins/prelude.h"
@@ -43,7 +44,7 @@ static bool repl_eval(GC *gc, Closure *global, Value *ast) {
         return false;
     }
 
-    Value *result = eval_s_expr(gc, global, ast);
+    Value *result = eval_top_level(gc, global, ast);
     // Printing stays under the handler: repr of a deeply nested value can
     // hit the stack guard (stack_guard.h) and panic.
     if (result == NULL) {
@@ -242,12 +243,15 @@ static void eval_source(GC *gc, Closure *global, const char *source, size_t leng
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, forms);
     forms = module_hoist_imports(gc, global, forms);
+    // A file or `-c` code defines each name once; only the REPL may
+    // redefine (#121)
+    module_track_definitions(gc, global);
     bool is_module = true;  // until a top-level form isn't a definition
     for (; !is_nil(forms); forms = list_tail(forms)) {
         Value *ast = list_head(forms);
         if (context) {
             if (!module_eval_entry_form(gc, global, ast)) is_module = false;
-        } else if (eval_s_expr(gc, global, ast) == NULL) {
+        } else if (eval_top_level(gc, global, ast) == NULL) {
             fprintf(stderr, "Evaluation error\n");  // -c code (a file goes the other way)
             free(owned);
             lyra_exit(1);

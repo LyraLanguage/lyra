@@ -9,6 +9,7 @@
 #include <string.h>
 #include <stdbool.h>
 #include "eval/eval.h"
+#include "eval/body.h"
 #include "reader/parser.h"
 #include "builtins/prelude.h"
 #include "eval/closure.h"
@@ -56,7 +57,7 @@ static bool source_panics(Interp *in, const char *name, const char *src) {
                 parsed = false;  // asserted outside the protected region
                 break;
             }
-            eval_s_expr(&in->gc, in->global, form);
+            eval_top_level(&in->gc, in->global, form);
         }
         panic_pop(&handler);
         ck_assert_msg(parsed, "parse failed: %s", src);
@@ -86,7 +87,7 @@ static Value *run(Interp *in, const char *src) {
         Value *form = parse_next(&in->gc, &source, &status, false);
         if (status == PARSE_EOF) break;
         ck_assert_msg(status == PARSE_OK, "parse failed: %s", src);
-        result = eval_s_expr(&in->gc, in->global, form);
+        result = eval_top_level(&in->gc, in->global, form);
     }
     gc_root_restore(&in->gc, roots);
     return result;
@@ -408,7 +409,7 @@ START_TEST(test_location_state_is_restored)
     panic_push(&handler, &in.gc);
     volatile bool panicked = false;
     if (setjmp(handler.env) == 0) {
-        eval_s_expr(&in.gc, in.global, form);
+        eval_top_level(&in.gc, in.global, form);
         panic_pop(&handler);
     } else {
         panicked = true;
@@ -471,17 +472,16 @@ END_TEST
 // the chain cap makes the records repeat. Returns how many records `n`
 // iterations added, run from a new call site (after `line` newlines).
 static size_t loop_macro_records(Interp *in, long n, int line) {
-    run(in, "(define-macro my-while (lambda (c body)\n"
-            "  `(if ,c (begin ,body (my-while ,c ,body)))))\n"
-            "(define i 0)");
+    // The counter is carried in the expansion: `define` can't rebind it (#121)
+    run(in, "(define-macro my-loop (lambda (i n)\n"
+            "  `(if (< ,i ,n) (begin ,i (my-loop ,(+ i 1) ,n)) ,i)))");
     char src[200];
     memset(src, '\n', (size_t)line);
-    snprintf(src + line, sizeof src - (size_t)line, "(my-while (< i %ld) (define i (+ i 1)))", n);
+    snprintf(src + line, sizeof src - (size_t)line, "(my-loop 0 %ld)", n);
     size_t before = srcpos_expansion_count();
-    run(in, src);
     char expected[32];
     snprintf(expected, sizeof expected, "%ld", n);
-    ck_assert_str_eq(run_repr(in, "i"), expected);
+    ck_assert_str_eq(run_repr(in, src), expected);
     return srcpos_expansion_count() - before;
 }
 
