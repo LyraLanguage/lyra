@@ -19,7 +19,7 @@ typedef enum {
     PLATFORM_FILE_OTHER,      // a socket, ...
 } PlatformFileKind;
 
-// "a directory", "a device", "a pipe" or "not a regular file", for an error
+// "a directory", "a device", "a pipe" or "a special file", for an error
 // message of the form `"x" is <noun>, not a file`. Same on every platform.
 const char *platform_file_kind_noun(PlatformFileKind kind);
 
@@ -31,7 +31,7 @@ const char *platform_file_kind_noun(PlatformFileKind kind);
 // read, and opening never blocks (a FIFO on POSIX is opened O_NONBLOCK,
 // then switched back; a device on Windows is opened, never read).
 // Reading a directory, a device or a pipe until EOF can hang or run forever,
-// so every place that slurps a named file goes through this.
+// so code that reads a named file to its end should open it with this.
 FILE *platform_fopen_regular_utf8(const char *path, PlatformFileKind *kind);
 
 // The canonical absolute path of the existing file at UTF-8 `path`, as a

@@ -16,6 +16,9 @@
 #define remove_dir(path) _rmdir(path)
 #else
 #include <sys/stat.h>
+#include <sys/wait.h>
+#include <fcntl.h>
+#include <signal.h>
 #include <unistd.h>
 #define make_dir(path) mkdir(path, 0755)
 #define remove_dir(path) rmdir(path)
@@ -466,6 +469,33 @@ START_TEST(test_library_import)
 }
 END_TEST
 
+#ifndef _WIN32
+// Opening a FIFO nobody writes to must return at once (reported as a pipe),
+// not wait for a writer. The open runs in a child with an alarm, so a
+// regression fails this test with SIGALRM instead of hanging the suite.
+START_TEST(test_import_fifo_does_not_block)
+{
+    dir("modt_fifo");
+    ck_assert_int_eq(mkfifo("modt_fifo/ff", 0600), 0);
+    track("modt_fifo/ff", false);
+    fflush(NULL);
+    pid_t pid = fork();
+    ck_assert_int_ge(pid, 0);
+    if (pid == 0) {
+        alarm(10);
+        PlatformFileKind kind = PLATFORM_FILE_REGULAR;
+        FILE *f = platform_fopen_regular_utf8("modt_fifo/ff", &kind);
+        _exit(f == NULL && kind == PLATFORM_FILE_PIPE ? 0 : 1);
+    }
+    int status = 0;
+    ck_assert_int_eq(waitpid(pid, &status, 0), pid);
+    ck_assert_msg(WIFEXITED(status) && WEXITSTATUS(status) == 0,
+                  "opening a FIFO blocked or misreported it (status %d)", status);
+    cleanup();
+}
+END_TEST
+#endif
+
 START_TEST(test_import_errors)
 {
     dir("modt_err");
@@ -478,6 +508,15 @@ START_TEST(test_import_errors)
     ASSERT_PANICS(&in, "(import \"NUL\" (x))", "import: \"NUL\" is a device, not a file");
 #else
     ASSERT_PANICS(&in, "(import \"/dev/null\" (x))", "import: \"/dev/null\" is a device, not a file");
+    // A FIFO. This test holds it open read-write, so even a blocking open
+    // would not wait for a writer: the test can't hang. That the open itself
+    // never blocks is test_import_fifo_does_not_block.
+    ck_assert_int_eq(mkfifo("modt_err/ff", 0600), 0);
+    track("modt_err/ff", false);
+    int ff = open("modt_err/ff", O_RDWR | O_NONBLOCK);
+    ck_assert_int_ge(ff, 0);
+    ASSERT_PANICS(&in, "(import \"modt_err/ff\" (x))", "import: \"modt_err/ff\" is a pipe, not a file");
+    close(ff);
 #endif
     ASSERT_PANICS(&in, "(import \"modt_err/bad.lyra\" (x))", "import: could not parse \"modt_err/bad.lyra\"");
     ASSERT_PANICS(&in, "(import \"m.lyra\")",
@@ -749,6 +788,9 @@ static Suite *module_suite(void) {
     tcase_add_test(tc, test_failed_load_retried);
     tcase_add_test(tc, test_library_import);
     tcase_add_test(tc, test_import_errors);
+#ifndef _WIN32
+    tcase_add_test(tc, test_import_fifo_does_not_block);
+#endif
 #ifdef _WIN32
     tcase_add_test(tc, test_windows_unc_paths);
     tcase_add_test(tc, test_windows_unc_entry_file_imports);

@@ -8,7 +8,7 @@ const char *platform_file_kind_noun(PlatformFileKind kind) {
         case PLATFORM_FILE_DIRECTORY: return "a directory";
         case PLATFORM_FILE_DEVICE: return "a device";
         case PLATFORM_FILE_PIPE: return "a pipe";
-        default: return "not a regular file";
+        default: return "a special file";
     }
 }
 
@@ -149,7 +149,7 @@ FILE *platform_fopen_utf8(const char *path, const char *mode) {
 FILE *platform_fopen_regular_utf8(const char *path, PlatformFileKind *kind) {
     *kind = PLATFORM_FILE_REGULAR;
     // O_NONBLOCK: opening a FIFO for reading would otherwise wait for a writer.
-    int fd = open(path, O_RDONLY | O_NONBLOCK);
+    int fd = open(path, O_RDONLY | O_NONBLOCK | O_NOCTTY);
     if (fd < 0) {
         return NULL;
     }
