@@ -15,6 +15,7 @@
 
 #include "builtins/intrinsics.h"
 #include "eval/eval.h"
+#include "eval/body.h"
 #include "panic/panic.h"
 #include "builtins/prelude.h"
 #include "types/repr.h"
@@ -86,5 +87,6 @@ Value *intrinsic_eval(GC *gc, Closure *closure, Value *args) {
     }
     // In tail position, like a function body: the evaluator carries on with
     // `form` in the context's closure, without growing the C stack.
-    return eval_tail(env->data.as_eval_env, copy_code(gc, form));
+    // A context's top level, so the form may define names (#121).
+    return eval_top_level_tail(gc, env->data.as_eval_env, copy_code(gc, form));
 }

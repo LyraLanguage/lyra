@@ -6,6 +6,7 @@
 #include <string.h>
 #include <stdbool.h>
 #include "eval/eval.h"
+#include "eval/body.h"
 #include "reader/parser.h"
 #include "builtins/prelude.h"
 #include "eval/closure.h"
@@ -35,7 +36,7 @@ static void interp_free(Interp *in) {
 static Value *run(Interp *in, const char *src) {
     Value *parsed = parse(&in->gc, src);
     ck_assert_msg(parsed != NULL, "parse failed: %s", src);
-    Value *result = eval_s_expr(&in->gc, in->global, parsed);
+    Value *result = eval_top_level(&in->gc, in->global, parsed);
     ck_assert_msg(result != NULL, "evaluation failed: %s", src);
     return result;
 }
@@ -53,7 +54,7 @@ static bool panics_with(Interp *in, const char *src, const char *message) {
     PanicHandler handler;
     panic_push(&handler, &in->gc);
     if (setjmp(handler.env) == 0) {
-        eval_s_expr(&in->gc, in->global, parsed);
+        eval_top_level(&in->gc, in->global, parsed);
         panic_pop(&handler);
         return false;
     }
@@ -120,13 +121,12 @@ START_TEST(test_eval_isolation)
     run(&in, "(define f (%make-eval-env))");
     // Out: a context's definitions don't reach the caller...
     run(&in, "(%eval '(define inner 1) e)");
-    ASSERT_TRUE(&in, "(is-nil (get-var 'inner))");
+    ASSERT_PANICS(&in, "inner", "undefined variable: `inner`");
     // ...or other contexts
-    ASSERT_TRUE(&in, "(is-nil (%eval '(get-var 'inner) f))");
     ASSERT_PANICS(&in, "(%eval 'inner f)", "undefined variable: `inner`");
     // In: the caller's definitions aren't visible in a context
     run(&in, "(define outer 2)");
-    ASSERT_TRUE(&in, "(is-nil (%eval '(get-var 'outer) e))");
+    ASSERT_PANICS(&in, "(%eval 'outer e)", "undefined variable: `outer`");
     ASSERT_PANICS(&in, "(%eval 'outer e)", "undefined variable: `outer`");
     // The same name in two contexts and the caller: three bindings
     run(&in, "(define same 'caller)");
@@ -181,7 +181,11 @@ START_TEST(test_eval_gensym_hygiene)
     // An uninterned symbol in a form is a name by identity in the context too
     run(&in, "(%eval `(define ,g1 7) e)");
     ASSERT_TRUE(&in, "(= (%eval g1 e) 7)");
-    ASSERT_TRUE(&in, "(is-nil (%eval `(get-var ',(symbol (string g1))) e))");
+    // (the interned symbol with its print name is a different name)
+    char g1_unbound[64];
+    snprintf(g1_unbound, sizeof g1_unbound, "undefined variable: `%s`",
+             utstring_body(run(&in, "(string g1)")->data.as_string));
+    ASSERT_PANICS(&in, "(%eval (symbol (string g1)) e)", g1_unbound);
     // Expansion inside the context also works through expand-macro-once
     ASSERT_TRUE(&in, "(= (car (%eval '(expand-macro-once '(my-or 1 2)) e)) 'let)");
     interp_free(&in);
@@ -203,7 +207,7 @@ START_TEST(test_eval_errors_and_panics)
     // Definitions made before the panic stay; the context is still usable
     ASSERT_PANICS(&in, "(%eval '(begin (define before 1) (panic \"stop\") (define after 2)) e)", "stop");
     ASSERT_TRUE(&in, "(= (%eval 'before e) 1)");
-    ASSERT_TRUE(&in, "(is-nil (%eval '(get-var 'after) e))");
+    ASSERT_PANICS(&in, "(%eval 'after e)", "undefined variable: `after`");
     // A context value is evaluated as itself
     ASSERT_TRUE(&in, "(= (%eval e e) e)");
     interp_free(&in);
@@ -224,7 +228,7 @@ static bool overflows_budget(Interp *in, const char *src) {
     PanicHandler handler;
     panic_push(&handler, &in->gc);
     if (setjmp(handler.env) == 0) {
-        eval_s_expr(&in->gc, in->global, parsed);
+        eval_top_level(&in->gc, in->global, parsed);
         panic_pop(&handler);
     } else {
         panicked = true;
@@ -294,7 +298,7 @@ START_TEST(test_eval_import_in_context)
     run(&in, "(%eval '(import \"" EVAL_ENV_MOD "\" (em-val token)) e)");
     ASSERT_TRUE(&in, "(= (%eval 'em-val e) 42)");
     // Nothing reached the caller or the other context
-    ASSERT_TRUE(&in, "(is-nil (get-var 'em-val))");
+    ASSERT_PANICS(&in, "em-val", "undefined variable: `em-val`");
     // The other context loads the module for itself: a separate instance
     run(&in, "(%eval '(import \"" EVAL_ENV_MOD "\" (em-val token)) f)");
     ASSERT_TRUE(&in, "(= (%eval 'em-val f) 42)");
@@ -325,7 +329,7 @@ START_TEST(test_import_is_hygienic)
     run(&in, "(import \"" IMPORT_HYGIENE_MOD "\" (hy-val))");
     ASSERT_TRUE(&in, "(= hy-val 42)");
     ASSERT_TRUE(&in, "(= find-export 7)");
-    ASSERT_TRUE(&in, "(is-nil (get-var 'hy-helper))");
+    ASSERT_PANICS(&in, "hy-helper", "undefined variable: `hy-helper`");
     interp_free(&in);
 
     remove(IMPORT_HYGIENE_MOD);
@@ -336,7 +340,7 @@ END_TEST
 START_TEST(test_eval_string_renamed)
 {
     Interp in; interp_init(&in);
-    ASSERT_TRUE(&in, "(is-nil (get-var 'eval-string))");
+    ASSERT_PANICS(&in, "eval-string", "undefined variable: `eval-string`");
     ASSERT_TRUE(&in, "(= (%eval-string \"(+ 1 2) (* 2 3)\") 6)");
     ASSERT_PANICS(&in, "(eval-string \"1\")", "undefined variable used as function/macro: `eval-string`");
     ASSERT_PANICS(&in, "(%eval-string 1)", "%eval-string expects a string argument, but got 1");
@@ -344,7 +348,7 @@ START_TEST(test_eval_string_renamed)
     run(&in, "(define e (%make-eval-env))");
     run(&in, "(%eval '(%eval-string \"(define from-string 1)\") e)");
     ASSERT_TRUE(&in, "(= (%eval 'from-string e) 1)");
-    ASSERT_TRUE(&in, "(is-nil (get-var 'from-string))");
+    ASSERT_PANICS(&in, "from-string", "undefined variable: `from-string`");
     interp_free(&in);
 }
 END_TEST

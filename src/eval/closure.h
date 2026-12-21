@@ -22,16 +22,35 @@ void set_var(GC *gc, Closure *closure, UT_string *key, Value *value);
 // and the like) clears the flag again.
 void set_param(GC *gc, Closure *closure, UT_string *key, Value *value);
 
-// Look `key` up in `closure`, then its parents. NULL if unbound.
+// The value of a body local whose `define` hasn't run yet (#121). A call
+// frame binds every name its body defines to it before the body starts
+// (declare_local), so the local covers the whole body (letrec*): reading it
+// early is an error, never a fallback to an outer binding. A static, like
+// nil; only get_var_binding ever returns it, and no Lyra value can be it.
+extern Value *const UNINITIALIZED;
+
+// Bind `key` in `closure` to UNINITIALIZED. `key` must not be bound there
+// already (scan_body checks a body's names are distinct, and from its
+// parameters), so it is appended without a lookup.
+void declare_local(GC *gc, Closure *closure, UT_string *key);
+
+// Look `key` up in `closure`, then its parents. NULL if unbound, and NULL
+// for a local that is still UNINITIALIZED: it shadows any outer binding but
+// has no value yet.
 Value *get_var(Closure *closure, UT_string *key);
 
-// get_var, also reporting in `*is_param` whether the binding found was made
-// by set_param (false if unbound).
+// The raw lookup: like get_var, but returns UNINITIALIZED for a local whose
+// `define` hasn't run, and reports in `*is_param` whether the binding found
+// was made by set_param (false if unbound). Only the evaluator uses it, to
+// tell "used before its definition" from "undefined".
 Value *get_var_binding(Closure *closure, UT_string *key, bool *is_param);
 
+// The closure in `closure`'s chain that binds `key` (the innermost), or NULL.
+Closure *find_binding_closure(Closure *closure, UT_string *key);
+
 // `closure`'s own binding of `key` (never a parent's), or NULL if it has
-// none. The module loader uses it to tell a module's definitions from the
-// prelude it sees through its parent.
+// none (or it is still UNINITIALIZED). The module loader uses it to tell a
+// module's definitions from the prelude it sees through its parent.
 Value *get_own_var(Closure *closure, UT_string *key);
 
 // Remove `closure`'s own binding of `key`, if any.

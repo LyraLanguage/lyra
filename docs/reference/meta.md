@@ -63,20 +63,6 @@ Expand `form` repeatedly at its head until the head is no longer a macro.
 
 Only the head is ever expanded: subforms are never touched, so a macro call nested inside the result stays unexpanded. Like [`expand-macro-once`](#expand-macro-once), special forms, calls and atoms come back unchanged, and it always uses the macros' current definitions.
 
-<a id="get-var"></a>
-
-## `get-var`
-
-*function*
-
-```lisp
-(get-var sym)
-```
-
-The value bound to the symbol `sym` in the current scope, or [`nil`](lists.md#nil) if it is unbound.
-
-`(get-var 'car)` is the [`car`](lists.md#car) function. Reading `_` panics.
-
 <a id="read"></a>
 
 ## `read`
