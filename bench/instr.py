@@ -30,6 +30,7 @@ import argparse
 import glob
 import os
 import re
+import shutil
 import statistics
 import subprocess
 import sys
@@ -75,9 +76,12 @@ def macro_dense(n=1000):
 
 
 def benchmarks(tree, build_dir, scratch):
-    """name -> command, for the benchmarks this tree has."""
-    lyra = os.path.join(build_dir, "lyra")
-    bench = os.path.join(build_dir, "lyra_bench")
+    """name -> command, for the benchmarks this tree has. The executables and
+    files are copied into `scratch`, so the commands name only paths there."""
+    lyra = os.path.join(scratch, "lyra")
+    bench = os.path.join(scratch, "lyra_bench")
+    shutil.copy(os.path.join(build_dir, "lyra"), lyra)
+    shutil.copy(os.path.join(build_dir, "lyra_bench"), bench)
     startup, macros = os.path.join(scratch, "startup.lyra"), os.path.join(scratch, "macros.lyra")
     with open(startup, "w") as f:
         f.write("(+ 1 1)\n")
@@ -87,11 +91,17 @@ def benchmarks(tree, build_dir, scratch):
     for w in ("tail-loop", "fn-loop", "map"):
         b["bench:" + w] = [bench, w, BENCH_N]
     for f in sorted(glob.glob(os.path.join(tree, "bench", "gc", "*.lyra"))):
-        b["gc:" + os.path.basename(f)[:-5]] = [lyra, f]
+        shutil.copy(f, scratch)
+        b["gc:" + os.path.basename(f)[:-5]] = [lyra, os.path.join(scratch, os.path.basename(f))]
     return b
 
 
-ENV = dict(os.environ, LYRA_HASH_SEED="12345")  # Lyra's hash key is random per process otherwise
+# What a benchmark sees as its environment, the same for every run and both
+# commits. Lyra's hash key is random per process unless seeded. The size of
+# the environment, argv[0] and the executable's path all shift the stack, and
+# with it the counts by a few tenths of a percent, so none of them may differ
+# between head and base: no PWD, no HOME, and (see run_all) paths of one length.
+ENV = {"PATH": "/usr/bin:/bin", "LYRA_HASH_SEED": "12345"}
 
 
 def measure(cmd, tool, cwd):
@@ -99,7 +109,7 @@ def measure(cmd, tool, cwd):
     try:
         return measure_with(cmd, tool, cwd)
     except FileNotFoundError as e:
-        sys.exit(f"instr: {e.filename} not found; install it with `python .claude/bin/wsl.py provision`")
+        sys.exit(f"instr: {e.filename} not found; install it (under WSL: `python .claude/bin/wsl.py provision`; on native Linux, your package manager)")
 
 
 def measure_with(cmd, tool, cwd):
@@ -124,9 +134,13 @@ def measure_with(cmd, tool, cwd):
     return int(m.group(1))
 
 
-def run_all(tree, jobs, tool, repeat, only):
+def run_all(tree, jobs, tool, repeat, only, side):
+    """Counts for every benchmark in `tree`. `side` is "a" or "b": the two
+    sides run from /tmp/instr-PID/a and /tmp/instr-PID/b, paths of one length."""
     build_dir = build(tree, jobs)
-    with tempfile.TemporaryDirectory() as scratch:
+    with tempfile.TemporaryDirectory(prefix="instr-") as top:
+        scratch = os.path.join(top, side)
+        os.mkdir(scratch)
         result = {}
         for name, cmd in benchmarks(tree, build_dir, scratch).items():
             if only and only not in name:
@@ -201,7 +215,7 @@ def main():
 
     head_rev = sh(["git", "rev-parse", "--short", "HEAD"], ROOT).strip()
     print(f"head {head_rev}", file=sys.stderr)
-    head = run_all(ROOT, args.jobs, args.tool, args.repeat, args.only)
+    head = run_all(ROOT, args.jobs, args.tool, args.repeat, args.only, "a")
     base = None
     base_rev = None
     if args.base:
@@ -211,7 +225,7 @@ def main():
             tree = os.path.join(d, "base")
             sh(["git", "worktree", "add", "--detach", tree, base_rev], ROOT)
             try:
-                base = run_all(tree, args.jobs, args.tool, args.repeat, args.only)
+                base = run_all(tree, args.jobs, args.tool, args.repeat, args.only, "b")
             finally:
                 sh(["git", "worktree", "remove", "--force", tree], ROOT, check=False)
     print(f"\ninstructions ({args.tool}, user space, Release, {args.repeat} run(s) each)")

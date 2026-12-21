@@ -29,7 +29,7 @@ PACKAGES=(
     pkgconf-pkg-config
     # Instruction counts for bench/ (bench/instr.py)
     perf
-    valgrind      # callgrind, the exact fallback if perf has no counters
+    valgrind      # callgrind, the fallback if perf has no counters
     # Later deliverables of #298 add theirs here, e.g. aflplusplus.
 )
 
