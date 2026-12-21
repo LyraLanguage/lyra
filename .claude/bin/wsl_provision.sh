@@ -27,7 +27,10 @@ PACKAGES=(
     unzip
     tar
     pkgconf-pkg-config
-    # Later deliverables of #298 add theirs here, e.g. valgrind, perf, aflplusplus.
+    # Instruction counts for bench/ (bench/instr.py)
+    perf
+    valgrind      # callgrind, the exact fallback if perf has no counters
+    # Later deliverables of #298 add theirs here, e.g. aflplusplus.
 )
 
 main() {
