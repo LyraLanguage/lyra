@@ -1053,7 +1053,6 @@ START_TEST(test_parse_spread)
     ck_assert_str_eq(forms_text(&gc, "(a*b list*xs a* *)", out, sizeof out), "(a*b list*xs a* *)");
     ck_assert_str_eq(forms_text(&gc, "(*)", out, sizeof out), "(*)");
     ck_assert_str_eq(forms_text(&gc, "* \"s\"", out, sizeof out), "* \"s\"");
-    ck_assert_str_eq(forms_text(&gc, "*\"s\"", out, sizeof out), "* \"s\"");
     ck_assert_str_eq(forms_text(&gc, "*#c\n1", out, sizeof out), "* 1");
     // Earmuffs are a spread too (Q2' (a)): only the first star counts
     ck_assert_str_eq(forms_text(&gc, "*foo*", out, sizeof out), "(%spread foo*)");
@@ -1070,7 +1069,7 @@ START_TEST(test_parse_spread)
     // `**` is reserved (Q3 (a)), whatever follows it; so are the old reader
     // errors after the star
     const char *errors[] = {"**", "**opts", "(lambda (a **opts) a)", "(f **xs)", "***x", "*nan", "*<f>",
-                            "*;", "(*a **)", "*(f x)", "(g *(rest xs))", "(g *())", "(f *(", "'*(a)"};
+                            "*;", "(*a **)", "*(f x)", "(g *(rest xs))", "*\"s\"", "(f *\"a\" 1)", "'*\"s\"", "(g *())", "(f *(", "'*(a)"};
     for (size_t i = 0; i < sizeof errors / sizeof *errors; i++) {
         ck_assert_msg(strcmp(forms_text(&gc, errors[i], out, sizeof out), "ERROR") == 0, "%s", errors[i]);
         ParseSource src;
