@@ -11,7 +11,9 @@ set(failures 0)
 # run(<name> EXPECT_STATUS n [EXPECT_OUT text] [EXPECT_ERR_CONTAINS text]
 #     [STDIN text] ARGS ...)
 # Runs lyra with ARGS in ${WORK}. Output is compared after stripping trailing
-# whitespace (CRLF on Windows). A ";" can't appear in ARGS or EXPECT_*: CMake
+# whitespace (CRLF on Windows). A sanitizer report on stderr (a LYRA_SANITIZE
+# build) fails the case whatever its status, since a report can follow an
+# expected panic message and exit with the panic's own status. A ";" can't appear in ARGS or EXPECT_*: CMake
 # splits lists at it, so the text arrives as separate arguments (#262).
 function(run name)
     cmake_parse_arguments(R "" "EXPECT_STATUS;EXPECT_OUT;EXPECT_ERR_CONTAINS;STDIN" "ARGS" ${ARGN})
@@ -48,6 +50,10 @@ function(run name)
             set(ok FALSE)
             message("  stderr [${err}] lacks [${R_EXPECT_ERR_CONTAINS}]")
         endif()
+    endif()
+    if(err MATCHES "runtime error: |ERROR: (Address|Leak)Sanitizer")
+        set(ok FALSE)
+        message("  stderr has a sanitizer report:\n${err}")
     endif()
     if(ok)
         message("ok: ${name}")

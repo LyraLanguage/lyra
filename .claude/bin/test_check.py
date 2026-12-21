@@ -94,7 +94,6 @@ Running suite(s): Eval
 src/builtins/intrinsics.c:540:22: runtime error: signed integer overflow: 2147483647 + 1 cannot be represented in type 'int'
     #0 0x4a5b in int_add src/builtins/intrinsics.c:540
     #1 0x4a6c in apply src/eval/eval.c:100
-SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior src/builtins/intrinsics.c:540:22
 =================================================================
 ==4242==ERROR: LeakSanitizer: detected memory leaks
 
@@ -118,6 +117,8 @@ SUMMARY: AddressSanitizer: 32 byte(s) leaked in 1 allocation(s).
 SUMMARY: AddressSanitizer: SEGV src/eval/body.c:84:27 in resolve
 ==4093==ERROR: AddressSanitizer: SEGV on unknown address 0x000000000000 (pc 0x664da9 bp 0x7ffe4b6bb2d0 sp 0x7ffe4b6bafe0 T0)
 SUMMARY: AddressSanitizer: SEGV src/eval/body.c:84:27 in resolve
+tests/test_eval.c:4433:E:TailCalls:test_tail_loop_bounded_memory:0: (after this point) Early exit with return value 99
+FAIL: exit with a non-int panics
 """
 
 
@@ -129,8 +130,13 @@ class SanitizerReports(unittest.TestCase):
         self.assertIn("==4242==ERROR: LeakSanitizer: detected memory leaks", shown)
         self.assertIn("    #7 0x8 in f7", shown)
         self.assertNotIn("    #8 0x9 in f8", shown)  # SANITIZER_FRAMES per report
-        self.assertEqual(sum(l.startswith("SUMMARY: ") for l in shown), 3)
+        # GCC's UBSan prints no SUMMARY line; ASan and LSan do.
+        self.assertEqual(sum(l.startswith("SUMMARY: ") for l in shown), 2)
         self.assertEqual(sum("SEGV on unknown address" in l for l in shown), 1)
+        # The failing test is named: Check's :E: line, cli_process_test's FAIL line.
+        self.assertIn("tests/test_eval.c:4433:E:TailCalls:test_tail_loop_bounded_memory:0: "
+                      "(after this point) Early exit with return value 99", shown)
+        self.assertIn("FAIL: exit with a non-int panics", shown)
         # The same report from another process (another forked test) shows once.
         self.assertNotIn("==4243==ERROR: LeakSanitizer: detected memory leaks", shown)
 

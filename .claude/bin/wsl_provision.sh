@@ -32,6 +32,7 @@ PACKAGES=(
     libubsan
     liblsan
     compiler-rt
+    llvm          # llvm-symbolizer, for symbolized clang sanitizer reports
     valgrind      # memcheck by hand (check.py uses ASan); callgrind for perf work
     # Later deliverables of #298 add theirs here, e.g. perf, aflplusplus.
 )

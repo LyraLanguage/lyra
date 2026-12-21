@@ -370,15 +370,19 @@ def missing_runtime(log):
 # The lines that open a sanitizer report: UBSan's, then ASan's and LSan's.
 SANITIZER_START = re.compile(r": runtime error: |^==\d+==ERROR: (Address|Leak)Sanitizer")
 SANITIZER_FRAMES = 8  # stack frames to show from each report
+# Check's line for a failed or erroring test: file:line:E|F:tcase:test:iter: message
+CHECK_RESULT = re.compile(r":\d+:[EF]:[^:]+:[^:]+:\d+: ")
 
 
 def sanitizer_reports(lines):
     """The sanitizer reports in ctest output, shortened; [] if there are none.
 
     A report's first line says what went wrong and its first frames where, so
-    each is cut to those; the full report stays in the log. ctest prints a
-    failing test's output after the test's own summary line, so a short tail of
-    the output would show only the end of the last report.
+    each is cut to those; the full report stays in the log. Check's line for
+    each failed test, and cli_process_test's FAIL line, are kept too, so the
+    failing test is named. ctest prints a failing test's output after the
+    test's own summary line, so a short tail of the output would show only the
+    end of the last report.
     """
     shown, frames, seen = [], None, set()
     for line in lines:
@@ -397,7 +401,11 @@ def sanitizer_reports(lines):
         elif frames is not None and line.startswith("SUMMARY: "):
             shown.append(line)
             frames = None
-    return shown[:SHOW_LINES * 2]
+        elif CHECK_RESULT.search(line) or line.startswith("FAIL: "):
+            shown.append(line)  # which Check test, or cli_process_test case, it was
+            frames = None
+    # Without a report, the test lines alone say less than the usual tail.
+    return shown[:SHOW_LINES * 2] if seen else []
 
 
 def tests_for(files):

@@ -47,6 +47,10 @@ endif()
 # ctest entry below. That, rather than -fno-sanitize-recover, because UBSan's
 # non-recovering checks abort even on a report its suppression file matches.
 # Run a binary by hand with UBSAN_OPTIONS=halt_on_error=1 for the same effect.
+# A sanitizer that stops exits with LYRA_SANITIZER_EXIT, not its default 1,
+# which is also Lyra's panic status: cli_process_test expects 1 from many
+# cases, and would otherwise take a report for an ordinary panic. (It also
+# fails any case whose stderr holds a report.)
 # Suppressions, each with its reason, are in tests/sanitizers/.
 set(LYRA_SANITIZE "" CACHE STRING "Sanitizers to build with: undefined, address, or both, comma-separated (GCC/Clang)")
 if(LYRA_SANITIZE)
@@ -61,6 +65,7 @@ if(LYRA_SANITIZE)
         endif()
     endforeach()
     list(JOIN LYRA_SANITIZE_LIST "," LYRA_SANITIZE_FLAGS)
+    set(LYRA_SANITIZER_EXIT 99)  # no test expects it
     set(SAN_DIR "${CMAKE_CURRENT_SOURCE_DIR}/tests/sanitizers")
     add_compile_options(-fsanitize=${LYRA_SANITIZE_FLAGS} -fno-omit-frame-pointer)
     add_link_options(-fsanitize=${LYRA_SANITIZE_FLAGS})
@@ -71,12 +76,12 @@ if(LYRA_SANITIZE)
     endif()
     if("undefined" IN_LIST LYRA_SANITIZE_LIST)
         list(APPEND LYRA_TEST_ENV
-            "UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1:suppressions=${SAN_DIR}/ubsan.supp")
+            "UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1:exitcode=${LYRA_SANITIZER_EXIT}:suppressions=${SAN_DIR}/ubsan.supp")
     endif()
     if("address" IN_LIST LYRA_SANITIZE_LIST)
         list(APPEND LYRA_TEST_ENV
-            "ASAN_OPTIONS=detect_leaks=1:detect_stack_use_after_return=0:strict_string_checks=1"
-            "LSAN_OPTIONS=suppressions=${SAN_DIR}/lsan.supp:print_suppressions=0")
+            "ASAN_OPTIONS=detect_leaks=1:detect_stack_use_after_return=0:strict_string_checks=1:exitcode=${LYRA_SANITIZER_EXIT}"
+            "LSAN_OPTIONS=suppressions=${SAN_DIR}/lsan.supp:print_suppressions=0:exitcode=${LYRA_SANITIZER_EXIT}")
     endif()
 endif()
 
