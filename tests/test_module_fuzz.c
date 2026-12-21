@@ -237,6 +237,32 @@ static void model_normalize(const char *dir, const char *rel, char *out, size_t 
     const char *segs[512];
     size_t lens[512];
     int n = 0;
+    int floor = 0;  // segments `..` can't fold away
+#ifdef _WIN32
+    // Two leading separators (without a drive) start a UNC root, `//server/share`,
+    // or a device root, `//?/C:` / `//?/UNC/server/share` / `//./name`, which `..` stays below
+    if (rooted && model_is_sep(p[1]) && prefix[0] == '\0') {
+        while (model_is_sep(*p)) p++;
+        int want = 2;
+        if ((p[0] == '?' || p[0] == '.') && (model_is_sep(p[1]) || p[1] == '\0')) {
+            snprintf(prefix, sizeof prefix, "//%c", p[0]);
+            p++;
+            while (model_is_sep(*p)) p++;
+            want = ((p[0] | 32) == 'u' && (p[1] | 32) == 'n' && (p[2] | 32) == 'c' && model_is_sep(p[3])) ? 3 : 1;
+        } else {
+            snprintf(prefix, sizeof prefix, "/");
+        }
+        for (int i = 0; i < want; i++) {
+            const char *s = p;
+            while (*p && !model_is_sep(*p)) p++;
+            if (p == s) break;
+            segs[n] = s;
+            lens[n++] = (size_t)(p - s);
+            while (model_is_sep(*p)) p++;
+        }
+        floor = n;
+    }
+#endif
     while (*p) {
         while (model_is_sep(*p)) p++;
         if (!*p) break;
@@ -245,7 +271,7 @@ static void model_normalize(const char *dir, const char *rel, char *out, size_t 
         size_t len = (size_t)(p - s);
         if (len == 1 && s[0] == '.') continue;
         if (len == 2 && s[0] == '.' && s[1] == '.') {
-            if (n > 0 && !(lens[n - 1] == 2 && segs[n - 1][0] == '.' && segs[n - 1][1] == '.')) {
+            if (n > floor && !(lens[n - 1] == 2 && segs[n - 1][0] == '.' && segs[n - 1][1] == '.')) {
                 n--;
                 continue;
             }
@@ -1113,15 +1139,22 @@ static void fuzz_paths(uint64_t seed, int iterations) {
     for (int it = 0; it < iterations; it++) {
         static const char *segs[] = {"a", "bb", "c.d", ".", "..", "", "\xc3\xa9t\xc3\xa9", "a b"};
         char path[512] = "";
+#ifdef _WIN32
+        // UNC and device roots (#317). The server is always `localhost`, so
+        // no lookup leaves the machine; the share doesn't exist.
+        static const char *roots[] = {"//localhost/nosuchshare_zz/", "\\\\localhost\\nosuchshare_zz\\",
+                                      "\\\\?\\UNC\\localhost\\nosuchshare_zz\\", "\\\\?\\Q:\\",
+                                      "//?/Q:/", "//./Q:/", "/", "/"};
+        if (chance(30)) append(path, sizeof path, "%s", roots[rnd(sizeof roots / sizeof roots[0])]);
+#else
         if (chance(15)) append(path, sizeof path, "/");
+#endif
         int n = rnd(8);
         for (int i = 0; i < n; i++) {
             const char *seg = segs[rnd(sizeof segs / sizeof segs[0])];
 #ifdef _WIN32
-            // No leading double separator: on Windows that starts a UNC path,
-            // which the loader mangles today (#317,
-            // https://github.com/LyraLanguage/lyra/issues/317) and the model
-            // doesn't know yet. Add the case with that fix.
+            // Never a leading double separator that isn't one of `roots`: its
+            // first segment would be a server name to look up
             if (seg[0] == '\0' && strspn(path, "/\\") == strlen(path)) seg = "a";
 #endif
             append(path, sizeof path, "%s", seg);
