@@ -15,7 +15,8 @@
 static UT_string *repr_internal(Value *val, UT_string *out);
 
 // Print a float as the shortest decimal text that reads back to the identical
-// float (#74). Lyra floats are 32-bit, so 9 significant digits always suffice.
+// float (#74). Lyra floats are IEEE 754 binary64 (C double, #325), so 17
+// significant digits always suffice.
 // The reader accepts exponents and 0x/0o/0b ints (#175), but repr always
 // prints plain decimal: the digits are laid out positionally (never an
 // exponent), and a whole number keeps a ".0" so it reads back as a float, not
@@ -24,7 +25,7 @@ static UT_string *repr_internal(Value *val, UT_string *out);
 // prints as "inf" and "-inf" on every platform, the reader's literals. Lyra
 // floats are never NaN (#218; make_float asserts it), but should one slip
 // through it prints as "nan" rather than the platform's "-nan(ind)" or "-nan".
-static void repr_float(float f, UT_string *out) {
+static void repr_float(double f, UT_string *out) {
     if (isnan(f)) {
         utstring_printf(out, "nan");
         return;
@@ -34,11 +35,11 @@ static void repr_float(float f, UT_string *out) {
         return;
     }
     char buf[64];
-    for (int precision = 1; precision <= 9; precision++) {
+    for (int precision = 1; precision <= 17; precision++) {
         snprintf(buf, sizeof buf, "%.*e", precision - 1, f);
-        if (precision == 9 || strtof(buf, NULL) == f) break;
+        if (precision == 17 || strtod(buf, NULL) == f) break;
     }
-    char digits[16];
+    char digits[24];
     size_t ndigits = 0;
     const char *p = buf;
     if (*p == '-') p++;

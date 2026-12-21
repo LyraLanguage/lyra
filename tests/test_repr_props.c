@@ -136,17 +136,21 @@ static Value *gen_symbol(GC *gc) {
     return make_symbol(gc, s);
 }
 
-static float gen_float_value(void) {
+// Floats are doubles (#325).
+static uint64_t rng_next64(void) { return ((uint64_t)rng_next() << 32) | rng_next(); }
+
+static double gen_float_value(void) {
     switch (rng_below(8)) {
-        case 0: return (float)((int)rng_below(2001) - 1000) / 10.0f;
-        case 1: return (float)((int)rng_below(2001) - 1000);
-        case 2: { static const float S[] = {0.0f, -0.0f, FLT_MAX, -FLT_MAX, FLT_MIN, -FLT_MIN, FLT_TRUE_MIN, 0.1f, 1.0f / 3.0f,
-                                            16777216.0f, 1e10f, 1e-10f, 3.1415927f, INFINITY, -INFINITY};
+        case 0: return (double)((int)rng_below(2001) - 1000) / 10.0;
+        case 1: return (double)((int)rng_below(2001) - 1000);
+        case 2: { static const double S[] = {0.0, -0.0, DBL_MAX, -DBL_MAX, DBL_MIN, -DBL_MIN, 4.9406564584124654e-324,
+                                             0.1, 1.0 / 3.0, 0.30000000000000004, 9007199254740993.0, 16777217.0,
+                                             1e300, 1e-300, 3.141592653589793, INFINITY, -INFINITY};
                   return S[rng_below(sizeof S / sizeof *S)]; }
         default: {
             for (;;) {  // any bit pattern that is a number
-                uint32_t bits = rng_next();
-                float f;
+                uint64_t bits = rng_next64();
+                double f;
                 memcpy(&f, &bits, sizeof f);
                 if (!isnan(f) && !isinf(f)) return f;
             }
@@ -228,7 +232,7 @@ static bool same_plain(Value *a, Value *b) {
         b = list_tail(b);
     }
     if (a->type != b->type) return false;
-    if (a->type == TYPE_FLOAT) return memcmp(&a->data.as_float, &b->data.as_float, sizeof(float)) == 0;
+    if (a->type == TYPE_FLOAT) return memcmp(&a->data.as_float, &b->data.as_float, sizeof a->data.as_float) == 0;
     return values_equal(a, b);
 }
 
@@ -523,16 +527,17 @@ START_TEST(test_float_round_trip_bits)
     interp_init(&in);
     GC *gc = &in.gc;
     rng_state = 0xF10A7ULL;
-    uint32_t n = 4000;
+    uint32_t n = 6000;
 #ifdef LYRA_GC_STRESS
-    n = 200;
+    n = 300;
 #endif
     for (uint32_t i = 0; i < n; i++) {
-        uint32_t bits;
-        // every exponent field exercised, plus random mantissas; sign random
-        if (i < 512) bits = (i << 23) | (rng_next() & 0x7fffff);
-        else bits = rng_next();
-        float f;
+        uint64_t bits;
+        // every sign and exponent field of a double exercised (4096 of them,
+        // all but the stress build's), plus random mantissas; then any bits
+        if (i < 4096) bits = ((uint64_t)i << 52) | (rng_next64() & 0xfffffffffffffull);
+        else bits = rng_next64();
+        double f;
         memcpy(&f, &bits, sizeof f);
         if (isnan(f)) continue;
         gc_set_auto_collect(gc, false);

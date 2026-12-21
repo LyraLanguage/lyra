@@ -435,7 +435,7 @@ LYRA_NORETURN static void panic_with_reprs(GC *gc, const char *fmt, const char *
 // Lyra floats are never NaN (#17, #218): a float operation whose result would
 // be NaN panics instead, naming its operands. `lhs` is the running result
 // before the step and `rhs` the operand it met.
-static void check_float_result(GC *gc, const char *name, float result, float lhs, Value *rhs) {
+static void check_float_result(GC *gc, const char *name, double result, double lhs, Value *rhs) {
     if (!isnan(result)) return;
     Value *lhs_value = make_float(gc, lhs);
     GC_ROOT(gc, lhs_value);
@@ -462,7 +462,7 @@ typedef enum { ARITH_ADD, ARITH_SUB, ARITH_MUL } ArithOp;
 
 static Value *arith_fold(GC *gc, const char *name, ArithOp op, Value *args) {
     unsigned int int_result = (op == ARITH_MUL) ? 1u : 0u;
-    float float_result = 0.0f;
+    double float_result = 0.0;
     Value *first_arg = NULL;  // determines the type of the whole fold
     Value *all_args = args;
 
@@ -473,7 +473,7 @@ static Value *arith_fold(GC *gc, const char *name, ArithOp op, Value *args) {
         if (!first_arg) {
             first_arg = arg;
             if (arg->type == TYPE_FLOAT) {
-                float_result = (op == ARITH_MUL) ? 1.0f : 0.0f;
+                float_result = (op == ARITH_MUL) ? 1.0 : 0.0;
             }
             if (op == ARITH_SUB) {
                 if (arg->type == TYPE_FLOAT) float_result = arg->data.as_float;
@@ -485,8 +485,8 @@ static Value *arith_fold(GC *gc, const char *name, ArithOp op, Value *args) {
         }
 
         if (arg->type == TYPE_FLOAT) {
-            float operand = arg->data.as_float;
-            float before = float_result;
+            double operand = arg->data.as_float;
+            double before = float_result;
             switch (op) {
                 case ARITH_ADD: float_result += operand; break;
                 case ARITH_SUB: float_result -= operand; break;
@@ -544,14 +544,14 @@ Value *intrinsic_div(GC *gc, Closure *closure, Value *args) {
 
     Value *first = list_head(args);
     expect_number(gc, "/", first);
-    float float_result = (first->type == TYPE_FLOAT) ? first->data.as_float : (float)first->data.as_int;
+    double float_result = (first->type == TYPE_FLOAT) ? first->data.as_float : (double)first->data.as_int;
 
     // (/ x) is the reciprocal 1/x
     if (is_nil(list_tail(args))) {
-        if (float_result == 0.0f) {
+        if (float_result == 0.0) {
             lyra_panic("division by zero");
         }
-        return make_float(gc, 1.0f / float_result);
+        return make_float(gc, 1.0 / float_result);
     }
 
     for (args = list_tail(args); !is_nil(args); args = list_tail(args)) {
@@ -560,11 +560,11 @@ Value *intrinsic_div(GC *gc, Closure *closure, Value *args) {
         if (arg->type != first->type) {
             panic_with_reprs(gc, "%s cannot combine %s and %s: mixed int and float", "/", first, arg);
         }
-        float divisor = (arg->type == TYPE_FLOAT) ? arg->data.as_float : (float)arg->data.as_int;
-        if (divisor == 0.0f) {
+        double divisor = (arg->type == TYPE_FLOAT) ? arg->data.as_float : (double)arg->data.as_int;
+        if (divisor == 0.0) {
             lyra_panic("division by zero");
         }
-        float before = float_result;
+        double before = float_result;
         float_result /= divisor;
         check_float_result(gc, "/", float_result, before, arg);
     }
@@ -655,7 +655,7 @@ static Value *compare_numbers(GC *gc, const char *name, CmpOp op, Value *args) {
         int x = a->data.as_int, y = b->data.as_int;
         result = op == CMP_LT ? x < y : op == CMP_LE ? x <= y : op == CMP_GT ? x > y : x >= y;
     } else {
-        float x = a->data.as_float, y = b->data.as_float;
+        double x = a->data.as_float, y = b->data.as_float;
         result = op == CMP_LT ? x < y : op == CMP_LE ? x <= y : op == CMP_GT ? x > y : x >= y;
     }
     return result ? TRUE : FALSE;
@@ -1241,16 +1241,16 @@ static Value *float_to_int(GC *gc, const char *name, RoundMode mode, Value *args
     if (v->type != TYPE_FLOAT) {
         lyra_panic("%s expects a number, but got %s", name, utstring_body(repr(gc, v)));
     }
-    float f = v->data.as_float;
+    double f = v->data.as_float;
     switch (mode) {
-        case ROUND_TRUNC: f = truncf(f); break;
-        case ROUND_FLOOR: f = floorf(f); break;
-        case ROUND_CEIL:  f = ceilf(f); break;
-        case ROUND_AWAY:  f = roundf(f); break;  // ties away from zero
+        case ROUND_TRUNC: f = trunc(f); break;
+        case ROUND_FLOOR: f = floor(f); break;
+        case ROUND_CEIL:  f = ceil(f); break;
+        case ROUND_AWAY:  f = round(f); break;  // ties away from zero
     }
-    // [-2^31, 2^31) are exactly representable bounds in float32; the negated
+    // [-2^31, 2^31) are exactly representable bounds in double; the negated
     // comparison also rejects NaN.
-    if (!(f >= -2147483648.0f && f < 2147483648.0f)) {
+    if (!(f >= -2147483648.0 && f < 2147483648.0)) {
         lyra_panic("%s cannot convert %s: out of range", name, utstring_body(repr(gc, v)));
     }
     return make_int(gc, (int)f);
@@ -1286,15 +1286,15 @@ Value *intrinsic_round(GC *gc, Closure *closure, Value *args) {
 
 Value *intrinsic_float(GC *gc, Closure *closure, Value *args) {
     (void)closure;
-    // (float x) => float. Floats pass through; ints convert (rounding to the
-    // nearest float32 above 2^24, where precision is lost).
+    // (float x) => float. Floats pass through; ints convert exactly, since a
+    // double holds every 32-bit int.
     expect_arity("float", args, 1);
     Value *v = list_head(args);
     if (v->type == TYPE_FLOAT) return v;
     if (v->type != TYPE_INT) {
         lyra_panic("float expects a number, but got %s", utstring_body(repr(gc, v)));
     }
-    return make_float(gc, (float)v->data.as_int);
+    return make_float(gc, (double)v->data.as_int);
 }
 
 Value *intrinsic_symbol(GC *gc, Closure *closure, Value *args) {

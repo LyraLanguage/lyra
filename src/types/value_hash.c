@@ -52,11 +52,11 @@ static void hash_into(Hasher *h, Value *v) {
             // -0.0 and 0.0 are equal (values_equal uses C's ==), so they hash
             // alike. Floats are never NaN, so every other float's bits are
             // its own.
-            float f = v->data.as_float;
-            uint32_t bits = 0;
-            if (f != 0.0f) memcpy(&bits, &f, sizeof bits);
+            double f = v->data.as_float;
+            uint64_t bits = 0;
+            if (f != 0.0) memcpy(&bits, &f, sizeof bits);
             hasher_write_u8(h, HASH_TAG_FLOAT);
-            hasher_write_u64(h, (uint64_t)bits);
+            hasher_write_u64(h, bits);
             break;
         }
         case TYPE_BOOLEAN:

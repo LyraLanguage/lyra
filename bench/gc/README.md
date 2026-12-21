@@ -21,8 +21,8 @@ The Benchmarks Game programs are written in idiomatic Lyra rather than ported
 line by line, at sizes that run in about a second. binary-trees prints exactly
 the Game's output for its depth, and fannkuch prints the correct maximum flip
 count, but not the Game's checksum, which depends on the Game's permutation
-order. spectral-norm matches the Game to about five digits, since Lyra floats
-are 32-bit. k-nucleotide prints its counts unsorted. Skipped for now:
+order. spectral-norm computes in doubles, as the Game does, but takes its final
+square root by Newton steps, so the last digit or two can differ. k-nucleotide prints its counts unsorted. Skipped for now:
 - **pidigits** needs bignums.
 - **regex-redux** needs regular expressions.
 - **n-body** and **mandelbrot** are float workloads like spectral-norm. There's

@@ -86,7 +86,7 @@ Convert a number to the nearest int, ties away from zero.
 
 Convert a number to a float.
 
-Floats pass through. Floats are 32-bit, so ints beyond +-2^24 round to the nearest float: `(float 16777217)` is `16777216.0`. A non-number panics.
+Floats pass through. Every int converts exactly, since floats are 64-bit: `(float 16777217)` is `16777217.0`. A non-number panics.
 
 <a id="string"></a>
 

@@ -1,4 +1,5 @@
 #include <check.h>
+#include <float.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -45,7 +46,7 @@ START_TEST(test_parse_float)
     Value *result = parse(&gc, "3.14");
     ck_assert_ptr_nonnull(result);
     ck_assert_int_eq(result->type, TYPE_FLOAT);
-    ck_assert_float_eq(result->data.as_float, 3.14);
+    ck_assert(result->data.as_float == 3.14);  // exactly the double 3.14 (#325)
     gc_free_all(&gc);
 }
 END_TEST
@@ -296,10 +297,16 @@ START_TEST(test_parse_float_exponent)
 {
     GC gc;
     gc_init(&gc);
-    struct { const char *src; float want; } ok[] = {
-        {"1e10", 1e10f}, {"1E10", 1e10f}, {"2.5E-3", 2.5e-3f}, {"2.5e+3", 2500.0f},
-        {"1e3", 1000.0f}, {"-1e3", -1000.0f}, {"1.e3", 1000.0f}, {"0e0", 0.0f},
-        {"1e-50", 0.0f}, {"3.4028235e38", 3.4028235e38f},
+    // Floats are IEEE 754 doubles (#325): each literal reads as the nearest
+    // double, including the largest finite one and the subnormals.
+    struct { const char *src; double want; } ok[] = {
+        {"1e10", 1e10}, {"1E10", 1e10}, {"2.5E-3", 2.5e-3}, {"2.5e+3", 2500.0},
+        {"1e3", 1000.0}, {"-1e3", -1000.0}, {"1.e3", 1000.0}, {"0e0", 0.0},
+        {"1e-50", 1e-50}, {"3.4028235e38", 3.4028235e38}, {"1e39", 1e39},
+        {"0.1", 0.1}, {"0.30000000000000004", 0.30000000000000004}, {"1.2345678901234567", 1.2345678901234567},
+        {"1e308", 1e308}, {"1.7976931348623157e308", DBL_MAX}, {"-1.7976931348623157e308", -DBL_MAX},
+        {"2.2250738585072014e-308", DBL_MIN}, {"1e-310", 1e-310}, {"5e-324", 4.9406564584124654e-324},
+        {"1e-400", 0.0}, {"2e-324", 0.0},
     };
     for (size_t i = 0; i < sizeof ok / sizeof ok[0]; i++) {
         Value *v = parse(&gc, ok[i].src);
@@ -312,9 +319,23 @@ START_TEST(test_parse_float_exponent)
     ck_assert_int_eq(v->type, TYPE_INT);
     ck_assert_int_eq(v->data.as_int, 30);
     // Float overflow reads as inf, not an error (Ysanne, #186); underflow as 0.0.
-    v = parse(&gc, "1e39");
+    // The boundary is the double range: 1e308 is finite, 1e309 is inf, and so
+    // is anything that rounds past DBL_MAX.
+    v = parse(&gc, "1e309");
     ck_assert_ptr_nonnull(v);
     ck_assert(isinf(v->data.as_float) && v->data.as_float > 0);
+    v = parse(&gc, "-1e309");
+    ck_assert_ptr_nonnull(v);
+    ck_assert(isinf(v->data.as_float) && v->data.as_float < 0);
+    v = parse(&gc, "1.7976931348623159e308");
+    ck_assert_ptr_nonnull(v);
+    ck_assert(isinf(v->data.as_float) && v->data.as_float > 0);
+    v = parse(&gc, "1.7976931348623158e308");  // rounds down to DBL_MAX
+    ck_assert_ptr_nonnull(v);
+    ck_assert(v->data.as_float == DBL_MAX);
+    v = parse(&gc, "-1e-400");  // underflow keeps the sign
+    ck_assert_ptr_nonnull(v);
+    ck_assert(v->data.as_float == 0.0 && signbit(v->data.as_float));
     v = parse(&gc, "-1e999");
     ck_assert_ptr_nonnull(v);
     ck_assert(isinf(v->data.as_float) && v->data.as_float < 0);
@@ -335,9 +356,9 @@ START_TEST(test_parse_digit_separators)
         ck_assert_msg(v != NULL && v->type == TYPE_INT, "%s", ints[i].src);
         ck_assert_msg(v->data.as_int == ints[i].want, "%s", ints[i].src);
     }
-    struct { const char *src; float want; } floats[] = {
-        {"1_000.5", 1000.5f}, {"1.5_5", 1.55f}, {"1e1_0", 1e10f}, {"1_0e-1_0", 1e-9f},
-        {"1_0.2_5e+0_1", 102.5f},
+    struct { const char *src; double want; } floats[] = {
+        {"1_000.5", 1000.5}, {"1.5_5", 1.55}, {"1e1_0", 1e10}, {"1_0e-1_0", 1e-9},
+        {"1_0.2_5e+0_1", 102.5},
     };
     for (size_t i = 0; i < sizeof floats / sizeof floats[0]; i++) {
         Value *v = parse(&gc, floats[i].src);
@@ -417,7 +438,7 @@ static void check_hash_form(const char *src_text, ValueType type, const char *sy
     ck_assert_msg(v->type == type, "%s", src_text);
     if (type == TYPE_SYMBOL) ck_assert_str_eq(utstring_body(v->data.as_symbol), sym);
     if (type == TYPE_INT) ck_assert_int_eq(v->data.as_int, ival);
-    if (type == TYPE_FLOAT) ck_assert_float_eq(v->data.as_float, 1.5f);
+    if (type == TYPE_FLOAT) ck_assert(v->data.as_float == 1.5);
     ck_assert_msg(next_status(&gc, &src) == PARSE_EOF, "%s", src_text);
     gc_free_all(&gc);
 }

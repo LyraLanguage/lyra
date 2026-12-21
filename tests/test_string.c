@@ -559,7 +559,7 @@ START_TEST(test_repr_read_roundtrip)
 }
 END_TEST
 
-// Lyra floats are 32-bit. repr prints the shortest text that reads back to the
+// Lyra floats are 64-bit doubles (#325). repr prints the shortest text that reads back to the
 // same float, positionally (never exponent form, though the reader accepts it), and a whole
 // number keeps its ".0" so it reads back as a float, not an int.
 START_TEST(test_repr_float_roundtrip)
@@ -570,6 +570,12 @@ START_TEST(test_repr_float_roundtrip)
         "1000000000.0", "123456789.0", "340282300000000000000000000000000000000.0",
         "0.00000000000000000000000000000000000001", "0.000001", "16777216.0",
         "-2.5", "0.3", "(/ 1.0 3.0)", "(float 7)",
+        // Beyond single precision: 17 significant digits, the extremes of
+        // the double range, and subnormals down to the smallest one.
+        "0.30000000000000004", "1.2345678901234567", "9007199254740993.0",
+        "1.7976931348623157e308", "-1.7976931348623157e308", "2.2250738585072014e-308",
+        "2.225073858507201e-308", "4.9406564584124654e-324", "5e-324", "1e308", "1e-300",
+        "(float 2147483647)", "(float -2147483648)", "(/ 2.0 3.0)",
     };
     for (size_t i = 0; i < sizeof exprs / sizeof *exprs; i++) {
         ck_assert_msg(roundtrips(&in, exprs[i]), "round trip failed for %s", exprs[i]);
@@ -579,8 +585,17 @@ START_TEST(test_repr_float_roundtrip)
     }
     // Shortest digits, and the exact text for the cases the task named.
     assert_repr(&in, "0.1", "0.1");
-    assert_repr(&in, "(+ 0.1 0.2)", "0.3");
-    assert_repr(&in, "3.14159265", "3.1415927");
+    assert_repr(&in, "(+ 0.1 0.2)", "0.30000000000000004");
+    assert_repr(&in, "0.3", "0.3");
+    assert_repr(&in, "3.14159265", "3.14159265");
+    assert_repr(&in, "3.141592653589793238", "3.141592653589793");
+    assert_repr(&in, "1.2345678901234567", "1.2345678901234567");
+    assert_repr(&in, "(/ 1.0 3.0)", "0.3333333333333333");
+    assert_repr(&in, "123456789.0", "123456789.0");
+    // 2^53 + 1 is not a double: it reads as 2^53.
+    assert_repr(&in, "9007199254740993.0", "9007199254740992.0");
+    assert_repr(&in, "(float 2147483647)", "2147483647.0");
+    assert_repr(&in, "(float 16777217)", "16777217.0");
     assert_repr(&in, "1.0", "1.0");
     assert_repr(&in, "-0.0", "-0.0");
     assert_repr(&in, "1000000000.0", "1000000000.0");
@@ -592,6 +607,15 @@ START_TEST(test_repr_float_roundtrip)
     assert_repr(&in, "-0b1010", "-10");
     assert_repr(&in, "0o17", "15");
     assert_repr(&in, "(+ 0x10 1)", "17");
+    // The extremes print positionally too: 1e308 is a 1 and 308 zeros, and
+    // the smallest subnormal (4.9e-324) is 323 zeros after the point, then 5.
+    char expected[400];
+    snprintf(expected, sizeof expected, "1%0308d.0", 0);
+    assert_repr(&in, "1e308", expected);
+    snprintf(expected, sizeof expected, "-0.%0323d5", 0);
+    assert_repr(&in, "-5e-324", expected);
+    snprintf(expected, sizeof expected, "17976931348623157%0292d.0", 0);
+    assert_repr(&in, "1.7976931348623157e308", expected);
     interp_free(&in);
 }
 END_TEST
@@ -675,12 +699,12 @@ START_TEST(test_string_every_type)
     ASSERT_STR(&in, "(string 0.1)", "0.1");
     ASSERT_STR(&in, "(string 3.0)", "3.0");
     ASSERT_STR(&in, "(string -0.0)", "-0.0");
-    ASSERT_STR(&in, "(string (/ 1.0 3.0))", "0.33333334");
+    ASSERT_STR(&in, "(string (/ 1.0 3.0))", "0.3333333333333333");
     ASSERT_STR(&in, "(string (/ 1.0 100000000.0))", "0.00000001");
-    ASSERT_STR(&in, "(string 123456789.0)", "123456790.0");
+    ASSERT_STR(&in, "(string 123456789.0)", "123456789.0");
     // inf is spelled the same on every platform (floats are never NaN, #218)
-    ASSERT_STR(&in, "(string (* 100000000000000000000000000000000000000.0 100000000000000000000000000000000000000.0))", "inf");
-    ASSERT_STR(&in, "(string (- (* 100000000000000000000000000000000000000.0 100000000000000000000000000000000000000.0)))", "-inf");
+    ASSERT_STR(&in, "(string (* 1e200 1e200))", "inf");
+    ASSERT_STR(&in, "(string (- (* 1e200 1e200)))", "-inf");
     // booleans, nil, missing
     ASSERT_STR(&in, "(string true false)", "truefalse");
     ASSERT_STR(&in, "(string nil)", "()");

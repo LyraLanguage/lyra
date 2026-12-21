@@ -26,7 +26,7 @@ const DocGroup doc_groups[] = {
      "everything else, including `0` and `\"\"`, is truthy."},
     {"arithmetic", "Arithmetic",
      "Integer and float arithmetic. Operands must all be ints or all floats: there is no implicit "
-     "conversion, so use `float` or `int` to convert. Floats are 32-bit and never NaN: an operation "
+     "conversion, so use `float` or `int` to convert. Floats are 64-bit (IEEE 754 double precision) and never NaN: an operation "
      "whose result would be NaN, such as `inf` minus `inf`, panics. Infinities are allowed."},
     {"comparison", "Equality and comparison",
      "`=` compares any two values; `<`, `<=`, `>` and `>=` order two numbers of the same type or two "
@@ -217,7 +217,7 @@ const BuiltinDoc builtin_docs[] = {
      "Positive infinity, a float.\n"
      "\n"
      "Literal syntax, like a number: `inf` can't be bound. It is how `repr` prints infinity, so printed "
-     "floats read back. A float literal too large for a float, such as `1e39`, is `inf` too. There is "
+     "floats read back. A float literal too large for a float, such as `1e309`, is `inf` too. There is "
      "no `nan`: writing it is a syntax error, since floats are never NaN."},
     {"-inf", "arithmetic", DOC_LITERAL, NULL,
      "Negative infinity, a float.\n"
@@ -243,7 +243,7 @@ const BuiltinDoc builtin_docs[] = {
      "Divide `x` by the rest of the numbers, always giving a float; alone, the reciprocal `1/x`.\n"
      "\n"
      "Ints are converted to float first, as in Python 3: `(/ 7 2)` is `3.5` and `(/ 4)` is `0.25`. "
-     "Floats are 32-bit, so ints above 2^24 lose precision. Mixing an int and a float panics, as do "
+     "Every int converts exactly. Mixing an int and a float panics, as do "
      "division by zero, a result that would be NaN (`inf` divided by `inf`) and `(/)`. For integer division use `divmod`."},
     {"divmod", "arithmetic", DOC_FUNCTION, "(divmod a b)",
      "Integer quotient and remainder of `a` by `b`, as the list `(quotient remainder)`.\n"
@@ -302,8 +302,8 @@ const BuiltinDoc builtin_docs[] = {
     {"float", "conversion", DOC_FUNCTION, "(float x)",
      "Convert a number to a float.\n"
      "\n"
-     "Floats pass through. Floats are 32-bit, so ints beyond +-2^24 round to the nearest float: "
-     "`(float 16777217)` is `16777216.0`. A non-number panics."},
+     "Floats pass through. Every int converts exactly, since floats are 64-bit: "
+     "`(float 16777217)` is `16777217.0`. A non-number panics."},
     {"string", "conversion", DOC_FUNCTION, "(string *values)",
      "Convert each value to a string and concatenate the results.\n"
      "\n"
