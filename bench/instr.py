@@ -121,7 +121,7 @@ def cell(runs):
 
 
 def table(head, base, head_name, base_name):
-    names = list(head) + [n for n in base if n not in head]
+    names = list(head) + [n for n in (base or {}) if n not in head]
     rows = [["benchmark", head_name] + ([base_name, "delta"] if base is not None else [])]
     for n in names:
         row = [n, cell(head[n]) if n in head else "-"]
