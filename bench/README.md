@@ -1,0 +1,24 @@
+# Benchmarks
+
+- `bench.c` builds `lyra_bench` (allocation per iteration and wall time; see ARCHITECTURE.md, "Benchmarks"). `run.sh` runs its workloads.
+- `gc/` holds the GC workloads and their driver ([gc/README.md](gc/README.md)).
+- `instr.py` counts instructions, the number to judge a change by.
+
+## Instruction counts
+
+Wall time swings with whatever else the machine is doing; the number of instructions a program executes does not. One run of `instr.py` can say whether a GC or evaluator change made Lyra slower, even while other agents build. Wall time is still the number for absolute speed, taken while nothing else runs.
+
+From Windows (commit first: it measures the commit, in WSL; see `.claude/README.md`, "Linux checks in WSL"):
+
+```bash
+python bench/instr.py --linux --base origin/main
+```
+
+It builds HEAD and the base in Release, runs each benchmark under `perf stat` (user-space instructions), and prints one row per benchmark with both counts and the change from base to HEAD. On Linux, run `python3 bench/instr.py [--base REF]` in a checkout. A run takes a few minutes for two commits, most of it the two builds.
+
+The benchmarks: `startup` (an empty program, i.e. the prelude load), `macros` (1000 macros and functions using them, never called, which is what eager expansion costs), the three `lyra_bench` workloads at N=100000, and each `gc/*.lyra`. Add one in `benchmarks()`.
+
+- **Noise.** The same commit gives the same count to within 0.01% for most benchmarks, and within about 0.3% for `gc:dicts` and `gc:k_nucleotide` (their hashing depends on addresses). Treat a change under 0.5% as no change; `--repeat 3` shows each row's spread. A change in the number of instructions is not a change in time: cache misses, branch misprediction and allocator behaviour don't show up, so a GC change that touches memory layout needs wall time too.
+- **`--tool callgrind`** gives valgrind's `Ir` instead. It needs no hardware counter and agrees with perf to within 0.5% on the big benchmarks (3% on `startup`, where perf also counts the dynamic loader), but runs 50 to 100 times slower, and is no more deterministic for the hash-dependent benchmarks. Use it only if `perf` reports no counter (WSL 2 on this machine has one).
+- **`--only SUBSTRING`** limits the benchmarks, for iterating.
+- Both tools come from `wsl.py provision`.
