@@ -51,6 +51,20 @@ if(LYRA_GC_STATS)
     add_compile_definitions(LYRA_GC_STATS)
 endif()
 
+# libFuzzer targets (fuzz/README.md): clang only, in a build directory of
+# their own. Instruments every target, lyra_core included, with ASan, UBSan
+# and coverage, so this must precede add_library(lyra_core).
+option(LYRA_FUZZ "Build the libFuzzer targets in fuzz/ (clang only)" OFF)
+if(LYRA_FUZZ)
+    if(NOT CMAKE_C_COMPILER_ID MATCHES "Clang" OR MSVC)
+        message(FATAL_ERROR "LYRA_FUZZ needs clang (configure with -DCMAKE_C_COMPILER=clang "
+                            "-DCMAKE_CXX_COMPILER=clang++); fuzz/run.sh does this")
+    endif()
+    set(LYRA_FUZZ_SANITIZERS -fsanitize=address,undefined -fno-sanitize-recover=undefined)
+    add_compile_options(-fsanitize=fuzzer-no-link ${LYRA_FUZZ_SANITIZERS} -fno-omit-frame-pointer)
+    add_link_options(${LYRA_FUZZ_SANITIZERS})
+endif()
+
 file(GLOB_RECURSE LYRA_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/*.c")
 list(REMOVE_ITEM LYRA_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/main.c")
 
@@ -130,3 +144,7 @@ add_test(NAME cli_process_test
     COMMAND ${CMAKE_COMMAND} -DLYRA=$<TARGET_FILE:lyra> -DWORK=${CMAKE_BINARY_DIR}/cli_process_test
             -DGC_STRESS=${LYRA_GC_STRESS}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_process_test.cmake)
+
+if(LYRA_FUZZ)
+    add_subdirectory(fuzz)
+endif()

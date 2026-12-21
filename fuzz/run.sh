@@ -1,0 +1,98 @@
+#!/bin/bash
+# Build a libFuzzer target and run it (#298). Linux with clang and
+# compiler-rt; from Windows, run it in WSL on a clone of HEAD:
+#
+#   .claude/bin/wsl.sh run -- fuzz/run.sh TARGET [SECONDS] [-- LIBFUZZER_ARGS...]
+#   .claude/bin/wsl.sh run -- fuzz/run.sh TARGET --repro FILE [-- LIBFUZZER_ARGS...]
+#
+# TARGET is reader, roundtrip or number (fuzz/fuzz_TARGET.c). SECONDS
+# defaults to 60. --repro runs the target once on FILE (a crash artifact)
+# and prints the full report; add `-- -minimize_crash=1 -runs=100000` to
+# shrink it instead (the smallest input is written to minimized-from-*).
+#
+# State persists across runs, outside the (temporary) clone, in
+# ${LYRA_FUZZ_HOME:-~/.cache/lyra-fuzz}/TARGET/:
+#   corpus/      inputs that found new coverage; each run starts from them
+#   artifacts/   crash-*, leak-*, timeout-*, oom-* inputs, one per failure
+# Each run also reads the committed seeds in fuzz/corpus/ and the repo's
+# .lyra files, and uses the token dictionary fuzz/lyra.dict.
+#
+# LYRA_FUZZ_JOBS (default 1) runs that many fuzzing processes (libFuzzer's
+# -fork); the machine is shared, so raise it only when it is idle. Fork mode
+# keeps going after a crash, so one run can find several.
+
+set -euo pipefail
+
+usage() {
+    sed -n '2,23p' "$0" >&2
+    exit 2
+}
+
+[ $# -ge 1 ] || usage
+target=$1
+shift
+seconds=60
+repro=
+if [ "${1:-}" = --repro ]; then
+    [ $# -ge 2 ] || usage
+    repro=$(realpath "$2")
+    shift 2
+elif [ $# -ge 1 ] && [ "$1" != -- ]; then
+    seconds=$1
+    shift
+fi
+[ "${1:-}" = -- ] && shift
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+[ -f "$root/fuzz/fuzz_$target.c" ] || { echo "run.sh: no target fuzz/fuzz_$target.c" >&2; exit 2; }
+
+# The vcpkg toolchain: this checkout's submodule, else $VCPKG_ROOT's (wsl.py
+# sets it). The fuzz targets need none of vcpkg's libraries, but configuring
+# the project does.
+toolchain=$root/external/vcpkg/scripts/buildsystems/vcpkg.cmake
+if [ ! -f "$toolchain" ] && [ -n "${VCPKG_ROOT:-}" ]; then
+    toolchain=$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake
+fi
+build=$root/build-fuzz
+if [ ! -f "$build/CMakeCache.txt" ]; then
+    # -O1: libFuzzer's usual level, several times faster than -O0 under ASan.
+    cmake -S "$root" -B "$build" -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_FLAGS=-O1 \
+        -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+        -DCMAKE_TOOLCHAIN_FILE="$toolchain" -DLYRA_FUZZ=ON >"$root/build-fuzz.log" 2>&1 ||
+        { tail -40 "$root/build-fuzz.log"; exit 1; }
+fi
+cmake --build "$build" --target "fuzz_$target" -j "$(nproc)" >>"$root/build-fuzz.log" 2>&1 ||
+    { tail -40 "$root/build-fuzz.log"; exit 1; }
+bin=$build/fuzz/fuzz_$target
+
+if [ -n "$repro" ]; then
+    exec "$bin" "$@" "$repro"
+fi
+
+state=${LYRA_FUZZ_HOME:-$HOME/.cache/lyra-fuzz}/$target
+mkdir -p "$state/corpus" "$state/artifacts"
+seeds=$(mktemp -d)
+trap 'rm -rf "$seeds"' EXIT
+cp "$root"/fuzz/corpus/* "$seeds/"
+n=0
+while IFS= read -r -d '' f; do
+    n=$((n + 1))
+    cp "$f" "$seeds/lyra-$n.lyra"
+done < <(cd "$root" && git ls-files -z '*.lyra')
+
+jobs=${LYRA_FUZZ_JOBS:-1}
+echo "fuzz: $target for ${seconds}s, $jobs job(s); corpus $state/corpus ($(ls "$state/corpus" | wc -l) inputs)"
+before=$(ls "$state/artifacts" | wc -l)
+status=0
+# The first corpus directory is where new inputs go; the seeds are read-only.
+# -close_fd_mask=2 silences the parser's diagnostics (libFuzzer keeps its
+# own report on a copy of stderr); --repro shows them.
+"$bin" "$state/corpus" "$seeds" -dict="$root/fuzz/lyra.dict" \
+    -max_total_time="$seconds" -fork="$jobs" -ignore_crashes=1 -ignore_timeouts=1 \
+    -ignore_ooms=1 -timeout=10 -max_len=4096 -close_fd_mask=2 \
+    -artifact_prefix="$state/artifacts/" -print_final_stats=1 "$@" || status=$?
+after=$(ls "$state/artifacts" | wc -l)
+echo "fuzz: $target done; corpus $(ls "$state/corpus" | wc -l) inputs;" \
+     "$((after - before)) new artifact(s) in $state/artifacts"
+[ "$after" -eq "$before" ] || ls -t "$state/artifacts" | head -n $((after - before))
+exit $status

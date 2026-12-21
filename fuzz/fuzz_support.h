@@ -1,0 +1,35 @@
+// Shared by the libFuzzer targets in fuzz/ (#298). Header-only: each target
+// is its own executable, so everything here is static.
+#pragma once
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <stddef.h>
+#include <stdint.h>
+
+// ASan's defaults for every target, so running a binary by hand behaves as
+// run.sh does. ASAN_OPTIONS still overrides them.
+//
+// detect_stack_use_after_return=0: with it on (clang's default on Linux),
+// locals live on ASan's heap-allocated "fake stack", and the stack guard
+// (panic/stack_guard.h), which compares a local's address with the real
+// stack's bounds, would see an address outside the stack and switch itself
+// off. Deep nesting would then overflow the real stack instead of failing
+// with "nesting too deep".
+const char *__asan_default_options(void);
+const char *__asan_default_options(void) {
+    return "detect_stack_use_after_return=0";
+}
+
+// A property failed: print what and where, show the input (abort() makes
+// libFuzzer save it as a crash-* artifact), and abort.
+#define FUZZ_CHECK(cond, ...)                                                   \
+    do {                                                                        \
+        if (!(cond)) {                                                          \
+            fprintf(stderr, "fuzz property failed at %s:%d: %s\n  ", __FILE__,  \
+                    __LINE__, #cond);                                           \
+            fprintf(stderr, __VA_ARGS__);                                       \
+            fprintf(stderr, "\n");                                              \
+            abort();                                                            \
+        }                                                                       \
+    } while (0)
