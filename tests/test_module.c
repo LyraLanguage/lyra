@@ -471,6 +471,13 @@ START_TEST(test_import_errors)
     write_file("modt_err/bad.lyra", "(export x)\n(define x (\n");
     Interp in; interp_init(&in);
     ASSERT_PANICS(&in, "(import \"modt_err/none.lyra\" (x))", "import: could not open \"modt_err/none.lyra\"");
+    dir("modt_err/adir");
+    ASSERT_PANICS(&in, "(import \"modt_err/adir\" (x))", "import: \"modt_err/adir\" is a directory, not a file");
+#ifdef _WIN32
+    ASSERT_PANICS(&in, "(import \"NUL\" (x))", "import: \"NUL\" is a device, not a file");
+#else
+    ASSERT_PANICS(&in, "(import \"/dev/null\" (x))", "import: \"/dev/null\" is a device, not a file");
+#endif
     ASSERT_PANICS(&in, "(import \"modt_err/bad.lyra\" (x))", "import: could not parse \"modt_err/bad.lyra\"");
     ASSERT_PANICS(&in, "(import \"m.lyra\")",
                   "import expects a module and a list of names, as (import \"file.lyra\" (name ...)) or "
