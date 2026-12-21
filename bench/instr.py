@@ -10,13 +10,15 @@ prints the counts; with --base it builds a second commit and prints the change.
   python bench/instr.py --linux --base origin/main # HEAD against main, delta %
   python3 bench/instr.py [--base REF]              # on Linux, in a checkout
 
-Options: --tool perf|callgrind (default perf; callgrind is exact but ~50x
-slower), --repeat N (runs per benchmark; the table shows the median and, if
-N > 1, the spread), --only SUBSTRING (benchmarks whose name contains it).
+Options: --tool perf|callgrind (default perf; callgrind needs no hardware
+counter but is ~50x slower), --repeat N (runs per benchmark; the table shows the median and, if
+N > 1, the spread, as � half the range), --only SUBSTRING (benchmarks whose name contains it).
 
 --linux runs this script in a Linux-side clone of HEAD (wsl.py), so commit
-first. --base REF is a commit, branch or tag the clone can resolve; with
---linux, `origin/main` is the fetched main (other refs: use a SHA).
+first. --base REF is any commit, branch or tag that resolves on Windows
+(with --linux it is passed to the clone by SHA).
+Every run sets LYRA_HASH_SEED, since Lyra's hash key is otherwise random per
+process and moves the counts of dict-heavy benchmarks.
 
 Benchmarks: `startup` (an empty program: prelude load), `macros` (1000
 macros and functions using them, never called), the `lyra_bench`
@@ -89,12 +91,22 @@ def benchmarks(tree, build_dir, scratch):
     return b
 
 
+ENV = dict(os.environ, LYRA_HASH_SEED="12345")  # Lyra's hash key is random per process otherwise
+
+
 def measure(cmd, tool, cwd):
     """Instructions executed by one run of `cmd`."""
+    try:
+        return measure_with(cmd, tool, cwd)
+    except FileNotFoundError as e:
+        sys.exit(f"instr: {e.filename} not found; install it with `python .claude/bin/wsl.py provision`")
+
+
+def measure_with(cmd, tool, cwd):
     if tool == "perf":
         with tempfile.NamedTemporaryFile("r", suffix=".perf") as t:
             p = subprocess.run(["perf", "stat", "-x,", "-e", "instructions:u", "-o", t.name, "--"] + cmd,
-                               cwd=cwd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+                               cwd=cwd, env=ENV, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
             if p.returncode != 0:
                 sys.exit(f"instr: {' '.join(cmd)} exited {p.returncode}:\n{p.stderr[-2000:]}")
             for line in t.read().splitlines():
@@ -105,7 +117,7 @@ def measure(cmd, tool, cwd):
                     return int(f[0])
         sys.exit("instr: no instructions line in perf output")
     p = subprocess.run(["valgrind", "--tool=callgrind", "--callgrind-out-file=/dev/null"] + cmd,
-                       cwd=cwd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+                       cwd=cwd, env=ENV, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
     m = re.search(r"Collected : (\d+)", p.stderr)
     if p.returncode != 0 or not m:
         sys.exit(f"instr: {' '.join(cmd)} under callgrind:\n{p.stderr[-2000:]}")
@@ -129,7 +141,7 @@ def cell(runs):
     m = int(statistics.median(runs))
     s = f"{m:,}"
     if len(runs) > 1:
-        s += f" (±{(max(runs) - min(runs)) / m * 100:.3f}%)"
+        s += f" (±{(max(runs) - min(runs)) / 2 / m * 100:.3f}%)"
     return s
 
 
