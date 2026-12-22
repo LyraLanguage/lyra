@@ -4,7 +4,7 @@
 
 [Reference index](index.md)
 
-Integer and float arithmetic. Operands must all be ints or all floats: there is no implicit conversion, so use [`float`](conversion.md#float) or [`int`](conversion.md#int) to convert. Floats are 32-bit and never NaN: an operation whose result would be NaN, such as [`inf`](#inf) minus [`inf`](#inf), panics. Infinities are allowed.
+Integer and float arithmetic. Operands must all be ints or all floats: there is no implicit conversion, so use [`float`](conversion.md#float) or [`int`](conversion.md#int) to convert. Floats are 64-bit (IEEE 754 double precision) and never NaN: an operation whose result would be NaN, such as [`inf`](#inf) minus [`inf`](#inf), panics. Infinities are allowed.
 
 <a id="inf"></a>
 
@@ -14,7 +14,7 @@ Integer and float arithmetic. Operands must all be ints or all floats: there is 
 
 Positive infinity, a float.
 
-Literal syntax, like a number: `inf` can't be bound. It is how [`repr`](conversion.md#repr) prints infinity, so printed floats read back. A float literal too large for a float, such as `1e39`, is `inf` too. There is no `nan`: writing it is a syntax error, since floats are never NaN.
+Literal syntax, like a number: `inf` can't be bound. It is how [`repr`](conversion.md#repr) prints infinity, so printed floats read back. A float literal too large for a float, such as `1e309`, is `inf` too. There is no `nan`: writing it is a syntax error, since floats are never NaN.
 
 <a id="-inf"></a>
 
@@ -82,7 +82,7 @@ All operands must be ints or all floats; mixing them panics. Int arithmetic wrap
 
 Divide `x` by the rest of the numbers, always giving a float; alone, the reciprocal `1/x`.
 
-Ints are converted to float first, as in Python 3: `(/ 7 2)` is `3.5` and `(/ 4)` is `0.25`. Floats are 32-bit, so ints above 2^24 lose precision. Mixing an int and a float panics, as do division by zero, a result that would be NaN ([`inf`](#inf) divided by [`inf`](#inf)) and `(/)`. For integer division use [`divmod`](#divmod).
+Ints are converted to float first, as in Python 3: `(/ 7 2)` is `3.5` and `(/ 4)` is `0.25`. Every int converts exactly. Mixing an int and a float panics, as do division by zero, a result that would be NaN ([`inf`](#inf) divided by [`inf`](#inf)) and `(/)`. For integer division use [`divmod`](#divmod).
 
 <a id="divmod"></a>
 
