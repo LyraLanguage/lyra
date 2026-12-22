@@ -5,19 +5,20 @@
 // compile time without them clobbering its own definitions, so it evaluates
 // them in a context of their own, typically one per compilation unit.
 //
-// A context is a fresh root closure with its own copy of the prelude: the
-// same thing the interpreter's global closure starts as. So code in a context
-// sees exactly the prelude (not the caller's definitions), its definitions
-// persist across `%eval` calls on that context and are invisible outside it,
-// and redefining a prelude name rebinds it only in the context. Because the
-// context has its own root, the registry of loaded modules (`%modules`,
-// intrinsics_module.c) is per context as well. See builtins/README.md, "Evaluation contexts".
+// A context is a fresh program (module_new_program): a root closure with its
+// own copy of the prelude and a child frame for the context's definitions,
+// the same thing the interpreter's own program starts as. So code in a
+// context sees exactly the prelude (not the caller's definitions), its
+// definitions persist across `%eval` calls on that context and are invisible
+// outside it, and defining a prelude name shadows it only for the context's
+// own code (the prelude's functions keep theirs, #286). The registry of
+// loaded modules (intrinsics_module.c) is per context as well. See builtins/README.md, "Evaluation contexts".
 
 #include "builtins/intrinsics.h"
 #include "eval/eval.h"
 #include "eval/body.h"
 #include "panic/panic.h"
-#include "builtins/prelude.h"
+#include "builtins/module.h"
 #include "types/repr.h"
 #include "panic/stack_guard.h"
 #include "types/eval_env.h"
@@ -30,11 +31,13 @@ Value *intrinsic_make_eval_env(GC *gc, Closure *closure, Value *args) {
     if (!is_nil(args)) {
         lyra_panic("%%make-eval-env expects exactly 0 arguments, but got %d", list_length(args));
     }
+    // Built like the interpreter's own program (module_new_program): the
+    // context's definitions go in a frame under the prelude's root, so they
+    // shadow prelude names without the prelude's functions seeing them (#286)
     size_t roots = gc_root_depth(gc);
-    Closure *root = make_closure(gc, NULL);
-    GC_ROOT(gc, root);
-    prelude(gc, root);
-    Value *env = make_eval_env(gc, root);
+    Closure *frame = module_new_program(gc);
+    GC_ROOT(gc, frame);
+    Value *env = make_eval_env(gc, frame);
     gc_root_restore(gc, roots);
     return env;
 }

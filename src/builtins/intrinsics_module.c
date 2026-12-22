@@ -14,12 +14,13 @@
 //   - On a module's P: its file (normalized path, for messages and
 //     positions), its id (canonical path, see module_id), its chain (the
 //     (id file) pairs from the program's entry file down to it, for cycle
-//     detection and reports), its program (an eval-env of the program root,
-//     below), its frame (an eval-env of M, which is how a closure is
+//     detection and reports), its program (an eval-env of the program's top
+//     level, below), its frame (an eval-env of M, which is how a closure is
 //     recognised as a module's top level) and its exports (the exported
 //     symbols, in order).
-//   - On a program root (the interpreter's global closure, or a
-//     `%make-eval-env` context): the entry file and its id, if the program
+//   - On a program's top level (its own frame under its prelude root, from
+//     module_new_program: the interpreter's program or a `%make-eval-env`
+//     context; or a bare root closure, in tests): the entry file and its id, if the program
 //     is one (main.c sets them), and the registry of loaded modules, a list
 //     of (id M-env) entries. A context has its own registry, so it loads its
 //     own instances.
@@ -306,8 +307,22 @@ typedef struct TopLevel {
     Value *chain;      // the (id file) pairs from the entry file to it, outermost first
 } TopLevel;
 
-// Whether `closure` is a module's top-level frame M, and if so its P.
-static Closure *module_meta_of(GC *gc, Closure *closure) {
+// Make the frame where the definitions of a file (or a program) whose root
+// closure is `root` go: a child of `root`, recorded on it as its frame, so
+// the prelude in `root` never sees them (#286).
+static Closure *make_definitions_frame(GC *gc, Closure *root) {
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, root);
+    Closure *defs = make_closure(gc, root);
+    GC_ROOT(gc, defs);
+    set_hidden(gc, root, HIDDEN(KEY_FRAME), make_eval_env(gc, defs));
+    gc_root_restore(gc, roots);
+    return defs;
+}
+
+// Whether `closure` is the definitions frame of a root (a module's M or a
+// program's own frame), and if so that root.
+static Closure *frame_root_of(GC *gc, Closure *closure) {
     Closure *parent = closure->parent;
     if (parent == NULL || parent->parent != NULL) return NULL;
     Value *frame = get_hidden(gc, parent, HIDDEN(KEY_FRAME));
@@ -315,6 +330,23 @@ static Closure *module_meta_of(GC *gc, Closure *closure) {
         return NULL;
     }
     return parent;
+}
+
+// Whether `closure` is a module's top-level frame M, and if so its P. Only
+// a module's P knows its program.
+static Closure *module_meta_of(GC *gc, Closure *closure) {
+    Closure *root = frame_root_of(gc, closure);
+    if (root == NULL || get_hidden(gc, root, HIDDEN(KEY_PROGRAM)) == NULL) return NULL;
+    return root;
+}
+
+// Whether `closure` is a program's top level, which holds the program's
+// bookkeeping (entry file, registry): a program's own frame
+// (module_new_program), or a bare root closure (the tests' global closure).
+static bool is_program(GC *gc, Closure *closure) {
+    if (closure->parent == NULL) return true;
+    Closure *root = frame_root_of(gc, closure);
+    return root != NULL && get_hidden(gc, root, HIDDEN(KEY_PROGRAM)) == NULL;
 }
 
 // Fill `top` for `closure`, or panic as `form` if it isn't a file's top
@@ -330,7 +362,7 @@ static void find_top_level(GC *gc, Closure *closure, const char *form, TopLevel 
         top->chain = get_hidden(gc, meta, HIDDEN(KEY_CHAIN));
         return;
     }
-    if (closure->parent != NULL) {
+    if (!is_program(gc, closure)) {
         lyra_panic("%s is only allowed at the top level of a file, not inside a function or other scope",
                    form);
     }
@@ -583,19 +615,18 @@ static Value *load_module(GC *gc, Closure *program, Value *chain, Value *path, V
 
     meta = make_closure(gc, NULL);
     prelude(gc, meta);
-    defs = make_closure(gc, meta);
+    defs = make_definitions_frame(gc, meta);
+    frame_env = get_hidden(gc, meta, HIDDEN(KEY_FRAME));
     entry = gc_alloc_cons_value(gc, path, NIL);
     entry = gc_alloc_cons_value(gc, id, entry);  // this module's (id file)
     own_chain = list_reverse(gc, chain);
     own_chain = gc_alloc_cons_value(gc, entry, own_chain);
     own_chain = list_reverse(gc, own_chain);
     program_env = make_eval_env(gc, program);
-    frame_env = make_eval_env(gc, defs);
     set_hidden(gc, meta, HIDDEN(KEY_FILE), path);
     set_hidden(gc, meta, HIDDEN(KEY_ID), id);
     set_hidden(gc, meta, HIDDEN(KEY_CHAIN), own_chain);
     set_hidden(gc, meta, HIDDEN(KEY_PROGRAM), program_env);
-    set_hidden(gc, meta, HIDDEN(KEY_FRAME), frame_env);
     set_hidden(gc, meta, HIDDEN(KEY_EXPORTS), NIL);
     module_track_definitions(gc, defs);  // a name may be defined once (#121)
 
@@ -807,7 +838,17 @@ Value *intrinsic_export(GC *gc, Closure *closure, Value *args) {
 // ---- Top levels --------------------------------------------------------------
 
 bool module_is_top_level(GC *gc, Closure *closure) {
-    return closure->parent == NULL || module_meta_of(gc, closure) != NULL;
+    return is_program(gc, closure) || module_meta_of(gc, closure) != NULL;
+}
+
+Closure *module_new_program(GC *gc) {
+    size_t roots = gc_root_depth(gc);
+    Closure *root = make_closure(gc, NULL);
+    GC_ROOT(gc, root);
+    prelude(gc, root);
+    Closure *defs = make_definitions_frame(gc, root);
+    gc_root_restore(gc, roots);
+    return defs;
 }
 
 void module_track_definitions(GC *gc, Closure *defs) {
