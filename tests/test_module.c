@@ -521,6 +521,50 @@ START_TEST(test_one_prelude_shared)
 }
 END_TEST
 
+// Macro memos (Cons.expansion, #167) on prelude code are shared by every
+// program now (#346). They are all made when the prelude's own forms are
+// expanded, in P, and the prelude's macros (`fn`, `let`) build their output
+// with quasiquote, so no prelude cons ends up in a module's code to be
+// memoized there. So a module that shadows the prelude's macros, and the
+// functions their transformers use, changes nothing for the prelude or for
+// the next module, whichever loads first.
+START_TEST(test_prelude_memos_not_module_specific)
+{
+    dir("modt_memo");
+    write_file("modt_memo/a.lyra",
+               "(export a-result)\n"
+               "(define map (lambda (f l) 'a-map))\n"
+               "(define car (lambda (l) 'a-car))\n"
+               "(define-macro let (lambda (*xs) ''a-let))\n"
+               "(define-macro fn (lambda (*xs) '(define a-fn 'a-fn)))\n"
+               "(fn ignored (x) x)\n"
+               "(define a-result (list (let ((x 1)) x) a-fn (map car '((1)))\n"
+               "                       (filter (lambda (x) (> x 1)) '(1 2 3)) (foldr cons nil '(1 2))))\n");
+    write_file("modt_memo/b.lyra",
+               "(export b-result)\n"
+               "(fn sq (x) (let ((y (* x x))) y))\n"
+               "(define b-result (list (map sq '(1 2 3)) (let ((p 1) (q 2)) (+ p q))\n"
+               "                       (filter (lambda (x) (> x 1)) '(1 2 3))))\n");
+    Interp in; interp_init(&in);
+    run(&in, "(import \"modt_memo/a.lyra\" (a-result))");
+    ASSERT_REPR(&in, "a-result", "(a-let a-fn a-map (2 3) (1 2))");
+    run(&in, "(import \"modt_memo/b.lyra\" (b-result))");
+    ASSERT_REPR(&in, "b-result", "((1 4 9) 3 (2 3))");
+    ASSERT_REPR(&in, "(let ((x 5)) (map (lambda (y) (let ((z (+ y x))) z)) '(1 2)))", "(6 7)");
+    run(&in, "(fn twice (x) (* 2 x))");
+    ASSERT_REPR(&in, "(twice 4)", "8");
+    // A context that shadows them, then a fresh one
+    run(&in, "(define e (%make-eval-env))");
+    run(&in, "(%eval '(define-macro let (lambda (*xs) ''e-let)) e)");
+    run(&in, "(%eval '(define map (lambda (f l) 'e-map)) e)");
+    ASSERT_REPR(&in, "(%eval '(list (let ((x 1)) x) (map car '((1))) (foldr cons nil '(1 2))) e)",
+                "(e-let e-map (1 2))");
+    ASSERT_REPR(&in, "(%eval '(let ((x 1)) (map (lambda (y) (+ x y)) '(1 2))) (%make-eval-env))", "(2 3)");
+    interp_free(&in);
+    cleanup();
+}
+END_TEST
+
 // Neither a context nor a module runs the prelude again: making one costs a
 // handful of allocations, not the thousands a prelude run makes.
 START_TEST(test_contexts_and_modules_reuse_prelude)
@@ -881,6 +925,7 @@ static Suite *module_suite(void) {
     tcase_add_test(tc, test_path_relative_to_importing_file);
     tcase_add_test(tc, test_module_loaded_once);
     tcase_add_test(tc, test_one_prelude_shared);
+    tcase_add_test(tc, test_prelude_memos_not_module_specific);
     tcase_add_test(tc, test_contexts_and_modules_reuse_prelude);
     tcase_add_test(tc, test_import_cycle_is_error);
     tcase_add_test(tc, test_failed_load_retried);
