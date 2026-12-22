@@ -1207,10 +1207,7 @@ END_TEST
 // file unparseable. The stack is shrunk by raising the guard's limit (as
 // test_eval's TailCalls do), over a sweep of budgets fine enough to land
 // inside each parse.
-//
-// Not registered yet: it fails today, with "could not parse" and then a
-// segfault (https://github.com/LyraLanguage/lyra/issues/316). Add it to
-// module_fuzz_suite with that fix.
+// Before #316 it failed with "could not parse" and then a segfault.
 START_TEST(test_load_near_stack_limit)
 {
     make_base_dirs();
@@ -1268,7 +1265,7 @@ static Suite *module_fuzz_suite(void) {
     tcase_add_test(tc, test_module_graphs_match_model);
     tcase_add_test(tc, test_import_export_forms_match_model);
     tcase_add_test(tc, test_paths_normalize_like_model);
-    (void)test_load_near_stack_limit;  // #316: register once fixed
+    tcase_add_test(tc, test_load_near_stack_limit);
     suite_add_tcase(s, tc);
 
     TCase *heavy = tcase_create("ModuleFuzzHeavy");
