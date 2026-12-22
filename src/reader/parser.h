@@ -18,6 +18,7 @@ typedef enum TokenType {
     TOKEN_QUASIQUOTE_BACKTICK,       // `
     TOKEN_UNQUOTE_COMMA,             // ,
     TOKEN_UNQUOTE_SPLICING_COMMA_AT, // ,@
+    TOKEN_SPREAD,                    // * at the start of a token, before more of it (#295)
     TOKEN_EOF,
     TOKEN_ERROR
 } TokenType;
@@ -124,3 +125,15 @@ bool reader_is_reserved_word(const char *name, size_t len);
 // with a delimiter, one that would lex as a number or a quote prefix, the
 // empty name, ...), repr prints it in the escaped form `@"..."` (#93).
 bool reader_symbol_name_is_bare(const char *name, size_t len);
+
+// The spread form (#295): the reader reads `*x` as `(%spread x)`, the way it
+// reads `'x` as `(quote x)`. A `*` is a spread prefix only at the start of a
+// token and only when more of the token follows (`*` alone, `a*b` and
+// `(* 2 3)` are symbols), and `**` there is a read error (#73 may give it a
+// meaning). The form collects in a binding position (parameters, patterns)
+// and spreads a list into a function call's arguments.
+#define READER_SPREAD_HEAD "%spread"
+
+// Whether `v` is a spread form: a list headed by the interned symbol
+// `%spread`. Cheap (no strlen), since every call argument is checked.
+bool reader_is_spread(Value *v);

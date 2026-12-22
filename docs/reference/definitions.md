@@ -20,12 +20,14 @@ Make an anonymous function.
 
 `params` is a list of parameter names; calling the function binds them to the arguments, then evaluates the body forms in order and returns the last one's value ([`nil`](lists.md#nil) for an empty body). The function closes over the scope it was made in. Example: `((lambda (x y) (+ x y)) 1 2)` is `3`.
 
-- `*name` as the last parameter collects any remaining arguments into a list: `(lambda (first *rest) rest)`. It must come last. A parameter starting with `**` is an error: that spelling is reserved.
+- `*name` as the last parameter collects any remaining arguments into a list: `(lambda (first *rest) rest)`. It must come last. The star only counts at the start of a name, and `**` there is a syntax error: that spelling is reserved.
 - A parameter may be a list pattern, which destructures the argument: `(lambda ((a b) c) ...)` takes a two-element list and a third value. Patterns may nest and end in `*rest`.
 - `_` takes an argument and binds nothing; it may repeat, and `*_` ignores any trailing arguments. Reading `_` panics.
 - A parameter list may not bind the same name twice (panics when the `lambda` form is evaluated).
 
 Calling a function with the wrong number of arguments panics. The last body form is in tail position: Lyra guarantees proper tail calls, so a recursive call there doesn't grow the stack.
+
+In a function call, the same star spreads a list into the arguments: with `xs` the list `(1 2 3)`, `(list 0 *xs 4)` is `(0 1 2 3 4)`, and `(f *xs *ys)` passes the elements of both. Any argument may be spread, and spreading anything but a list panics. A spread is only for a function call's arguments and for rest parameters and patterns: `(define y *xs)`, or a spread among a special form's operands, panics. A macro receives `*xs` unevaluated, as the form `(%spread xs)`, which is what the reader makes of it.
 
 <a id="fn"></a>
 
@@ -137,7 +139,7 @@ Each clause is `(pattern body...)`. The matching clause's pattern variables are 
 
 - a literal (number, string, [`true`](logic.md#true), [`false`](logic.md#false), [`nil`](lists.md#nil), [`inf`](arithmetic.md#inf), `'sym`) matches an equal value
 - a symbol matches anything and binds it; `_` matches anything and binds nothing
-- a list of patterns matches a list of the same length, element by element; a final `*rest` collects the remaining elements
+- a list of patterns matches a list of the same length, element by element; a final `*rest` collects the remaining elements, and `*rest` alone matches any list
 - `,expr` evaluates `expr` in the surrounding scope and matches a value [`=`](comparison.md#eq) to it, without binding (use this for uninterned symbols from [`unique`](meta.md#unique)); `,@` panics
 
 A pattern may not bind a name twice. Example: `(match '(add 1 2) (('add a b) (+ a b)) (_ 0))` is `3`.
