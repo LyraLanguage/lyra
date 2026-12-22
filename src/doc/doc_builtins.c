@@ -72,8 +72,8 @@ const BuiltinDoc builtin_docs[] = {
      "The function closes over the scope it was made in. Example: `((lambda (x y) (+ x y)) 1 2)` is `3`.\n"
      "\n"
      "- `*name` as the last parameter collects any remaining arguments into a list: "
-     "`(lambda (first *rest) rest)`. It must come last. "
-     "A parameter starting with `**` is an error: that spelling is reserved.\n"
+     "`(lambda (first *rest) rest)`. It must come last. The star only counts at the start of a "
+     "name, and `**` there is a syntax error: that spelling is reserved.\n"
      "- A parameter may be a list pattern, which destructures the argument: `(lambda ((a b) c) ...)` "
      "takes a two-element list and a third value. Patterns may nest and end in `*rest`.\n"
      "- `_` takes an argument and binds nothing; it may repeat, and `*_` ignores any trailing "
@@ -82,7 +82,14 @@ const BuiltinDoc builtin_docs[] = {
      "evaluated).\n"
      "\n"
      "Calling a function with the wrong number of arguments panics. The last body form is in tail "
-     "position: Lyra guarantees proper tail calls, so a recursive call there doesn't grow the stack."},
+     "position: Lyra guarantees proper tail calls, so a recursive call there doesn't grow the stack.\n"
+     "\n"
+     "In a function call, the same star spreads a list into the arguments: with `xs` the list "
+     "`(1 2 3)`, `(list 0 *xs 4)` is `(0 1 2 3 4)`, and `(f *xs *ys)` passes the elements of both. "
+     "Any argument may be spread, and spreading anything but a list panics. A spread is only for "
+     "a function call's arguments and for rest parameters and patterns: `(define y *xs)`, or a "
+     "spread among a special form's operands, panics. A macro receives `*xs` unevaluated, as the "
+     "form `(%spread xs)`, which is what the reader makes of it."},
     {"fn", "definitions", DOC_MACRO, NULL,
      "Define a named function that can call itself.\n"
      "\n"
@@ -168,7 +175,7 @@ const BuiltinDoc builtin_docs[] = {
      "- a literal (number, string, `true`, `false`, `nil`, `inf`, `'sym`) matches an equal value\n"
      "- a symbol matches anything and binds it; `_` matches anything and binds nothing\n"
      "- a list of patterns matches a list of the same length, element by element; a final `*rest` "
-     "collects the remaining elements\n"
+     "collects the remaining elements, and `*rest` alone matches any list\n"
      "- `,expr` evaluates `expr` in the surrounding scope and matches a value `=` to it, without binding "
      "(use this for uninterned symbols from `unique`); `,@` panics\n"
      "\n"
@@ -438,7 +445,8 @@ const BuiltinDoc builtin_docs[] = {
     {"apply", "functions", DOC_FUNCTION, "(apply f args)",
      "Call `f` with the elements of the list `args` as its arguments.\n"
      "\n"
-     "`(apply + '(1 2 3))` is `6`. The call is in tail position. A non-callable `f` panics, and so does "
+     "`(apply + '(1 2 3))` is `6`, and `(apply f xs)` is the call `(f *xs)` (a spread, see "
+     "`lambda`). The call is in tail position. A non-callable `f` panics, and so does "
      "a macro or special form: macros are expanded at compile time, so they can only be called by name."},
     {"Z", "functions", DOC_FUNCTION, NULL,
      "The Z combinator: recursion without naming a function.\n"
