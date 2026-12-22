@@ -143,6 +143,11 @@ foreach(TEST_SRC ${TEST_SOURCES})
     get_filename_component(TEST_NAME ${TEST_SRC} NAME_WE)
     add_executable(${TEST_NAME} ${TEST_SRC})
     target_link_libraries(${TEST_NAME} PRIVATE lyra_core ${CHECK_LIBRARY})
+    if(LYRA_SANITIZE)
+        # Instrumented frames are bigger: tests scale their stack budgets
+        # (TEST_STACK_BUDGET in tests/test_support.h).
+        target_compile_definitions(${TEST_NAME} PRIVATE LYRA_SANITIZE_BUILD)
+    endif()
     add_test(NAME ${TEST_NAME} COMMAND ${TEST_NAME})
     if(LYRA_TEST_ENV)
         set_tests_properties(${TEST_NAME} PROPERTIES ENVIRONMENT "${LYRA_TEST_ENV}")
