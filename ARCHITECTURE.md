@@ -9,7 +9,7 @@ Every project `#include` is written relative to `src/` (`#include "gc/gc.h"`), i
 - **[src/gc/](src/gc/README.md):** the mark-and-sweep collector, its shadow-stack roots and stress mode, and the optional GC statistics. Its rooting rule applies to all C code that allocates.
 - **[src/panic/](src/panic/README.md):** panics (`setjmp`/`longjmp` to a C handler) and the stack guard that turns C stack exhaustion into a panic.
 - **[src/reader/](src/reader/README.md):** the lexer and parser: byte input with positions, parse statuses, diagnostics, and the syntax the reader accepts.
-- **[src/eval/](src/eval/README.md):** the evaluator (`run`, a trampoline for proper tail calls), argument binding, per-call-site macro expansion, quasiquote, closure frames, and bodies and top-level forms (static block scope for `define`).
+- **[src/eval/](src/eval/README.md):** the evaluator (`run`, a trampoline for proper tail calls), argument binding, eager macro expansion (each top-level form expanded completely before it runs), quasiquote, closure frames, and bodies and top-level forms (static block scope for `define`).
 - **[src/builtins/](src/builtins/README.md):** the intrinsics and the prelude, including the module system and evaluation contexts (`%eval`).
 - **[src/doc/](src/doc/README.md):** documentation lookup and the built-in doc table that `docs/reference/` is generated from.
 - **[src/platform/](src/platform/README.md):** OS-specific code behind platform-neutral headers, and the Windows rules.
@@ -19,7 +19,7 @@ Every project `#include` is written relative to `src/` (`#include "gc/gc.h"`), i
 - **GC rooting.** Any C code that holds a GC object across a call that may allocate must root it ([gc](src/gc/README.md#the-rooting-rule)). It applies everywhere, not just in `gc/`, and stress mode is how you check it.
 - **Panics unwind with `longjmp`.** Only C installs handlers, never inside the evaluator, and the parser never panics ([panic](src/panic/README.md)). A second OS thread shares the main `ExecContext` (handlers, message, stack limit) until it installs its own with `exec_context_set_current`.
 - **Recursion over Lyra data calls `stack_guard_check()`**, wherever it is ([panic](src/panic/README.md#the-stack-guard)).
-- **Top-level forms are evaluated with `eval_top_level`,** not `eval_s_expr`, wherever they come from (the REPL, files, `%eval`, tests): only it performs a `define`, which panics anywhere but the top level of a body or a file ([eval](src/eval/README.md#static-block-scope-for-define-121)).
+- **Top-level forms are evaluated with `eval_top_level`,** not `eval_s_expr`, wherever they come from (the REPL, files, `%eval`, tests): only it expands the form's macro calls before running it, and performs a `define`, which panics anywhere but the top level of a body or a file. Code that skips it panics at its first macro call ([eval](src/eval/README.md#macros-are-expanded-before-the-code-runs-167)).
 - **Proper tail calls are guaranteed** by the language, so a special form with a tail position must use `eval_tail`/`apply_tail` to keep it ([eval](src/eval/README.md#proper-tail-calls-are-a-guarantee)).
 - **Every built-in is documented** in `src/doc/doc_builtins.c`, and `docs/reference/` is regenerated when a doc changes ([doc](src/doc/README.md)).
 - **Global C names are prefixed**, because `windows.h` defines many short ones ([platform](src/platform/README.md#rules)).
@@ -48,7 +48,8 @@ Where things are tested:
 
 | File | Covers |
 |---|---|
-| `test_eval.c` | evaluation, special forms, macros and per-call-site expansion, quasiquote, recursion, tail calls, frames, `match`, print, panics, the stack guard, GC under deep and long data |
+| `test_eval.c` | evaluation, special forms, macros and their memoized expansions, quasiquote, recursion, tail calls, frames, `match`, print, panics, the stack guard, GC under deep and long data |
+| `test_eager_expansion.c` | eager macro expansion (#167): the #120 example, code that never runs is expanded, define before use, splitting a top-level `begin`, `define-macro` only at a top level, what the walker treats as code (quote, quasiquote depth, `match` patterns, `dict`, `doc`, spread arguments), local shadowing, `%eval` and module files, and that the walker knows every special form |
 | `test_define_scope.c` | static block scope for `define` (#121): the research's cases 1-9 (case 9: a program's definitions shadow prelude names, #286), letrec* bodies and uninitialized locals, repeated names in a body and in a file, `define` outside a body or top level, macro calls at body level, REPL redefinition |
 | `test_module.c` | file modules: `import`/`export`, module scope, re-export, cycles, paths and libraries, loading once, the definitions-only rule, the Q9 gap |
 | `test_module_fuzz.c` | seeded fuzz of the loader against a reference model: random module graphs (load order, loaded once, cycles, hoisting, faults, values bound), malformed `import`/`export` forms, path normalization; `LYRA_MODULE_FUZZ_ITERS`, `_SEED`, `_MODS` and `_TRACE` run more or show the scenarios |
