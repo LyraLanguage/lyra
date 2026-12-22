@@ -147,7 +147,30 @@ bool reader_symbol_name_is_bare(const char *name, size_t len) {
     if (isdigit(c) || (c == '-' && next != LEX_EOF && isdigit(next))) return false;  // a number
     if (c == '\'' || c == '`' || c == ',') return false;                            // a quote prefix
     if (c == '<' && next != LEX_EOF && isalpha(next)) return false;                  // a printed value
+    if (c == '*' && next != LEX_EOF) return false;                                   // a spread (#295)
     return true;  // `@"` can't start it: `"` is a delimiter
+}
+
+bool reader_is_spread(Value *v) {
+    if (v->type != TYPE_CONS || is_nil(v)) return false;
+    Value *head = list_head(v);
+    if (head->type != TYPE_SYMBOL) return false;
+    // An uninterned key is longer than its name (symbol.h), so a key of
+    // exactly these bytes is the interned symbol.
+    UT_string *key = head->data.as_symbol;
+    size_t len = sizeof READER_SPREAD_HEAD - 1;
+    return utstring_len(key) == len && memcmp(utstring_body(key), READER_SPREAD_HEAD, len) == 0;
+}
+
+// Whether the token starting at the lexer's position begins with a prefix
+// `prefix` (`len` bytes) followed by more of the same token: the shape of a
+// prefix that only counts at the start of a token, such as the spread's `*`
+// (#295). Not `'` and friends, which start a token whatever follows them.
+static bool at_token_prefix(Lexer *lex, const char *prefix, size_t len) {
+    for (size_t i = 0; i < len; i++) {
+        if (peek_at(lex, i) != (unsigned char)prefix[i]) return false;
+    }
+    return !is_delimiter(peek_at(lex, len));
 }
 
 // Skip whitespace and comments. A NUL ends a comment early, so that
@@ -521,6 +544,46 @@ static Token next_token(Lexer* lex) {
         return tok;
     }
 
+    if (peek(lex) == '*' && (peek_at(lex, 1) == '(' || peek_at(lex, 1) == '"')) {
+        // `*(` is reserved (#295 Q6): `(g *(rest xs))` would otherwise read as
+        // `(g * (rest xs))` and silently pass the multiplication symbol. It
+        // is an error, so that spreading an expression's value can be added
+        // later. `(* (+ 1 2) 4)`, with a space, is unaffected.
+        // `*"` likewise (Q8): `*"s"` would read as the symbol `*` then a string
+        parse_diag("Syntax error: `*%c` is reserved (line %zu, column %zu): "
+                   "for multiplication write `(* ...)` with a space after the `*`; "
+                   "to spread a value, bind it to a name first and write *name\n",
+                   (char)peek_at(lex, 1), line, col);
+        return make_token(TOKEN_ERROR, NULL, line, col);
+    }
+
+    if (at_token_prefix(lex, "*", 1)) {
+        // A spread (#295): `*x` reads as (%spread x). Only at the start of a
+        // token and before more of it, so `*` alone stays the multiplication
+        // symbol and `a*b` one symbol (lex_symbol). `**` is reserved, for
+        // named-argument forwarding perhaps (#73), so it is an error rather
+        // than a spread of a spread.
+        if (peek_at(lex, 1) == '*') {
+            Token tok = lex_symbol(lex);
+            const char *text = utstring_body(tok.value);
+            size_t len = utstring_len(tok.value);
+            const char *name = len > 2 ? text + 2 : "rest";
+            int shown = (int)strlen(name);
+            if (shown > EXCERPT_MAX) {
+                shown = EXCERPT_MAX - 3;
+                // Don't cut a UTF-8 sequence in half
+                while (shown > 1 && ((unsigned char)name[shown] & 0xC0) == 0x80) shown--;
+            }
+            parse_diag("Syntax error: `**` is reserved (line %zu, column %zu): "
+                       "write a rest parameter or a spread with one star, as *%.*s%s\n",
+                       line, col, shown, name, shown < (int)strlen(name) ? "..." : "");
+            free_token(&tok);
+            return make_token(TOKEN_ERROR, NULL, line, col);
+        }
+        advance(lex);
+        return make_token(TOKEN_SPREAD, NULL, line, col);
+    }
+
     // Otherwise it's a symbol, or a reserved word (parse_atom)
     Token tok = lex_symbol(lex);
     if (token_is(&tok, "nan")) {
@@ -841,11 +904,13 @@ static Value* parse_expr(GC *gc, Lexer *lex, Token *current) {
         case TOKEN_QUASIQUOTE_BACKTICK: wrapper = "quasiquote"; shorthand = "`"; break;
         case TOKEN_UNQUOTE_COMMA: wrapper = "unquote"; shorthand = ","; break;
         case TOKEN_UNQUOTE_SPLICING_COMMA_AT: wrapper = "unquote-splicing"; shorthand = ",@"; break;
+        case TOKEN_SPREAD: wrapper = READER_SPREAD_HEAD; shorthand = "*"; break;
         default: break;
     }
 
     if (wrapper != NULL) {
-        // 'x `x ,x ,@x read as (quote x) (quasiquote x) (unquote x) (unquote-splicing x)
+        // 'x `x ,x ,@x *x read as (quote x) (quasiquote x) (unquote x)
+        // (unquote-splicing x) (%spread x)
         Token next = next_token(lex);
         if (next.type == TOKEN_RPAREN || next.type == TOKEN_EOF) {
             if (next.type == TOKEN_EOF) hit_end_of_input = true;
