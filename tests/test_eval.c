@@ -5337,12 +5337,13 @@ START_TEST(test_macro_apply_panics)
     ck_assert_panics(&in.gc, in.global, "(t 3)",
         "`twice` is a macro, which can only be called by name: "
         "macros are expanded at compile time, not applied at run time");
-    // ...a parameter, and a special form through an alias
+    // ...a parameter (a local, which the message names), and a special form
+    // through one
     ck_assert_panics(&in.gc, in.global, "((lambda (m) (m 3)) twice)",
-        "`twice` is a macro, which can only be called by name: "
+        "`twice` is a macro, which can only be called by name, not through a local variable: "
         "macros are expanded at compile time, not applied at run time");
     ck_assert_panics(&in.gc, in.global, "((lambda (m) (m true 1 2)) if)",
-        "`if` is a special form, which can only be called by name: "
+        "`if` is a special form, which can only be called by name, not through a local variable: "
         "macros are expanded at compile time, not applied at run time");
     // Still usable by name afterwards
     ck_assert_str_eq(MACRO_REPR(&in, "(twice 4)"), "8");
@@ -5355,7 +5356,7 @@ END_TEST
 // memoized on the prelude's shared `(f item)` call (review of PR #129).
 START_TEST(test_macro_via_higher_order_function_panics)
 {
-    const char *twice_msg = "`twice` is a macro, which can only be called by name: "
+    const char *twice_msg = "`twice` is a macro, which can only be called by name, not through a local variable: "
                             "macros are expanded at compile time, not applied at run time";
     MacroInterp in;
     macro_interp_init(&in);
@@ -5364,7 +5365,7 @@ START_TEST(test_macro_via_higher_order_function_panics)
     ck_assert_panics(&in.gc, in.global, "(filter twice '(1 2 3))", twice_msg);
     ck_assert_panics(&in.gc, in.global, "(foldl twice 0 '(1 2 3))", twice_msg);
     ck_assert_panics(&in.gc, in.global, "(map if '(true false))",
-        "`if` is a special form, which can only be called by name: "
+        "`if` is a special form, which can only be called by name, not through a local variable: "
         "macros are expanded at compile time, not applied at run time");
     ck_assert_str_eq(MACRO_REPR(&in, "(map (lambda (x) (+ x 100)) '(1 2 3))"), "(101 102 103)");
     ck_assert_str_eq(MACRO_REPR(&in, "(filter (lambda (x) (> x 1)) '(1 2 3))"), "(2 3)");
@@ -5375,7 +5376,7 @@ START_TEST(test_macro_via_higher_order_function_panics)
     // check inside map/filter/foldl/foldr, but the head resolves to a
     // parameter binding, so it panics too, and nothing is memoized on the
     // prelude's `(f item)` (review rounds 2 and 3 of PR #129)
-    const char *f_msg = "`f` is a macro, which can only be called by name: "
+    const char *f_msg = "`f` is a macro, which can only be called by name, not through a local variable: "
                         "macros are expanded at compile time, not applied at run time";
     MACRO_RUN(&in, "(define-macro f (lambda (x) `(* 2 ,x)))");
     ck_assert_panics(&in.gc, in.global, "(map f '(1 2 3))", f_msg);

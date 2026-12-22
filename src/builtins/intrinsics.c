@@ -340,7 +340,11 @@ Value *perform_define(GC *gc, Closure *closure, Value *args, bool top_level) {
         module_note_definition(gc, closure, name);
     }
     Value *value = eval_s_expr(gc, closure, list_index(args, 1));
-    set_var(gc, closure, name->data.as_symbol, value);
+    if (top_level) {
+        set_var(gc, closure, name->data.as_symbol, value);
+    } else {
+        set_local(gc, closure, name->data.as_symbol, value);  // a body's local (#341)
+    }
     gc_root_restore(gc, roots);
     // Return the defined value
     return value;
@@ -1727,7 +1731,7 @@ static void pattern_bind_vars(GC *gc, Closure *closure, Value *pattern, Value *v
             return;  // Wildcard - don't bind
         }
         // Regular symbol - bind variable
-        set_param(gc, closure, pattern->data.as_symbol, value);
+        set_local(gc, closure, pattern->data.as_symbol, value);
         return;
     }
 
@@ -1755,7 +1759,7 @@ static void pattern_bind_vars(GC *gc, Closure *closure, Value *pattern, Value *v
         if (reader_is_spread(pattern_head)) {
             Value *name = list_index(pattern_head, 1);
             if (!symbol_is(name, "_")) {
-                set_param(gc, closure, name->data.as_symbol, value);
+                set_local(gc, closure, name->data.as_symbol, value);
             }
             return;  // Variadic is last, no more to bind
         }

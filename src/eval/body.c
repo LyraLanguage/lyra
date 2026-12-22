@@ -88,11 +88,34 @@ static bool is_macro_own_name(Callable *macro, Value *symbol) {
     return name != NULL && key_eq(name, symbol->data.as_symbol);
 }
 
+// Store `expansion` as the memo of the call `form` to `macro`. Memos never
+// form a cycle, so following them always ends (here, in `walk` and in
+// `run`): a transformer can return a list that is already code, such as
+// its own quoted constant, and that list can have been expanded, through
+// other macros, into `form` itself, e.g. two macros that each return a
+// quoted call of the other (#342). Any cycle would run through the new
+// memo, so it is enough to follow the chain from `expansion` and look for
+// `form`. That chain is almost always empty (a fresh expansion has no memo).
+// A cycle is reported at `call_site`, the call the expansion started from:
+// `form` is usually some macro's quoted constant.
+static void store_expansion(Value *form, Value *expansion, Callable *macro, SrcLoc call_site) {
+    for (Value *f = expansion; f->type == TYPE_CONS && !is_nil(f); f = f->data.as_cons->expansion) {
+        if (f == form) {
+            srcpos_current = call_site;
+            lyra_panic("`%s` expands to a form it was itself expanded from, so its expansion would never end",
+                       macro->name != NULL ? utstring_body(macro->name) : "?");
+        }
+        if (f->data.as_cons->expansion == NULL) break;
+    }
+    form->data.as_cons->expansion = expansion;
+}
+
 static FormKind resolve(GC *gc, Closure *closure, Value *form, bool expand, Scan *scan, Value **resolved) {
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, closure);
     GC_ROOT(gc, form);
     FormKind kind = FORM_EXPRESSION;
+    SrcLoc call_site = form->pos != 0 ? srcpos_of(form) : srcpos_current;
     for (;;) {
         while (form->type == TYPE_CONS && !is_nil(form) && form->data.as_cons->expansion != NULL) {
             // An expansion memoized by an earlier scan of this body (the same
@@ -105,8 +128,8 @@ static FormKind resolve(GC *gc, Closure *closure, Value *form, bool expand, Scan
         if (form->type != TYPE_CONS || is_nil(form) || list_head(form)->type != TYPE_SYMBOL) break;
         Value *head = list_head(form);
         if (shadowed(scan, head->data.as_symbol)) break;
-        bool is_param = false;
-        Value *value = get_var_binding(closure, head->data.as_symbol, &is_param);
+        bool is_local = false;
+        Value *value = get_var_binding(closure, head->data.as_symbol, &is_local);
         if (value == NULL || value == UNINITIALIZED) break;
         if (is_special_form(value, &intrinsic_define)) {
             kind = FORM_DEFINE;
@@ -120,7 +143,7 @@ static FormKind resolve(GC *gc, Closure *closure, Value *form, bool expand, Scan
             kind = FORM_BEGIN;
             break;
         }
-        if (!expand || value->type != TYPE_MACRO || value->data.as_macro->type != DERIVED_MACRO || is_param ||
+        if (!expand || value->type != TYPE_MACRO || value->data.as_macro->type != DERIVED_MACRO || is_local ||
             !is_macro_own_name(value->data.as_macro, head)) {
             break;
         }
@@ -129,9 +152,9 @@ static FormKind resolve(GC *gc, Closure *closure, Value *form, bool expand, Scan
         SrcLoc saved = srcpos_current;
         if (form->pos != 0) srcpos_current = srcpos_of(form);
         Value *expansion = expand_derived_macro(gc, value->data.as_macro, form);
+        if (expansion != NULL) store_expansion(form, expansion, value->data.as_macro, call_site);
         srcpos_current = saved;
         if (expansion == NULL) break;
-        form->data.as_cons->expansion = expansion;
         form = expansion;
         if (scan != NULL) {
             scan->expanded = gc_alloc_cons_value(gc, head, scan->expanded);
@@ -528,6 +551,7 @@ static void walk(GC *gc, Closure *closure, Scan *scope, Value *form) {
     SrcLoc saved = srcpos_current;
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, form);
+    SrcLoc call_site = form->pos != 0 ? srcpos_of(form) : srcpos_current;
     for (;;) {
         if (form->type != TYPE_CONS || is_nil(form)) break;
         if (form->pos != 0) srcpos_current = srcpos_of(form);
@@ -551,8 +575,8 @@ static void walk(GC *gc, Closure *closure, Scan *scope, Value *form) {
             walk_each(gc, closure, scope, list_tail(form));
             break;
         }
-        bool is_param = false;
-        Value *value = get_var_binding(closure, head->data.as_symbol, &is_param);
+        bool is_local = false;
+        Value *value = get_var_binding(closure, head->data.as_symbol, &is_local);
         if (value == NULL || value == UNINITIALIZED || value->type != TYPE_MACRO) {
             walk_each(gc, closure, scope, list_tail(form));
             break;
@@ -560,7 +584,7 @@ static void walk(GC *gc, Closure *closure, Scan *scope, Value *form) {
         Callable *macro = value->data.as_macro;
         // A macro reached through a parameter or an alias panics when it
         // runs (panic_macro_as_value): its arguments aren't expressions
-        if (is_param || !is_macro_own_name(macro, head)) break;
+        if (is_local || !is_macro_own_name(macro, head)) break;
         if (macro->type != DERIVED_MACRO) {
             walk_special_form(gc, closure, scope, macro, form);
             break;
@@ -569,7 +593,7 @@ static void walk(GC *gc, Closure *closure, Scan *scope, Value *form) {
         // the call), then walk the expansion in the call's place
         Value *expansion = expand_derived_macro(gc, macro, form);
         if (expansion == NULL) break;
-        form->data.as_cons->expansion = expansion;
+        store_expansion(form, expansion, macro, call_site);
         form = expansion;
     }
     srcpos_current = saved;
