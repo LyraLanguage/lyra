@@ -754,7 +754,7 @@ static Value* parse_atom(GC *gc, Lexer *lex, Token* tok) {
             if (radix == 0 && strpbrk(digits, ".eE") != NULL) {
                 // Overflow reads as inf (or -inf), underflow as 0.0: not
                 // errors (Ysanne, #186).
-                val = make_float(gc, strtof(text, NULL));
+                val = make_float(gc, strtod(text, NULL));
             } else {
                 // strtoull, not strtoul: long is 32-bit on Windows. The sign
                 // is applied after, so the most negative int is writable.
