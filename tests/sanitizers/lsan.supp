@@ -1,0 +1,8 @@
+# LeakSanitizer suppressions for LYRA_SANITIZE=address (CMakeLists.txt sets
+# LSAN_OPTIONS=suppressions=<this file> on every ctest entry).
+#
+# Format: leak:<function, file or module pattern>, one per line, e.g.
+#   leak:some_function
+# Every entry needs a comment above it saying why the leak is intended (memory
+# meant to live until exit, say). A real leak is not suppressed: it gets an
+# issue and a fix.

@@ -179,7 +179,7 @@ START_TEST(test_equal_values_hash_equal)
         {"0.0", "-0.0"},
         {"0.0", "(- 0.0)"},
         {"'(1.5 -0.0)", "(list 1.5 0.0)"},
-        {"(* 1e30 1e30)", "(* 1e20 1e20 1e20)"},
+        {"(* 1e200 1e200)", "(* 1e120 1e120 1e120)"},
     };
     Value *a = NULL;
     GC_ROOT(&in.gc, a);  // held while `b` is evaluated
@@ -211,7 +211,12 @@ START_TEST(test_distinct_values_hash_apart)
     ck_assert(hash_of(&in, "1") != hash_of(&in, "1.0"));
     ck_assert(hash_of(&in, "0") != hash_of(&in, "0.0"));
     ck_assert(hash_of(&in, "1.0") != hash_of(&in, "-1.0"));
-    ck_assert(hash_of(&in, "1e39") != hash_of(&in, "-1e39"));
+    ck_assert(hash_of(&in, "1e309") != hash_of(&in, "-1e309"));
+    // Floats are 64-bit (#325): neighbours that differ only past single
+    // precision, in the low or the high half of the bits, are different keys
+    ck_assert(hash_of(&in, "1.0") != hash_of(&in, "1.0000000000000002"));
+    ck_assert(hash_of(&in, "0.1") != hash_of(&in, "0.1000000000000001"));
+    ck_assert(hash_of(&in, "1.0") != hash_of(&in, "2.0"));
     // Uninterned symbols hash by identity, not name
     ck_assert(hash_of(&in, "(unique 'x)") != hash_of(&in, "(unique 'x)"));
     ck_assert(hash_of(&in, "(unique 'x)") != hash_of(&in, "'x"));
@@ -608,9 +613,13 @@ START_TEST(test_float_keys)
     ck_assert_str_eq(run_repr(&in, "(get (dict (1 'int) (1.0 'float)) 1.0)"), "float");
     ck_assert_str_eq(run_repr(&in, "(get (dict (1 'int) (1.0 'float)) 1)"), "int");
     // Infinities are keys like any other float
-    ck_assert_str_eq(run_repr(&in, "(get (dict (1e39 'pos) (-1e39 'neg)) (* 1e30 1e30))"), "pos");
-    ck_assert_str_eq(run_repr(&in, "(get (dict (1e39 'pos) (-1e39 'neg)) (- (* 1e30 1e30)))"), "neg");
-    ck_assert_int_eq(run_int(&in, "(count (set 1e39 (* 1e20 1e20) -1e39))"), 2);
+    ck_assert_str_eq(run_repr(&in, "(get (dict (1e309 'pos) (-1e309 'neg)) (* 1e200 1e200))"), "pos");
+    ck_assert_str_eq(run_repr(&in, "(get (dict (1e309 'pos) (-1e309 'neg)) (- (* 1e200 1e200)))"), "neg");
+    ck_assert_int_eq(run_int(&in, "(count (set 1e309 (* 1e160 1e160) -1e309))"), 2);
+    // Floats are 64-bit (#325): values that single precision would merge
+    // are distinct keys, and (+ 0.1 0.2) is not the key 0.3
+    ck_assert_int_eq(run_int(&in, "(count (set 1.0 1.0000000000000002 16777216.0 16777217.0))"), 4);
+    ck_assert_str_eq(run_repr(&in, "(get (dict (0.3 'a) (0.30000000000000004 'b)) (+ 0.1 0.2))"), "b");
     // Dicts and sets holding floats compare equal regardless of order or zero sign
     ck_assert(run_true(&in, "(= (set 0.5 1.5 -0.0) (set 0.0 1.5 0.5))"));
     ck_assert(run_true(&in, "(= (dict (0.5 'a)) (assoc (dict) (/ 1.0 2.0) 'a))"));

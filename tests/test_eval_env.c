@@ -241,16 +241,15 @@ START_TEST(test_eval_errors_and_panics)
 }
 END_TEST
 
-// Evaluate `src` with the stack guard allowed only STACK_BUDGET bytes below
-// this frame (as test_eval.c's TailCalls TCase does); true if it panicked
-// with the stack overflow message.
-#define STACK_BUDGET (8 * 1024)
+// Evaluate `src` with the stack guard allowed only TEST_STACK_BUDGET bytes
+// below this frame (test_support.h, as test_eval.c's TailCalls TCase does);
+// true if it panicked with the stack overflow message.
 static bool overflows_budget(Interp *in, const char *src) {
     Value *parsed = parse(&in->gc, src);
     ck_assert_msg(parsed != NULL, "parse failed: %s", src);
     uintptr_t saved = exec_context_current()->stack_guard_limit;
     char probe;
-    exec_context_current()->stack_guard_limit = (uintptr_t)&probe - STACK_BUDGET;
+    exec_context_current()->stack_guard_limit = (uintptr_t)&probe - TEST_STACK_BUDGET;
     volatile bool panicked = false;
     PanicHandler handler;
     panic_push(&handler, &in->gc);
@@ -276,10 +275,10 @@ START_TEST(test_eval_tail_position)
     run(&in, "(%eval '(fn countdown (n) (if (= n 0) 0 (%eval `(countdown ,(- n 1)) self))) e)");
     run(&in, "(%eval '(fn countup (n) (if (= n 0) 0 (+ 1 (%eval `(countup ,(- n 1)) self)))) e)");
     char src[128];
-    snprintf(src, sizeof src, "(%%eval '(countdown %d) e)", 2 * STACK_BUDGET / TEST_MIN_FRAME_BYTES);
+    snprintf(src, sizeof src, "(%%eval '(countdown %d) e)", 2 * TEST_STACK_BUDGET / TEST_MIN_FRAME_BYTES);
     ck_assert(!overflows_budget(&in, src));
     // Control: the same depth, not in tail position, does use up the budget
-    snprintf(src, sizeof src, "(%%eval '(countup %d) e)", 2 * STACK_BUDGET / TEST_MIN_FRAME_BYTES);
+    snprintf(src, sizeof src, "(%%eval '(countup %d) e)", 2 * TEST_STACK_BUDGET / TEST_MIN_FRAME_BYTES);
     ck_assert(overflows_budget(&in, src));
     interp_free(&in);
 }

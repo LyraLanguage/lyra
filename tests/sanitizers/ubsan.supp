@@ -1,0 +1,9 @@
+# UBSan suppressions for LYRA_SANITIZE=undefined (CMakeLists.txt sets
+# UBSAN_OPTIONS=suppressions=<this file> on every ctest entry).
+#
+# Format: <check>:<file, function or module pattern>, one per line, e.g.
+#   signed-integer-overflow:src/foo/bar.c
+# Every entry needs a comment above it saying why the report is not a bug.
+# A real bug is not suppressed: it gets an issue and a fix. Signed overflow
+# is always a bug here, since Lyra's int wraparound is defined to be done in
+# unsigned arithmetic (src/builtins/intrinsics.c, wrapping_negate).
