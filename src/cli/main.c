@@ -9,7 +9,6 @@
 #include "eval/body.h"
 #include "reader/parser.h"
 #include "types/repr.h"
-#include "builtins/prelude.h"
 #include "builtins/module.h"
 #include "gc/gc.h"
 #include "panic/panic.h"
@@ -385,9 +384,10 @@ int main(int argc, char **argv) {
 
     GC gc;
     gc_init(&gc);
-    Closure *global = make_closure(&gc, NULL);
-    GC_ROOT(&gc, global);  // for the whole run
-    prelude(&gc, global);
+    // The program's own frame, under the prelude's root (#286): user
+    // definitions shadow prelude names without the prelude seeing them
+    Closure *global = module_new_program(&gc);
+    GC_ROOT(&gc, global);  // for the whole run, and the prelude's root with it
 
     int status = 0;
     if (cli.mode == CLI_DOC) {
