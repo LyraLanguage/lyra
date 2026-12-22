@@ -25,11 +25,16 @@ Everything is checked before anything is pushed or created: all of the above
 but the last two are required, the Q-IDs must be bold and increasing (they are
 never renumbered, so the first may be Q3 and gaps are fine; `- **#198 Q1. ...`
 is allowed for another thread's question; a trailing `**Answered:**` list is not
-checked), and the tier must be one of the three. A PR needs --closes or --refs.
+checked), and the tier must be one of the three. A new PR needs --closes or --refs.
 
---update edits the current branch's PR instead. Like a new PR it first pushes the
-branch and checks with `git ls-remote` that origin's head is local HEAD (--no-push
-skips both). It keeps the
+--update edits an existing PR instead. The PR is --pr N if given, else the one whose
+head is the current branch's upstream (so a local branch or worktree named
+differently from the PR's branch works), else the one for the local branch's name.
+Like a new PR it first pushes HEAD (to the PR's head branch, `git push origin
+HEAD:<head>`, never forced) and checks with `git ls-remote` that origin's head is
+local HEAD (--no-push skips both). Without --closes/--refs it keeps the body's
+existing `Closes #N` / `Refs #N` lines (all of them); with either, the ones given
+replace them. It keeps the
 reviewer's summary as it is on GitHub. Questions are only added, never
 overwritten: the GitHub list, including the reviewer's rewordings and
 additions and the coordinator's **Answered:** lines, stays verbatim, and only
@@ -40,7 +45,8 @@ printed. Without a `## Questions` section the list is left untouched.
 Examples:
     open_pr.py pr.md --model "Sonnet 5.5" --title "Add foo" --closes 12
     open_pr.py pr.md --model Opus --title "Part 1" --refs 198 --label --board --lean "..."
-    open_pr.py pr.md --update --model Opus --refs 198   # after review fixes
+    open_pr.py pr.md --update --model Opus              # after review fixes
+    open_pr.py pr.md --update --model Opus --pr 198     # local branch isn't the PR's
     open_pr.py pr.md --model Opus --title t --closes 1 --dry-run   # print body
 
 Needs `gh` (already authenticated as the bot) and git. Stdlib only.
@@ -48,6 +54,7 @@ Usage: open_pr.py FILE [options]   (see --help)
 """
 
 import argparse
+import json
 import re
 import subprocess
 import sys
@@ -265,20 +272,56 @@ def existing_block(body):
     return (q or None), (rev.strip() if sep else PLACEHOLDER)
 
 
-def push_and_verify(branch):
-    """Push `branch`, then check with `git ls-remote` that origin has HEAD, or exit.
+def push_and_verify(branch, local=None):
+    """Push HEAD to origin's `branch`, then check with `git ls-remote` that it has HEAD, or exit.
+
+    `local` is the local branch's name when it differs from `branch` (the PR's head):
+    then HEAD is pushed explicitly to `branch`. Never forced.
 
     `--update` once reported success while the remote stayed at the old head
     (#268, #244), so the claim is checked rather than trusted: the PR page and
     its CI must show the commit the agent thinks it pushed.
     """
-    run(["git", "push", "-u", "origin", branch])
+    if local in (None, branch):
+        run(["git", "push", "-u", "origin", branch])
+    else:
+        run(["git", "push", "origin", f"HEAD:refs/heads/{branch}"])
     head = run(["git", "rev-parse", "HEAD"])
     remote = run(["git", "ls-remote", "origin", f"refs/heads/{branch}"]).split()
     if not remote or remote[0] != head:
         sys.exit(f"open_pr: pushed {branch}, but origin's {branch} is {remote[0] if remote else 'missing'}, "
                  f"not local HEAD {head}.\nThe PR was not touched. Push by hand and check "
                  f"`git ls-remote origin refs/heads/{branch}`, then run this again.")
+
+
+def head_refs(body):
+    """(closes, refs) issue numbers from the `Closes #N` / `Refs #N` lines of a PR body."""
+    found = {"Closes": [], "Refs": []}
+    for m in re.finditer(r"^(Closes|Refs) #(\d+)[ \t]*$", body.replace("\r\n", "\n"), re.M):
+        if int(m.group(2)) not in found[m.group(1)]:
+            found[m.group(1)].append(int(m.group(2)))
+    return found["Closes"], found["Refs"]
+
+
+def pr_target(pr, local):
+    """What to give `gh pr view` to find the PR to update: --pr N, else the upstream branch.
+
+    The local branch's name can differ from the PR's head (an agent's `worktree-agent-...`,
+    or the PR branch checked out in another worktree), so the upstream's name comes first;
+    the local name is the fallback.
+    """
+    if pr:
+        return str(pr)
+    up = run_ok(["git", "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"])
+    if up and up.startswith("origin/"):
+        return up[len("origin/"):]
+    return local
+
+
+def run_ok(cmd):
+    """Output of cmd, or None if it fails."""
+    p = subprocess.run(cmd, capture_output=True)
+    return p.stdout.decode("utf-8", "replace").strip() if p.returncode == 0 else None
 
 
 def run(cmd, stdin=None):
@@ -296,7 +339,12 @@ def main():
     ap.add_argument("--title", help="PR title (required unless --update)")
     ap.add_argument("--closes", type=int, action="append", default=[], metavar="N")
     ap.add_argument("--refs", type=int, action="append", default=[], metavar="N")
-    ap.add_argument("--update", action="store_true", help="edit the current branch's PR")
+    ap.add_argument("--update", action="store_true",
+                    help="edit an existing PR (--pr N, else the current branch's upstream, "
+                         "else the local branch's name); without --closes/--refs the body's are kept")
+    ap.add_argument("--pr", type=int, metavar="N",
+                    help="with --update, the PR to edit, whatever the local branch is called; "
+                         "it is pushed to that PR's head branch")
     ap.add_argument("--replace-question", action="append", default=[], metavar="Qn",
                     help="with --update, overwrite GitHub's open question Qn with the file's "
                          "(repeatable; only with --update; by default existing IDs are never touched)")
@@ -321,8 +369,10 @@ def main():
     try:
         sections = parse_sections(text)
         tier = validate(sections, need_questions=not a.update)
-        if not (a.closes or a.refs):
+        if not (a.closes or a.refs or a.update):
             raise Invalid("need --closes N or --refs N")
+        if a.pr and not a.update:
+            raise Invalid("--pr only applies with --update")
         if not a.update and not a.title:
             raise Invalid("--title is required to open a PR")
         for key in a.replace_question:
@@ -335,10 +385,23 @@ def main():
     except Invalid as e:
         sys.exit(f"open_pr: {e}\nNothing was pushed or created.")
 
-    questions, reviewer, number = None, PLACEHOLDER, None
+    questions, reviewer, number, head, local = None, PLACEHOLDER, None, None, None
+    closes, refs = a.closes, a.refs
     if a.update and not a.dry_run:
-        number = run(["gh", "pr", "view", "--json", "number", "--jq", ".number"])
-        old = existing_block(run(["gh", "pr", "view", "--json", "body", "--jq", ".body"]))
+        local = run(["git", "branch", "--show-current"])
+        if local == "main" or (local == "" and not a.pr):
+            sys.exit("open_pr: not on a feature branch; --update pushes HEAD to the PR's branch.")
+        info = json.loads(run(["gh", "pr", "view", pr_target(a.pr, local),
+                               "--json", "number,body,headRefName"]))
+        number, head = str(info["number"]), info["headRefName"]
+        if head == "main":
+            sys.exit("open_pr: that PR's head is main; refusing to push there.")
+        if not (closes or refs):
+            closes, refs = head_refs(info["body"])
+            if not (closes or refs):
+                sys.exit("open_pr: the PR body has no 'Closes #N' / 'Refs #N' line to keep; "
+                         "pass --closes N or --refs N.\nNothing was pushed or changed.")
+        old = existing_block(info["body"])
         if old:
             questions, reviewer = old[0], old[1]
             if questions and sections.get("questions"):
@@ -362,17 +425,14 @@ def main():
         if a.update and not a.board_status and board.find_item(board.content(int(number))) is not None:
             wanted = None
         status = board.status_name(wanted) if wanted else None
-    body = build_body(sections, a.model, a.closes, a.refs, questions, reviewer)
+    body = build_body(sections, a.model, closes, refs, questions, reviewer)
     if a.dry_run:
         sys.stdout.buffer.write(body.encode("utf-8"))
         return
 
     if a.update:
-        branch = run(["git", "branch", "--show-current"])
-        if branch in ("", "main"):
-            sys.exit("open_pr: not on a feature branch; --update edits the current branch's PR.")
         if not a.no_push:
-            push_and_verify(branch)
+            push_and_verify(head, local)
         cmd = ["gh", "pr", "edit", number, "--body-file", "-"]
         if a.title:
             cmd += ["--title", a.title]

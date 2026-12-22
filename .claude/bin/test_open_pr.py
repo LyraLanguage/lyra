@@ -3,6 +3,7 @@
 Run: python .claude/bin/test_open_pr.py
 """
 
+import json
 import os
 import sys
 import unittest
@@ -27,6 +28,9 @@ None.
 ## Testing
 Ran it.
 """
+
+
+PR_INFO = json.dumps({"number": 7, "headRefName": "feature", "body": "x\n\nCloses #1\n\nfooter"})
 
 
 def parse(text=GOOD):
@@ -207,7 +211,7 @@ class PushAndVerify(unittest.TestCase):
             if cmd[:3] == ["git", "branch", "--show-current"]:
                 return "feature"
             if cmd[:3] == ["gh", "pr", "view"]:
-                return "7"
+                return PR_INFO if cmd[-1] == "number,body,headRefName" else ""
             return base(cmd, stdin)
 
         path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_test_push_input.md")
@@ -215,6 +219,7 @@ class PushAndVerify(unittest.TestCase):
             f.write(GOOD)
         try:
             with mock.patch.object(op, "run", run), \
+                    mock.patch.object(op, "run_ok", lambda cmd: "origin/feature"), \
                     mock.patch.object(sys, "argv", ["open_pr.py", path, "--update", "--model", "m",
                                                     "--refs", "1"]):
                 op.main()
@@ -222,6 +227,90 @@ class PushAndVerify(unittest.TestCase):
             os.remove(path)
         kinds = [c[:2] for c in calls]
         self.assertLess(kinds.index(["git", "push"]), kinds.index(["gh", "pr"]))
+
+
+class FindingThePr(unittest.TestCase):
+    """--update must find (and push to) the PR whatever the local branch is called (#243)."""
+
+    def update(self, argv, body="intro\n\nCloses #1\nCloses #2\nRefs #3\n\nfooter", upstream="origin/pr-branch",
+               local="worktree-agent-x"):
+        from unittest import mock
+        calls, edits = [], []
+
+        def run(cmd, stdin=None):
+            calls.append(cmd)
+            if cmd[:3] == ["git", "branch", "--show-current"]:
+                return local
+            if cmd[:2] == ["git", "rev-parse"]:
+                return "aaa111"
+            if cmd[:2] == ["git", "ls-remote"]:
+                return "aaa111\t" + cmd[-1]
+            if cmd[:3] == ["gh", "pr", "view"] and cmd[-1] == "number,body,headRefName":
+                return json.dumps({"number": 9, "headRefName": "pr-branch", "body": body})
+            if cmd[:3] == ["gh", "pr", "edit"]:
+                edits.append(stdin.decode("utf-8"))
+            return "https://github.com/LyraLanguage/lyra/pull/9" if cmd[:3] == ["gh", "pr", "view"] else ""
+
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_test_find_input.md")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(GOOD)
+        try:
+            with mock.patch.object(op, "run", run), \
+                    mock.patch.object(op, "run_ok", lambda cmd: upstream), \
+                    mock.patch.object(sys, "argv", ["open_pr.py", path, "--update", "--model", "m"] + argv):
+                op.main()
+        finally:
+            os.remove(path)
+        return calls, edits
+
+    def test_branch_name_mismatch_uses_upstream_and_pushes_to_pr_head(self):
+        calls, edits = self.update([])
+        self.assertIn(["gh", "pr", "view", "pr-branch", "--json", "number,body,headRefName"], calls)
+        self.assertIn(["git", "push", "origin", "HEAD:refs/heads/pr-branch"], calls)
+        self.assertNotIn("--force", sum(calls, []))
+        self.assertIn(["git", "ls-remote", "origin", "refs/heads/pr-branch"], calls)
+        self.assertEqual(len(edits), 1)
+
+    def test_explicit_pr_wins_over_the_upstream(self):
+        calls, _ = self.update(["--pr", "9"])
+        self.assertIn(["gh", "pr", "view", "9", "--json", "number,body,headRefName"], calls)
+        self.assertIn(["git", "push", "origin", "HEAD:refs/heads/pr-branch"], calls)
+
+    def test_no_upstream_falls_back_to_the_local_name(self):
+        calls, _ = self.update([], upstream=None)
+        self.assertIn(["gh", "pr", "view", "worktree-agent-x", "--json", "number,body,headRefName"], calls)
+
+    def test_same_name_still_pushes_with_upstream_tracking(self):
+        calls, _ = self.update([], local="pr-branch")
+        self.assertIn(["git", "push", "-u", "origin", "pr-branch"], calls)
+
+    def test_pr_only_with_update(self):
+        from unittest import mock
+        with mock.patch.object(sys, "argv", ["open_pr.py", "-", "--model", "m", "--title", "t",
+                                              "--closes", "1", "--pr", "3"]), \
+                mock.patch.object(sys, "stdin", mock.Mock(buffer=mock.Mock(read=lambda: GOOD.encode()))), \
+                self.assertRaises(SystemExit) as cm:
+            op.main()
+        self.assertIn("--pr only applies with --update", str(cm.exception))
+
+    def test_update_keeps_every_existing_closes_and_refs_line(self):
+        _, edits = self.update([])
+        self.assertIn("Closes #1\nCloses #2\nRefs #3\n", edits[0])
+
+    def test_given_closes_replace_the_existing_ones(self):
+        _, edits = self.update(["--closes", "5"])
+        self.assertIn("</details>\n\nCloses #5\n\n", edits[0])
+        self.assertNotIn("Closes #1", edits[0])
+
+    def test_body_without_any_to_keep_asks_for_one_before_pushing(self):
+        from unittest import mock
+        with self.assertRaises(SystemExit) as cm:
+            self.update([], body="no refs here")
+        self.assertIn("Nothing was pushed", str(cm.exception))
+
+    def test_head_refs(self):
+        self.assertEqual(op.head_refs("a\nCloses #269\nCloses #270\nCloses #269\nRefs #4  \nSee Closes #9 x"),
+                         ([269, 270], [4]))
 
 
 class BoardFlag(unittest.TestCase):
@@ -249,10 +338,10 @@ class BoardFlag(unittest.TestCase):
             calls.append(cmd)
             if cmd[:3] == ["git", "branch", "--show-current"]:
                 return "feature"
-            if cmd[:3] == ["gh", "pr", "view"] and cmd[-1] == ".number":
-                return "7"
+            if cmd[:3] == ["gh", "pr", "view"] and cmd[-1] == "number,body,headRefName":
+                return PR_INFO
             url = "https://github.com/LyraLanguage/lyra/pull/7"
-            return url if cmd[:3] in (["gh", "pr", "create"], ["gh", "pr", "view"]) and cmd[-1] != ".body" else ""
+            return url if cmd[:3] in (["gh", "pr", "create"], ["gh", "pr", "view"]) else ""
 
         path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_test_pr_input.md")
         with open(path, "w", encoding="utf-8") as f:
@@ -260,6 +349,7 @@ class BoardFlag(unittest.TestCase):
         try:
             with mock.patch.object(op, "open_board", return_value=fake), \
                     mock.patch.object(op, "run", fake_run), \
+                    mock.patch.object(op, "run_ok", lambda cmd: "origin/feature"), \
                     mock.patch.object(sys, "argv", ["open_pr.py", path, "--model", "m", "--title", "t",
                                                     "--refs", "1", "--no-push"] + argv):
                 op.main()
