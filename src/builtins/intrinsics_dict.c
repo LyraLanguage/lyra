@@ -4,6 +4,8 @@
 
 #include "builtins/intrinsics.h"
 #include "eval/eval.h"
+#include "eval/call.h"
+#include "reader/parser.h"
 #include "panic/panic.h"
 #include "types/repr.h"
 #include "types/value_hash.h"
@@ -104,6 +106,11 @@ Value *intrinsic_dict(GC *gc, Closure *closure, Value *args) {
     GC_ROOT(gc, key);
     for (; !is_nil(args); args = list_tail(args)) {
         Value *pair = list_head(args);
+        if (reader_is_spread(pair)) {
+            // Not a function call, so `*pairs` doesn't spread (#295)
+            lyra_panic("dict expects (key value) pairs, but got the spread *%s",
+                       repr_of(gc, spread_operand(pair)));
+        }
         if (pair->type != TYPE_CONS || list_length(pair) != 2) {
             lyra_panic("dict expects (key value) pairs, but got %s", repr_of(gc, pair));
         }

@@ -1037,17 +1037,95 @@ START_TEST(test_parse_escaped_symbol)
 }
 END_TEST
 
+// `*x` reads as (%spread x), like a quote prefix, but only at the start of a
+// token and before more of it (#295): `*` alone and `a*b` are symbols.
+START_TEST(test_parse_spread)
+{
+    GC gc;
+    gc_init(&gc);
+    char out[256];
+    ck_assert_str_eq(forms_text(&gc, "*xs", out, sizeof out), "(%spread xs)");
+    ck_assert_str_eq(forms_text(&gc, "(f *xs 1 *ys)", out, sizeof out), "(f (%spread xs) 1 (%spread ys))");
+    ck_assert_str_eq(forms_text(&gc, "(lambda (a *rest) rest)", out, sizeof out),
+                     "(lambda (a (%spread rest)) rest)");
+    // `*` alone, inside a token, or before a delimiter: the symbol `*`
+    ck_assert_str_eq(forms_text(&gc, "(* 2 3)", out, sizeof out), "(* 2 3)");
+    ck_assert_str_eq(forms_text(&gc, "(a*b list*xs a* *)", out, sizeof out), "(a*b list*xs a* *)");
+    ck_assert_str_eq(forms_text(&gc, "(*)", out, sizeof out), "(*)");
+    ck_assert_str_eq(forms_text(&gc, "* \"s\"", out, sizeof out), "* \"s\"");
+    ck_assert_str_eq(forms_text(&gc, "*#c\n1", out, sizeof out), "* 1");
+    // Earmuffs are a spread too (Q2' (a)): only the first star counts
+    ck_assert_str_eq(forms_text(&gc, "*foo*", out, sizeof out), "(%spread foo*)");
+    // The rest of the token is read as a form of its own
+    ck_assert_str_eq(forms_text(&gc, "*true", out, sizeof out), "(%spread true)");
+    ck_assert_str_eq(forms_text(&gc, "*nil", out, sizeof out), "(%spread ())");
+    ck_assert_str_eq(forms_text(&gc, "*1", out, sizeof out), "(%spread 1)");
+    ck_assert_str_eq(forms_text(&gc, "*@\"a b\"", out, sizeof out), "(%spread @\"a b\")");
+    ck_assert_str_eq(forms_text(&gc, "`(f *,x)", out, sizeof out),
+                     "(quasiquote (f (%spread (unquote x))))");
+    ck_assert_str_eq(forms_text(&gc, "'*x", out, sizeof out), "(quote (%spread x))");
+    // A symbol whose name starts with `*` prints escaped, so it reads back
+    ck_assert_str_eq(forms_text(&gc, "@\"*x\"", out, sizeof out), "@\"*x\"");
+    // `**` is reserved (Q3 (a)), whatever follows it; so are the old reader
+    // errors after the star
+    const char *errors[] = {"**", "**opts", "(lambda (a **opts) a)", "(f **xs)", "***x", "*nan", "*<f>",
+                            "*;", "(*a **)", "*(f x)", "(g *(rest xs))", "*\"s\"", "(f *\"a\" 1)", "'*\"s\"", "(g *())", "(f *(", "'*(a)"};
+    for (size_t i = 0; i < sizeof errors / sizeof *errors; i++) {
+        ck_assert_msg(strcmp(forms_text(&gc, errors[i], out, sizeof out), "ERROR") == 0, "%s", errors[i]);
+        ParseSource src;
+        parse_source_init(&src, errors[i], strlen(errors[i]));
+        ParseStatus st = PARSE_OK;
+        while (parse_next(&gc, &src, &st, true) != NULL) {}
+        ck_assert_msg(st == PARSE_ERROR, "%s: an error, not incomplete", errors[i]);
+    }
+    // `*(` is reserved (Q6 (c)), but `*` alone, `*` before a space or `)`, and a
+    // `*` inside a token are still the symbol, and `(* (+ 1 2) 4)` still multiplies
+    ck_assert_str_eq(forms_text(&gc, "(* (+ 1 2) 4)", out, sizeof out), "(* (+ 1 2) 4)");
+    ck_assert_str_eq(forms_text(&gc, "*", out, sizeof out), "*");
+    ck_assert_str_eq(forms_text(&gc, "(f * x)", out, sizeof out), "(f * x)");
+    ck_assert_str_eq(forms_text(&gc, "(f *)", out, sizeof out), "(f *)");
+    ck_assert_str_eq(forms_text(&gc, "a*(b)", out, sizeof out), "a* (b)");
+    // `*` then `;` is the symbol `*` then the `;` error, so it is an error too
+    ParseSource src;
+    parse_source_init(&src, BYTES("*"));
+    ck_assert_int_eq(next_status(&gc, &src), PARSE_OK);
+    parse_source_init(&src, BYTES("(f *x"));
+    ck_assert_int_eq(next_status(&gc, &src), PARSE_INCOMPLETE);
+
+    // Positions: the form and its head at the star, the operand at itself
+    parse_source_init(&src, BYTES("(f\n  *xs)"));
+    Value *v = parse_next(&gc, &src, NULL, true);
+    ck_assert_ptr_nonnull(v);
+    Value *spread = list_index(v, 1);
+    ck_assert(reader_is_spread(spread));
+    ck_assert_uint_eq(srcpos_line(srcpos_of(spread).pos), 2);
+    ck_assert_uint_eq(srcpos_column(srcpos_of(spread).pos), 3);
+    ck_assert_uint_eq(srcpos_column(srcpos_of(list_head(spread)).pos), 3);
+    ck_assert_uint_eq(srcpos_column(srcpos_of(list_index(spread, 1)).pos), 4);
+
+    // reader_is_spread: only a list headed by the interned `%spread`
+    ck_assert(reader_is_spread(parse(&gc, "(%spread x)")));
+    ck_assert(reader_is_spread(parse(&gc, "(%spread)")));  // malformed, but a spread form
+    ck_assert(!reader_is_spread(parse(&gc, "(%spreadx x)")));
+    ck_assert(!reader_is_spread(parse(&gc, "(%sprea x)")));
+    ck_assert(!reader_is_spread(parse(&gc, "%spread")));
+    ck_assert(!reader_is_spread(parse(&gc, "()")));
+    ck_assert(!reader_is_spread(parse(&gc, "((%spread x))")));
+    gc_free_all(&gc);
+}
+END_TEST
+
 // repr's bare-or-escaped test agrees with the reader (#93).
 START_TEST(test_symbol_name_is_bare)
 {
     const char *bare[] = {"a", "foo-bar", "+", "-", "<", "<=", "<1", "a'b", "a,b", "@", "@x", "a@b", "-nan",
-                          "nan2", "True", "a<b", "\xc3\xa9t\xc3\xa9", "*rest", "_"};
+                          "nan2", "True", "a<b", "\xc3\xa9t\xc3\xa9", "_", "*", "a*b", "a*", "%spread"};
     for (size_t i = 0; i < sizeof bare / sizeof *bare; i++) {
         ck_assert_msg(reader_symbol_name_is_bare(bare[i], strlen(bare[i])), "%s should print bare", bare[i]);
     }
     const char *escaped[] = {"", "true", "false", "nil", "inf", "-inf", "nan", "1", "1x", "-1", "-1x", "'a",
                              "`a", ",a", ",@a", "<a", "<Z>", "a b", "a\tb", "a\nb", "a\rb", "(", ")", "a(", "\"",
-                             "a#b", "#", "a;b", ";"};
+                             "a#b", "#", "a;b", ";", "*rest", "**", "**a", "*a*", "*1"};
     for (size_t i = 0; i < sizeof escaped / sizeof *escaped; i++) {
         ck_assert_msg(!reader_symbol_name_is_bare(escaped[i], strlen(escaped[i])), "%s should be escaped",
                       escaped[i]);
@@ -1110,6 +1188,7 @@ Suite *parser_suite(void)
     tcase_add_test(tc_core, test_parse_nan_is_an_error);
     tcase_add_test(tc_core, test_parse_escaped_symbol);
     tcase_add_test(tc_core, test_symbol_name_is_bare);
+    tcase_add_test(tc_core, test_parse_spread);
 
     suite_add_tcase(s, tc_core);
 
