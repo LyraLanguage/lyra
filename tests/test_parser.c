@@ -909,6 +909,7 @@ START_TEST(test_parse_incomplete_vs_error)
     ck_assert_int_eq(parse_open_depth("", 0), 0);
     ck_assert_int_eq(parse_open_depth(BYTES("(a (b) # (((\n \"(\" (c")), 2);
     ck_assert_int_eq(parse_open_depth(BYTES("(a))")), 0);
+    gc_free_all(&gc);
 }
 END_TEST
 
