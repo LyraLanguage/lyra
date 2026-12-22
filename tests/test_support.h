@@ -34,6 +34,24 @@ static int depth_to_exhaust_stack(void) {
     return depth > TEST_MAX_DEPTH ? TEST_MAX_DEPTH : (int)depth;
 }
 
+// --- A small stack budget for constant-stack tests ---
+//
+// A test that claims some evaluation runs in constant C stack gives the stack
+// guard only TEST_STACK_BUDGET bytes below its own frame, then loops twice as
+// many times as it would take to use that up at one minimal frame
+// (TEST_MIN_FRAME_BYTES) per iteration. Any per-iteration growth panics, and
+// a non-tail control of the same length must panic too, so the claim holds at
+// any budget: a bigger one only makes the loops longer. The budget has to
+// hold one iteration's own chain of evaluator frames, though, and a sanitizer
+// build (CMake's LYRA_SANITIZE, which defines LYRA_SANITIZE_BUILD for the
+// tests) pads every frame with redzones and checks, so there it is 8 times
+// bigger.
+#ifdef LYRA_SANITIZE_BUILD
+#define TEST_STACK_BUDGET (64 * 1024)
+#else
+#define TEST_STACK_BUDGET (8 * 1024)
+#endif
+
 // --- Printed uninterned symbols ---
 //
 // repr prints an uninterned symbol as `<unique NAME SERIAL>` (#103), and the

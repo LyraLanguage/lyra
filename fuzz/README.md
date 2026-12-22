@@ -20,7 +20,7 @@ fuzz/run.sh TARGET [SECONDS]                                     # on Linux
 ```
 `run.sh` builds the target in `build-fuzz/` (clang, `-O1`, Debug; the build's output goes to `build-fuzz/build.log`) and fuzzes it for SECONDS (default 60). Its header documents the options: `--repro FILE` to rerun a crash with the parser's diagnostics, `LYRA_FUZZ_JOBS` for parallel jobs, and `LYRA_FUZZ_GC_STRESS=1` to build with `-DLYRA_GC_STRESS=ON`, so a value the parser forgot to root is freed under it and ASan reports the use.
 
-What it needs on Fedora: `clang`, `compiler-rt` (the libFuzzer and sanitizer runtimes) and, for readable stacks, `llvm` (`llvm-symbolizer`). `run.sh` says which is missing.
+What it needs on Fedora: `clang`, `compiler-rt` (the libFuzzer and sanitizer runtimes) and, for readable stacks, `llvm` (`llvm-symbolizer`). `wsl.py provision` installs them all, and `run.sh` says which is missing. A fuzz build is already an ASan+UBSan build (UBSan non-recovering, so every report is a crash libFuzzer saves), so CMake refuses `LYRA_FUZZ` together with `LYRA_SANITIZE`.
 
 **State lives outside the clone**, in `~/.cache/lyra-fuzz/TARGET/` (`LYRA_FUZZ_HOME` moves it), since `wsl.py run` deletes its clone afterwards:
 - `corpus/`: inputs that reached new code. Each run starts from it, so coverage builds up across runs.
