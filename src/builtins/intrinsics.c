@@ -23,6 +23,7 @@
 #include "platform/platform_dir.h"
 #include "platform/platform_file.h"
 #include "panic/panic.h"
+#include "panic/stack_guard.h"
 #include "cli/program_args.h"
 
 // Enable debug output with -DDEBUG_LAMBDA
@@ -1108,9 +1109,16 @@ Value *intrinsic_eval_string(GC *gc, Closure *closure, Value *args) {
         ParseStatus status;
         Value *ast = parse_next(gc, &src, &status, false);
         if (status == PARSE_EOF) break;
+        // parse_next has returned (and freed its tokens) by now, so
+        // panicking here can't leak parser memory. Running out of stack is
+        // a parse error only if the text itself nests deeply; otherwise the
+        // caller was already deep and it is a stack overflow (#316).
+        if (status == PARSE_TOO_DEEP) {
+            if (!parse_text_too_deep(&src)) stack_guard_overflow();
+            lyra_panic("%%eval-string: parse error: nesting too deep (depth %zu at line %zu)",
+                       src.too_deep_depth, src.too_deep_line);
+        }
         if (status != PARSE_OK) {
-            // parse_next has returned (and freed its tokens) by now, so
-            // panicking here can't leak parser memory.
             lyra_panic("%%eval-string: parse error");
         }
         // At a top level its forms are top-level forms, so they may define
