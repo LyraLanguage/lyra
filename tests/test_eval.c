@@ -2158,8 +2158,8 @@ START_TEST(test_literals_cannot_be_bound)
     ck_assert_panics(&gc, closure, "(define () 1)", "`nil` is a literal and can't be bound");
     // `nan` is no literal, but it is reserved
     ck_assert_panics(&gc, closure, "(define @\"nan\" 1)", "`nan` is reserved and can't be bound: Lyra has no NaN");
-    ck_assert_panics(&gc, closure, "(lambda (*nan) 1)", "`nan` is reserved and can't be bound: Lyra has no NaN");
-    ck_assert_panics(&gc, closure, "(match '() ((*nan) 1))", "`nan` is reserved and can't be bound: Lyra has no NaN");
+    ck_assert_panics(&gc, closure, "(lambda (*@\"nan\") 1)", "`nan` is reserved and can't be bound: Lyra has no NaN");
+    ck_assert_panics(&gc, closure, "(match '() ((*@\"nan\") 1))", "`nan` is reserved and can't be bound: Lyra has no NaN");
     // The checks come before the value is evaluated
     ck_assert_panics(&gc, closure, "(define true (panic \"evaluated\"))", "`true` is a literal and can't be bound");
     // Other non-symbols keep their messages, and near-miss names bind fine
@@ -2293,6 +2293,271 @@ START_TEST(test_match_list_pattern_fixed)
     ck_assert_int_eq(list_index(result, 0)->type, TYPE_SYMBOL);
     ck_assert_str_eq(utstring_body(list_index(result, 0)->data.as_symbol), "x");
 
+    gc_free_all(&gc);
+}
+END_TEST
+
+// ---- Spreads, `*x` (#295) -----------------------------------------------------
+
+// At a call site, `*xs` spreads a list into the arguments: first, middle,
+// final, several, empty, into intrinsics and derived functions alike.
+START_TEST(test_spread_call_site)
+{
+    GC gc;
+    gc_init(&gc);
+    Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
+    prelude(&gc, closure);
+    eval_string(&gc, closure, "(define xs (list 1 2 3))");
+    eval_string(&gc, closure, "(define ys '(7 8))");
+    assert_eval_repr(&gc, closure, "(list *xs 4 5 6)", "(1 2 3 4 5 6)");
+    assert_eval_repr(&gc, closure, "(list 0 *xs)", "(0 1 2 3)");
+    assert_eval_repr(&gc, closure, "(list 0 *xs 4)", "(0 1 2 3 4)");
+    assert_eval_repr(&gc, closure, "(list *xs *ys)", "(1 2 3 7 8)");
+    assert_eval_repr(&gc, closure, "(list *xs *xs)", "(1 2 3 1 2 3)");
+    assert_eval_repr(&gc, closure, "(list *xs 0 *ys 9 *xs)", "(1 2 3 0 7 8 9 1 2 3)");
+    assert_eval_repr(&gc, closure, "(list *xs)", "(1 2 3)");
+    assert_eval_repr(&gc, closure, "xs", "(1 2 3)");  // untouched by any of it
+    // Empty lists contribute nothing, wherever they are
+    assert_eval_repr(&gc, closure, "(list *nil)", "()");
+    assert_eval_repr(&gc, closure, "(list 1 *nil 2 *'())", "(1 2)");
+    assert_eval_repr(&gc, closure, "(list *nil *nil)", "()");
+    assert_eval_repr(&gc, closure, "(+ *nil)", "0");
+    // Intrinsics and derived functions, plain and variadic parameter lists
+    assert_eval_repr(&gc, closure, "(+ *xs)", "6");
+    assert_eval_repr(&gc, closure, "(- 10 *xs)", "4");
+    assert_eval_repr(&gc, closure, "((lambda (a b c) (list c b a)) *xs)", "(3 2 1)");
+    assert_eval_repr(&gc, closure, "((lambda (a b c d) (list d c b a)) 0 *xs)", "(3 2 1 0)");
+    assert_eval_repr(&gc, closure, "((lambda (a *r) r) *xs)", "(2 3)");
+    assert_eval_repr(&gc, closure, "((lambda (a b *r) (list a b r)) *ys *xs)", "(7 8 (1 2 3))");
+    eval_string(&gc, closure, "(define pair-and (list ys 9))");
+    assert_eval_repr(&gc, closure, "((lambda ((a b) c) (list a b c)) *pair-and)", "(7 8 9)");
+    assert_eval_repr(&gc, closure, "(fn f3 (a b c) (+ a b c))", "<function>");
+    assert_eval_repr(&gc, closure, "(f3 *xs)", "6");
+    assert_eval_repr(&gc, closure, "(apply f3 (list *ys 1))", "16");
+    // Arguments are still evaluated left to right around a spread
+    ck_assert_panics(&gc, closure, "(list *undefined-name (panic \"later\"))", "undefined variable: `undefined-name`");
+    ck_assert_panics(&gc, closure, "(list (panic \"earlier\") *undefined-name)", "earlier");
+    ck_assert_panics(&gc, closure, "(list *ys (panic \"later\") *undefined-name)", "later");
+    // The arity check counts the spread elements
+    ck_assert_panics(&gc, closure, "((lambda (a b) a) *xs)", "wrong number of arguments: expected 2, but got 3");
+    ck_assert_panics(&gc, closure, "((lambda (a b *r) a) *nil 1)",
+                     "wrong number of arguments: expected at least 2, but got 1");
+    ck_assert_panics(&gc, closure, "(cons *xs)", "cons expects exactly 2 arguments, but got 3");
+    // A tail call through a spread still runs in constant stack
+    eval_string(&gc, closure, "(fn count-down (n *more) (if (= n 0) 'done (count-down (- n 1) *more)))");
+#ifdef LYRA_GC_STRESS
+    assert_eval_repr(&gc, closure, "(count-down 100 *xs)", "done");
+#else
+    assert_eval_repr(&gc, closure, "(count-down 100000 *xs)", "done");
+#endif
+    gc_free_all(&gc);
+}
+END_TEST
+
+// A final spread is shared as the tail of the argument list, as `append`
+// shares its last argument; any other spread copies its list's cells (#295).
+START_TEST(test_spread_shares_final_tail)
+{
+    GC gc;
+    gc_init(&gc);
+    Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
+    prelude(&gc, closure);
+    eval_string(&gc, closure, "(define xs (list 1 2 3))");
+    eval_string(&gc, closure, "(define rest-of (lambda (*r) r))");
+    Value *xs = eval_string(&gc, closure, "xs");  // bound, so it stays alive
+    // A rest parameter sees the argument list itself
+    ck_assert_ptr_eq(eval_string(&gc, closure, "(rest-of *xs)"), xs);
+    ck_assert_ptr_eq(list_tail(eval_string(&gc, closure, "(rest-of 0 *xs)")), xs);
+    ck_assert_ptr_eq(list_drop(eval_string(&gc, closure, "(rest-of *xs *xs)"), 3), xs);
+    // Not the final argument: a copy, so the list's cells aren't shared
+    Value *copied = eval_string(&gc, closure, "(rest-of *xs 4)");
+    ck_assert_ptr_ne(copied, xs);
+    ck_assert_ptr_ne(list_tail(copied), list_tail(xs));
+    Value *twice = eval_string(&gc, closure, "(rest-of *xs *xs)");
+    ck_assert_ptr_ne(twice, xs);
+    // An empty final spread leaves the list proper
+    assert_eval_repr(&gc, closure, "(rest-of *xs *nil)", "(1 2 3)");
+    assert_eval_repr(&gc, closure, "(rest-of 1 *nil)", "(1)");
+    gc_free_all(&gc);
+}
+END_TEST
+
+// Spreading a long list allocates a cell per element of every non-final
+// spread: under GC stress every one of those allocations collects.
+START_TEST(test_spread_long_lists)
+{
+    GC gc;
+    gc_init(&gc);
+    Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
+    prelude(&gc, closure);
+#ifdef LYRA_GC_STRESS
+    const char *build = "(define big (build 50 nil))";
+    const char *want_two = "101", *want_three = "150";
+#else
+    const char *build = "(define big (build 5000 nil))";
+    const char *want_two = "10001", *want_three = "15000";
+#endif
+    eval_string(&gc, closure, "(fn build (n acc) (if (= n 0) acc (build (- n 1) (cons n acc))))");
+    eval_string(&gc, closure, build);
+    eval_string(&gc, closure, "(fn len (*items) (foldl (lambda (n _) (+ n 1)) 0 items))");
+    assert_eval_repr(&gc, closure, "(len *big (car big) *big)", want_two);
+    assert_eval_repr(&gc, closure, "(len *big *big *big)", want_three);
+    assert_eval_repr(&gc, closure, "(= (list *big) big)", "true");
+    gc_free_all(&gc);
+}
+END_TEST
+
+// A spread anywhere but a call's arguments or a binding position panics,
+// naming the spread (#295).
+START_TEST(test_spread_errors)
+{
+    GC gc;
+    gc_init(&gc);
+    Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
+    prelude(&gc, closure);
+    eval_string(&gc, closure, "(define xs (list 1 2 3))");
+    eval_string(&gc, closure, "(define n 5)");
+    // Not a list
+    ck_assert_panics(&gc, closure, "(list 1 *n)", "spread *n expects a list, but got 5");
+    ck_assert_panics(&gc, closure, "(list *n 1)", "spread *n expects a list, but got 5");
+    ck_assert_panics(&gc, closure, "(list *5)", "spread *5 expects a list, but got 5");
+    ck_assert_panics(&gc, closure, "(list 1 *true)", "spread *true expects a list, but got true");
+    // `*(` is a read error (reader/README.md); with a space it is multiplication
+    assert_eval_repr(&gc, closure, "(* (+ 1 2) 4)", "12");
+    ck_assert_panics(&gc, closure, "(list *undefined-name)", "undefined variable: `undefined-name`");
+    // Evaluated anywhere else: as a value, as a special form's operand
+    const char *msg = "*xs can't be used here: a spread can only be a function call's argument, or a rest "
+                      "parameter or pattern";
+    ck_assert_panics(&gc, closure, "*xs", msg);
+    ck_assert_panics(&gc, closure, "(define y *xs)", msg);
+    ck_assert_panics(&gc, closure, "(if *xs 1 2)", msg);
+    ck_assert_panics(&gc, closure, "(begin *xs)", msg);
+    ck_assert_panics(&gc, closure, "(and 1 *xs)", msg);
+    ck_assert_panics(&gc, closure, "(list (quote *xs) (if *xs 1 2))", msg);
+    ck_assert_panics(&gc, closure, "((lambda () *xs))", msg);
+    // Defining a spread
+    ck_assert_panics(&gc, closure, "(define *x 1)",
+                     "define can't bind *x: a spread can only be a function call's argument, or a rest "
+                     "parameter or pattern");
+    ck_assert_panics(&gc, closure, "(define-macro *m (lambda () 1))",
+                     "define-macro can't bind *m: a spread can only be a function call's argument, or a rest "
+                     "parameter or pattern");
+    // Special forms that take a list don't spread into it
+    ck_assert_panics(&gc, closure, "(lambda *xs 1)",
+                     "lambda expects a parameter list, but got *xs: write (*xs) to collect every argument");
+    ck_assert_panics(&gc, closure, "(dict ('a 1) *xs)", "dict expects (key value) pairs, but got the spread *xs");
+    // A hand-written malformed form
+    ck_assert_panics(&gc, closure, "(list (%spread))", "%spread expects exactly 1 argument, but got 0");
+    ck_assert_panics(&gc, closure, "(list (%spread xs xs))", "%spread expects exactly 1 argument, but got 2");
+    ck_assert_panics(&gc, closure, "(lambda ((%spread)) 1)", "%spread expects exactly 1 argument, but got 0");
+    // Spelled out, it is the same form as the shorthand
+    assert_eval_repr(&gc, closure, "(list 0 (%spread xs))", "(0 1 2 3)");
+    assert_eval_repr(&gc, closure, "'*xs", "(%spread xs)");
+    assert_eval_repr(&gc, closure, "(= '*xs '(%spread xs))", "true");
+    // A user's own %spread doesn't change spreading, but is callable, like unquote
+    assert_eval_repr(&gc, closure, "(define %spread (lambda (x) (list 'mine x)))", "<function>");
+    assert_eval_repr(&gc, closure, "(list *xs)", "(1 2 3)");
+    assert_eval_repr(&gc, closure, "(%spread 1)", "(mine 1)");
+    gc_free_all(&gc);
+}
+END_TEST
+
+// Macros see a spread as the form it is, and can build one (#295): `*,g`
+// in a template makes a rest parameter of a gensym, and `*,x` a spread.
+START_TEST(test_spread_in_macros)
+{
+    GC gc;
+    gc_init(&gc);
+    Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
+    prelude(&gc, closure);
+    eval_string(&gc, closure, "(define xs (list 1 2 3))");
+    // A macro gets the unevaluated form
+    eval_string(&gc, closure, "(define-macro show (lambda (a) `(quote ,a)))");
+    assert_eval_repr(&gc, closure, "(show *xs)", "(%spread xs)");
+    // ... and spliced into a call, it spreads there
+    eval_string(&gc, closure, "(define-macro call-list (lambda (*args) `(list ,@args)))");
+    assert_eval_repr(&gc, closure, "(call-list 0 *xs 4)", "(0 1 2 3 4)");
+    eval_string(&gc, closure, "(define-macro spread-into-list (lambda (name) `(list 0 *,name)))");
+    assert_eval_repr(&gc, closure, "(spread-into-list xs)", "(0 1 2 3)");
+    // A rest parameter named by a gensym binds under the gensym itself
+    eval_string(&gc, closure,
+                "(define-macro collector (lambda () (define g (gensym)) `(lambda (first *,g) (list first ,g))))");
+    assert_eval_repr(&gc, closure, "((collector) 1 2 3)", "(1 (2 3))");
+    assert_eval_repr(&gc, closure, "((collector) 1)", "(1 ())");
+    eval_string(&gc, closure,
+                "(define-macro rest-match (lambda (v) (define g (gensym)) `(match ,v ((_ *,g) ,g))))");
+    assert_eval_repr(&gc, closure, "(rest-match xs)", "(2 3)");
+    // `fn` and `let` pass rest parameters through
+    eval_string(&gc, closure, "(fn tail-of (a *more) more)");
+    assert_eval_repr(&gc, closure, "(tail-of *xs)", "(2 3)");
+    assert_eval_repr(&gc, closure, "(let ((a 1) (b 2)) (list a b *xs))", "(1 2 1 2 3)");
+    gc_free_all(&gc);
+}
+END_TEST
+
+// Rest parameters are spread forms: the name goes through the ordinary
+// binding checks, and only the reader's form is one (#295).
+START_TEST(test_spread_parameters)
+{
+    GC gc;
+    gc_init(&gc);
+    Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
+    prelude(&gc, closure);
+    assert_eval_repr(&gc, closure, "((lambda (*r) r))", "()");
+    assert_eval_repr(&gc, closure, "((lambda (*r) r) 1 2)", "(1 2)");
+    assert_eval_repr(&gc, closure, "((lambda (a *_) a) 1 2 3)", "1");
+    assert_eval_repr(&gc, closure, "((lambda (_ *_) 0) 1)", "0");
+    assert_eval_repr(&gc, closure, "((lambda ((a *b) c) (list a b c)) '(1 2 3) 4)", "(1 (2 3) 4)");
+    assert_eval_repr(&gc, closure, "((lambda (a (b *c) *d) (list a b c d)) 1 '(2) 3 4)", "(1 2 () (3 4))");
+    // Earmuffs read as a spread too (#295 Q2'), so `*foo*` binds `foo*`
+    assert_eval_repr(&gc, closure, "((lambda (*foo*) foo*) 1 2)", "(1 2)");
+    // A symbol spelled with a star is a plain name, `*` included
+    assert_eval_repr(&gc, closure, "((lambda (@\"*x\") @\"*x\") 5)", "5");
+    assert_eval_repr(&gc, closure, "((lambda (*) (* 2 3)) +)", "5");
+    // The name's checks
+    ck_assert_panics(&gc, closure, "(lambda (*true) 1)", "`true` is a literal and can't be bound");
+    ck_assert_panics(&gc, closure, "(lambda (a (b *nil)) 1)", "`nil` is a literal and can't be bound");
+    ck_assert_panics(&gc, closure, "(lambda (*1) 1)", "invalid rest parameter *1: a rest parameter is a name");
+    ck_assert_panics(&gc, closure, "(lambda (*'x) 1)",
+                     "invalid rest parameter *(quote x): a rest parameter is a name");
+    ck_assert_panics(&gc, closure, "(lambda (a *a) 1)", "parameter list binds `a` more than once");
+    ck_assert_panics(&gc, closure, "(lambda (*xs y) xs)", "variadic parameter *xs must be the last parameter");
+    ck_assert_panics(&gc, closure, "(lambda ((*xs y)) xs)", "variadic parameter *xs must be the last parameter");
+    gc_free_all(&gc);
+}
+END_TEST
+
+// Rest patterns in `match` are spread forms (#295).
+START_TEST(test_spread_patterns)
+{
+    GC gc;
+    gc_init(&gc);
+    Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
+    prelude(&gc, closure);
+    assert_eval_repr(&gc, closure, "(match '(1 2 3) ((a *rest) rest))", "(2 3)");
+    assert_eval_repr(&gc, closure, "(match '(1) ((a *rest) rest))", "()");
+    assert_eval_repr(&gc, closure, "(match '(1 2 3) (*all all))", "(1 2 3)");
+    assert_eval_repr(&gc, closure, "(match '() (*all all))", "()");
+    assert_eval_repr(&gc, closure, "(match 5 (*all all) (_ 'not-a-list))", "not-a-list");
+    assert_eval_repr(&gc, closure, "(match '(1 2) ((a *_) a))", "1");
+    assert_eval_repr(&gc, closure, "(match '((1 2) 3) (((a *b) *c) (list a b c)))", "(1 (2) (3))");
+    assert_eval_repr(&gc, closure, "(match '(add 1 2) (('add *args) (+ *args)))", "3");
+    assert_eval_repr(&gc, closure, "(match '(1 2) ((*foo*) foo*))", "(1 2)");
+    ck_assert_panics(&gc, closure, "(match '(1 2) ((*r a) 1))", "match: variadic pattern must be last");
+    ck_assert_panics(&gc, closure, "(match '(1) ((*1) 1))", "invalid rest pattern *1: a rest pattern is a name");
+    ck_assert_panics(&gc, closure, "(match '(1) ((a *true) 1))", "`true` is a literal and can't be bound");
+    ck_assert_panics(&gc, closure, "(match '(1) (*-inf 1))", "`-inf` is a literal and can't be bound");
+    ck_assert_panics(&gc, closure, "(match '(1 2) ((a *a) 1))", "match pattern binds `a` more than once");
+    // Checked before anything is evaluated, even in a clause never reached
+    ck_assert_panics(&gc, closure, "(match (panic \"evaluated\") (_ 1) ((*2) 2))",
+                     "invalid rest pattern *2: a rest pattern is a name");
     gc_free_all(&gc);
 }
 END_TEST
@@ -2852,14 +3117,9 @@ START_TEST(test_panic_programmer_errors)
     ck_assert_panics(&gc, closure, "(define-macro m 5)", "define-macro expects a function, but got 5");
     ck_assert_panics(&gc, closure, "(lambda (*xs y) xs)", "variadic parameter *xs must be the last parameter");
     ck_assert_panics(&gc, closure, "(lambda (1) 1)", "invalid parameter: 1");
-    // `**` is reserved (#280), also in destructuring, fn, let-free macro definitions
-    ck_assert_panics(&gc, closure, "(lambda (a **opts) a)", "invalid parameter `**opts`: `**` is reserved; write rest arguments as `*opts`");
-    ck_assert_panics(&gc, closure, "(lambda ((a **opts)) a)", "invalid parameter `**opts`: `**` is reserved; write rest arguments as `*opts`");
-    ck_assert_panics(&gc, closure, "(fn f (**opts) 1)", "invalid parameter `**opts`: `**` is reserved; write rest arguments as `*opts`");
-    ck_assert_panics(&gc, closure, "(define-macro m (lambda (**opts) 1))", "invalid parameter `**opts`: `**` is reserved; write rest arguments as `*opts`");
-    ck_assert_panics(&gc, closure, "(lambda (**) 1)", "invalid parameter `**`: `**` is reserved; write rest arguments as `*rest`");
-    ck_assert_panics(&gc, closure, "(match '(1 2) ((a **opts) a))", "invalid pattern `**opts`: `**` is reserved; write rest patterns as `*opts`");
-    ck_assert_panics(&gc, closure, "(match 1 (1 'one) (**xs 2))", "invalid pattern `**xs`: `**` is reserved; write rest patterns as `*xs`");
+    // `**opts` is a read error (#295; test_parser.c), and a symbol spelled so is
+    // an ordinary name
+    assert_eval_repr(&gc, closure, "((lambda (a @\"**opts\") @\"**opts\") 1 2)", "2");
     ck_assert_panics(&gc, closure, "(match 3 (1 'one) (2 'two))", "match: no pattern matched 3");
     ck_assert_panics(&gc, closure, "`(a ,@(no-such-fn))", "undefined variable used as function/macro: `no-such-fn`");
 
@@ -5486,6 +5746,13 @@ Suite *eval_suite(void)
     tcase_add_test(tc_core, test_match_variable_binding);
     tcase_add_test(tc_core, test_match_list_pattern_fixed);
     tcase_add_test(tc_core, test_match_list_pattern_variadic);
+    tcase_add_test(tc_core, test_spread_call_site);
+    tcase_add_test(tc_core, test_spread_shares_final_tail);
+    tcase_add_test(tc_core, test_spread_long_lists);
+    tcase_add_test(tc_core, test_spread_errors);
+    tcase_add_test(tc_core, test_spread_in_macros);
+    tcase_add_test(tc_core, test_spread_parameters);
+    tcase_add_test(tc_core, test_spread_patterns);
     tcase_add_test(tc_core, test_match_nested_patterns);
     tcase_add_test(tc_core, test_match_with_guard);
     tcase_add_test(tc_core, test_match_empty_list);

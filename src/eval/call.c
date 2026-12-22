@@ -7,6 +7,7 @@
 #include "types/repr.h"
 #include "panic/panic.h"
 #include "types/srcpos.h"
+#include "reader/parser.h"
 
 // Enable debug output with -DDEBUG_MACRO
 #ifdef DEBUG_MACRO
@@ -25,6 +26,14 @@ void panic_macro_as_value(const char *prefix, Callable *macro) {
     lyra_panic("%s`%s` is a %s, which can only be called by name: "
                "macros are expanded at compile time, not applied at run time",
                prefix, name, kind);
+}
+
+Value *spread_operand(Value *form) {
+    int argc = list_length(form) - 1;
+    if (argc != 1) {
+        lyra_panic("%s expects exactly 1 argument, but got %d", READER_SPREAD_HEAD, argc);
+    }
+    return list_index(form, 1);
 }
 
 bool is_throwaway_param(Value *param) {
