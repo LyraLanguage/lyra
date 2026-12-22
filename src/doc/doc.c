@@ -254,19 +254,23 @@ static Closure *root_of(Closure *closure) {
     return closure;
 }
 
-// Every documentable name: the global bindings except internal ones, then
-// the table's unbound special forms and literals. Sorted.
+// Every documentable name `closure` can see: the bindings of each frame
+// from `closure` up to its root, except internal ones (so a program's own
+// names as well as the prelude's, #286), then the table's unbound special
+// forms and literals. Sorted. `--all` and `--markdown` pass the root, so
+// they list only the prelude.
 static NameList all_names(Closure *closure) {
-    Closure *global = root_of(closure);
     NameList list = {0};
-    for (size_t i = 0; i < global->count; i++) {
-        UT_string *key = global->slots[i].key;
-        if (doc_is_internal(utstring_body(key))) continue;
-        names_add(&list, utstring_body(key), utstring_len(key));
-    }
-    for (Variable *v = global->defs; v != NULL; v = v->hh.next) {
-        if (doc_is_internal(utstring_body(v->key))) continue;
-        names_add(&list, utstring_body(v->key), utstring_len(v->key));
+    for (Closure *frame = closure; frame != NULL; frame = frame->parent) {
+        for (size_t i = 0; i < frame->count; i++) {
+            UT_string *key = frame->slots[i].key;
+            if (doc_is_internal(utstring_body(key))) continue;
+            names_add(&list, utstring_body(key), utstring_len(key));
+        }
+        for (Variable *v = frame->defs; v != NULL; v = v->hh.next) {
+            if (doc_is_internal(utstring_body(v->key))) continue;
+            names_add(&list, utstring_body(v->key), utstring_len(v->key));
+        }
     }
     for (size_t i = 0; i < builtin_doc_count; i++) {
         if (builtin_docs[i].kind == DOC_SPECIAL_FORM || builtin_docs[i].kind == DOC_LITERAL) {
