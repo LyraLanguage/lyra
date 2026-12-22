@@ -115,6 +115,7 @@ static void assert_fresh_panics(const char *src, const char *msg) {
 
 #define NOT_HERE "only allowed at the top level of a body or a file, not inside an expression"
 #define DEFINE_NOT_HERE "define is " NOT_HERE "; to bind a name inside one, use `let`"
+#define DEFINE_MACRO_NOT_HERE "define-macro is " DEFINE_MACRO_PLACE
 
 // ---- The research's cases ---------------------------------------------------
 
@@ -126,12 +127,10 @@ START_TEST(test_case1_body_redefinition_is_an_error)
     assert_fresh_panics("(fn g () (begin (define v 1) (define h (lambda () v)) (define v 2) (h)))",
                         "`v` is defined twice in one body (first at line 1, column 25): "
                         "a body can define a name only once");
-    // Without the begin, and with define-macro: the same set of names
+    // Without the begin. (A define-macro in a body is an error of its own,
+    // #167: test_eager_expansion.c.)
     assert_fresh_panics("(lambda () (define a 1) (define a 2))",
                         "`a` is defined twice in one body (first at line 1, column 20): "
-                        "a body can define a name only once");
-    assert_fresh_panics("(lambda () (define m 1) (define-macro m (lambda () 1)))",
-                        "`m` is defined twice in one body (first at line 1, column 20): "
                         "a body can define a name only once");
     // A macro that expands to the second definition is seen too
     assert_fresh_panics("(begin (define-macro def-a (lambda () `(define a 2))) "
@@ -191,7 +190,8 @@ START_TEST(test_case4_define_as_an_expression)
     // So is a `begin` in an expression: it's an expression too
     assert_fresh_panics("((lambda () (+ 1 (begin (define z 5) z))))", DEFINE_NOT_HERE);
     assert_fresh_panics("((lambda () (if true (begin (define z 5) z))))", DEFINE_NOT_HERE);
-    assert_fresh_panics("((lambda () (list (define-macro m (lambda () 1)))))", "define-macro is " NOT_HERE);
+    // define-macro is an error when the code is expanded (#167), not reached
+    assert_fresh_panics("((lambda () (list (define-macro m (lambda () 1)))))", DEFINE_MACRO_NOT_HERE);
 }
 END_TEST
 
@@ -334,23 +334,22 @@ START_TEST(test_shadowed_macro_names)
     // the local would cover that call too
     ASSERT_PANICS(&in, "(lambda () (sq 3) (define sq 1))",
                   "`sq` is defined in a body that calls it earlier as a macro: give the definition another name");
-    // ...also when the same `lambda` is evaluated again, its call memoized
-    run_repr(&in, "(fn make () (lambda () (sq 3) (define sq 1)))");
-    ASSERT_PANICS(&in, "(make)",
-                  "`sq` is defined in a body that calls it earlier as a macro: give the definition another name");
-    ASSERT_PANICS(&in, "(make)",
+    // ...also inside a function that is never called: its code is expanded
+    // when it is defined (#167)
+    ASSERT_PANICS(&in, "(fn make () (lambda () (sq 3) (define sq 1)))",
                   "`sq` is defined in a body that calls it earlier as a macro: give the definition another name");
     interp_free(&in);
 }
 END_TEST
 
-// A local define-macro still works in its body (the open question from #129
-// on #120 isn't settled here); its name is a local like any other.
+// A define-macro in a body is an error when the body is expanded (#167,
+// Q2), whether or not it would run.
 START_TEST(test_local_define_macro)
 {
-    assert_fresh_repr("((lambda () (define-macro twice (lambda (x) `(* 2 ,x))) (twice 21)))", "42");
-    assert_fresh_panics("((lambda () (twice 21) (define-macro twice (lambda (x) `(* 2 ,x)))))",
-                        "`twice` is used before its definition");
+    assert_fresh_panics("((lambda () (define-macro twice (lambda (x) `(* 2 ,x))) (twice 21)))",
+                        DEFINE_MACRO_NOT_HERE);
+    assert_fresh_panics("(fn never-called () (twice 21) (define-macro twice (lambda (x) `(* 2 ,x))))",
+                        DEFINE_MACRO_NOT_HERE);
 }
 END_TEST
 
@@ -382,7 +381,7 @@ END_TEST
 START_TEST(test_uninitialized_is_not_a_value)
 {
     // expand-macro on a call of a not-yet-defined local leaves it alone
-    assert_fresh_repr("((lambda () (define a (expand-macro '(b))) (define-macro b (lambda () 1)) a))", "(b)");
+    assert_fresh_repr("((lambda () (define a (expand-macro '(b))) (define b (lambda () 1)) a))", "(b)");
     assert_fresh_repr("((lambda () (define a (expand-macro '(c 1))) (define c 2) a))", "(c 1)");
 }
 END_TEST
