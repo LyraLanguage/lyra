@@ -27,9 +27,15 @@ PACKAGES=(
     unzip
     tar
     pkgconf-pkg-config
+    # Sanitizer runtimes, for check.py --sanitize (gcc's, then clang's)
+    libasan
+    libubsan
+    liblsan
+    compiler-rt
+    llvm          # llvm-symbolizer, for symbolized clang sanitizer reports
     # Instruction counts for bench/ (bench/instr.py)
     perf
-    valgrind      # callgrind, the fallback if perf has no counters
+    valgrind      # callgrind if perf has no counters; memcheck by hand (check.py uses ASan)
     # Later deliverables of #298 add theirs here, e.g. aflplusplus.
 )
 
