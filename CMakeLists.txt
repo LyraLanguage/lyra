@@ -97,6 +97,27 @@ if(LYRA_GC_STATS)
     add_compile_definitions(LYRA_GC_STATS)
 endif()
 
+# libFuzzer targets (fuzz/README.md): clang only, in a build directory of
+# their own. Instruments every target, lyra_core included, with ASan, UBSan
+# and coverage, so this must precede add_library(lyra_core).
+option(LYRA_FUZZ "Build the libFuzzer targets in fuzz/ (clang only)" OFF)
+if(LYRA_FUZZ)
+    if(NOT CMAKE_C_COMPILER_ID MATCHES "Clang" OR MSVC)
+        message(FATAL_ERROR "LYRA_FUZZ needs clang (configure with -DCMAKE_C_COMPILER=clang "
+                            "-DCMAKE_CXX_COMPILER=clang++); fuzz/run.sh does this")
+    endif()
+    # A fuzz build is already an ASan+UBSan build, with UBSan non-recovering
+    # so libFuzzer sees every report as a crash; LYRA_SANITIZE's recoverable
+    # UBSan (for its suppression file) would only conflict with that.
+    if(LYRA_SANITIZE)
+        message(FATAL_ERROR "LYRA_FUZZ already builds with ASan and UBSan; "
+                            "leave LYRA_SANITIZE empty in a fuzz build directory")
+    endif()
+    set(LYRA_FUZZ_SANITIZERS -fsanitize=address,undefined -fno-sanitize-recover=undefined)
+    add_compile_options(-fsanitize=fuzzer-no-link ${LYRA_FUZZ_SANITIZERS} -fno-omit-frame-pointer)
+    add_link_options(${LYRA_FUZZ_SANITIZERS})
+endif()
+
 file(GLOB_RECURSE LYRA_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/src/*.c")
 list(REMOVE_ITEM LYRA_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/main.c")
 
@@ -183,4 +204,8 @@ add_test(NAME cli_process_test
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_process_test.cmake)
 if(LYRA_TEST_ENV)
     set_tests_properties(cli_process_test PROPERTIES ENVIRONMENT "${LYRA_TEST_ENV}")
+endif()
+
+if(LYRA_FUZZ)
+    add_subdirectory(fuzz)
 endif()
