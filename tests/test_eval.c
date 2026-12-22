@@ -4,6 +4,7 @@
 #include "eval/body.h"
 #include "reader/parser.h"
 #include "builtins/prelude.h"
+#include "builtins/module.h"
 #include "eval/closure.h"
 #include "types/value.h"
 #include "types/list.h"
@@ -722,9 +723,8 @@ START_TEST(test_eval_quasiquote_nested_splicing)
 {
     GC gc;
     gc_init(&gc);
-    Closure *closure = make_closure(&gc, NULL);
+    Closure *closure = module_new_program(&gc);  // contexts share its prelude root
     GC_ROOT(&gc, closure);
-    prelude(&gc, closure);
 
     eval_string(&gc, closure, "(define xs '(1 2))");
     // Depth 0: spliced
@@ -3082,9 +3082,8 @@ START_TEST(test_panic_programmer_errors)
 {
     GC gc;
     gc_init(&gc);
-    Closure *closure = make_closure(&gc, NULL);
+    Closure *closure = module_new_program(&gc);  // contexts share its prelude root
     GC_ROOT(&gc, closure);
-    prelude(&gc, closure);
 
     // Undefined variables
     ck_assert_panics(&gc, closure, "nope", "undefined variable: `nope`");
@@ -3755,9 +3754,8 @@ START_TEST(test_import_utf8_path_and_crlf)
 {
     GC gc;
     gc_init(&gc);
-    Closure *closure = make_closure(&gc, NULL);
+    Closure *closure = module_new_program(&gc);  // contexts share its prelude root
     GC_ROOT(&gc, closure);
-    prelude(&gc, closure);
 
 #ifdef _WIN32
     _wmkdir(L"t\x00ebst_m\x00f6" L"dule");
@@ -4641,9 +4639,8 @@ typedef struct {
 
 static void tail_interp_init(TailInterp *in) {
     gc_init(&in->gc);
-    in->global = make_closure(&in->gc, NULL);
+    in->global = module_new_program(&in->gc);  // the program shape main.c runs
     GC_ROOT(&in->gc, in->global);
-    prelude(&in->gc, in->global);
 }
 
 // Define `name` (a function of one argument n) from `definition`, call it
@@ -5247,9 +5244,8 @@ typedef struct MacroInterp {
 
 static void macro_interp_init(MacroInterp *in) {
     gc_init(&in->gc);
-    in->global = make_closure(&in->gc, NULL);
+    in->global = module_new_program(&in->gc);  // the program shape main.c runs
     GC_ROOT(&in->gc, in->global);
-    prelude(&in->gc, in->global);
 }
 
 #define MACRO_RUN(in, src) eval_string(&(in)->gc, (in)->global, (src))

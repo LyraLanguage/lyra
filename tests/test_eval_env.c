@@ -9,6 +9,7 @@
 #include "eval/body.h"
 #include "reader/parser.h"
 #include "builtins/prelude.h"
+#include "builtins/module.h"
 #include "eval/closure.h"
 #include "gc/gc.h"
 #include "types/repr.h"
@@ -24,9 +25,8 @@ typedef struct Interp {
 
 static void interp_init(Interp *in) {
     gc_init(&in->gc);
-    in->global = make_closure(&in->gc, NULL);
+    in->global = module_new_program(&in->gc);  // the program shape main.c runs
     GC_ROOT(&in->gc, in->global);
-    prelude(&in->gc, in->global);
 }
 
 static void interp_free(Interp *in) {
@@ -308,8 +308,7 @@ START_TEST(test_eval_env_survives_gc)
 END_TEST
 
 // import inside a context: the registry of loaded modules is the context's
-// own, since a context has its own root closure, so each context loads its
-// own instance of a module.
+// own (on its frame), so each context loads its own instance of a module.
 #define EVAL_ENV_MOD "lyra_evalenv_mod.lyra"
 START_TEST(test_eval_import_in_context)
 {
