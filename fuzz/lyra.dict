@@ -8,6 +8,11 @@
 ","
 ",@"
 "@\""
+# Spread prefix (#311): *x reads as (%spread x); *( *" and ** are errors
+"*"
+"**"
+"*("
+"*\""
 "#"
 ";"
 "\x00"
