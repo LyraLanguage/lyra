@@ -15,6 +15,11 @@ Value *call(GC *gc, Closure *closure, Callable *callable, Value *arguments);
 // (destructuring, variadics). Panics on an arity or destructuring mismatch.
 void assign_args(GC *gc, Closure *closure, Value *params, Value *args);
 
+// The operand `x` of the spread form `(%spread x)` (reader_is_spread in
+// reader/parser.h), panicking if the form doesn't have exactly one: only a
+// hand-written `(%spread)` or `(%spread a b)` can.
+Value *spread_operand(Value *form);
+
 // True for a `_` or `*_` entry of a processed parameter list: a throwaway
 // that takes its argument(s) but binds no name and uses no frame slot.
 bool is_throwaway_param(Value *param);
