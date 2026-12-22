@@ -560,8 +560,8 @@ START_TEST(test_repr_read_roundtrip)
 }
 END_TEST
 
-// Lyra floats are 32-bit. repr prints the shortest text that reads back to the
-// same float, positionally (never exponent form, though the reader accepts it), and a whole
+// Lyra floats are 64-bit doubles (#325). repr prints the shortest text that reads back to the
+// same float, positionally from 1e-6 up to below 1e21 and in exponent form outside (#325), and a whole
 // number keeps its ".0" so it reads back as a float, not an int.
 START_TEST(test_repr_float_roundtrip)
 {
@@ -571,6 +571,12 @@ START_TEST(test_repr_float_roundtrip)
         "1000000000.0", "123456789.0", "340282300000000000000000000000000000000.0",
         "0.00000000000000000000000000000000000001", "0.000001", "16777216.0",
         "-2.5", "0.3", "(/ 1.0 3.0)", "(float 7)",
+        // Beyond single precision: 17 significant digits, the extremes of
+        // the double range, and subnormals down to the smallest one.
+        "0.30000000000000004", "1.2345678901234567", "9007199254740993.0",
+        "1.7976931348623157e308", "-1.7976931348623157e308", "2.2250738585072014e-308",
+        "2.225073858507201e-308", "4.9406564584124654e-324", "5e-324", "1e308", "1e-300",
+        "(float 2147483647)", "(float -2147483648)", "(/ 2.0 3.0)",
     };
     for (size_t i = 0; i < sizeof exprs / sizeof *exprs; i++) {
         ck_assert_msg(roundtrips(&in, exprs[i]), "round trip failed for %s", exprs[i]);
@@ -580,19 +586,73 @@ START_TEST(test_repr_float_roundtrip)
     }
     // Shortest digits, and the exact text for the cases the task named.
     assert_repr(&in, "0.1", "0.1");
-    assert_repr(&in, "(+ 0.1 0.2)", "0.3");
-    assert_repr(&in, "3.14159265", "3.1415927");
+    assert_repr(&in, "(+ 0.1 0.2)", "0.30000000000000004");
+    assert_repr(&in, "0.3", "0.3");
+    assert_repr(&in, "3.14159265", "3.14159265");
+    assert_repr(&in, "3.141592653589793238", "3.141592653589793");
+    assert_repr(&in, "1.2345678901234567", "1.2345678901234567");
+    assert_repr(&in, "(/ 1.0 3.0)", "0.3333333333333333");
+    assert_repr(&in, "123456789.0", "123456789.0");
+    // 2^53 + 1 is not a double: it reads as 2^53.
+    assert_repr(&in, "9007199254740993.0", "9007199254740992.0");
+    assert_repr(&in, "(float 2147483647)", "2147483647.0");
+    assert_repr(&in, "(float 16777217)", "16777217.0");
     assert_repr(&in, "1.0", "1.0");
     assert_repr(&in, "-0.0", "-0.0");
     assert_repr(&in, "1000000000.0", "1000000000.0");
     assert_repr(&in, "0.000001", "0.000001");
-    // Exponent and radix literals print as plain decimal (#175).
+    // Exponent and radix literals print as plain decimal within the positional range (#175).
     assert_repr(&in, "1e10", "10000000000.0");
     assert_repr(&in, "2.5E-3", "0.0025");
     assert_repr(&in, "0xFF", "255");
     assert_repr(&in, "-0b1010", "-10");
     assert_repr(&in, "0o17", "15");
     assert_repr(&in, "(+ 0x10 1)", "17");
+    // Shortest even at a power of two, where the nearest 16-digit decimal
+    // misses but its neighbour reads back: 2^-24 needs 16 digits, not 17.
+    assert_repr(&in, "0.000000059604644775390625", "5.960464477539063e-8");
+    assert_repr(&in, "(/ 1.0 16777216.0)", "5.960464477539063e-8");
+    // Positional from 1e-6 up to below 1e21, exponent form outside, as in
+    // JavaScript (#325 Q1): one leading digit, no "+", no ".0" (the exponent
+    // keeps it a float), and the sign in front.
+    assert_repr(&in, "1e21", "1e21");
+    assert_repr(&in, "-1e21", "-1e21");
+    assert_repr(&in, "1.5e21", "1.5e21");
+    assert_repr(&in, "999999999999999900000.0", "999999999999999900000.0");
+    assert_repr(&in, "-999999999999999900000.0", "-999999999999999900000.0");
+    assert_repr(&in, "100000000000000000000.0", "100000000000000000000.0");
+    assert_repr(&in, "1e22", "1e22");
+    assert_repr(&in, "123e20", "1.23e22");
+    assert_repr(&in, "0.000001", "0.000001");
+    assert_repr(&in, "-0.000001", "-0.000001");
+    assert_repr(&in, "0.0000015", "0.0000015");
+    assert_repr(&in, "0.00000099", "9.9e-7");
+    // The doubles either side of each boundary
+    assert_repr(&in, "0.0000009999999999999997", "9.999999999999997e-7");
+    assert_repr(&in, "0.0000010000000000000002", "0.0000010000000000000002");
+    assert_repr(&in, "999999999999999900000.0", "999999999999999900000.0");
+    assert_repr(&in, "1.0000000000000001e21", "1.0000000000000001e21");
+    assert_repr(&in, "1e-7", "1e-7");
+    assert_repr(&in, "-1.5e-7", "-1.5e-7");
+    assert_repr(&in, "1e308", "1e308");
+    assert_repr(&in, "1.7976931348623157e308", "1.7976931348623157e308");
+    assert_repr(&in, "-1.7976931348623157e308", "-1.7976931348623157e308");
+    assert_repr(&in, "2.2250738585072014e-308", "2.2250738585072014e-308");
+    assert_repr(&in, "5e-324", "5e-324");
+    assert_repr(&in, "-5e-324", "-5e-324");
+    assert_repr(&in, "-0.0", "-0.0");
+    assert_repr(&in, "(* 1e200 1e200)", "inf");
+    // Each reads back as the same float, on both sides of both boundaries
+    const char *edges[] = {
+        "1e21", "-1e21", "999999999999999900000.0", "1.0000000000000001e21", "0.000001", "0.0000009999999999999997",
+        "0.0000010000000000000002", "-1e-7", "5e-324", "-5e-324", "1.7976931348623157e308", "1e-300",
+    };
+    for (size_t i = 0; i < sizeof edges / sizeof *edges; i++) {
+        ck_assert_msg(roundtrips(&in, edges[i]), "round trip failed for %s", edges[i]);
+        char src[256];
+        snprintf(src, sizeof src, "(is-float (read (repr %s)))", edges[i]);
+        ck_assert_msg(run_true(&in, src), "not read back as a float: %s", edges[i]);
+    }
     interp_free(&in);
 }
 END_TEST
@@ -676,12 +736,12 @@ START_TEST(test_string_every_type)
     ASSERT_STR(&in, "(string 0.1)", "0.1");
     ASSERT_STR(&in, "(string 3.0)", "3.0");
     ASSERT_STR(&in, "(string -0.0)", "-0.0");
-    ASSERT_STR(&in, "(string (/ 1.0 3.0))", "0.33333334");
-    ASSERT_STR(&in, "(string (/ 1.0 100000000.0))", "0.00000001");
-    ASSERT_STR(&in, "(string 123456789.0)", "123456790.0");
+    ASSERT_STR(&in, "(string (/ 1.0 3.0))", "0.3333333333333333");
+    ASSERT_STR(&in, "(string (/ 1.0 100000000.0))", "1e-8");
+    ASSERT_STR(&in, "(string 123456789.0)", "123456789.0");
     // inf is spelled the same on every platform (floats are never NaN, #218)
-    ASSERT_STR(&in, "(string (* 100000000000000000000000000000000000000.0 100000000000000000000000000000000000000.0))", "inf");
-    ASSERT_STR(&in, "(string (- (* 100000000000000000000000000000000000000.0 100000000000000000000000000000000000000.0)))", "-inf");
+    ASSERT_STR(&in, "(string (* 1e200 1e200))", "inf");
+    ASSERT_STR(&in, "(string (- (* 1e200 1e200)))", "-inf");
     // booleans, nil, missing
     ASSERT_STR(&in, "(string true false)", "truefalse");
     ASSERT_STR(&in, "(string nil)", "()");

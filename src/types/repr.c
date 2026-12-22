@@ -1,6 +1,7 @@
 #include "types/repr.h"
 #include <ctype.h>
 #include <math.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -14,17 +15,55 @@
 
 static UT_string *repr_internal(Value *val, UT_string *out);
 
+// Does the decimal m * 10^e read back as exactly `f` (its magnitude)? The text
+// has no decimal point, so the C locale never matters.
+static bool decimal_reads_as(unsigned long long m, int e, double f) {
+    char buf[48];
+    snprintf(buf, sizeof buf, "%llue%d", m, e);
+    return strtod(buf, NULL) == f;
+}
+
+// Find the fewest significant digits that read back as `f` (positive, finite,
+// nonzero): `digits` gets them, without trailing zeros, and the return value
+// is the decimal point's position, so f = 0.<digits> * 10^point. For each
+// precision p, "%.*e" gives the nearest p-digit decimal. That can miss when f
+// is a power of two, whose rounding interval is narrower below than above:
+// the nearest decimal falls outside on the narrow side while the next one up
+// is inside. Any p-digit decimal that reads back is the nearest one or its
+// neighbour on the other side of f, so trying both neighbours makes the
+// result truly shortest. 17 significant digits always suffice for a double.
+static int shortest_digits(double f, char digits[24]) {
+    unsigned long long m = 0;
+    int e = 0, precision;
+    for (precision = 1; precision <= 17; precision++) {
+        char buf[64];
+        snprintf(buf, sizeof buf, "%.*e", precision - 1, f);
+        m = 0;
+        const char *p = buf;
+        for (; *p && *p != 'e' && *p != 'E'; p++) {
+            if (*p >= '0' && *p <= '9') m = m * 10 + (unsigned long long)(*p - '0');
+        }
+        e = atoi(p + 1) - (precision - 1);  // f ~ m * 10^e
+        if (precision == 17 || decimal_reads_as(m, e, f)) break;
+        if (decimal_reads_as(m - 1, e, f)) { m -= 1; break; }
+        if (decimal_reads_as(m + 1, e, f)) { m += 1; break; }
+    }
+    while (m % 10 == 0) { m /= 10; e++; }  // m > 0, since f != 0
+    int n = snprintf(digits, 24, "%llu", m);
+    return n + e;
+}
+
 // Print a float as the shortest decimal text that reads back to the identical
-// float (#74). Lyra floats are 32-bit, so 9 significant digits always suffice.
-// The reader accepts exponents and 0x/0o/0b ints (#175), but repr always
-// prints plain decimal: the digits are laid out positionally (never an
-// exponent), and a whole number keeps a ".0" so it reads back as a float, not
-// an int. The digits come from "%.*e" and are
-// collected by hand, so the C locale's decimal point never matters. Infinity
-// prints as "inf" and "-inf" on every platform, the reader's literals. Lyra
-// floats are never NaN (#218; make_float asserts it), but should one slip
-// through it prints as "nan" rather than the platform's "-nan(ind)" or "-nan".
-static void repr_float(float f, UT_string *out) {
+// float (#74). Lyra floats are IEEE 754 binary64 (C double, #325).
+// The layout follows JavaScript's Number::toString (#325, Q1): positional
+// digits for magnitudes from 1e-6 up to below 1e21, where a whole number keeps
+// a ".0" so it reads back as a float, not an int; outside that range,
+// exponent form, "1e21", "1.5e-7", "5e-324", with no "+" and no ".0", since
+// the exponent alone makes the reader produce a float. Infinity prints as
+// "inf" and "-inf" on every platform, the reader's literals. Lyra floats are
+// never NaN (#218; make_float asserts it), but should one slip through it
+// prints as "nan" rather than the platform's "-nan(ind)" or "-nan".
+static void repr_float(double f, UT_string *out) {
     if (isnan(f)) {
         utstring_printf(out, "nan");
         return;
@@ -33,32 +72,27 @@ static void repr_float(float f, UT_string *out) {
         utstring_printf(out, f < 0 ? "-inf" : "inf");
         return;
     }
-    char buf[64];
-    for (int precision = 1; precision <= 9; precision++) {
-        snprintf(buf, sizeof buf, "%.*e", precision - 1, f);
-        if (precision == 9 || strtof(buf, NULL) == f) break;
-    }
-    char digits[16];
-    size_t ndigits = 0;
-    const char *p = buf;
-    if (*p == '-') p++;
-    for (; *p && *p != 'e' && *p != 'E'; p++) {
-        if (*p >= '0' && *p <= '9' && ndigits < sizeof digits - 1) digits[ndigits++] = *p;
-    }
-    digits[ndigits] = '\0';
-    int exp10 = (*p == 'e' || *p == 'E') ? atoi(p + 1) : 0;
-    int point = exp10 + 1;  // digits before the decimal point
-
     if (signbit(f)) utstring_printf(out, "-");
     if (f == 0) {
         utstring_printf(out, "0.0");
+        return;
+    }
+    char digits[24];
+    int point = shortest_digits(fabs(f), digits);  // f = 0.<digits> * 10^point
+    int ndigits = (int)strlen(digits);
+
+    if (point > 21 || point <= -6) {
+        // Exponent form: d[.ddd]e<exp>, for |f| >= 1e21 or |f| < 1e-6
+        utstring_printf(out, "%c", digits[0]);
+        if (ndigits > 1) utstring_printf(out, ".%s", digits + 1);
+        utstring_printf(out, "e%d", point - 1);
     } else if (point <= 0) {
         utstring_printf(out, "0.");
         for (int i = 0; i < -point; i++) utstring_printf(out, "0");
         utstring_printf(out, "%s", digits);
-    } else if ((size_t)point >= ndigits) {
+    } else if (point >= ndigits) {
         utstring_printf(out, "%s", digits);
-        for (int i = 0; i < point - (int)ndigits; i++) utstring_printf(out, "0");
+        for (int i = 0; i < point - ndigits; i++) utstring_printf(out, "0");
         utstring_printf(out, ".0");
     } else {
         utstring_printf(out, "%.*s.%s", point, digits, digits + point);
