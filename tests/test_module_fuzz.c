@@ -1199,9 +1199,9 @@ START_TEST(test_paths_normalize_like_model_long)
 END_TEST
 
 // ---- Loading near the end of the stack -----------------------------------------
-// Every module load parses the module and runs the prelude, which parses
-// Lyra source too; with the stack nearly used up, the parser's own guard can
-// trip inside either. Whatever the stack left, loading must either work or
+// Every module load parses the module (and used to run the prelude, which
+// parses Lyra source too, until #346 shared it); with the stack nearly used
+// up, the parser's own guard can trip inside the parse. Whatever the stack left, loading must either work or
 // panic with the stack-overflow message: never crash, and never call a good
 // file unparseable. The stack is shrunk by raising the guard's limit (as
 // test_eval's TailCalls do), over a sweep of budgets fine enough to land
