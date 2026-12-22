@@ -12,6 +12,7 @@
 #include "types/symbol.h"
 #include "types/srcpos.h"
 #include "gc/gc.h"
+#include "panic/exec_context.h"
 #include "test_support.h"
 
 START_TEST(test_parse_integer)
@@ -573,8 +574,9 @@ static char *nested_source(char open, const char *atom, char close, int depth) {
     return buf;
 }
 
-// Nesting deeper than the C stack allows is a parse error (the stack guard,
-// stack_guard.h), not a crash. The parser recurses once per '(' and per
+// Nesting deeper than the C stack allows is PARSE_TOO_DEEP (the stack guard,
+// stack_guard.h), not a crash, and not PARSE_ERROR or PARSE_INCOMPLETE. The
+// parser recurses once per '(' and per
 // quote shorthand, so both are covered. The depth comes from the real stack
 // (test_support.h). A fixed depth has to clear the biggest stack any
 // platform gives: one quote level costs the parser only a small frame, so
@@ -588,17 +590,19 @@ START_TEST(test_parse_nesting_too_deep_is_error)
 
     char *parens = nested_source('(', "1", ')', deep);
     parse_source_init(&src, parens, strlen(parens));
-    ck_assert_int_eq(next_status(&gc, &src), PARSE_ERROR);
+    ck_assert_int_eq(next_status(&gc, &src), PARSE_TOO_DEEP);
+    ck_assert(parse_text_too_deep(&src));
+    ck_assert_int_eq((int)src.too_deep_line, 1);
     free(parens);
 
     char *unclosed = nested_source('(', "", 0, deep);
     parse_source_init(&src, unclosed, strlen(unclosed));
-    ck_assert_int_eq(next_status(&gc, &src), PARSE_ERROR);
+    ck_assert_int_eq(next_status(&gc, &src), PARSE_TOO_DEEP);
     free(unclosed);
 
     char *quotes = nested_source('\'', "x", 0, deep);
     parse_source_init(&src, quotes, strlen(quotes));
-    ck_assert_int_eq(next_status(&gc, &src), PARSE_ERROR);
+    ck_assert_int_eq(next_status(&gc, &src), PARSE_TOO_DEEP);
     free(quotes);
 
     // Moderate nesting still parses, and so does anything after a failure
@@ -610,6 +614,40 @@ START_TEST(test_parse_nesting_too_deep_is_error)
     while (v->type == TYPE_CONS) { v = list_head(v); depth++; }
     ck_assert_int_eq(depth, 200);
     ck_assert_int_eq(v->data.as_int, 1);
+    gc_free_all(&gc);
+}
+END_TEST
+
+// With the stack already used up by the caller, even a flat form is
+// PARSE_TOO_DEEP: the status says the stack ran out, not that the text is
+// bad, so a caller reading code it knows is good can panic with the
+// stack-overflow message instead of calling it unparseable (#316). The guard
+// is made to trip at once by raising its limit above this frame.
+START_TEST(test_parse_out_of_stack_is_too_deep)
+{
+    GC gc;
+    gc_init(&gc);
+    ParseSource src;
+    const char *texts[] = {"(+ 1 2)", "'x", "7"};
+    for (size_t i = 0; i < sizeof texts / sizeof texts[0]; i++) {
+        uintptr_t saved = exec_context_current()->stack_guard_limit;
+        char probe;
+        exec_context_current()->stack_guard_limit = (uintptr_t)&probe + 4096;
+        parse_source_init(&src, texts[i], strlen(texts[i]));
+        ParseStatus status = next_status(&gc, &src);
+        exec_context_current()->stack_guard_limit = saved;
+        ck_assert_msg(status == PARSE_TOO_DEEP, "%s: status %d", texts[i], (int)status);
+        // Out of stack at once is the caller's doing, not the text's
+        ck_assert_msg(!parse_text_too_deep(&src), "%s: depth %zu", texts[i], src.too_deep_depth);
+    }
+
+    // With the stack back, the same text reads
+    const char *text = "(+ 1 2) 'x 7";
+    parse_source_init(&src, text, strlen(text));
+    ck_assert_int_eq(next_status(&gc, &src), PARSE_OK);
+    ck_assert_int_eq(next_status(&gc, &src), PARSE_OK);
+    ck_assert_int_eq(next_status(&gc, &src), PARSE_OK);
+    ck_assert_int_eq(next_status(&gc, &src), PARSE_EOF);
     gc_free_all(&gc);
 }
 END_TEST
@@ -1164,6 +1202,7 @@ Suite *parser_suite(void)
     tcase_add_test(tc_core, test_parse_int_out_of_range);
     tcase_add_test(tc_core, test_parse_nul_outside_string_is_error);
     tcase_add_test(tc_core, test_parse_nesting_too_deep_is_error);
+    tcase_add_test(tc_core, test_parse_out_of_stack_is_too_deep);
     tcase_add_test(tc_core, test_parse_radix_integers);
     tcase_add_test(tc_core, test_parse_radix_out_of_range);
     tcase_add_test(tc_core, test_parse_float_exponent);
