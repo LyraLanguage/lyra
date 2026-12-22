@@ -6,7 +6,7 @@
 // (1 vs "1") don't collide by construction.
 //
 //   int      tag, the value as a 64-bit word
-//   float    tag, the 32 bits as a 64-bit word, with -0.0 as 0.0 (they're
+//   float    tag, its 64 bits (IEEE 754 binary64), with -0.0 as 0.0 (they're
 //            equal). Floats are never NaN (#218), so this is total.
 //   boolean  tag, one byte
 //   string   tag, all the bytes, NULs included (values_equal compares
