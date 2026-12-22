@@ -9,6 +9,7 @@
 - **Regenerate the reference after changing any doc:** `lyra doc --markdown docs/reference`. `cli_process_test` and `.claude/bin/check.py` fail if the committed copy differs.
 - **Text format:** a one-line summary ending in a period, a blank line, then detail. Paragraphs are separated by blank lines, `- ` starts a list item, backticks mark code. Don't pre-wrap lines: the terminal printer wraps at 80 columns and Markdown reflows. Backticked text that exactly names a documented binding becomes a link in the reference.
 - **Kinds:** `function`; `macro` (derived); `special form` (an intrinsic macro or an evaluator form); `value` (anything else bound); `literal` (reader syntax for a value, never bound: `true`, `nil`, `inf`, ...).
+- **Which names are listed:** `--all` and the reference list the bindings of the prelude's root, so user code never shows up there. A "Did you mean" suggestion searches every frame from the caller's up to the root (`all_names`), so at the REPL it offers the session's own names too, since user code runs in a frame under the root (#286).
 - **GC:** lookup and printing allocate strings and lists, so follow the rooting rule in [../gc/README.md](../gc/README.md#the-rooting-rule).
 
 ## How it works
