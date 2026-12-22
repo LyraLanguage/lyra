@@ -10,6 +10,7 @@
 #include "types/list.h"
 #include "types/srcpos.h"
 #include "types/symbol.h"
+#include "reader/parser.h"
 #include "doc/doc.h"
 #include <stdio.h>
 #include <string.h>
@@ -299,14 +300,15 @@ static void walk_template(GC *gc, Closure *closure, Scan *scope, Value *tmpl, in
     gc_root_restore(gc, roots);
 }
 
-// The value a binder `symbol` puts in a scope's name list: the symbol, or
-// for `*rest` a marker named `rest` (as process_params makes).
-static Value *binder_name(GC *gc, Value *symbol) {
-    UT_string *key = symbol->data.as_symbol;
-    if (utstring_len(key) > 1 && utstring_body(key)[0] == '*') {
-        return make_variadic_marker(gc, symbol_key_suffix(gc, key, 1));
+// Push the name `name` binds onto `*names`, if it is a symbol. A rest
+// parameter or pattern `*x` reads as the spread form `(%spread x)` (#295)
+// and binds `x`; a symbol spelled `@"*x"` is an ordinary name.
+static void add_binder(GC *gc, Value *name, Value **names) {
+    if (reader_is_spread(name)) {
+        if (list_length(name) != 2) return;  // malformed: reported when it is evaluated
+        name = list_index(name, 1);
     }
-    return symbol;
+    if (name->type == TYPE_SYMBOL) *names = gc_alloc_cons_value(gc, name, *names);
 }
 
 // Push onto `*names` (rooted by the caller) the names the parameter list
@@ -318,11 +320,10 @@ static void add_param_names(GC *gc, Value *params, Value **names) {
     GC_ROOT(gc, params);
     for (; params->type == TYPE_CONS && !is_nil(params); params = list_tail(params)) {
         Value *param = list_head(params);
-        if (param->type == TYPE_CONS) {
-            add_param_names(gc, param, names);
-        } else if (param->type == TYPE_SYMBOL) {
-            Value *name = binder_name(gc, param);
-            *names = gc_alloc_cons_value(gc, name, *names);
+        if (param->type == TYPE_CONS && !is_nil(param) && !reader_is_spread(param)) {
+            add_param_names(gc, param, names);  // destructuring
+        } else {
+            add_binder(gc, param, names);
         }
     }
     gc_root_restore(gc, roots);
@@ -333,9 +334,8 @@ static void add_param_names(GC *gc, Value *params, Value **names) {
 // quoted literals bind nothing.
 static void add_pattern_names(GC *gc, Value *pattern, Value **names) {
     stack_guard_check();
-    if (pattern->type == TYPE_SYMBOL) {
-        Value *name = binder_name(gc, pattern);
-        *names = gc_alloc_cons_value(gc, name, *names);
+    if (pattern->type == TYPE_SYMBOL || reader_is_spread(pattern)) {
+        add_binder(gc, pattern, names);
         return;
     }
     if (pattern->type != TYPE_CONS || is_nil(pattern)) return;
@@ -362,7 +362,7 @@ static void walk_pattern(GC *gc, Closure *closure, Scan *scope, Value *pattern) 
         if (list_length(pattern) == 2) walk(gc, closure, scope, list_index(pattern, 1));
         return;
     }
-    if (symbol_is(head, "unquote-splicing") || form_is(pattern, "quote", 1)) return;
+    if (symbol_is(head, "unquote-splicing") || form_is(pattern, "quote", 1) || reader_is_spread(pattern)) return;
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, pattern);
     for (; pattern->type == TYPE_CONS && !is_nil(pattern); pattern = list_tail(pattern)) {
@@ -485,11 +485,8 @@ static void walk_special_form(GC *gc, Closure *closure, Scan *scope, Callable *f
         case SYNTAX_LAMBDA:
             if (args->type == TYPE_CONS && !is_nil(args)) {
                 Value *params = list_head(args);
-                if (params->type == TYPE_SYMBOL) {
-                    names = gc_alloc_cons_value(gc, binder_name(gc, params), NIL);
-                } else {
-                    add_param_names(gc, params, &names);
-                }
+                // `(lambda *xs ...)` panics when it is evaluated; bind nothing
+                if (!reader_is_spread(params)) add_param_names(gc, params, &names);
                 walk_body(gc, closure, scope, names, "a parameter", list_tail(args));
             }
             break;

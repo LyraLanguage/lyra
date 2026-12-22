@@ -368,6 +368,11 @@ START_TEST(test_local_bindings_shadow)
     assert_fresh_repr("(fn f (bad) (bad 1)) (f list)", "(1)");
     assert_fresh_repr("(fn f ((a bad)) (bad a)) (f (list 1 list))", "(1)");
     assert_fresh_repr("(fn f (*bad) bad (if true 1 (bad))) (f)", "1");
+    // A rest parameter `*bad` reads as (%spread bad) (#295) and binds `bad`
+    assert_fresh_repr("(fn f (a *bad) (if true bad (bad))) (f 1 2 3)", "(2 3)");
+    assert_fresh_repr("((lambda (*bad) (if true bad (bad))) 4 5)", "(4 5)");
+    // ...but a symbol spelled @\"*bad\" is an ordinary name, not `bad`
+    assert_fresh_panics("(fn f (@\"*bad\") (bad))", BAD);
     assert_fresh_repr("(let ((bad list)) (bad 2))", "(2)");
     assert_fresh_repr("(fn f (bad) (lambda () (bad 3))) ((f list))", "(3)");
     // A body's definition covers the whole body, so an earlier nested call
@@ -388,6 +393,24 @@ START_TEST(test_local_bindings_shadow)
     assert_fresh_repr("(fn f (quote) (quote (bad))) (f list)", "(bad)");
     // The shadowing ends with its scope
     assert_fresh_panics("(fn f (bad) 1) (fn g () (bad))", BAD);
+}
+END_TEST
+
+// A spread argument `*xs` (#295) is an expression: a macro call in it is
+// expanded with the function. (`*(` is a read error, so the spread form is
+// written out as the reader would make it.)
+START_TEST(test_spread_arguments)
+{
+    assert_fresh_panics("(fn f () (list 1 (%spread (bad))))", BAD);
+    assert_fresh_repr("(define-macro pair (lambda (x) `(list ,x ,x)))\n"
+                      "(fn f () (list 0 (%spread (pair 1))))\n"
+                      "(define-macro pair (lambda (x) `(list ,x)))\n"
+                      "(f)",
+                      "(0 1 1)");
+    // The usual spelling, through a name
+    assert_fresh_repr("(fn f (xs) (list 0 *xs)) (f (list 1 2))", "(0 1 2)");
+    // A rest pattern binds its name, which shadows the macro in the clause
+    assert_fresh_repr("(fn f (v) (match v ((*bad) (if true bad (bad))))) (f '(1 2))", "(1 2)");
 }
 END_TEST
 
@@ -512,6 +535,7 @@ static Suite *eager_suite(void) {
     tcase_add_test(walker, test_dict_pairs);
     tcase_add_test(walker, test_expression_positions);
     tcase_add_test(walker, test_local_bindings_shadow);
+    tcase_add_test(walker, test_spread_arguments);
     tcase_add_test(walker, test_eval_entry_points);
     tcase_add_test(walker, test_module_files);
     tcase_add_test(walker, test_walker_knows_every_special_form);
