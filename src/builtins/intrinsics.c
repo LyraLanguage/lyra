@@ -40,9 +40,10 @@ static void pattern_bind_vars(GC *gc, Closure *closure, Value *pattern, Value *v
 static void expect_arity(const char *name, Value *args, int n);
 
 // Binding a literal (#93). `true`, `false`, `nil`, `inf` and `-inf` read as
-// values, not symbols, so a binding form meets the value itself. A symbol
-// spelled like a reserved word (the rest name of `*true`, or `@"true"`) is
-// refused too: the bare word could never refer to it.
+// values, not symbols, so a binding form meets the value itself (the rest
+// name of `*true` too, which reads as `(%spread true)`). A symbol spelled like
+// a reserved word (`@"true"`) is refused too: the bare word could never refer
+// to it.
 static void reject_reserved_key(const char *key, size_t len, void *ctx) {
     (void)ctx;
     if (!reader_is_reserved_word(key, len)) return;
@@ -63,8 +64,31 @@ void reject_literal_binding(Value *target) {
     }
 }
 
+// The name a rest parameter or rest pattern `*x` (a spread form, #295)
+// binds: `x`, which must be a symbol and not a literal. `what` is
+// "parameter" or "pattern", for the messages.
+static Value *spread_binding_name(GC *gc, Value *spread, const char *what) {
+    Value *name = spread_operand(spread);
+    reject_literal_binding(name);
+    if (name->type != TYPE_SYMBOL) {
+        lyra_panic("invalid rest %s *%s: a rest %s is a name", what,
+                   utstring_body(repr(gc, name)), what);
+    }
+    return name;
+}
+
+// Panic if the name `name` given to the binding form `form` is a spread
+// (`(define *x 1)`): only a parameter list or a pattern collects (#295).
+static void reject_spread_name(GC *gc, const char *form, Value *name) {
+    if (reader_is_spread(name)) {
+        lyra_panic("%s can't bind *%s: a spread can only be a function call's argument, or a "
+                   "rest parameter or pattern", form, utstring_body(repr(gc, spread_operand(name))));
+    }
+}
+
 Value *process_params(GC *gc, Value *params) {
-    // Process parameter list to convert *name to TYPE_VARIADIC_MARKER
+    // Process parameter list to convert *name, read as (%spread name), to
+    // TYPE_VARIADIC_MARKER
     Value *processed_params = NIL;
     bool seen_variadic = false;
 
@@ -91,7 +115,18 @@ Value *process_params(GC *gc, Value *params) {
             lyra_panic("internal error: null parameter in parameter list");
         }
 
-        if (param->type == TYPE_CONS && !is_nil(param)) {
+        if (reader_is_spread(param)) {
+            // A rest parameter, `*name` (#295): it must be the last one
+            Value *name = spread_binding_name(gc, param, "parameter");
+            if (!is_nil(list_tail(p))) {
+                lyra_panic("variadic parameter *%s must be the last parameter",
+                           utstring_body(repr(gc, name)));
+            }
+            // The marker shares the symbol's key, an uninterned one's serial included
+            Value *variadic_marker = make_variadic_marker(gc, name->data.as_symbol);
+            list_push(gc, variadic_marker, &processed_params);
+            seen_variadic = true;
+        } else if (param->type == TYPE_CONS && !is_nil(param)) {
             // Destructuring pattern - process and add to params
             if (seen_variadic) {
                 lyra_panic("no parameters allowed after variadic parameter");
@@ -101,35 +136,12 @@ Value *process_params(GC *gc, Value *params) {
             // Note: processed_pattern could be NIL (empty list) which is valid
             list_push(gc, processed_pattern, &processed_params);
         } else if (param->type == TYPE_SYMBOL) {
-            UT_string *sym = param->data.as_symbol;
-            const char *name = utstring_body(sym);
-
-            // `**` is reserved (for named-argument forwarding), not a rest
-            // parameter named `*name` (#280)
-            if (name[0] == '*' && name[1] == '*') {
-                lyra_panic("invalid parameter `%s`: `**` is reserved; write rest arguments as `*%s`",
-                           name, name[2] != '\0' ? name + 2 : "rest");
+            // A plain name, even one spelled with a leading `*` (`@"*x"`, or
+            // `*` itself): only the reader's spread form is a rest parameter
+            if (seen_variadic) {
+                lyra_panic("no parameters allowed after variadic parameter");
             }
-
-            // Check if parameter starts with *
-            if (name[0] == '*' && name[1] != '\0') {
-                // Variadic parameter must be last (suffix only)
-                if (!is_nil(list_tail(p))) {
-                    lyra_panic("variadic parameter *%s must be the last parameter", name + 1);
-                }
-
-                // Create variadic marker with the name (without *)
-                UT_string *rest_name = symbol_key_suffix(gc, sym, 1);  // Skip the *
-                Value *variadic_marker = make_variadic_marker(gc, rest_name);
-
-                list_push(gc, variadic_marker, &processed_params);
-                seen_variadic = true;
-            } else {
-                if (seen_variadic) {
-                    lyra_panic("no parameters allowed after variadic parameter");
-                }
-                list_push(gc, param, &processed_params);
-            }
+            list_push(gc, param, &processed_params);
         } else {
             reject_literal_binding(param);
             lyra_panic("invalid parameter: %s", utstring_body(repr(gc, param)));
@@ -214,6 +226,12 @@ Value *intrinsic_lambda(GC *gc, Closure *closure, Value *args) {
         lyra_panic("lambda expects a parameter list");
     }
 
+    if (reader_is_spread(list_head(args))) {
+        // `(lambda *xs ...)` would otherwise be the two parameters `%spread` and `xs`
+        const char *name = utstring_body(repr(gc, spread_operand(list_head(args))));
+        lyra_panic("lambda expects a parameter list, but got *%s: write (*%s) to collect every argument",
+                   name, name);
+    }
     Value *processed_params = process_params(gc, list_head(args));
     check_params_unique(processed_params);
     walk_param_names(processed_params, reject_reserved_key, NULL);
@@ -286,6 +304,7 @@ Value *check_define_args(GC *gc, Value *args) {
     // (define name value)
     expect_arity("define", args, 2);
     reject_literal_binding(list_head(args));
+    reject_spread_name(gc, "define", list_head(args));
     if (list_head(args)->type != TYPE_SYMBOL) {
         Value *name = list_head(args);
         // (define (f x) ...) is Scheme's function shorthand; point at `fn`.
@@ -302,6 +321,7 @@ Value *check_define_args(GC *gc, Value *args) {
 Value *check_define_macro_args(GC *gc, Value *args) {
     expect_arity("define-macro", args, 2);
     reject_literal_binding(list_head(args));
+    reject_spread_name(gc, "define-macro", list_head(args));
     if (list_head(args)->type != TYPE_SYMBOL) {
         lyra_panic("define-macro expects a symbol as its name, but got %s",
                    utstring_body(repr(gc, list_head(args))));
@@ -1403,7 +1423,8 @@ Value *intrinsic_list_directory(GC *gc, Closure *closure, Value *args) {
 // - Value patterns ,expr evaluate expr in match's enclosing scope and match
 //   values equal to the result (same equality as literals); they bind nothing
 // - Symbol '_' matches anything (wildcard, not bound)
-// - Symbol starting with '*' matches remaining list elements (variadic)
+// - A rest pattern *name, read as (%spread name), matches the remaining list
+//   elements (variadic); alone, it matches any list
 // - Other symbols match anything (variable binding)
 // - Lists match lists of same structure recursively
 // An upper bound on the names `pattern` binds (every symbol in it, even `_`
@@ -1424,6 +1445,7 @@ static size_t pattern_symbol_count(Value *pattern) {
 
 static void check_pattern_unique(Value *pattern);
 static void walk_pattern_names(Value *pattern, NameVisitor visit, void *ctx);
+static void check_pattern_spreads(GC *gc, Value *pattern);
 
 Value *intrinsic_match(GC *gc, Closure *closure, Value *args) {
     if (list_length(args) < 2) {
@@ -1435,6 +1457,7 @@ Value *intrinsic_match(GC *gc, Closure *closure, Value *args) {
     for (Value *c = list_tail(args); !is_nil(c); c = list_tail(c)) {
         Value *clause = list_head(c);
         if (clause->type == TYPE_CONS && !is_nil(clause)) {
+            check_pattern_spreads(gc, list_head(clause));
             check_pattern_unique(list_head(clause));
             walk_pattern_names(list_head(clause), reject_reserved_key, NULL);
         }
@@ -1503,23 +1526,20 @@ static const char *pattern_unquote_kind(Value *pattern) {
 
 // The names `pattern` binds, mirroring pattern_bind_vars: `_` and `*_` bind
 // nothing, `*rest` binds `rest`, value patterns (,expr) and quoted literals
-// bind nothing.
+// bind nothing. Rest patterns have been checked (check_pattern_spreads).
 static void walk_pattern_names(Value *pattern, NameVisitor visit, void *ctx) {
     if (pattern_unquote_kind(pattern) != NULL) {
         return;
     }
+    if (reader_is_spread(pattern)) {
+        pattern = list_index(pattern, 1);  // the rest name
+    }
     if (pattern->type == TYPE_SYMBOL) {
-        if (symbol_is(pattern, "_") || symbol_is(pattern, "*_")) {
+        if (symbol_is(pattern, "_")) {
             return;
         }
         UT_string *key = pattern->data.as_symbol;
-        const char *name = utstring_body(key);
-        if (name[0] == '*' && name[1] == '*') {  // reserved, as in process_params (#280)
-            lyra_panic("invalid pattern `%s`: `**` is reserved; write rest patterns as `*%s`",
-                       name, name[2] != '\0' ? name + 2 : "rest");
-        }
-        size_t skip = name[0] == '*' ? 1 : 0;
-        visit(utstring_body(key) + skip, utstring_len(key) - skip, ctx);
+        visit(utstring_body(key), utstring_len(key), ctx);
         return;
     }
     if (pattern->type != TYPE_CONS || is_nil(pattern)) {
@@ -1534,6 +1554,32 @@ static void walk_pattern_names(Value *pattern, NameVisitor visit, void *ctx) {
             continue;  // quoted literal element
         }
         walk_pattern_names(element, visit, ctx);
+    }
+}
+
+// Panic unless every rest pattern `*x` in `pattern` names a symbol (#295):
+// `*true` is a literal, as in a parameter list (spread_binding_name). The
+// same walk as walk_pattern_names.
+static void check_pattern_spreads(GC *gc, Value *pattern) {
+    if (pattern_unquote_kind(pattern) != NULL) {
+        return;
+    }
+    if (reader_is_spread(pattern)) {
+        spread_binding_name(gc, pattern, "pattern");
+        return;
+    }
+    if (pattern->type != TYPE_CONS || is_nil(pattern)) {
+        return;
+    }
+    if (symbol_is(list_head(pattern), "quote") && list_length(pattern) == 2) {
+        return;  // standalone quoted literal
+    }
+    for (Value *p = pattern; !is_nil(p); p = list_tail(p)) {
+        Value *element = list_head(p);
+        if (element->type == TYPE_CONS && !is_nil(element) && symbol_is(list_head(element), "quote")) {
+            continue;  // quoted literal element
+        }
+        check_pattern_spreads(gc, element);
     }
 }
 
@@ -1572,17 +1618,13 @@ static bool pattern_matches_impl(GC *gc, Closure *closure, Value *pattern, Value
         }
     }
 
-    // Wildcard matches anything
+    // A rest pattern on its own, `*xs`: the value must be a list (or nil)
+    if (reader_is_spread(pattern)) {
+        return value->type == TYPE_CONS;
+    }
+
+    // A symbol (or the wildcard `_`) matches anything
     if (pattern->type == TYPE_SYMBOL) {
-        const char *sym = utstring_body(pattern->data.as_symbol);
-        if (symbol_is(pattern, "_")) {
-            return true;  // Wildcard
-        }
-        if (sym[0] == '*') {
-            // Variadic pattern - value must be a list (or nil)
-            return value->type == TYPE_CONS || is_nil(value);
-        }
-        // Regular symbol - matches anything (variable binding)
         return true;
     }
 
@@ -1618,18 +1660,13 @@ static bool pattern_matches_impl(GC *gc, Closure *closure, Value *pattern, Value
             }
         }
 
-        // Check for variadic pattern
-        if (pattern_head->type == TYPE_SYMBOL) {
-            const char *sym = utstring_body(pattern_head->data.as_symbol);
-            if (sym[0] == '*') {
-                // Variadic matches rest of list - must be last in pattern
-                Value *pattern_tail = list_tail(pattern);
-                if (!is_nil(pattern_tail)) {
-                    lyra_panic("match: variadic pattern must be last");
-                }
-                // Value must be a list (already checked above)
-                return true;
+        // A rest pattern, `*rest`, matches the rest of the list, and must be last
+        if (reader_is_spread(pattern_head)) {
+            if (!is_nil(list_tail(pattern))) {
+                lyra_panic("match: variadic pattern must be last");
             }
+            // Value must be a list (already checked above)
+            return true;
         }
 
         // Regular list matching - both must have same structure
@@ -1666,20 +1703,15 @@ static void pattern_bind_vars(GC *gc, Closure *closure, Value *pattern, Value *v
         }
     }
 
+    // A rest pattern on its own, `*xs`, binds `xs` to the whole (list) value
+    if (reader_is_spread(pattern)) {
+        pattern = list_index(pattern, 1);
+    }
+
     // Wildcard and literal patterns don't bind
     if (pattern->type == TYPE_SYMBOL) {
-        const char *sym = utstring_body(pattern->data.as_symbol);
         if (symbol_is(pattern, "_")) {
             return;  // Wildcard - don't bind
-        }
-        if (sym[0] == '*') {
-            // Variadic pattern - bind to remaining list
-            if (!symbol_is(pattern, "*_")) {
-                // Bind under the name without the *
-                set_param(gc, closure, symbol_key_suffix(gc, pattern->data.as_symbol, 1), value);
-            }
-            // else *_ is a wildcard variadic - don't bind
-            return;
         }
         // Regular symbol - bind variable
         set_param(gc, closure, pattern->data.as_symbol, value);
@@ -1706,16 +1738,13 @@ static void pattern_bind_vars(GC *gc, Closure *closure, Value *pattern, Value *v
             }
         }
 
-        // Handle variadic patterns
-        if (pattern_head->type == TYPE_SYMBOL) {
-            const char *sym = utstring_body(pattern_head->data.as_symbol);
-            if (sym[0] == '*') {
-                // Bind variadic to rest of list
-                if (!symbol_is(pattern_head, "*_")) {
-                    set_param(gc, closure, symbol_key_suffix(gc, pattern_head->data.as_symbol, 1), value);
-                }
-                return;  // Variadic is last, no more to bind
+        // A rest pattern, `*rest`, binds the rest of the list (`*_` nothing)
+        if (reader_is_spread(pattern_head)) {
+            Value *name = list_index(pattern_head, 1);
+            if (!symbol_is(name, "_")) {
+                set_param(gc, closure, name->data.as_symbol, value);
             }
+            return;  // Variadic is last, no more to bind
         }
 
         // Regular list - bind head and continue with tail
