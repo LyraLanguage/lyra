@@ -28,8 +28,10 @@ is allowed for another thread's question; a trailing `**Answered:**` list is not
 checked), and the tier must be one of the three. A new PR needs --closes or --refs.
 
 --update edits an existing PR instead. The PR is --pr N if given, else the one whose
-head is the local branch's name, else the one whose head is the upstream's name
-(so a worktree branch named differently from the PR's works).
+head is the local branch's name. If that branch has no PR, nothing is pushed or
+edited: when its upstream has one, the message names it and says to rerun with
+--pr N (a worktree branch named differently from the PR's needs --pr; git can't
+tell it from `git checkout -b part2 origin/part1`, which must not update part1's PR).
 Like a new PR it first pushes HEAD (to the PR's head branch, `git push origin
 HEAD:<head>`, never forced) and checks with `git ls-remote` that origin's head is
 local HEAD (--no-push skips both). Without --closes/--refs it keeps the body's
@@ -319,23 +321,24 @@ def find_pr(pr, local):
     """The PR to update, as gh's JSON, and how it was found.
 
     --pr N wins. Else the PR whose head is the local branch's name, else the one whose
-    head is the upstream branch's name (a worktree branch named differently from the
-    PR's). The local name goes first so a branch cut from another's upstream
-    (`git checkout -b part2 origin/part1`) finds its own PR, not part1's.
+    head is the upstream branch's name. The latter is never used, only reported: a
+    worktree branch named differently from the PR's looks, to git, just like
+    `git checkout -b part2 origin/part1`, so it must be confirmed with --pr N.
     """
-    if pr:
-        tries = [(str(pr), "--pr")]
-    else:
-        tries = [(local, "local branch")] if local else []
-        up = run_ok(["git", "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"])
-        if up and up.startswith("origin/") and up != "origin/main" and up[7:] != local:
-            tries.append((up[7:], "upstream branch"))
-    for target, how in tries:
-        out = run_ok(["gh", "pr", "view", target, "--json", FIELDS])
-        if out:
-            return json.loads(out), how
-    sys.exit("open_pr: found no PR to update (tried "
-             + (", ".join(f"{t!r} ({h})" for t, h in tries) or "nothing") + "); pass --pr N.\n"
+    target, how = (str(pr), "--pr") if pr else (local, "local branch")
+    out = run_ok(["gh", "pr", "view", target, "--json", FIELDS]) if target else None
+    if out:
+        return json.loads(out), how
+    hint = ""
+    up = None if pr else run_ok(["git", "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"])
+    if up and up.startswith("origin/") and up != "origin/main" and up[7:] != local:
+        other = run_ok(["gh", "pr", "view", up[7:], "--json", FIELDS])
+        if other:
+            n = json.loads(other)["number"]
+            hint = (f"\nIts upstream {up[7:]} has PR #{n}. If that is the PR to update (a worktree "
+                    f"branch), rerun with --pr {n}; if this branch is a new part cut from it, open "
+                    "its own PR instead.")
+    sys.exit(f"open_pr: no PR for {'#' + str(pr) if pr else 'branch ' + repr(local)}.{hint}\n"
              "Nothing was pushed or changed.")
 
 
@@ -361,8 +364,8 @@ def main():
     ap.add_argument("--closes", type=int, action="append", default=[], metavar="N")
     ap.add_argument("--refs", type=int, action="append", default=[], metavar="N")
     ap.add_argument("--update", action="store_true",
-                    help="edit an existing PR (--pr N, else the PR for the local branch's name, "
-                         "else for its upstream's); without --closes/--refs the body's are kept")
+                    help="edit an existing PR (--pr N, else the PR for the local branch's name; "
+                         "a differently named worktree branch needs --pr N); without --closes/--refs the body's are kept")
     ap.add_argument("--pr", type=int, metavar="N",
                     help="with --update, the PR to edit, whatever the local branch is called; "
                          "it is pushed to that PR's head branch")

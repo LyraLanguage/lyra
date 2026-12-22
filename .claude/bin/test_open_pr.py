@@ -239,7 +239,7 @@ class FindingThePr(unittest.TestCase):
     """--update must find (and push to) the PR whatever the local branch is called (#243)."""
 
     def update(self, argv, body="intro\n\nCloses #1\nCloses #2\nRefs #3\n\nfooter", upstream="origin/pr-branch",
-               local="worktree-agent-x", prs=None):
+               local="pr-branch", prs=None):
         """Run --update. `prs` maps a branch name (or "9") to its PR's JSON fields; default: pr-branch is PR 9."""
         from unittest import mock
         calls, edits = [], []
@@ -278,22 +278,27 @@ class FindingThePr(unittest.TestCase):
             os.remove(path)
         return calls, edits
 
-    def test_branch_name_mismatch_uses_upstream_and_pushes_to_pr_head(self):
-        calls, edits = self.update([])
-        self.assertIn(["gh", "pr", "view", "pr-branch", "--json", op.FIELDS], calls)
+    def test_branch_name_mismatch_with_pr_pushes_to_pr_head(self):
+        calls, edits = self.update(["--pr", "9"], local="worktree-agent-x")
+        self.assertIn(["gh", "pr", "view", "9", "--json", op.FIELDS], calls)
         self.assertIn(["git", "push", "origin", "HEAD:refs/heads/pr-branch"], calls)
         self.assertNotIn("--force", sum(calls, []))
         self.assertIn(["git", "ls-remote", "origin", "refs/heads/pr-branch"], calls)
         self.assertEqual(len(edits), 1)
 
     def test_explicit_pr_wins_over_the_upstream(self):
-        calls, _ = self.update(["--pr", "9"])
+        calls, _ = self.update(["--pr", "9"], local="worktree-agent-x")
         self.assertIn(["gh", "pr", "view", "9", "--json", op.FIELDS], calls)
         self.assertIn(["git", "push", "origin", "HEAD:refs/heads/pr-branch"], calls)
 
-    def test_no_upstream_falls_back_to_the_local_name(self):
-        calls, _ = self.update([], upstream=None, prs={"worktree-agent-x": {}})
+    def test_local_name_finds_its_own_pr(self):
+        calls, _ = self.update([], local="worktree-agent-x", upstream=None, prs={"worktree-agent-x": {}})
         self.assertIn(["gh", "pr", "view", "worktree-agent-x", "--json", op.FIELDS], calls)
+
+    def test_worktree_branch_without_pr_is_refused_and_names_the_pr_to_pass(self):
+        with self.assertRaises(SystemExit) as cm:
+            self.update([], local="worktree-agent-x")  # tracks origin/pr-branch, which has PR 9
+        self.assertIn("rerun with --pr 9", str(cm.exception))
 
     def test_local_branch_name_is_tried_before_the_upstream(self):
         # `git checkout -b part2 origin/part1`: part2's own PR must win over part1's
@@ -303,13 +308,17 @@ class FindingThePr(unittest.TestCase):
         self.assertIn(["git", "push", "-u", "origin", "part2"], calls)
         self.assertNotIn(["git", "push", "origin", "HEAD:refs/heads/part1"], calls)
 
-    def test_part2_without_a_pr_of_its_own_says_which_pr_it_is_updating(self):
+    def test_part2_without_a_pr_of_its_own_never_touches_part1s_pr(self):
         from unittest import mock
-        err = io.StringIO()
-        with mock.patch.object(sys, "stderr", err):
+        pushed = []
+        with mock.patch.object(op, "push_and_verify", lambda *a: pushed.append(a)), \
+                self.assertRaises(SystemExit) as cm:
             self.update([], local="part2", upstream="origin/part1",
                         prs={"part1": {"headRefName": "part1", "number": 1}})
-        self.assertIn("updating PR #1 (head part1, found by upstream branch)", err.getvalue())
+        self.assertEqual(pushed, [])
+        self.assertIn("no PR for branch 'part2'", str(cm.exception))
+        self.assertIn("--pr 1", str(cm.exception))
+        self.assertIn("Nothing was pushed", str(cm.exception))
 
     def test_origin_main_upstream_falls_back_to_local_name_and_never_to_main(self):
         calls, _ = self.update([], local="feat", upstream="origin/main",
@@ -320,7 +329,7 @@ class FindingThePr(unittest.TestCase):
     def test_no_pr_found_is_a_clean_error_before_any_push(self):
         with self.assertRaises(SystemExit) as cm:
             self.update([], prs={})
-        self.assertIn("found no PR", str(cm.exception))
+        self.assertIn("no PR for", str(cm.exception))
 
     def test_fork_pr_is_refused(self):
         with self.assertRaises(SystemExit) as cm:
