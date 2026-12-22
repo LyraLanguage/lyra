@@ -1,18 +1,20 @@
 // Number-literal fuzzing against a reference model (#175, PR #186). Digit-heavy
-// tokens (prefixes, separators, signs, dots, exponents, junk, int32 and float32
+// tokens (prefixes, separators, signs, dots, exponents, junk, int32 and double
 // edges) are glued to parens, strings, comments, quote characters and
 // whitespace, run through parse_next, and compared with an independent model of
 // the decided rules:
 //   * 0x/0o/0b lower-case prefixes only; hex digits and e/E either case
 //   * '_' only between two digits, in every digit run
-//   * an exponent or a '.' makes a float (strtof semantics, bit for bit);
+//   * an exponent or a '.' makes a float, a double (strtod semantics, bit for
+//     bit, #325);
 //     float overflow is +-inf, underflow 0.0
 //   * '-' prefix allowed on every form (-0xFF is accepted; decided, #186 Q4)
 //   * an int outside int32 is an error; leading zeros on a decimal int are an
 //     error (00.5 is fine)
 //   * a token starting with a digit, or '-' and a digit, must be a well-formed
 //     number or it is a syntax error
-//   * repr prints plain decimal and `read (repr v)` gives v back
+//   * repr prints plain decimal (exponent form below 1e-6 and from 1e21 up,
+//     #325) and `read (repr v)` gives v back
 // What is compared: accept vs reject, the final parse status, the number of
 // forms, every number in every form (in order), the error kind (read from the
 // diagnostic text) and the line/column it names. Seeded; the seed and the input
@@ -133,7 +135,7 @@ typedef struct {
     Kind kind;
     bool is_float;
     int ival;
-    uint32_t fbits;
+    uint64_t fbits;  // the double's bits
 } Num;
 
 static int digit_value(int c) {
@@ -206,9 +208,9 @@ static Num model_number(const char *t, size_t tn) {
         char *clean = malloc(tn + 1), *w = clean;
         for (size_t i = 0; i < tn; i++) if (t[i] != '_') *w++ = t[i];
         *w = 0;
-        float f = strtof(clean, NULL);
+        double f = strtod(clean, NULL);
         free(clean);
-        memcpy(&r.fbits, &f, 4);
+        memcpy(&r.fbits, &f, sizeof r.fbits);
         r.kind = K_OK;
         return r;
     }
@@ -361,7 +363,7 @@ static void flatten(Value *v, Flat *f) {
         f->count++;
     } else if (v->type == TYPE_FLOAT) {
         f->n[f->count].kind = K_OK; f->n[f->count].is_float = true;
-        memcpy(&f->n[f->count].fbits, &v->data.as_float, 4);
+        memcpy(&f->n[f->count].fbits, &v->data.as_float, sizeof f->n[f->count].fbits);
         f->count++;
     }
 }
@@ -393,7 +395,7 @@ static bool same_num(const Num *a, const Num *b) {
     return a->is_float == b->is_float && (a->is_float ? a->fbits == b->fbits : a->ival == b->ival);
 }
 static void show_num(char *dst, size_t cap, const Num *n) {
-    if (n->is_float) { float f; memcpy(&f, &n->fbits, 4); snprintf(dst, cap, "float %.9g (bits %08x)", (double)f, (unsigned)n->fbits); }
+    if (n->is_float) { double f; memcpy(&f, &n->fbits, sizeof f); snprintf(dst, cap, "float %.17g (bits %016llx)", f, (unsigned long long)n->fbits); }
     else snprintf(dst, cap, "int %d", n->ival);
 }
 
@@ -408,7 +410,8 @@ static void check_round_trip(GC *gc, Value *v, const Num *want, const char *ctx)
     char shown[200];
     escaped(shown, sizeof shown, (const unsigned char *)t, tl);
 
-    // plain decimal: -?digits, or -?digits.digits for floats (inf has no reader syntax: unsettled)
+    // plain decimal: -?digits, or -?digits.digits for floats, or exponent form
+    // for very large and small floats; inf and -inf print as the reader's literals
     bool inf = (strcmp(t, "inf") == 0 || strcmp(t, "-inf") == 0);
     if (inf) {
         ck_assert_msg(want->is_float, "%s: repr of an int is %s", ctx, shown);
@@ -422,11 +425,32 @@ static void check_round_trip(GC *gc, Value *v, const Num *want, const char *ctx)
     while (i < tl && t[i] >= '0' && t[i] <= '9') i++;
     ck_assert_msg(i > d0, "%s: repr is not plain decimal: %s", ctx, shown);
     if (want->is_float) {
-        ck_assert_msg(i < tl && t[i] == '.', "%s: repr of a float lacks '.': %s", ctx, shown);
-        i++;
-        size_t f0 = i;
-        while (i < tl && t[i] >= '0' && t[i] <= '9') i++;
-        ck_assert_msg(i > f0, "%s: repr of a float has no fraction digits: %s", ctx, shown);
+        // From 1e-6 up to below 1e21, positional with a '.'; outside it,
+        // exponent form d[.ddd]e<exp> (#325 Q1), like JavaScript's.
+        double mag; memcpy(&mag, &want->fbits, sizeof mag);
+        mag = mag < 0 ? -mag : mag;
+        bool expo = mag != 0.0 && (mag >= 1e21 || mag < 1e-6);
+        if (expo) {
+            ck_assert_msg(i == d0 + 1 && t[d0] != '0', "%s: exponent-form repr should have one leading digit, not 0: %s", ctx, shown);
+            if (i < tl && t[i] == '.') {
+                i++;
+                size_t f0 = i;
+                while (i < tl && t[i] >= '0' && t[i] <= '9') i++;
+                ck_assert_msg(i > f0 && t[i - 1] != '0', "%s: exponent-form fraction is empty or ends in 0: %s", ctx, shown);
+            }
+            ck_assert_msg(i < tl && t[i] == 'e', "%s: repr of %g should use exponent form: %s", ctx, mag, shown);
+            i++;
+            if (i < tl && t[i] == '-') i++;
+            size_t x0 = i;
+            while (i < tl && t[i] >= '0' && t[i] <= '9') i++;
+            ck_assert_msg(i > x0 && t[x0] != '0', "%s: malformed exponent in repr: %s", ctx, shown);
+        } else {
+            ck_assert_msg(i < tl && t[i] == '.', "%s: repr of a float lacks '.': %s", ctx, shown);
+            i++;
+            size_t f0 = i;
+            while (i < tl && t[i] >= '0' && t[i] <= '9') i++;
+            ck_assert_msg(i > f0, "%s: repr of a float has no fraction digits: %s", ctx, shown);
+        }
     }
     ck_assert_msg(i == tl, "%s: repr is not plain decimal: %s", ctx, shown);
 
@@ -500,7 +524,7 @@ static void check_input(GC *gc, const unsigned char *buf, size_t n, const char *
                     Num w; memset(&w, 0, sizeof w);
                     w.kind = K_OK;
                     if (x->type == TYPE_INT) w.ival = x->data.as_int;
-                    else { w.is_float = true; memcpy(&w.fbits, &x->data.as_float, 4); }
+                    else { w.is_float = true; memcpy(&w.fbits, &x->data.as_float, sizeof w.fbits); }
                     check_round_trip(gc, x, &w, ctx);
                     seen++;
                 }
@@ -577,6 +601,10 @@ static const char *const BOUNDARY[] = {
     "0.0", "-0.0", "0.5", "00.5", "1.", "1.0", "1.e3", "1e3", "1E3", "1e+3", "1e-3", "0e0", "00e1", "-1.5e-3",
     "3.4028235e38", "3.4028236e38", "3.4028234664e38", "3.40282357e38", "-3.4028236e38", "1e38", "1e39", "-1e39", "1e400",
     "1e99999999999", "1e-99999999999", "1e-38", "1.17549435e-38", "1.4e-45", "1e-45", "7e-46", "8e-46", "1e-46", "1e-50", "-1e-50",
+    "1e308", "1e309", "-1e309", "1.7976931348623157e308", "1.7976931348623158e308", "1.7976931348623159e308",
+    "2.2250738585072014e-308", "2.225073858507201e-308", "1e-320", "4.9406564584124654e-324", "5e-324", "2e-324",
+    "2.4703282292062327e-324", "2.4703282292062328e-324", "1e-324", "1e-400", "-1e-400",
+    "9007199254740992.0", "9007199254740993.0", "9007199254740993.0000000001", "0.30000000000000004", "1.2345678901234567",
     "16777216.0", "16777217.0", "16777217.0000000001", "16777217", "0.1", "0.3", "123456789.0", "1_000", "1_0_0", "0_0", "00", "01", "017", "08",
     "1_000.000_1e1_0", "0x_1", "0x1_", "0x1__2", "1_", "1__0", "1_.5", "1._5", "1e_5", "1e5_", "0_x1", "0X1F", "0B1", "0O7", "0x", "0b", "0o",
     "0b2", "0o8", "0xg", "12abc", "1+", "1e", "1e+", "1.5.2", "1..2", "1-2", "0x1.8", "0x1p3", "1f", "1L", "1u8", "-", "-a", "--1", "-.5",
@@ -722,7 +750,7 @@ START_TEST(test_numbers_match_model_long)
 END_TEST
 
 // ---- hand-written expectations (independent of the model; they also check it) ----
-typedef struct { const char *text; Kind kind; bool is_float; int ival; uint32_t fbits; } Row;
+typedef struct { const char *text; Kind kind; bool is_float; int ival; uint64_t fbits; } Row;
 #define INT_(t, v) {t, K_OK, false, v, 0}
 #define FLT_(t, b) {t, K_OK, true, 0, b}
 #define BAD_(t, k) {t, k, false, 0, 0}
@@ -747,16 +775,25 @@ static const Row TABLE[] = {
     BAD_("12abc", K_SHAPE), BAD_("1+", K_SHAPE), BAD_("1-2", K_SHAPE), BAD_("1e", K_SHAPE), BAD_("1e+", K_SHAPE), BAD_("1.5.2", K_SHAPE),
     BAD_("1..2", K_SHAPE), BAD_("1.e", K_SHAPE), BAD_("0x1.8", K_SHAPE), BAD_("0x1p3", K_SHAPE), BAD_("0b1e5", K_SHAPE), BAD_("1f", K_SHAPE),
     BAD_("1e5e5", K_SHAPE), BAD_("1e5.5", K_SHAPE), BAD_("1'a", K_SHAPE), BAD_("1,a", K_SHAPE),
-    FLT_("0.0", 0x00000000u), FLT_("-0.0", 0x80000000u), FLT_("1.0", 0x3f800000u), FLT_("1.", 0x3f800000u), FLT_("0.5", 0x3f000000u),
-    FLT_("00.5", 0x3f000000u), FLT_("0e3", 0x00000000u), FLT_("00e3", 0x00000000u), FLT_("1e3", 0x447a0000u), FLT_("1E3", 0x447a0000u),
-    FLT_("1e+3", 0x447a0000u), FLT_("1.e3", 0x447a0000u), FLT_("1_0.5", 0x41280000u), FLT_("1e1_0", 0x501502f9u), FLT_("-1.5", 0xbfc00000u),
-    FLT_("1e-3", 0x3a83126fu), FLT_("0.1", 0x3dcccccdu),
-    FLT_("3.4028235e38", 0x7f7fffffu), FLT_("3.4028236e38", 0x7f800000u), FLT_("-3.4028236e38", 0xff800000u), FLT_("1e39", 0x7f800000u),
-    FLT_("-1e39", 0xff800000u), FLT_("1e400", 0x7f800000u), FLT_("1e99999999999", 0x7f800000u), FLT_("1e-99999999999", 0x00000000u),
-    FLT_("1e-50", 0x00000000u), FLT_("-1e-50", 0x80000000u), FLT_("7e-46", 0x00000000u), FLT_("8e-46", 0x00000001u),
-    FLT_("1.17549435e-38", 0x00800000u), FLT_("16777217.0", 0x4b800000u),
-    // just above a float tie: strtod then a cast to float lands on the tie and rounds the wrong way (double rounding)
-    FLT_("16777217.0000000001", 0x4b800001u), FLT_("-16777217.0000000001", 0xcb800001u), FLT_("16777216.0", 0x4b800000u),
+    FLT_("0.0", 0x0000000000000000ull), FLT_("-0.0", 0x8000000000000000ull), FLT_("1.0", 0x3ff0000000000000ull),
+    FLT_("1.", 0x3ff0000000000000ull), FLT_("0.5", 0x3fe0000000000000ull), FLT_("00.5", 0x3fe0000000000000ull),
+    FLT_("0e3", 0x0000000000000000ull), FLT_("00e3", 0x0000000000000000ull), FLT_("1e3", 0x408f400000000000ull),
+    FLT_("1E3", 0x408f400000000000ull), FLT_("1e+3", 0x408f400000000000ull), FLT_("1.e3", 0x408f400000000000ull),
+    FLT_("1_0.5", 0x4025000000000000ull), FLT_("1e1_0", 0x4202a05f20000000ull), FLT_("-1.5", 0xbff8000000000000ull),
+    FLT_("1e-3", 0x3f50624dd2f1a9fcull), FLT_("0.1", 0x3fb999999999999aull), FLT_("3.4028235e38", 0x47efffffe54daff8ull),
+    FLT_("3.4028236e38", 0x47effffff514a7bcull), FLT_("1e39", 0x48078287f49c4a1dull), FLT_("-1e39", 0xc8078287f49c4a1dull),
+    FLT_("1e308", 0x7fe1ccf385ebc8a0ull), FLT_("1.7976931348623157e308", 0x7fefffffffffffffull), FLT_("1.7976931348623158e308", 0x7fefffffffffffffull),
+    FLT_("1.7976931348623159e308", 0x7ff0000000000000ull), FLT_("-1.7976931348623159e308", 0xfff0000000000000ull), FLT_("1e309", 0x7ff0000000000000ull),
+    FLT_("-1e309", 0xfff0000000000000ull), FLT_("1e400", 0x7ff0000000000000ull), FLT_("1e99999999999", 0x7ff0000000000000ull),
+    FLT_("1e-99999999999", 0x0000000000000000ull), FLT_("1e-50", 0x358dee7a4ad4b81full), FLT_("-1e-50", 0xb58dee7a4ad4b81full),
+    FLT_("2.2250738585072014e-308", 0x0010000000000000ull), FLT_("2.225073858507201e-308", 0x000fffffffffffffull), FLT_("1e-320", 0x00000000000007e8ull),
+    FLT_("4.9406564584124654e-324", 0x0000000000000001ull), FLT_("5e-324", 0x0000000000000001ull), FLT_("2.4703282292062327e-324", 0x0000000000000000ull),
+    FLT_("2.4703282292062328e-324", 0x0000000000000001ull), FLT_("1e-400", 0x0000000000000000ull), FLT_("-1e-400", 0x8000000000000000ull),
+    FLT_("16777217.0", 0x4170000010000000ull), FLT_("16777217.0000000001", 0x4170000010000000ull), FLT_("9007199254740992.0", 0x4340000000000000ull),
+    // 2^53 + 1 is a tie between two doubles and rounds to even; a digit past it breaks the tie.
+    // strtod must round once, correctly, from the decimal text.
+    FLT_("9007199254740993.0", 0x4340000000000000ull), FLT_("9007199254740993.0000000001", 0x4340000000000001ull), FLT_("-9007199254740993.0000000001", 0xc340000000000001ull),
+    FLT_("9007199254740995.0", 0x4340000000000002ull),
 };
 #define NROWS (sizeof TABLE / sizeof TABLE[0])
 
@@ -790,8 +827,8 @@ START_TEST(test_table_of_literals)
                     ck_assert_msg(v != NULL, "%s should read", r->text);
                     if (r->is_float) {
                         ck_assert_msg(v->type == TYPE_FLOAT, "%s should be a float", r->text);
-                        uint32_t bits; memcpy(&bits, &v->data.as_float, 4);
-                        ck_assert_msg(bits == r->fbits, "%s: bits %08x, expected %08x", r->text, (unsigned)bits, (unsigned)r->fbits);
+                        uint64_t bits; memcpy(&bits, &v->data.as_float, sizeof bits);
+                        ck_assert_msg(bits == r->fbits, "%s: bits %016llx, expected %016llx", r->text, (unsigned long long)bits, (unsigned long long)r->fbits);
                     } else {
                         ck_assert_msg(v->type == TYPE_INT && v->data.as_int == r->ival, "%s should be the int %d", r->text, r->ival);
                     }
@@ -897,7 +934,7 @@ static void long_digit_runs(size_t N)
     GC gc;
     gc_init(&gc);
     cap_start();
-    struct { char *text; Kind kind; bool is_float; int ival; uint32_t fbits; } cases[] = {
+    struct { char *text; Kind kind; bool is_float; int ival; uint64_t fbits; } cases[] = {
         {repeat("1", '0', N, ""), K_RANGE, false, 0, 0},
         {repeat("-1", '0', N, ""), K_RANGE, false, 0, 0},
         {repeat("", '0', N, ""), K_LEAD, false, 0, 0},
@@ -912,15 +949,15 @@ static void long_digit_runs(size_t N)
         {repeat("1", '_', N, "1"), K_SHAPE, false, 0, 0},
         {repeat("1", 'x', N, ""), K_SHAPE, false, 0, 0},
         {repeat("0x", '_', N, "1"), K_SHAPE, false, 0, 0},
-        {repeat("0.", '0', N, "1"), K_OK, true, 0, 0x00000000u},
-        {repeat("0.", '0', N, ""), K_OK, true, 0, 0x00000000u},
-        {repeat("1", '0', N, ".5"), K_OK, true, 0, 0x7f800000u},
-        {repeat("-1", '0', N, ".5"), K_OK, true, 0, 0xff800000u},
-        {repeat("0.", '9', N, ""), K_OK, true, 0, 0x3f800000u},
-        {repeat("1e", '9', N, ""), K_OK, true, 0, 0x7f800000u},
-        {repeat("1e-", '9', N, ""), K_OK, true, 0, 0x00000000u},
-        {repeat("1e", '0', N, "1"), K_OK, true, 0, 0x41200000u},
-        {repeat("1.", '0', N, "e0"), K_OK, true, 0, 0x3f800000u},
+        {repeat("0.", '0', N, "1"), K_OK, true, 0, 0x0000000000000000ull},
+        {repeat("0.", '0', N, ""), K_OK, true, 0, 0x0000000000000000ull},
+        {repeat("1", '0', N, ".5"), K_OK, true, 0, 0x7ff0000000000000ull},
+        {repeat("-1", '0', N, ".5"), K_OK, true, 0, 0xfff0000000000000ull},
+        {repeat("0.", '9', N, ""), K_OK, true, 0, 0x3ff0000000000000ull},
+        {repeat("1e", '9', N, ""), K_OK, true, 0, 0x7ff0000000000000ull},
+        {repeat("1e-", '9', N, ""), K_OK, true, 0, 0x0000000000000000ull},
+        {repeat("1e", '0', N, "1"), K_OK, true, 0, 0x4024000000000000ull},
+        {repeat("1.", '0', N, "e0"), K_OK, true, 0, 0x3ff0000000000000ull},
         {repeat("1.5e", '_', N, "1"), K_SHAPE, false, 0, 0},
     };
     clock_t t0 = clock();
@@ -943,8 +980,8 @@ static void long_digit_runs(size_t N)
             ck_assert_msg(v != NULL && st == PARSE_OK, "%s should read, got %s", ctx, status_name(st));
             if (cases[i].is_float) {
                 ck_assert_msg(v->type == TYPE_FLOAT, "%s should be a float", ctx);
-                uint32_t bits; memcpy(&bits, &v->data.as_float, 4);
-                ck_assert_msg(bits == cases[i].fbits, "%s: bits %08x, expected %08x", ctx, (unsigned)bits, (unsigned)cases[i].fbits);
+                uint64_t bits; memcpy(&bits, &v->data.as_float, sizeof bits);
+                ck_assert_msg(bits == cases[i].fbits, "%s: bits %016llx, expected %016llx", ctx, (unsigned long long)bits, (unsigned long long)cases[i].fbits);
             } else {
                 ck_assert_msg(v->type == TYPE_INT && v->data.as_int == cases[i].ival, "%s: wrong int", ctx);
             }
