@@ -7,7 +7,7 @@ Each `fuzz_<name>.c` is one executable, `fuzz_<name>`, built only with `-DLYRA_F
 
 | Target | Input | Properties |
 |---|---|---|
-| `reader` | source bytes, read form by form with `parse_next` (diagnostics on), then `parse_open_depth` | no crash, leak or hang; each call ends in one of the four statuses, with a form iff `PARSE_OK`; each form moves the cursor forward, never past the end ([../src/reader/README.md](../src/reader/README.md), "Report a status, never panic") |
+| `reader` | source bytes, read form by form with `parse_next` (diagnostics on), then `parse_open_depth` | no crash, leak or hang; each call ends in one of the five statuses, with a form iff `PARSE_OK`; `PARSE_TOO_DEEP` is always blamed on the text (`parse_text_too_deep`), since each input is read on a fresh stack; each form moves the cursor forward, never past the end ([../src/reader/README.md](../src/reader/README.md), "Report a status, never panic") |
 | `number` | source bytes; when they start a number token, a reference model of the number grammar judges it | the parser agrees with the model: error, or the same int, or the same float bit for bit |
 | `roundtrip` | the first byte picks a mode: source text, a symbol name, string contents, a float's bits, an int's bits | `read` of `repr` gives one form, equal, with the same hash, that prints the same text again; a symbol prints bare exactly when `reader_symbol_name_is_bare` says so |
 
