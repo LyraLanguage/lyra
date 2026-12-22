@@ -4606,7 +4606,7 @@ END_TEST
 // TCase's fixture:
 //
 // - TailCalls (default tier) gives the stack guard a small budget,
-//   TAIL_STACK_BUDGET below the test's frame, in place of the real end of the
+//   TEST_STACK_BUDGET (test_support.h) below the test's frame, in place of the real end of the
 //   stack. A loop that grew the C stack by even one minimal frame
 //   (TEST_MIN_FRAME_BYTES) per iteration would use up the budget within
 //   TAIL_LOOP_BUDGETED iterations and panic. So these short loops make the
@@ -4626,9 +4626,8 @@ END_TEST
 // still cover every path, which is what stress mode is for; the stack-depth
 // claims are made by the normal build.
 
-#define TAIL_STACK_BUDGET (8 * 1024)
 // Twice the iterations it takes to use up the budget at one minimal frame each
-#define TAIL_LOOP_BUDGETED (2 * TAIL_STACK_BUDGET / TEST_MIN_FRAME_BYTES)
+#define TAIL_LOOP_BUDGETED (2 * TEST_STACK_BUDGET / TEST_MIN_FRAME_BYTES)
 
 static int tail_loop_long;   // the self- and mutually recursive loops
 static int tail_loop_z;      // the loop through the Z combinator
@@ -4651,7 +4650,7 @@ static void tail_fixture_setup(bool heavy) {
         // The guard trips below stack_guard_limit, so raising the limit to
         // just under this frame shrinks the stack it allows.
         char probe;
-        exec_context_current()->stack_guard_limit = (uintptr_t)&probe - TAIL_STACK_BUDGET;
+        exec_context_current()->stack_guard_limit = (uintptr_t)&probe - TEST_STACK_BUDGET;
     }
 #endif
 }

@@ -377,6 +377,7 @@ int main(int argc, char **argv) {
         } else {
             fprintf(stderr, "Error: %s\n", cli.error);
         }
+        cli_free(&cli);  // `lyra doc` sets program args even on a usage error
         return 1;
     }
 
