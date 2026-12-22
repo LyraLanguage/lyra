@@ -781,6 +781,30 @@ START_TEST(test_spellings_are_one_module)
 }
 END_TEST
 
+// An uninterned symbol cannot name a library: its key is cut at the NUL, so
+// it would load lib/G__0.lyra or lib/u.lyra (#319).
+START_TEST(test_import_uninterned_library)
+{
+    dir("modt_unint");
+    dir("modt_unint/lib");
+    write_file("modt_unint/lib/G__0.lyra", "(export x)\n(define x 1)\n");
+    write_file("modt_unint/lib/u.lyra", "(export x)\n(define x 1)\n");
+    write_file("modt_unint/lib/unique.lyra", "(export x)\n(define x 1)\n");
+    Interp in; interp_init(&in);
+    const char *msg = "import: an uninterned symbol (from `gensym` or `unique`) cannot name a library, "
+                      "because it has no spelling to find a file by; use an ordinary symbol or a path string";
+    // import does not evaluate its first argument, so a macro supplies the symbol
+    run(&in, "(define-macro imp-gensym (lambda () `(import ,(gensym) (x))))");
+    run(&in, "(define-macro imp-u (lambda () `(import ,(unique 'u) (x))))");
+    run(&in, "(define-macro imp-unique (lambda () `(import ,(unique) (x))))");
+    ASSERT_PANICS(&in, "(imp-gensym)", msg);
+    ASSERT_PANICS(&in, "(imp-u)", msg);
+    ASSERT_PANICS(&in, "(imp-unique)", msg);
+    interp_free(&in);
+    cleanup();
+}
+END_TEST
+
 // The reader's literals (#93) work as values in a module, and neither import
 // nor export can bind one, or a symbol spelled like one.
 START_TEST(test_import_export_literals)
@@ -980,6 +1004,7 @@ static Suite *module_suite(void) {
     tcase_add_test(tc, test_bookkeeping_out_of_reach);
     tcase_add_test(tc, test_spellings_are_one_module);
     tcase_add_test(tc, test_import_export_literals);
+    tcase_add_test(tc, test_import_uninterned_library);
     suite_add_tcase(s, tc);
     return s;
 }
