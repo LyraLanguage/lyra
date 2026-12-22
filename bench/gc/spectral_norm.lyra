@@ -1,8 +1,8 @@
 # spectral-norm (Computer Language Benchmarks Game), n = 60. Float-heavy:
 # every arithmetic result is a boxed float, and vectors are lists. Lyra floats
-# are 32-bit, so the result (about 1.2742) matches the Game's double-precision
-# output only to about five digits. There is no sqrt intrinsic, so the final
-# square root is a few Newton steps.
+# are doubles, as in the Game; the result is about 1.2742060936355588. There is
+# no sqrt intrinsic, so the final square root is a few Newton steps, which
+# differ from a library sqrt in the last digit or two.
 (define n 60)
 
 (fn half (x) (car (divmod x 2)))
