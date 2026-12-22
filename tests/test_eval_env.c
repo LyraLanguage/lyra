@@ -160,6 +160,32 @@ START_TEST(test_eval_shadows_prelude)
 }
 END_TEST
 
+// A context's definitions shadow the prelude's names for the context's own
+// code only: the prelude's functions keep resolving their helpers in the
+// prelude's root (#286), and the context's functions see the shadowing name.
+START_TEST(test_eval_shadowing_leaves_prelude_alone)
+{
+    Interp in; interp_init(&in);
+    run(&in, "(define e (%make-eval-env))");
+    run(&in, "(%eval '(define reverse (lambda (l) 42)) e)");
+    ASSERT_TRUE(&in, "(= (%eval '(map (lambda (x) (* x 10)) '(1 2 3)) e) '(10 20 30))");
+    ASSERT_TRUE(&in, "(= (%eval '(reverse '(1 2)) e) 42)");
+    run(&in, "(%eval '(fn rev-twice (l) (reverse (reverse l))) e)");
+    ASSERT_TRUE(&in, "(= (%eval '(rev-twice '(1 2)) e) 42)");
+    // A context may still redefine its own names (and the prelude name again)
+    run(&in, "(%eval '(define reverse (lambda (l) 7)) e)");
+    ASSERT_TRUE(&in, "(= (%eval '(reverse '(1 2)) e) 7)");
+    ASSERT_TRUE(&in, "(= (%eval '(map (lambda (x) x) '(1 2)) e) '(1 2))");
+    // %eval-string at the context's top level defines into the same frame
+    run(&in, "(%eval '(%eval-string \"(define foldl 5)\") e)");
+    ASSERT_TRUE(&in, "(= (%eval 'foldl e) 5)");
+    ASSERT_TRUE(&in, "(= (%eval '(filter (lambda (x) (> x 1)) '(1 2 1 3)) e) '(2 3))");
+    gc_collect(&in.gc, in.global);
+    ASSERT_TRUE(&in, "(= (%eval '(map (lambda (x) (* x 10)) '(1 2 3)) e) '(10 20 30))");
+    interp_free(&in);
+}
+END_TEST
+
 // Code run through %eval gets the same gensym/unique behaviour as ordinary
 // evaluation: one counter per interpreter, so names never collide.
 START_TEST(test_eval_gensym_hygiene)
@@ -361,6 +387,7 @@ static Suite *eval_env_suite(void) {
     tcase_add_test(tc, test_eval_definitions_persist);
     tcase_add_test(tc, test_eval_isolation);
     tcase_add_test(tc, test_eval_shadows_prelude);
+    tcase_add_test(tc, test_eval_shadowing_leaves_prelude_alone);
     tcase_add_test(tc, test_eval_gensym_hygiene);
     tcase_add_test(tc, test_eval_errors_and_panics);
     tcase_add_test(tc, test_eval_tail_position);

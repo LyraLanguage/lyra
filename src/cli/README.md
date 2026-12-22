@@ -10,9 +10,10 @@
   - File and `-c` mode: prints `panic: <message>` and exits with `panic_exit_status()` (1 unless `panic-with-status` set it).
   - Every exit goes through `lyra_exit`, which flushes stdout and stderr.
 - **File mode runs the entry file by its kind** (#122): `eval_source` parses the whole source (a syntax error anywhere exits before any form runs), puts its literal imports first (`module_hoist_imports`; a REPL entry and `-c` code are hoisted the same way, each a unit of its own), evaluates each form through `module_eval_entry_form` and ends with `module_finish_entry`, which calls a module's `main` (see [../builtins/README.md](../builtins/README.md#modules-122)). `-c` code is always a script.
-- **Top-level forms go through `eval_top_level`** (eval/body.h), the REPL's included, so they may define names. File and `-c` mode call `module_track_definitions` on the global closure first: a name defined twice there panics (#121). The REPL doesn't, so it may redefine.
+- **Top-level forms go through `eval_top_level`** (eval/body.h), the REPL's included, so they may define names. File and `-c` mode call `module_track_definitions` on the program's frame first: a name defined twice there panics (#121). The REPL doesn't, so it may redefine.
 - **Only the REPL echoes values** (#172). File and `-c` runs print just what the program prints.
-- **GC:** `main` roots the global closure for the whole run; anything else held across an allocating call follows the rooting rule in [../gc/README.md](../gc/README.md#the-rooting-rule).
+- **User code runs in the program's own frame** (`module_new_program`, #286), a child of the prelude's root, not in the root itself: file mode, `-c`, the REPL and `lyra doc` all get it as `global`. So a user definition of a prelude name shadows it for the user's code and never changes what the prelude's functions do.
+- **GC:** `main` roots the program's frame (and through it the prelude's root) for the whole run; anything else held across an allocating call follows the rooting rule in [../gc/README.md](../gc/README.md#the-rooting-rule).
 - **The GC collects** after each REPL entry and after a file or `-c` run, on top of collecting during evaluation.
 
 ## The REPL
