@@ -31,6 +31,7 @@
 #include "eval/closure.h"
 #include "reader/parser.h"
 #include "builtins/prelude.h"
+#include "builtins/module.h"
 #include "doc/doc.h"
 #include "gc/gc.h"
 #include "types/repr.h"
@@ -468,6 +469,36 @@ START_TEST(test_module_files)
 }
 END_TEST
 
+// A program runs in a child frame of the prelude's root (#286), as `lyra`
+// sets it up for a script: a macro its top level defines is seen by the
+// forms after it, and its own definitions shadow prelude names for the
+// walker as for the evaluator.
+START_TEST(test_program_frame)
+{
+    Interp in;
+    gc_init(&in.gc);
+    in.global = module_new_program(&in.gc);
+    GC_ROOT(&in.gc, in.global);
+    module_track_definitions(&in.gc, in.global);  // a script's top level, as main.c marks it
+    ASSERT_REPR(&in, "(define-macro twice (lambda (x) `(* 2 ,x)))\n"
+                     "(fn f () (twice 4))\n"
+                     "(begin (define-macro thrice (lambda (x) `(* 3 ,x))) (fn g () (thrice 2)))\n"
+                     "(list (f) (g))",
+                     "(8 6)");
+    // A program's function named like a prelude macro is a function to code
+    // expanded after it
+    ASSERT_REPR(&in, "(define let (lambda (x) (list 'called x)))\n"
+                     "(fn h () (let 5))\n"
+                     "(h)",
+                     "(called 5)");
+    // ...and a macro defined after use still panics when reached
+    run_repr(&in, "(fn k () (later 1))");
+    run_repr(&in, "(define-macro later (lambda (x) x))");
+    ASSERT_PANICS(&in, "(k)", LATER("later"));
+    interp_free(&in);
+}
+END_TEST
+
 // ---- The walker knows every special form ---------------------------------------
 
 // Every special form must be known to the walker, or the macro calls inside
@@ -538,6 +569,7 @@ static Suite *eager_suite(void) {
     tcase_add_test(walker, test_spread_arguments);
     tcase_add_test(walker, test_eval_entry_points);
     tcase_add_test(walker, test_module_files);
+    tcase_add_test(walker, test_program_frame);
     tcase_add_test(walker, test_walker_knows_every_special_form);
     suite_add_tcase(s, walker);
     return s;

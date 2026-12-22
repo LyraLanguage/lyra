@@ -28,6 +28,7 @@
 #include "reader/parser.h"
 #include "builtins/prelude.h"
 #include "builtins/intrinsics.h"
+#include "builtins/module.h"
 #include "gc/gc.h"
 #include "types/repr.h"
 #include "types/list.h"
@@ -470,6 +471,31 @@ START_TEST(test_file_top_level_order_and_prelude_names)
 }
 END_TEST
 
+// Case 9: a program (as main.c builds one: module_new_program, tracked like
+// a script or -c code) that defines a prelude name shadows it for its own
+// code only; the prelude's `map` keeps its own `reverse` (#286). Defining
+// the prelude name is a first definition, not a duplicate; defining it
+// again is.
+START_TEST(test_case9_program_shadows_prelude_names)
+{
+    Interp in;
+    gc_init(&in.gc);
+    in.global = module_new_program(&in.gc);
+    GC_ROOT(&in.gc, in.global);
+    module_track_definitions(&in.gc, in.global);
+    ASSERT_REPR(&in, "(define reverse (lambda (l) 42)) (map (lambda (x) (* x 10)) '(1 2 3))", "(10 20 30)");
+    ASSERT_REPR(&in, "(reverse '(1 2))", "42");
+    ASSERT_REPR(&in, "(fn twice-rev (l) (reverse (reverse l))) (twice-rev '(1 2))", "42");
+    gc_collect(&in.gc, in.global);
+    ASSERT_REPR(&in, "(foldr cons nil '(1 2 3))", "(1 2 3)");
+    bool panicked;
+    const char *got = eval_all(&in, "(define reverse 5)", &panicked);
+    ck_assert_msg(panicked, "a second definition of reverse should panic");
+    ck_assert_msg(strstr(got, "`reverse` is defined twice at the top level") != NULL, "got: %s", got);
+    interp_free(&in);
+}
+END_TEST
+
 static Suite *define_scope_suite(void) {
     Suite *s = suite_create("DefineScope");
     TCase *tc = tcase_create("Cases");
@@ -483,6 +509,7 @@ static Suite *define_scope_suite(void) {
     tcase_add_test(tc, test_case7_top_level_order);
     tcase_add_test(tc, test_case8_repl_may_redefine);
     tcase_add_test(tc, test_case8_file_redefinition_is_an_error);
+    tcase_add_test(tc, test_case9_program_shadows_prelude_names);
     suite_add_tcase(s, tc);
 
     TCase *bodies = tcase_create("Bodies");
