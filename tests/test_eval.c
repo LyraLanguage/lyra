@@ -2197,8 +2197,8 @@ START_TEST(test_match_literals_by_value)
     assert_eval_repr(&gc, closure, "(match nil (nil 'empty) (_ 'other))", "empty");
     assert_eval_repr(&gc, closure, "(match '(1) (nil 'empty) (_ 'other))", "other");
     assert_eval_repr(&gc, closure, "(match false (nil 'nil) (false 'false))", "false");
-    assert_eval_repr(&gc, closure, "(match 1e39 (inf 'big) (_ 'no))", "big");
-    assert_eval_repr(&gc, closure, "(match -1e39 (inf 'big) (-inf 'small))", "small");
+    assert_eval_repr(&gc, closure, "(match 1e309 (inf 'big) (_ 'no))", "big");
+    assert_eval_repr(&gc, closure, "(match -1e309 (inf 'big) (-inf 'small))", "small");
     assert_eval_repr(&gc, closure, "(match 1.0 (inf 'big) (x x))", "1.0");
     ck_assert_panics(&gc, closure, "(match 5 (true 1) (nil 2))", "match: no pattern matched 5");
     // A quoted list holds the values too (#128)
@@ -3213,7 +3213,7 @@ START_TEST(test_loud_arithmetic)
 END_TEST
 
 // Floats are never NaN (#17, #218): an operation whose result would be NaN
-// panics there, naming the operands it met. Infinities are fine. (1e39 reads
+// panics there, naming the operands it met. Infinities are fine. (1e309 reads
 // as inf: float literals overflow to inf, #186.)
 START_TEST(test_float_nan_panics)
 {
@@ -3231,51 +3231,51 @@ START_TEST(test_float_nan_panics)
         ck_assert_panics(&gc, closure, src, want);                                     \
     } while (0)
 
-    ASSERT_NAN_PANIC("(- 1e39 1e39)", "-", "inf", "inf");
-    ASSERT_NAN_PANIC("(+ 1e39 -1e39)", "+", "inf", "-inf");
-    ASSERT_NAN_PANIC("(+ -1e39 1e39)", "+", "-inf", "inf");
-    ASSERT_NAN_PANIC("(- -1e39 -1e39)", "-", "-inf", "-inf");
-    ASSERT_NAN_PANIC("(* 0.0 1e39)", "*", "0.0", "inf");
-    ASSERT_NAN_PANIC("(* 1e39 0.0)", "*", "inf", "0.0");
-    ASSERT_NAN_PANIC("(* -0.0 -1e39)", "*", "-0.0", "-inf");
-    ASSERT_NAN_PANIC("(/ 1e39 1e39)", "/", "inf", "inf");
-    ASSERT_NAN_PANIC("(/ -1e39 1e39)", "/", "-inf", "inf");
+    ASSERT_NAN_PANIC("(- 1e309 1e309)", "-", "inf", "inf");
+    ASSERT_NAN_PANIC("(+ 1e309 -1e309)", "+", "inf", "-inf");
+    ASSERT_NAN_PANIC("(+ -1e309 1e309)", "+", "-inf", "inf");
+    ASSERT_NAN_PANIC("(- -1e309 -1e309)", "-", "-inf", "-inf");
+    ASSERT_NAN_PANIC("(* 0.0 1e309)", "*", "0.0", "inf");
+    ASSERT_NAN_PANIC("(* 1e309 0.0)", "*", "inf", "0.0");
+    ASSERT_NAN_PANIC("(* -0.0 -1e309)", "*", "-0.0", "-inf");
+    ASSERT_NAN_PANIC("(/ 1e309 1e309)", "/", "inf", "inf");
+    ASSERT_NAN_PANIC("(/ -1e309 1e309)", "/", "-inf", "inf");
     // The running result can be what meets the operand: here the sum
     // overflowed to inf before -inf arrived, and the product was 0.0
-    ASSERT_NAN_PANIC("(+ 3e38 3e38 -1e39)", "+", "inf", "-inf");
-    ASSERT_NAN_PANIC("(* 1e39 2.0 0.0)", "*", "inf", "0.0");
-    ASSERT_NAN_PANIC("(* 1e-30 1e-30 1e39)", "*", "0.0", "inf");
-    ASSERT_NAN_PANIC("(/ 1e30 1e-30 1e39)", "/", "inf", "inf");
+    ASSERT_NAN_PANIC("(+ 1e308 1e308 -1e309)", "+", "inf", "-inf");
+    ASSERT_NAN_PANIC("(* 1e309 2.0 0.0)", "*", "inf", "0.0");
+    ASSERT_NAN_PANIC("(* 1e-200 1e-200 1e309)", "*", "0.0", "inf");
+    ASSERT_NAN_PANIC("(/ 1e200 1e-200 1e309)", "/", "inf", "inf");
     // Computed operands, not just literals
-    ASSERT_NAN_PANIC("(- (* 1e30 1e30) (* 1e20 1e20))", "-", "inf", "inf");
+    ASSERT_NAN_PANIC("(- (* 1e200 1e200) (* 1e160 1e160))", "-", "inf", "inf");
     // 0.0 / 0.0 is division by zero, checked first
     ck_assert_panics(&gc, closure, "(/ 0.0 0.0)", "division by zero");
-    ck_assert_panics(&gc, closure, "(/ 1e39 0.0)", "division by zero");
+    ck_assert_panics(&gc, closure, "(/ 1e309 0.0)", "division by zero");
 #undef ASSERT_NAN_PANIC
 
     // Infinity itself is allowed, and so is everything near a NaN that isn't one
-    ck_assert_str_eq(eval_repr(&gc, closure, "(+ 1e39 1e39)"), "inf");
-    ck_assert_str_eq(eval_repr(&gc, closure, "(- 1e39 -1e39)"), "inf");
-    ck_assert_str_eq(eval_repr(&gc, closure, "(* 1e39 -1e39)"), "-inf");
-    ck_assert_str_eq(eval_repr(&gc, closure, "(* 1e39 -2.0)"), "-inf");
-    ck_assert_str_eq(eval_repr(&gc, closure, "(+ 1e39 1.0)"), "inf");
-    ck_assert_str_eq(eval_repr(&gc, closure, "(- 1e39)"), "-inf");
-    ck_assert_str_eq(eval_repr(&gc, closure, "(/ 1e39)"), "0.0");
-    ck_assert_str_eq(eval_repr(&gc, closure, "(/ -1e39)"), "-0.0");
-    ck_assert_str_eq(eval_repr(&gc, closure, "(/ 1.0 1e39)"), "0.0");
-    ck_assert_str_eq(eval_repr(&gc, closure, "(/ 1e39 2.0)"), "inf");
-    ck_assert_str_eq(eval_repr(&gc, closure, "(* 0.0 1e38)"), "0.0");
-    ck_assert(eval_string(&gc, closure, "(= 1e39 (* 1e30 1e30))") == TRUE);
-    ck_assert(eval_string(&gc, closure, "(< -1e39 -3e38)") == TRUE);
+    ck_assert_str_eq(eval_repr(&gc, closure, "(+ 1e309 1e309)"), "inf");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(- 1e309 -1e309)"), "inf");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(* 1e309 -1e309)"), "-inf");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(* 1e309 -2.0)"), "-inf");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(+ 1e309 1.0)"), "inf");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(- 1e309)"), "-inf");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(/ 1e309)"), "0.0");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(/ -1e309)"), "-0.0");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(/ 1.0 1e309)"), "0.0");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(/ 1e309 2.0)"), "inf");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(* 0.0 1e308)"), "0.0");
+    ck_assert(eval_string(&gc, closure, "(= 1e309 (* 1e200 1e200))") == TRUE);
+    ck_assert(eval_string(&gc, closure, "(< -1e309 -1e308)") == TRUE);
     // Float to int conversions of inf still panic
-    ck_assert_panics(&gc, closure, "(int 1e39)", "int cannot convert inf: out of range");
+    ck_assert_panics(&gc, closure, "(int 1e309)", "int cannot convert inf: out of range");
 
     // Nothing reads as NaN: `nan` is a read error (#93), `inf` is a literal,
     // and float literals overflow to inf
     ck_assert(eval_string(&gc, closure, "(= (read \"nan\") missing)") == TRUE);
     ck_assert(eval_string(&gc, closure, "(is-symbol (read \"-nan\"))") == TRUE);
     ck_assert_str_eq(eval_repr(&gc, closure, "(read \"inf\")"), "inf");
-    ck_assert(eval_string(&gc, closure, "(= inf 1e39)") == TRUE);
+    ck_assert(eval_string(&gc, closure, "(= inf 1e309)") == TRUE);
     ck_assert_str_eq(eval_repr(&gc, closure, "(read \"1e99999\")"), "inf");
 
     gc_free_all(&gc);
@@ -3295,25 +3295,26 @@ static uint32_t nan_prop_next(void) {
     return (uint32_t)(nan_prop_rng >> 16);
 }
 
-static float nan_prop_operand(void) {
-    static const float edges[] = {0.0f, -0.0f, 1.0f, -1.0f, 0.5f, 2.0f, FLT_MAX, -FLT_MAX, FLT_MIN,
-                                  -FLT_MIN, FLT_TRUE_MIN, 1e30f, 1e-30f, 3.1415927f};
+static double nan_prop_operand(void) {
+    static const double edges[] = {0.0, -0.0, 1.0, -1.0, 0.5, 2.0, DBL_MAX, -DBL_MAX, DBL_MIN,
+                                   -DBL_MIN, 4.9406564584124654e-324, 1e300, 1e-300, 3.141592653589793,
+                                   0.1, 0.2};
     uint32_t pick = nan_prop_next() % 8;
     if (pick == 0) return (nan_prop_next() & 1) ? INFINITY : -INFINITY;
     if (pick <= 4) return edges[nan_prop_next() % (sizeof edges / sizeof *edges)];
     for (;;) {
-        uint32_t bits = nan_prop_next();
-        float f;
+        uint64_t bits = ((uint64_t)nan_prop_next() << 32) | nan_prop_next();
+        double f;
         memcpy(&f, &bits, sizeof f);
         if (!isnan(f)) return f;
     }
 }
 
-// Text that reads back as exactly `f`: 9 significant digits always suffice
-// for a float32, and the "." and exponent keep -0.0 a float.
-static void nan_prop_literal(char *buf, size_t cap, float f) {
-    if (isinf(f)) snprintf(buf, cap, f > 0 ? "1e39" : "-1e39");
-    else snprintf(buf, cap, "%.8e", (double)f);
+// Text that reads back as exactly `f`: 17 significant digits always suffice
+// for a double, and the "." and exponent keep -0.0 a float.
+static void nan_prop_literal(char *buf, size_t cap, double f) {
+    if (isinf(f)) snprintf(buf, cap, f > 0 ? "1e309" : "-1e309");
+    else snprintf(buf, cap, "%.16e", f);
 }
 
 START_TEST(test_float_arithmetic_never_nan)
@@ -3335,18 +3336,18 @@ START_TEST(test_float_arithmetic_never_nan)
         int n = 2 + (int)(nan_prop_next() % 3);
         char src[400];
         size_t len = (size_t)snprintf(src, sizeof src, "(%c", op);
-        float acc = 0.0f;
+        double acc = 0.0;
         bool expect_nan = false, expect_div_zero = false;
         for (int i = 0; i < n; i++) {
-            float x = nan_prop_operand();
+            double x = nan_prop_operand();
             char lit[40];
             nan_prop_literal(lit, sizeof lit, x);
             len += (size_t)snprintf(src + len, sizeof src - len, " %s", lit);
             if (expect_nan || expect_div_zero) continue;  // the intrinsic stops at the first panic
-            volatile float r;
+            volatile double r;
             if (i == 0) {
-                r = (op == '+') ? 0.0f + x : (op == '*') ? 1.0f * x : x;
-            } else if (op == '/' && x == 0.0f) {
+                r = (op == '+') ? 0.0 + x : (op == '*') ? 1.0 * x : x;
+            } else if (op == '/' && x == 0.0) {
                 expect_div_zero = true;
                 continue;
             } else {
@@ -3370,10 +3371,10 @@ START_TEST(test_float_arithmetic_never_nan)
         } else {
             ck_assert_msg(!panicked, "iter %d: %s panicked: %s", it, src, panic_message());
             ck_assert_msg(result->type == TYPE_FLOAT, "iter %d: %s is not a float", it, src);
-            float got = result->data.as_float;
+            double got = result->data.as_float;
             ck_assert_msg(!isnan(got), "iter %d: %s gave NaN", it, src);
             ck_assert_msg(memcmp(&got, (const void *)&acc, sizeof got) == 0,
-                          "iter %d: %s gave %.9g, but IEEE gives %.9g", it, src, (double)got, (double)acc);
+                          "iter %d: %s gave %.17g, but IEEE gives %.17g", it, src, got, acc);
             if (isinf(got)) gave_inf++;
         }
     }
@@ -3416,6 +3417,17 @@ START_TEST(test_no_implicit_promotion)
     ck_assert_str_eq(eval_repr(&gc, closure, "(* 2147483647 2)"), "-2");
     ck_assert_str_eq(eval_repr(&gc, closure, "(* (- 0 2147483647 1) -1)"), "-2147483648");
     ck_assert_str_eq(eval_repr(&gc, closure, "(* 2.5 2.0)"), "5.0");
+    // Floats are doubles (#325)
+    ck_assert_str_eq(eval_repr(&gc, closure, "(+ 0.1 0.2)"), "0.30000000000000004");
+    ck_assert(eval_string(&gc, closure, "(= (+ 0.1 0.2) 0.3)") == FALSE);
+    ck_assert(eval_string(&gc, closure, "(< 0.3 (+ 0.1 0.2))") == TRUE);
+    ck_assert_str_eq(eval_repr(&gc, closure, "(/ 1 3)"), "0.3333333333333333");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(/ 2147483647 1)"), "2147483647.0");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(+ 16777216.0 1.0)"), "16777217.0");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(+ 9007199254740992.0 1.0)"), "9007199254740992.0");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(* 1e308 10.0)"), "inf");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(/ 5e-324 2.0)"), "0.0");
+    ck_assert(eval_string(&gc, closure, "(< 0.0 (/ 2.2250738585072014e-308 2.0))") == TRUE);
 
     // Explicit conversion makes mixed arithmetic expressible
     ck_assert_str_eq(eval_repr(&gc, closure, "(+ (float 1) 2.5)"), "3.5");
@@ -3466,6 +3478,20 @@ START_TEST(test_int_float_conversion)
     ck_assert_panics(&gc, closure, "(float 'x)", "float expects a number, but got x");
     ck_assert_panics(&gc, closure, "(int 3000000000.0)", "int cannot convert 3000000000.0: out of range");
     ck_assert_panics(&gc, closure, "(int -3000000000.0)", "int cannot convert -3000000000.0: out of range");
+    // Floats are doubles (#325), so every int converts exactly and back, and
+    // the edges of the int range are reachable from a float; the range check
+    // is on the rounded value.
+    ck_assert_str_eq(eval_repr(&gc, closure, "(int (float 2147483647))"), "2147483647");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(float 16777217)"), "16777217.0");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(float 2147483647)"), "2147483647.0");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(int 2147483647.9)"), "2147483647");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(floor 2147483647.5)"), "2147483647");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(ceiling -2147483648.5)"), "-2147483648");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(int -2147483648.9)"), "-2147483648");
+    ck_assert_panics(&gc, closure, "(int 2147483648.0)", "int cannot convert 2147483648.0: out of range");
+    ck_assert_panics(&gc, closure, "(round 2147483647.5)", "round cannot convert 2147483647.5: out of range");
+    ck_assert_panics(&gc, closure, "(ceiling 2147483647.1)", "ceiling cannot convert 2147483647.1: out of range");
+    ck_assert_panics(&gc, closure, "(floor -2147483648.5)", "floor cannot convert -2147483648.5: out of range");
 
     gc_free_all(&gc);
 }

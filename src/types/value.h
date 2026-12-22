@@ -209,7 +209,7 @@ struct Callable {
 typedef union ValueData {
     Cons *as_cons;
     int as_int;
-    float as_float;
+    double as_float;
     bool as_boolean;
     UT_string *as_string;
     UT_string *as_symbol;
