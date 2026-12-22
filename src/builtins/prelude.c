@@ -9,6 +9,8 @@
 #include "eval/body.h"
 #include "doc/doc.h"
 #include "reader/parser.h"
+#include "panic/panic.h"
+#include "panic/stack_guard.h"
 #include <string.h>
 
 void define_intrinsic_value(GC *gc, Closure *closure, char *key, Value *value) {
@@ -39,13 +41,28 @@ void define_intrinsic_function(GC *gc, Closure *closure, char *key, Intrinsic in
 // positions (types/srcpos.h, #66): a position inside the prelude's text
 // means nothing to a user, and code without positions leaves an error
 // reported at the user's own call (into `map`, or of a macro such as `let`).
+//
+// The parse is quiet. Every module load and `%make-eval-env` runs the
+// prelude, possibly deep in the user's recursion, so the stack can run out
+// while this text is read (#316): that is the user's stack overflow, and
+// panics as one, without a parse diagnostic about text the user never wrote.
+// Any other failure is an interpreter bug: re-parse loudly to show it, and
+// panic rather than evaluate a NULL form.
 static Value *prelude_eval(GC *gc, Closure *closure, const char *code) {
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, closure);
     ParseSource src;
     parse_source_init(&src, code, strlen(code));
     src.positions = false;
-    Value *form = parse_next(gc, &src, NULL, false);
+    ParseStatus status;
+    Value *form = parse_next(gc, &src, &status, true);
+    if (status == PARSE_TOO_DEEP) stack_guard_overflow();
+    if (status != PARSE_OK) {
+        parse_source_init(&src, code, strlen(code));
+        src.positions = false;
+        parse_next(gc, &src, NULL, false);
+        lyra_panic("internal error: the prelude's Lyra source failed to parse: %.80s", code);
+    }
     gc_root_restore(gc, roots);
     return eval_top_level(gc, closure, form);
 }
