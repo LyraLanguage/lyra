@@ -562,7 +562,7 @@ static bool eval_top_level_form(GC *gc, Closure *defs, Value *form, bool module_
         }
     } else if (!module_only) {
         note_script_form(gc, defs, resolved);
-        eval_s_expr(gc, defs, form);
+        eval_top_level(gc, defs, resolved);  // expanded, then run
         definition = false;
     } else {
         SrcLoc at = srcpos_of(resolved);
