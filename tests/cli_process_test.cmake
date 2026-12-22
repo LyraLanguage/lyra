@@ -588,6 +588,36 @@ run("REPL: may redefine a name" EXPECT_STATUS 0 EXPECT_OUT "<function>
 run("REPL: a define inside an expression is an error" EXPECT_STATUS 0
     EXPECT_ERR_CONTAINS "panic: define is only allowed at the top level of a body or a file" STDIN "(if true (define x 1))\n")
 
+# ---- user definitions shadow prelude names without breaking the prelude (#286) ----
+# The prelude's `map` calls its own `reverse`; a user's `reverse` lives in the
+# program's frame under the prelude's root, so only the user's code sees it.
+file(WRITE "${WORK}/shadow-reverse.lyra" "(define reverse (lambda (l) 42))\n(print (map (lambda (x) (* x 10)) '(1 2 3)))\n(print (reverse '(1 2)))\n")
+run("file: redefining a prelude function shadows it for the script only" EXPECT_STATUS 0
+    EXPECT_OUT "(10 20 30)\n42" ARGS shadow-reverse.lyra)
+file(WRITE "${WORK}/shadow-module.lyra" "(define reverse (lambda (l) 42))\n(fn main () (print (map (lambda (x) (* x 10)) '(1 2 3)) (reverse '(1 2))))\n")
+run("file: a module run directly shadows a prelude function the same way" EXPECT_STATUS 0
+    EXPECT_OUT "(10 20 30)42" ARGS shadow-module.lyra)
+run("-c: redefining a prelude function shadows it for the code only" EXPECT_STATUS 0 EXPECT_OUT "(10 20 30)42"
+    ARGS -c "(define reverse (lambda (l) 42)) (print (map (lambda (x) (* x 10)) '(1 2 3)) (reverse '(1 2)))")
+run("REPL: redefining a prelude function shadows it for the session only" EXPECT_STATUS 0
+    EXPECT_OUT "<function>\n(10 20 30)\n42\n<function>\n(10 20 30)\n7"
+    STDIN "(define reverse (lambda (l) 42))\n(map (lambda (x) (* x 10)) '(1 2 3))\n(reverse '(1 2))\n(define reverse (lambda (l) 7))\n(map (lambda (x) (* x 10)) '(1 2 3))\n(reverse '(1 2))\n")
+file(MAKE_DIRECTORY "${WORK}/shadowmod")
+file(WRITE "${WORK}/shadowmod/m.lyra" "(export twice-all)\n(define reverse (lambda (l) 42))\n(define twice-all (lambda (l) (map (lambda (x) (* 2 x)) l)))\n")
+file(WRITE "${WORK}/shadowmod/main.lyra" "(import \"m.lyra\" (twice-all))\n(print (twice-all '(1 2)) (reverse '(1 2)))\n")
+run("file: a module's prelude shadowing stays in the module" EXPECT_STATUS 0
+    EXPECT_OUT "(2 4)(2 1)" ARGS shadowmod/main.lyra)
+run("-c: defining a prelude name once is not a duplicate definition" EXPECT_STATUS 0 EXPECT_OUT "3"
+    ARGS -c "(define list 3) (print list)")
+run("-c: defining a prelude name twice is" EXPECT_STATUS 1
+    EXPECT_ERR_CONTAINS "`list` is defined twice at the top level" ARGS -c "(define list 3) (define list 4)")
+run("REPL: (doc name) finds a prelude function from the session's frame" EXPECT_STATUS 0
+    EXPECT_OUT "reverse: function\n  (reverse lst)\n\nA list of the elements of `lst` in reverse order.\n\n`(reverse '(1 2 3))` is `(3 2 1)`.\n()"
+    STDIN "(doc reverse)\n")
+run("REPL: (doc name) suggests the session's own names, not just the prelude's" EXPECT_STATUS 0
+    EXPECT_OUT "1\ndoc: nothing named `myfun`\nDid you mean: myfunc\n`lyra doc --all` lists every name.\n()"
+    STDIN "(define myfunc 1)\n(doc myfun)\n")
+
 if(failures GREATER 0)
     message(FATAL_ERROR "${failures} CLI process test(s) failed")
 endif()
