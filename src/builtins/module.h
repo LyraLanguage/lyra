@@ -8,7 +8,17 @@
 // The module loader (intrinsics_module.c, #122). `import` and `export` are
 // intrinsics (intrinsics.h); this is the one thing the host has to tell it.
 
-// Record that the program running in `root` (a root closure) is the file at
+// A new program: a root closure P with its own run of the prelude, and a
+// child frame of P for the program's own definitions, which is returned and
+// is where the program runs (main.c: a script, `-c` code or the REPL; a
+// `%make-eval-env` context). A module is built the same way. So a user's
+// `(define reverse ...)` shadows the prelude's `reverse` for the user's
+// code only, while the prelude's own functions keep resolving their helpers
+// in P (#286). The caller roots the result; P is reachable from it.
+Closure *module_new_program(GC *gc);
+
+// Record that the program running in `root` (a program's frame, from
+// module_new_program, or a root closure) is the file at
 // `path`: its string imports are relative to that file's directory, its
 // libraries are in the `lib/` directory beside it, and importing it again
 // from a module it imports is a cycle. Without it (the REPL, `-c`), paths
@@ -33,8 +43,8 @@ void module_finish_entry(GC *gc, Closure *root, bool is_module);
 // before anything else runs, as the compiler will.
 Value *module_hoist_imports(GC *gc, Closure *closure, Value *forms);
 
-// Whether `closure` is a top level where definitions go: a program root (no
-// parent) or a module's frame.
+// Whether `closure` is a top level where definitions go: a program's frame
+// (module_new_program), a root closure, or a module's frame.
 bool module_is_top_level(GC *gc, Closure *closure);
 
 // Defining a name twice at a file's top level is an error (#121); only the
