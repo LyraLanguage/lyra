@@ -781,6 +781,11 @@ Value *intrinsic_import(GC *gc, Closure *closure, Value *args) {
         path = normalize_path(gc, string_body(dir), text);
     } else {
         // A library: `lib/NAME.lyra` beside the program's entry file
+        if (!symbol_is_interned(spec)) {
+            // Its key is `name NUL serial`, which the path would be cut at
+            lyra_panic("import: an uninterned symbol (from `gensym` or `unique`) cannot name a library, "
+                       "because it has no spelling to find a file by; use an ordinary symbol or a path string");
+        }
         library = utstring_body(spec->data.as_symbol);
         Value *entry = get_hidden(gc, top.program, HIDDEN(KEY_FILE));
         dir = entry != NULL ? dir_of(gc, string_body(entry)) : string_value(gc, "");
