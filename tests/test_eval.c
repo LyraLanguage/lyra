@@ -5295,7 +5295,7 @@ START_TEST(test_macro_redefinition_keeps_expanded_code)
     ck_assert_str_eq(MACRO_REPR(&in, "(usetwice)"), "6");
     ck_assert_str_eq(MACRO_REPR(&in, "(usetwice2)"), "9");
     ck_assert_str_eq(MACRO_REPR(&in, "(twice 3)"), "function");
-    // ...and the memo survives a collection
+    // ...and the expanded code survives a collection
     gc_collect(&in.gc, in.global);
     ck_assert_str_eq(MACRO_REPR(&in, "(usetwice)"), "6");
     gc_free_all(&in.gc);
@@ -5373,8 +5373,8 @@ START_TEST(test_macro_apply_panics)
 END_TEST
 
 // Passing a macro to a prelude higher-order function panics, and leaves that
-// function (and `let`, whose transformer calls `map`) working: nothing is
-// memoized on the prelude's shared `(f item)` call (review of PR #129).
+// function (and `let`, whose transformer calls `map`) working (review of PR
+// #129).
 START_TEST(test_macro_via_higher_order_function_panics)
 {
     const char *twice_msg = "`twice` is a macro, which can only be called by name, not through a local variable: "
@@ -5395,8 +5395,7 @@ START_TEST(test_macro_via_higher_order_function_panics)
 
     // A macro named like the prelude's parameter `f` passes the own-name
     // check inside map/filter/foldl/foldr, but the head resolves to a
-    // parameter binding, so it panics too, and nothing is memoized on the
-    // prelude's `(f item)` (review rounds 2 and 3 of PR #129)
+    // parameter binding, so it panics too (review rounds 2 and 3 of PR #129)
     const char *f_msg = "`f` is a macro, which can only be called by name, not through a local variable: "
                         "macros are expanded at compile time, not applied at run time";
     MACRO_RUN(&in, "(define-macro f (lambda (x) `(* 2 ,x)))");
@@ -5412,7 +5411,7 @@ START_TEST(test_macro_via_higher_order_function_panics)
     ck_assert_str_eq(MACRO_REPR(&in, "(foldl (lambda (acc x) (+ acc x)) 0 '(1 2 3))"), "6");
     ck_assert_str_eq(MACRO_REPR(&in, "(foldr (lambda (x acc) (cons x acc)) nil '(1 2 3))"), "(1 2 3)");
     ck_assert_str_eq(MACRO_REPR(&in, "(let ((a 1) (b 2)) (+ a b))"), "3");
-    // A call by its own name is still memoized, and a `let` that rebinds the
+    // A call by its own name is still expanded once, and a `let` that rebinds the
     // name to a function shadows the macro as usual
     MACRO_RUN(&in, "(fn usef () (f 3))");
     ck_assert_str_eq(MACRO_REPR(&in, "(usef)"), "6");
@@ -5424,9 +5423,9 @@ START_TEST(test_macro_via_higher_order_function_panics)
 END_TEST
 
 // An imported macro is bound by `define` in the importer's scope under its
-// own name, so it is called normally and memoized like any other (#120).
+// own name, so it is called normally and expanded once like any other (#120).
 #define MACRO_IMPORT_DIR "lyra_macro_import_mod"
-START_TEST(test_imported_macro_is_memoized)
+START_TEST(test_imported_macro_expands_once)
 {
 #ifdef _WIN32
     _mkdir(MACRO_IMPORT_DIR);
@@ -5488,10 +5487,10 @@ START_TEST(test_call_refuses_macros)
 }
 END_TEST
 
-// Memoizing never changes data: a quoted list shaped like a macro call, a
+// Expanding never changes data: a quoted list shaped like a macro call, a
 // macro argument that is both quoted and evaluated in the expansion, and data
 // handed to expand-macro or %eval all read as before.
-START_TEST(test_macro_memo_leaves_data_alone)
+START_TEST(test_macro_expansion_leaves_data_alone)
 {
     MacroInterp in;
     macro_interp_init(&in);
@@ -5514,8 +5513,8 @@ START_TEST(test_macro_memo_leaves_data_alone)
     ck_assert_str_eq(MACRO_REPR(&in, "q"), "(twice 3)");
     ck_assert_str_eq(MACRO_REPR(&in, "(f)"), "((twice 3) 6)");
 
-    // %eval evaluates a copy: the caller's list never carries a memo into a
-    // later %eval, so each %eval expands with the context's current macro
+    // The caller's list carries nothing from one %eval into a later one, so
+    // each %eval expands with the context's current macro
     MACRO_RUN(&in, "(define e (%make-eval-env))");
     MACRO_RUN(&in, "(%eval '(define-macro m (lambda () 1)) e)");
     MACRO_RUN(&in, "(define form '(m))");
@@ -5534,7 +5533,7 @@ END_TEST
 
 // gensym hygiene holds when one expansion is evaluated many times, including
 // in nested frames of a recursion that each bind the same gensym.
-START_TEST(test_macro_memo_keeps_hygiene)
+START_TEST(test_macro_expansion_keeps_hygiene)
 {
     MacroInterp in;
     macro_interp_init(&in);
@@ -5562,8 +5561,8 @@ START_TEST(test_macro_memo_keeps_hygiene)
 END_TEST
 
 // A macro whose expansion uses another macro: each call site in the chain is
-// memoized, so redefining the inner macro doesn't reach expanded code.
-START_TEST(test_macro_memo_nested)
+// expanded once, so redefining the inner macro doesn't reach expanded code.
+START_TEST(test_macro_expansion_nested)
 {
     MacroInterp in;
     macro_interp_init(&in);
@@ -5586,7 +5585,7 @@ START_TEST(test_macro_memo_nested)
 END_TEST
 
 // A macro that expands to a call of itself on fewer arguments.
-START_TEST(test_macro_memo_recursive)
+START_TEST(test_macro_expansion_recursive)
 {
     MacroInterp in;
     macro_interp_init(&in);
@@ -5600,7 +5599,7 @@ START_TEST(test_macro_memo_recursive)
     ck_assert_str_eq(MACRO_REPR(&in, "(all3 1 false 3)"), "false");
     ck_assert_str_eq(MACRO_REPR(&in, "(all3 nil 2 3)"), "false");
     ck_assert_str_eq(MACRO_REPR(&in, "(my-and)"), "true");
-    // One expansion per level, and each level's call site memoized: a
+    // One expansion per level, each made once: a
     // loop through a recursive expansion in tail position stays correct
     MACRO_RUN(&in, "(fn loop (n) (my-and true true (if (= n 0) 'done (loop (- n 1)))))");
     ck_assert_str_eq(MACRO_REPR(&in, "(loop 1000)"), "done");
@@ -5768,11 +5767,11 @@ Suite *eval_suite(void)
     tcase_add_test(tc_core, test_macro_apply_panics);
     tcase_add_test(tc_core, test_macro_via_higher_order_function_panics);
     tcase_add_test(tc_core, test_call_refuses_macros);
-    tcase_add_test(tc_core, test_imported_macro_is_memoized);
-    tcase_add_test(tc_core, test_macro_memo_leaves_data_alone);
-    tcase_add_test(tc_core, test_macro_memo_keeps_hygiene);
-    tcase_add_test(tc_core, test_macro_memo_nested);
-    tcase_add_test(tc_core, test_macro_memo_recursive);
+    tcase_add_test(tc_core, test_imported_macro_expands_once);
+    tcase_add_test(tc_core, test_macro_expansion_leaves_data_alone);
+    tcase_add_test(tc_core, test_macro_expansion_keeps_hygiene);
+    tcase_add_test(tc_core, test_macro_expansion_nested);
+    tcase_add_test(tc_core, test_macro_expansion_recursive);
 
     suite_add_tcase(s, tc_core);
 

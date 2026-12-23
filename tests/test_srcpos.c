@@ -330,7 +330,7 @@ START_TEST(test_panic_location_in_macro_expansions)
     ck_assert_panic_at(&in, NULL, "(let (5)\n  x)", "car expects a list, but got 5",
                        "  at line 1, column 1\n"
                        "  while expanding `let` at line 1, column 1");
-    // The memoized expansion reports the same location the second time
+    // The expanded code reports the same location the second time
     run(&in, "(fn call-it () (add-one 1))");
     ck_assert_panic_at(&in, NULL, "(call-it)", "undefined variable: `one`",
                        "  at line 3, column 10\n"
@@ -452,7 +452,7 @@ START_TEST(test_expansion_table_is_bounded)
              "(fn loop-read (n) (if (= n 0) nil (begin (%eval (read \"(m 3)\") env) (loop-read (- n 1)))))\n"
              "(loop-eval 1)\n"
              "(loop-read 1)\n");
-    // Each %eval copies the form, so expands it again: the same call site
+    // Each %eval expands the form again: the same call site
     // finds the same record
     size_t before = srcpos_expansion_count();
     run(&in, "(loop-eval 200)");

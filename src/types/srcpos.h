@@ -28,8 +28,9 @@
 //     falls back to the call site. Copies, not in-place stamps: those parts
 //     may be shared with other code or data, which must not pick up this
 //     call's position.
-//   - `%eval`'s copy keeps positions. Other list operations make values
-//     without one.
+//   - Where the macro expander copies code around an expansion, the copies
+//     keep the original's positions (eval/body.c). Other list operations make
+//     values without one.
 //
 // Positions are never part of a value: `=`, hashing and `repr` ignore them.
 //
