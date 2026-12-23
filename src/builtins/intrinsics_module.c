@@ -417,10 +417,14 @@ LYRA_NORETURN static void panic_cycle(GC *gc, Value *chain, Value *id, Value *pa
 }
 
 static Value *read_module_file(GC *gc, Value *path, const char *library) {
+    PlatformFileKind kind = PLATFORM_FILE_REGULAR;
     char *os = os_path(string_body(path));
-    FILE *file = os == NULL ? NULL : platform_fopen_utf8(os, "rb");
+    FILE *file = os == NULL ? NULL : platform_fopen_regular_utf8(os, &kind);
     free(os);
     if (file == NULL) {
+        if (kind != PLATFORM_FILE_REGULAR) {
+            lyra_panic("import: \"%s\" is %s, not a file", string_body(path), platform_file_kind_noun(kind));
+        }
         if (library != NULL) {
             lyra_panic("import: no library `%s` (looked for \"%s\")", library, string_body(path));
         }
