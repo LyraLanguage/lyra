@@ -69,9 +69,7 @@ Where things are tested:
 | `test_cli.c` | `cli_parse`, `(command-line-args)`, `exit` |
 | `test_platform_console.c` | the Windows console code page |
 | `test_windows_headers.c` | `windows.h` and `types/value.h` in one translation unit |
-| `cli_process_test.cmake` | the real executable: output, exit statuses, REPL via stdin, UTF-8 arguments, diagnostics, stack overflow, `lyra doc`, `docs/reference/` up to date |
-
-The module system is covered by `test_module.c` (loading, exports, cycles, paths, the definitions-only rule) and `cli_process_test` (paths relative to the entry file, positions in module files).
+| `cli_process_test.cmake` | the real executable: output, exit statuses, REPL via stdin, UTF-8 arguments, diagnostics, stack overflow, `lyra doc`, `docs/reference/` up to date, module paths relative to the entry file and positions in module files |
 
 ## Continuous integration
 `.github/workflows/ci.yml` runs on every pull request, on pushes to `main`, and on manual dispatch, with one job per build path and `fail-fast: false`:
