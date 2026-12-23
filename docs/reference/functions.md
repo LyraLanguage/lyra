@@ -20,17 +20,3 @@ Call `f` with the elements of the list `args` as its arguments.
 
 `(apply + '(1 2 3))` is `6`, and `(apply f xs)` is the call `(f *xs)` (a spread, see [`lambda`](definitions.md#lambda)). The call is in tail position. A non-callable `f` panics, and so does a macro or special form: macros are expanded at compile time, so they can only be called by name.
 
-<a id="Z"></a>
-
-## `Z`
-
-*function*
-
-```lisp
-(Z f)
-```
-
-The Z combinator: recursion without naming a function.
-
-`(Z (lambda (self) (lambda (n) ...)))` returns a function in which `self` refers to that function itself. Mostly of historical interest: [`fn`](definitions.md#fn) is the usual way to define a recursive function, and is much faster.
-

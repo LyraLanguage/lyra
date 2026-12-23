@@ -192,12 +192,6 @@ void prelude(GC *gc, Closure *closure) {
     // Directory operations
     define_intrinsic_function(gc, closure, "list-directory", &intrinsic_list_directory);
 
-    prelude_eval(gc, closure,
-        "(define Z (lambda (f) "
-        "  ((lambda (x) (f (lambda (*args) (apply (x x) args)))) "
-        "   (lambda (x) (f (lambda (*args) (apply (x x) args)))))))"
-    );
-
     // Define fn macro: (fn name (params...) body...)
     //   => (define name ((lambda () (define name (lambda (params...) body...)) name)))
     // The body forms go straight into `lambda`, whose body is an implicit
@@ -206,7 +200,7 @@ void prelude(GC *gc, Closure *closure) {
     // that nothing else can reach, so its recursive calls are fixed at
     // definition: redefining `name` outside later doesn't redirect them.
     // (Until #61 this used the Z combinator, which cost two fresh lambdas and
-    // three extra frames per recursive call; `Z` itself stays defined above.)
+    // three extra frames per recursive call.)
     // NOTE: Hygienic - all symbols in template are user-provided (name, params, body)
     prelude_eval(gc, closure,
         "(define-macro fn (lambda (name params *body) "

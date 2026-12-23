@@ -36,7 +36,6 @@ Every built-in name: special forms, functions, macros, values and literals. From
 | [`=`](comparison.md#eq) | function | [`true`](logic.md#true) if `a` and `b` are equal. |
 | [`>`](comparison.md#gt) | function | [`true`](logic.md#true) if `a` is greater than `b`. |
 | [`>=`](comparison.md#gt-eq) | function | [`true`](logic.md#true) if `a` is greater than or equal to `b`. |
-| [`Z`](functions.md#Z) | function | The Z combinator: recursion without naming a function. |
 | [`and`](logic.md#and) | special form | Evaluate operands left to right and return the first falsy one's value, else the last one's. |
 | [`apply`](functions.md#apply) | function | Call `f` with the elements of the list `args` as its arguments. |
 | [`assoc`](dicts.md#assoc) | function | A copy of dict `d` with `key` bound to `value` (added or replaced). |

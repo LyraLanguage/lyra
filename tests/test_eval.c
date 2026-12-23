@@ -4721,7 +4721,11 @@ START_TEST(test_tail_loop_bounded_memory)
     // Through the Z combinator: variadic lambdas, apply and argument lists
     // on every iteration
     assert_loop_memory_bounded(
-        "(define count-up (Z (lambda (self) (lambda (i n) (if (= i n) i (self (+ i 1) n))))))",
+        "(begin "
+        "  (define Z (lambda (f) "
+        "    ((lambda (x) (f (lambda (*args) (apply (x x) args)))) "
+        "     (lambda (x) (f (lambda (*args) (apply (x x) args))))))) "
+        "  (define count-up (Z (lambda (self) (lambda (i n) (if (= i n) i (self (+ i 1) n)))))))",
         "(count-up 0 %d)", tail_loop_z);
 }
 END_TEST
@@ -5190,8 +5194,6 @@ START_TEST(test_fn_self_reference)
     assert_frame_panics(
         "(begin ((lambda () (fn local (n) (if (= n 0) 0 (local (- n 1)))) (local 5))) local)",
         "undefined variable: `local`");
-    // fn doesn't depend on the global Z
-    assert_frame_eval("(begin (define Z 0) (fn f (n) (if (= n 0) 'ok (f (- n 1)))) (f 3))", "ok");
     // Mutual recursion between fns still resolves through the global scope
     assert_frame_eval(
         "(begin (fn ev (n) (if (= n 0) true (od (- n 1)))) "
