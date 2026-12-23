@@ -89,10 +89,13 @@ static bool is_macro_own_name(Callable *macro, Value *symbol) {
 
 // A call's expansion may be a macro call again, and so on: a chain of
 // expansions, which never ends if a form comes back, e.g. when two macros
-// each return a quoted call of the other (#342). A chain can be long without
-// that (a macro that counts down), so rather than every form it remembers one
-// at a time, for ever longer stretches of the chain, and compares each new
-// form with that one.
+// each return a quoted call of the other (#342). That assumes a transformer
+// depends only on its arguments: one that keeps state, and so would return
+// something else the next time, is reported as a cycle all the same.
+//
+// A chain can be long without a cycle (a macro that counts down), so rather
+// than every form it remembers one at a time, for ever longer stretches of
+// the chain, and compares each new form with that one.
 //
 // In a cycle of p macros, perhaps only one returns the same list each time,
 // while the others build theirs afresh. So a form of every one of the p
