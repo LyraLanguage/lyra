@@ -27,7 +27,7 @@ SCALA_CP=$(cat /opt/jvm-libs/scala.cp 2>/dev/null)
 export OPAMROOT=/opt/opam OCAMLPATH=/opt/opam/default/lib CAML_LD_LIBRARY_PATH=/opt/opam/default/lib/stublibs OCAMLFIND_CONF=/opt/opam/default/lib/findlib.conf
 export PATH=/opt/opam/default/bin:$PATH
 
-LANGS="racket rhombus clojure julia zig sbcl chez go rust ocaml erlang elixir janet gleam c cpp python java kotlin scala csharp fsharp haskell swift nim ruby node typescript lean roc fennel hy crystal r"
+LANGS="racket rhombus clojure julia zig sbcl chez go rust ocaml erlang elixir janet gleam c cpp python java kotlin scala csharp fsharp haskell swift nim ruby node typescript lean roc fennel hy crystal r coalton carp"
 
 lang=${1:-list}
 mode=${2:-run}
@@ -75,6 +75,8 @@ if [ "$mode" = version ]; then
         hy)      hy --version ;;
         crystal) crystal --version | head -n1 ;;
         r)       R --version | head -n1 ;;
+        coalton) echo "Coalton $(cat /opt/coalton/version) on $(sbcl --version)" ;;
+        carp)    echo "Carp $(cat /opt/carp/version)" ;;
         *) echo "unknown language: $lang" >&2; exit 64 ;;
     esac
     exit 0
@@ -176,5 +178,15 @@ case $lang in
     hy)      cat > snippet.hy; exec hy snippet.hy ;;
     crystal) cat > snippet.cr; exec crystal run snippet.cr ;;
     r)       cat > snippet.R; exec Rscript snippet.R ;;
+    coalton) # A Lisp file run in an SBCL core that has Coalton loaded; it starts in coalton-user
+             # (the Coalton prelude is in scope, Common Lisp's symbols are not: write `cl:format`, `cl:t`).
+             cat > snippet.lisp
+             exec sbcl --core /opt/coalton/coalton.core --noinform --non-interactive \
+                 --eval '(in-package #:coalton-user)' --load snippet.lisp ;;
+    carp)    # Carp's parser rejects CR, which a file saved on Windows has at each line end.
+             # It also calls clang by default, which here would be Swift's, so name gcc. Carp puts
+             # -lm before the source file, which Debian's --as-needed linker would drop.
+             sed 's/\r$//' > snippet.carp
+             CARP_DIR=/opt/carp exec /opt/carp/carp --eval-preload '(Project.config "compiler" "gcc -Wl,--no-as-needed")' -x snippet.carp ;;
     *) echo "unknown language: $lang" >&2; exit 64 ;;
 esac
