@@ -18,6 +18,7 @@ The main session acts as a **coordinator**: it delegates work to subagents, whic
 - **implementer**: code changes, delivered as PRs against `main`.
 - **reviewer**: reviews every agent PR before Ysanne sees it, and confirms its tier. Never edits code.
 - **researcher**: evidence for a decision (spikes, surveys, measurements), posted on the issue. No code.
+- **integrator**: started when `merge.py` prints `NOT updated: ... conflicts` for an agent PR whose implementer isn't running (if it's still on the branch, message it instead); merges `main` in, and the reviewer's interaction re-check follows.
 - **custodian**: doc drift, cruft, stale branches/worktrees/issues, labels. Run it after a batch of merges or when things are quiet.
 - **qa**: fuzzing, property and stress tests, benchmarks. Delivers test PRs and bug issues.
 

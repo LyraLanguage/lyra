@@ -30,7 +30,9 @@ it, first.
 Then it merges with a merge commit pinned to the head it checked
 (`gh pr merge N --merge --match-head-commit <head>`, so GitHub refuses if the
 head moved meanwhile), and does the after-merge steps:
-  - `gh pr update-branch` on every other open PR, reporting each result;
+  - `gh pr update-branch` on every other open PR, reporting each result, then
+    naming the PRs with conflicts, which need an integrator (fork PRs aren't
+    named);
   - removes the `under-review` and `ready-to-merge` labels from the PR;
   - moves the PR's board item to Done (adding it if missing), and the items
     of the issues it closes, where they're on the board.
@@ -226,10 +228,11 @@ def history_problems(head, sha, main_ref, check_trees=True, root=None):
 
 def update_others(n, dry_run):
     others = gh_json("pr", "list", "-R", REPO, "--state", "open", "--limit", "100",
-                     "--json", "number,title,mergeStateStatus")
+                     "--json", "number,title,mergeStateStatus,isCrossRepository")
     others = [p for p in others if p["number"] != n]
     if not others:
         print("no other open PRs to update")
+    conflicted = []
     for p in sorted(others, key=lambda p: p["number"]):
         if dry_run:
             print(f"would update-branch #{p['number']} ({p['mergeStateStatus']}): {p['title']}")
@@ -240,6 +243,12 @@ def update_others(n, dry_run):
         except GhError as e:
             msg = str(e).split(": ", 1)[-1].replace("\n", " ")
             print(f"#{p['number']} NOT updated: {msg}")
+            # A fork PR is Ysanne's, so no agent is named for it.
+            if "conflict" in msg.lower() and not p["isCrossRepository"]:
+                conflicted.append(f"#{p['number']}")
+    if conflicted:
+        print(f"conflicts in {', '.join(conflicted)}: start an integrator for each "
+              "(or message its implementer, if still running)")
 
 
 def drop_review_labels(pr, dry_run):

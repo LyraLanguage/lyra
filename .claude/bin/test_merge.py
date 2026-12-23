@@ -137,6 +137,39 @@ class UnderReview(unittest.TestCase):
         g.assert_not_called()
 
 
+class UpdateOthers(unittest.TestCase):
+    def update(self, *others, fail=()):
+        """Run update_others with `fail` {number: error message}; return the printed lines."""
+        def gh(*args, **kw):
+            n = int(args[2])
+            if n in dict(fail):
+                raise GhError(f"gh pr update-branch {n}: {dict(fail)[n]}")
+            return "updated"
+
+        listed = [{"number": n, "title": "t", "mergeStateStatus": "BEHIND", "isCrossRepository": fork}
+                  for n, fork in others]
+        with mock.patch.object(merge, "gh_json", return_value=listed), \
+                mock.patch.object(merge, "gh", side_effect=gh), mock.patch("builtins.print") as pr_:
+            merge.update_others(1, False)
+        return [c.args[0] for c in pr_.call_args_list]
+
+    def test_conflicting_prs_are_named_for_an_integrator(self):
+        lines = self.update((3, False), (2, False), (4, False),
+                            fail={2: "X Cannot update PR branch due to conflicts",
+                                  3: "GraphQL: merge conflict between base and head"})
+        self.assertEqual(lines[-1], "conflicts in #2, #3: start an integrator for each "
+                                    "(or message its implementer, if still running)")
+
+    def test_no_hint_without_a_conflict(self):
+        lines = self.update((2, False), (3, False), fail={3: "HTTP 500"})
+        self.assertFalse([line for line in lines if "integrator" in line])
+
+    def test_fork_pr_is_not_named(self):
+        lines = self.update((2, True), fail={2: "X Cannot update PR branch due to conflicts"})
+        self.assertIn("#2 NOT updated", lines[0])
+        self.assertFalse([line for line in lines if "integrator" in line])
+
+
 class Gate(unittest.TestCase):
     def test_clean_mechanical_pr_passes(self):
         self.assertEqual(gate_problems(pr(), []), [])
