@@ -151,7 +151,7 @@ void assign_args(GC *gc, Closure *closure, Value *params, Value *args) {
     gc_root_restore(gc, roots);
 }
 
-Value *expand_derived_macro(GC *gc, Callable *macro, Value *form) {
+Value *expand_derived_macro(GC *gc, Callable *macro, Value *form, Value **returned) {
     // The macro body runs lexically: in a fresh child of the closure captured
     // where the macro was defined, not the caller's. `macro` keeps its
     // closure, parameters and body alive, and `form` its arguments.
@@ -182,6 +182,8 @@ Value *expand_derived_macro(GC *gc, Callable *macro, Value *form) {
     // Evaluate the body to get the expansion (`macro` keeps `callable` alive)
     Value *expansion = eval_lambda_body(gc, new_closure, callable, false);
     srcpos_expanding = saved_expanding;
+    Value *result = expansion;
+    GC_ROOT(gc, result);  // the caller compares it: it must outlive the copying
     if (expansion != NULL) {
         expansion = srcpos_stamp_expansion(gc, expansion, fallback);
     }
@@ -208,6 +210,7 @@ Value *expand_derived_macro(GC *gc, Callable *macro, Value *form) {
 #endif
 
     gc_root_restore(gc, roots);
+    if (returned != NULL) *returned = result;
     return expansion;
 }
 
@@ -239,7 +242,7 @@ Value *macroexpand_1(GC *gc, Closure *closure, Value *form, bool *expanded) {
         return form;
     }
 
-    Value *expansion = expand_derived_macro(gc, macro, form);
+    Value *expansion = expand_derived_macro(gc, macro, form, NULL);
     if (expansion != NULL && expanded != NULL) {
         *expanded = true;
     }

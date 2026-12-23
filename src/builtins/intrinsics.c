@@ -1130,7 +1130,7 @@ Value *intrinsic_eval_string(GC *gc, Closure *closure, Value *args) {
         if (top_level) {
             result = eval_top_level(gc, closure, ast);
         } else {
-            expand_expression(gc, closure, ast);
+            ast = expand_expression(gc, closure, ast);
             result = eval_s_expr(gc, closure, ast);
         }
         if (result == NULL) {
