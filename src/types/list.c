@@ -218,7 +218,3 @@ Value *list_fold(GC *gc, Value *(*func)(GC *gc, Value *accumulator, Value *item)
     gc_root_restore(gc, roots);
     return accumulator;
 }
-
-Value *list_filter(GC *gc, bool (*func)(Value *item), Value *list) {
-
-}
