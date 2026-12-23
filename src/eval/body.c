@@ -225,7 +225,7 @@ static void rebuild_copy_to(GC *gc, Rebuild *rb, Value *stop) {
 
 // Put `item` in place of the element at `cell`, a cell of the original after
 // the ones already replaced.
-static void rebuild_set(GC *gc, Rebuild *rb, Value *cell, Value *item) {
+LYRA_NOINLINE static void rebuild_set(GC *gc, Rebuild *rb, Value *cell, Value *item) {
     if (item == list_head(cell)) return;
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, item);
@@ -243,7 +243,7 @@ static Value *rebuild_done(Rebuild *rb) {
 }
 
 // `list` with `item` in place of the element at its cell `cell`.
-static Value *with_item(GC *gc, Value *list, Value *cell, Value *item) {
+LYRA_NOINLINE static Value *with_item(GC *gc, Value *list, Value *cell, Value *item) {
     if (item == list_head(cell)) return list;
     Rebuild rb = rebuild_start(list);
     size_t roots = gc_root_depth(gc);
@@ -254,7 +254,7 @@ static Value *with_item(GC *gc, Value *list, Value *cell, Value *item) {
 }
 
 // `list` with `tail` in place of what follows its cell `cell`.
-static Value *with_tail(GC *gc, Value *list, Value *cell, Value *tail) {
+LYRA_NOINLINE static Value *with_tail(GC *gc, Value *list, Value *cell, Value *tail) {
     if (tail == list_tail(cell)) return list;
     Rebuild rb = rebuild_start(list);
     size_t roots = gc_root_depth(gc);
@@ -624,7 +624,7 @@ static Value *walk_lambda(GC *gc, Closure *closure, Scan *scope, Value *form, Va
 }
 
 // One `(pattern body...)` clause of a `match`.
-static Value *walk_clause(GC *gc, Closure *closure, Scan *scope, Value *clause) {
+LYRA_NOINLINE static Value *walk_clause(GC *gc, Closure *closure, Scan *scope, Value *clause) {
     if (clause->type != TYPE_CONS || is_nil(clause)) return clause;
     Value *names = NIL;
     size_t roots = gc_root_depth(gc);
@@ -638,7 +638,7 @@ static Value *walk_clause(GC *gc, Closure *closure, Scan *scope, Value *clause) 
     return with_tail(gc, clause, clause, body);
 }
 
-static Value *walk_match(GC *gc, Closure *closure, Scan *scope, Value *form, Value *args) {
+LYRA_NOINLINE static Value *walk_match(GC *gc, Closure *closure, Scan *scope, Value *form, Value *args) {
     Rebuild rb = rebuild_start(form);
     size_t roots = gc_root_depth(gc);
     rebuild_root(gc, &rb);
@@ -650,7 +650,7 @@ static Value *walk_match(GC *gc, Closure *closure, Scan *scope, Value *form, Val
     return rebuild_done(&rb);
 }
 
-static Value *walk_dict(GC *gc, Closure *closure, Scan *scope, Value *form, Value *args) {
+LYRA_NOINLINE static Value *walk_dict(GC *gc, Closure *closure, Scan *scope, Value *form, Value *args) {
     Rebuild rb = rebuild_start(form);
     size_t roots = gc_root_depth(gc);
     rebuild_root(gc, &rb);
@@ -705,7 +705,7 @@ typedef enum HeadKind {
 // special form in `*special` if it is one. Separate from `walk` so the chain
 // isn't in each of the C frames that follow the code's nesting. Leaves
 // srcpos_current at the last positioned form of the chain.
-static HeadKind expand_head(GC *gc, Closure *closure, Scan *scope, Value **form, Callable **special) {
+LYRA_NOINLINE static HeadKind expand_head(GC *gc, Closure *closure, Scan *scope, Value **form, Callable **special) {
     Chain chain = chain_start(*form);
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, chain.seen);

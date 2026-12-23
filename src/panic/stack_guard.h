@@ -29,6 +29,17 @@
 
 #define STACK_OVERFLOW_MESSAGE "stack overflow: recursion too deep"
 
+// For a function called from one that recurses along with the program's data:
+// keeps its locals in a frame of its own, gone before the recursion goes on,
+// where inlining would add them to every level.
+#if defined(_MSC_VER)
+#define LYRA_NOINLINE __declspec(noinline)
+#elif defined(__GNUC__) || defined(__clang__)
+#define LYRA_NOINLINE __attribute__((noinline))
+#else
+#define LYRA_NOINLINE
+#endif
+
 // Slow path, reached only when `sp` is below the current context's
 // stack_guard_limit: initializes
 // the limit on first use, then reports whether `sp` is still below it.
