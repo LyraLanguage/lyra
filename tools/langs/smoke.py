@@ -78,6 +78,8 @@ ERRORS = {
     "typescript (type error)": ("typescript", 'const n: number = "x";\nconsole.log(n);\n', "TS2322"),
     "rust (compile error)": ("rust", "fn main() { let x: i32 = \"s\"; }\n", "mismatched types"),
     "scala (compile error)": ("scala", "object snippet { def main(a: Array[String]): Unit = { val x: Int = \"s\" } }\n", "Found:"),
+    "coalton (type error)": ("coalton", '(coalton-toplevel\n  (declare x Integer)\n  (define x "s"))\n', "Type mismatch"),
+    "carp (type error)": ("carp", '(defn main [] (println* (Int.+ 1 "s")))\n', "match the types"),
 }
 
 

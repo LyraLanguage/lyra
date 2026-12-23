@@ -183,7 +183,10 @@ case $lang in
              cat > snippet.lisp
              exec sbcl --core /opt/coalton/coalton.core --noinform --non-interactive \
                  --eval '(in-package #:coalton-user)' --load snippet.lisp ;;
-    carp)    cat > snippet.carp; # Carp calls clang by default, which here would be Swift's; use gcc.
-             CARP_DIR=/opt/carp exec /opt/carp/carp --eval-preload '(Project.config "compiler" "gcc")' -x snippet.carp ;;
+    carp)    # Carp's parser rejects CR, which a file saved on Windows has at each line end.
+             # It also calls clang by default, which here would be Swift's, so name gcc. Carp puts
+             # -lm before the source file, which Debian's --as-needed linker would drop.
+             sed 's/\r$//' > snippet.carp
+             CARP_DIR=/opt/carp exec /opt/carp/carp --eval-preload '(Project.config "compiler" "gcc -Wl,--no-as-needed")' -x snippet.carp ;;
     *) echo "unknown language: $lang" >&2; exit 64 ;;
 esac
