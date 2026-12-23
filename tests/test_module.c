@@ -41,9 +41,8 @@ typedef struct Interp {
 
 static void interp_init(Interp *in) {
     gc_init(&in->gc);
-    in->global = make_closure(&in->gc, NULL);
+    in->global = module_new_program(&in->gc);  // the program shape main.c runs
     GC_ROOT(&in->gc, in->global);
-    prelude(&in->gc, in->global);
 }
 
 static void interp_free(Interp *in) {
@@ -401,6 +400,192 @@ START_TEST(test_module_loaded_once)
     run(&in, "(import \"modt_once/d/tok.lyra\" (tok))");
     ASSERT_REPR(&in, "(= tok b-tok)", "true");
     ck_assert_uint_eq(module_loaded_count(&in.gc, in.global), 3);
+    interp_free(&in);
+    cleanup();
+}
+END_TEST
+
+// ---- One prelude per interpreter (#346) -------------------------------------
+
+// The root of `closure`'s chain: the prelude's root P.
+static Closure *root_of(Closure *closure) {
+    while (closure->parent != NULL) closure = closure->parent;
+    return closure;
+}
+
+// Every binding of a closure (its inline slots, then its hash table), to
+// check that nothing rebinds or adds to the shared prelude root.
+typedef struct Snapshot {
+    size_t count;
+    UT_string **keys;
+    Value **values;
+} Snapshot;
+
+static Snapshot snapshot(Closure *closure) {
+    Snapshot snap = {0};
+    size_t n = closure->count;
+    for (Variable *v = closure->defs; v != NULL; v = v->hh.next) n++;
+    snap.keys = malloc(sizeof *snap.keys * (n + 1));
+    snap.values = malloc(sizeof *snap.values * (n + 1));
+    ck_assert(snap.keys != NULL && snap.values != NULL);
+    for (size_t i = 0; i < closure->count; i++) {
+        snap.keys[snap.count] = closure->slots[i].key;
+        snap.values[snap.count++] = closure->slots[i].value;
+    }
+    for (Variable *v = closure->defs; v != NULL; v = v->hh.next) {
+        snap.keys[snap.count] = v->key;
+        snap.values[snap.count++] = v->value;
+    }
+    return snap;
+}
+
+static void assert_unchanged(Snapshot *before, Closure *closure) {
+    Snapshot after = snapshot(closure);
+    ck_assert_uint_eq(after.count, before->count);
+    for (size_t i = 0; i < before->count; i++) {
+        ck_assert_msg(after.keys[i] == before->keys[i] && after.values[i] == before->values[i],
+                      "the prelude's root changed at `%s`", utstring_body(before->keys[i]));
+    }
+    free(after.keys);
+    free(after.values);
+}
+
+// The `Closure` of an eval-env value, or of a derived function value.
+static Closure *env_of(Value *v) {
+    ck_assert_int_eq(v->type, TYPE_EVAL_ENV);
+    return v->data.as_eval_env;
+}
+
+static Closure *defined_in(Value *v) {
+    ck_assert_int_eq(v->type, TYPE_FUNCTION);
+    ck_assert_int_eq(v->data.as_function->type, DERIVED_FUNCTION);
+    return v->data.as_function->data.as_derived.closure;
+}
+
+// The prelude runs once per interpreter: every module and every context is a
+// frame under the program's own prelude root, so a prelude function is one
+// object everywhere (the visible difference #346 accepted).
+START_TEST(test_one_prelude_shared)
+{
+    dir("modt_shared");
+    write_file("modt_shared/m.lyra",
+               "(export m-map m-ctx-map rev twice m-id)\n"
+               "(define m-map map)\n"
+               "(define m-id (lambda (x) x))\n"
+               "(define m-ctx-map (%eval 'map (%make-eval-env)))\n"
+               "(define reverse (lambda (l) 'mine))\n"
+               "(fn rev (l) (reverse l))\n"
+               "(define-macro twice (lambda (x) `(* 2 ,x)))\n");
+    write_file("modt_shared/n.lyra", "(import \"m.lyra\" (m-map))\n(export n-map)\n(define n-map m-map)\n");
+    Interp in; interp_init(&in);
+    Closure *root = root_of(in.global);
+    ck_assert_ptr_eq(in.global->parent, root);
+    Snapshot before = snapshot(root);
+
+    run(&in, "(import \"modt_shared/m.lyra\" (m-map m-ctx-map rev twice m-id))");
+    run(&in, "(import \"modt_shared/n.lyra\" (n-map))");
+    ASSERT_REPR(&in, "(= map (%eval 'map (%make-eval-env)))", "true");
+    ASSERT_REPR(&in, "(list (= m-map map) (= m-ctx-map map) (= n-map map))", "(true true true)");
+    ASSERT_REPR(&in, "(= let (%eval 'let (%make-eval-env)))", "true");
+    // A module's definition shadows the prelude for the module only
+    ASSERT_REPR(&in, "(list (rev '(1 2)) (reverse '(1 2)) (twice 21))", "(mine (2 1) 42)");
+    // So does a context's, and the program's: neither reaches another
+    run(&in, "(define e (%make-eval-env))");
+    run(&in, "(define f (%make-eval-env))");
+    run(&in, "(%eval '(define map 5) e)");
+    run(&in, "(%eval '(define-macro let (lambda (*xs) ''shadowed)) e)");
+    run(&in, "(%eval '(%eval-string \"(define filter 6)\") e)");
+    ASSERT_REPR(&in, "(list (%eval 'map e) (%eval '(let ((a 1)) a) e) (%eval 'filter e))", "(5 shadowed 6)");
+    ASSERT_REPR(&in, "(list (= (%eval 'map f) map) (%eval '(let ((a 1)) a) f))", "(true 1)");
+    run(&in, "(define map 7)");
+    ASSERT_REPR(&in, "(list map (= (%eval 'map f) m-map) (= (%eval 'map (%make-eval-env)) m-map))",
+                "(7 true true)");
+    // Prelude functions and macros used from everywhere, which memoizes
+    // expansions on prelude code
+    run(&in, "(%eval '(fn sum (l) (foldl + 0 (map (lambda (x) (let ((y x)) y)) l))) f)");
+    ASSERT_REPR(&in, "(%eval '(sum '(1 2 3)) f)", "6");
+    ASSERT_REPR(&in, "(m-map (lambda (x) (let ((y (* x x))) y)) '(1 2 3))", "(1 4 9)");
+
+    // Each frame is a child of the one root, and nothing was written into it
+    ck_assert_ptr_eq(env_of(run(&in, "e"))->parent, root);
+    ck_assert_ptr_eq(env_of(run(&in, "(%make-eval-env)"))->parent, root);
+    ck_assert_ptr_eq(defined_in(run(&in, "m-id"))->parent, root);
+    ck_assert_ptr_ne(defined_in(run(&in, "m-id")), in.global);
+    gc_collect(&in.gc, in.global);
+    assert_unchanged(&before, root);
+    ASSERT_REPR(&in, "(list (m-map (lambda (x) (+ x 1)) '(1 2)) (%eval '(map car '((1) (2))) f))", "((2 3) (1 2))");
+    free(before.keys);
+    free(before.values);
+    interp_free(&in);
+    cleanup();
+}
+END_TEST
+
+// Macro memos (Cons.expansion, #167) on prelude code are shared by every
+// program now (#346). They are all made when the prelude's own forms are
+// expanded, in P, and the prelude's macros (`fn`, `let`) build their output
+// with quasiquote, so no prelude cons ends up in a module's code to be
+// memoized there. So a module that shadows the prelude's macros, and the
+// functions their transformers use, changes nothing for the prelude or for
+// the next module, whichever loads first.
+START_TEST(test_prelude_memos_not_module_specific)
+{
+    dir("modt_memo");
+    write_file("modt_memo/a.lyra",
+               "(export a-result)\n"
+               "(define map (lambda (f l) 'a-map))\n"
+               "(define car (lambda (l) 'a-car))\n"
+               "(define-macro let (lambda (*xs) ''a-let))\n"
+               "(define-macro fn (lambda (*xs) '(define a-fn 'a-fn)))\n"
+               "(fn ignored (x) x)\n"
+               "(define a-result (list (let ((x 1)) x) a-fn (map car '((1)))\n"
+               "                       (filter (lambda (x) (> x 1)) '(1 2 3)) (foldr cons nil '(1 2))))\n");
+    write_file("modt_memo/b.lyra",
+               "(export b-result)\n"
+               "(fn sq (x) (let ((y (* x x))) y))\n"
+               "(define b-result (list (map sq '(1 2 3)) (let ((p 1) (q 2)) (+ p q))\n"
+               "                       (filter (lambda (x) (> x 1)) '(1 2 3))))\n");
+    Interp in; interp_init(&in);
+    run(&in, "(import \"modt_memo/a.lyra\" (a-result))");
+    ASSERT_REPR(&in, "a-result", "(a-let a-fn a-map (2 3) (1 2))");
+    run(&in, "(import \"modt_memo/b.lyra\" (b-result))");
+    ASSERT_REPR(&in, "b-result", "((1 4 9) 3 (2 3))");
+    ASSERT_REPR(&in, "(let ((x 5)) (map (lambda (y) (let ((z (+ y x))) z)) '(1 2)))", "(6 7)");
+    run(&in, "(fn twice (x) (* 2 x))");
+    ASSERT_REPR(&in, "(twice 4)", "8");
+    // A context that shadows them, then a fresh one
+    run(&in, "(define e (%make-eval-env))");
+    run(&in, "(%eval '(define-macro let (lambda (*xs) ''e-let)) e)");
+    run(&in, "(%eval '(define map (lambda (f l) 'e-map)) e)");
+    ASSERT_REPR(&in, "(%eval '(list (let ((x 1)) x) (map car '((1))) (foldr cons nil '(1 2))) e)",
+                "(e-let e-map (1 2))");
+    ASSERT_REPR(&in, "(%eval '(let ((x 1)) (map (lambda (y) (+ x y)) '(1 2))) (%make-eval-env))", "(2 3)");
+    interp_free(&in);
+    cleanup();
+}
+END_TEST
+
+// Neither a context nor a module runs the prelude again: making one costs a
+// handful of allocations, not the thousands a prelude run makes.
+START_TEST(test_contexts_and_modules_reuse_prelude)
+{
+    dir("modt_reuse");
+    write_file("modt_reuse/m.lyra", "(export v)\n(define v 1)\n");
+    Interp in; interp_init(&in);
+    run(&in, "(define make (lambda () (%make-eval-env)))");
+    size_t before = in.gc.total_allocs;
+    run(&in, "(make)");
+    size_t context_allocs = in.gc.total_allocs - before;
+    ck_assert_msg(context_allocs < 100, "a context made %zu allocations", context_allocs);
+    before = in.gc.total_allocs;
+    run(&in, "(import \"modt_reuse/m.lyra\" (v))");
+    size_t import_allocs = in.gc.total_allocs - before;
+    ck_assert_msg(import_allocs < 1000, "an import made %zu allocations", import_allocs);
+    // For scale: a prelude run
+    before = in.gc.total_allocs;
+    Closure *other = module_new_program(&in.gc);
+    (void)other;
+    ck_assert_uint_gt(in.gc.total_allocs - before, 10 * import_allocs);
     interp_free(&in);
     cleanup();
 }
@@ -803,6 +988,9 @@ static Suite *module_suite(void) {
     tcase_add_test(tc, test_module_imports_hoisted);
     tcase_add_test(tc, test_path_relative_to_importing_file);
     tcase_add_test(tc, test_module_loaded_once);
+    tcase_add_test(tc, test_one_prelude_shared);
+    tcase_add_test(tc, test_prelude_memos_not_module_specific);
+    tcase_add_test(tc, test_contexts_and_modules_reuse_prelude);
     tcase_add_test(tc, test_import_cycle_is_error);
     tcase_add_test(tc, test_failed_load_retried);
     tcase_add_test(tc, test_library_import);

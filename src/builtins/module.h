@@ -8,14 +8,21 @@
 // The module loader (intrinsics_module.c, #122). `import` and `export` are
 // intrinsics (intrinsics.h); this is the one thing the host has to tell it.
 
-// A new program: a root closure P with its own run of the prelude, and a
-// child frame of P for the program's own definitions, which is returned and
-// is where the program runs (main.c: a script, `-c` code or the REPL; a
-// `%make-eval-env` context). A module is built the same way. So a user's
-// `(define reverse ...)` shadows the prelude's `reverse` for the user's
-// code only, while the prelude's own functions keep resolving their helpers
-// in P (#286). The caller roots the result; P is reachable from it.
+// A new interpreter's program: a root closure P with the one run of the
+// prelude, and a child frame of P for the program's own definitions, which
+// is returned and is where the program runs (main.c: a script, `-c` code or
+// the REPL). So a user's `(define reverse ...)` shadows the prelude's
+// `reverse` for the user's code only, while the prelude's own functions keep
+// resolving their helpers in P (#286). The caller roots the result for the
+// interpreter's life; P is reachable from it.
 Closure *module_new_program(GC *gc);
+
+// A new program sharing the prelude of the program that `closure` belongs
+// to: a fresh child frame of the root of `closure`'s chain (P), without
+// running the prelude again (#346). A `%make-eval-env` context; a module's
+// frame is built the same way. Nothing is ever written into P after
+// module_new_program, so every program sees the same prelude.
+Closure *module_new_context(GC *gc, Closure *closure);
 
 // Record that the program running in `root` (a program's frame, from
 // module_new_program, or a root closure) is the file at
@@ -44,7 +51,8 @@ void module_finish_entry(GC *gc, Closure *root, bool is_module);
 Value *module_hoist_imports(GC *gc, Closure *closure, Value *forms);
 
 // Whether `closure` is a top level where definitions go: a program's frame
-// (module_new_program), a root closure, or a module's frame.
+// (module_new_program, module_new_context), a root closure, or a module's
+// frame.
 bool module_is_top_level(GC *gc, Closure *closure);
 
 // Defining a name twice at a file's top level is an error (#121); only the
