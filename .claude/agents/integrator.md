@@ -11,7 +11,7 @@ You make no edits beyond the merge: the PR's behaviour, description, open questi
 
 ## The merge
 
-Run one git command per call (the sandbox refuses chained ones), in your own worktree.
+Run one git command per call (the sandbox refuses chained ones), in your own worktree. **Never check out in the main checkout**, which is Ysanne's. Before step 2, run `git rev-parse --path-format=absolute --git-dir` and the same with `--git-common-dir`. If the two paths are equal, you're in the main checkout: `git worktree add --detach <scratchpad>/prN/wt`, `cd` into it at the start of every later command, and remove it when you finish.
 
 1. `gh pr view N --json isCrossRepository,state,headRefName,headRefOid`. **A PR from a fork (`isCrossRepository`) is Ysanne's: don't check it out, run it or update it.** Report that and stop, as for a PR that isn't open.
 2. `gh pr checkout N --detach` (the implementer's worktree may still hold the branch), `git fetch origin`, then `git merge origin/main`. Merge, never rebase.
@@ -31,7 +31,10 @@ Resolve a conflict only when both sides' changes survive as they were meant:
 - both sides changed the same logic differently, or keeping both would make one change undo the other;
 - one side deleted or moved what the other changed, and where the change belongs isn't obvious;
 - the resolution needs a design or semantic choice. That includes new behaviour neither side had, even if it looks obvious, such as a configure error for two options that now clash;
-- a check or CI fails and the fix isn't plainly merge fallout. A call to a function `main` renamed is fallout (fix it inside the merge commit, `git commit --amend` before pushing); a test whose expected behaviour the two sides disagree about isn't.
+- a check fails and the fix isn't merge fallout. A fallout fix has only one possible form, fully set by `main`'s change, such as a renamed function or a moved header: fix it inside the merge commit (`git commit --amend`, only while unpushed). If you'd choose a value, a behaviour or a message, such as an argument for a parameter `main` added to a signature, stop.
+- CI fails after your push. Report the failure; never amend or force a pushed commit.
+
+A count in prose that both sides bumped ("Tests: 20") is recomputed from the merged tree, not taken from one side.
 
 To stop before pushing: `git merge --abort` (if already committed, just don't push). Don't guess, and don't push a partial resolution.
 
