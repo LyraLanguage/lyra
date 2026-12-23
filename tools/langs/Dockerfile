@@ -25,6 +25,54 @@ RUN curl -fsSL -o janet.tar.gz https://github.com/janet-lang/janet/archive/refs/
  && tar xzf janet.tar.gz && cd janet-${JANET_VERSION} \
  && make -j"$(nproc)" && make install PREFIX=/opt/janet
 
+# --- build-only stage: Coalton, as an SBCL core with everything loaded (#22) --------------------
+# Quicklisp supplies Coalton's dependencies from one dated dist; Coalton itself is a pinned
+# release commit (the Quicklisp copy of it failed to compile on SBCL 2.5.2). The result is one
+# file, a core that starts with Coalton loaded, so a run needs no Quicklisp and no compiling.
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS coalton-build
+ARG DEBIAN_SNAPSHOT=20261123T000000Z
+RUN sed -i "s|http://deb.debian.org/debian-security|http://snapshot.debian.org/archive/debian-security/${DEBIAN_SNAPSHOT}|; s|http://deb.debian.org/debian$|http://snapshot.debian.org/archive/debian/${DEBIAN_SNAPSHOT}|" /etc/apt/sources.list.d/debian.sources \
+ && echo 'Acquire::Check-Valid-Until "false";' > /etc/apt/apt.conf.d/99snapshot
+RUN apt-get update && apt-get install -y --no-install-recommends sbcl ca-certificates curl
+ARG QUICKLISP_SHA256=4a7a5c2aebe0716417047854267397e24a44d0cce096127411e9ce9ccfeb2c17
+ARG QUICKLISP_DIST=2026-11-29
+ARG COALTON_VERSION=0.3.0
+ARG COALTON_COMMIT=a67e20fb8a900699c54b9516bc43881eac7415af
+RUN curl -fsSL -o /tmp/ql.lisp https://beta.quicklisp.org/quicklisp.lisp \
+ && echo "${QUICKLISP_SHA256}  /tmp/ql.lisp" | sha256sum -c - \
+ && sbcl --non-interactive --load /tmp/ql.lisp --eval "(quicklisp-quickstart:install :path \"/opt/quicklisp/\" :dist-url \"http://beta.quicklisp.org/dist/quicklisp/${QUICKLISP_DIST}/distinfo.txt\")"
+RUN mkdir -p /opt/quicklisp/local-projects/coalton \
+ && curl -fsSL -o /tmp/coalton.tgz https://github.com/coalton-lang/coalton/archive/${COALTON_COMMIT}.tar.gz \
+ && tar xzf /tmp/coalton.tgz -C /opt/quicklisp/local-projects/coalton --strip-components=1 \
+ && mkdir -p /opt/coalton \
+ && sbcl --noinform --non-interactive --load /opt/quicklisp/setup.lisp --eval '(ql:quickload :coalton)' \
+        --eval '(sb-ext:save-lisp-and-die "/opt/coalton/coalton.core")' \
+ && echo "${COALTON_VERSION}" > /opt/coalton/version
+
+# --- build-only stage: Carp, built with Stack ----------------------------------
+# Carp's latest release (0.6.0) has no binary, and 0.5.5 (2022) lacks recursive types and
+# order independence, so it is built here. Its stack.yaml pins the Stackage snapshot (lts-22.44, GHC 9.6.6).
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS carp-build
+ARG DEBIAN_SNAPSHOT=20261123T000000Z
+RUN sed -i "s|http://deb.debian.org/debian-security|http://snapshot.debian.org/archive/debian-security/${DEBIAN_SNAPSHOT}|; s|http://deb.debian.org/debian$|http://snapshot.debian.org/archive/debian/${DEBIAN_SNAPSHOT}|" /etc/apt/sources.list.d/debian.sources \
+ && echo 'Acquire::Check-Valid-Until "false";' > /etc/apt/apt.conf.d/99snapshot
+RUN apt-get update && apt-get install -y --no-install-recommends build-essential ca-certificates curl git libgmp-dev zlib1g-dev libtinfo-dev xz-utils gnupg netbase
+ARG STACK_VERSION=3.11.1
+ARG STACK_SHA256=1fda71e657cd8d355625cc66b61b352699279dfee2664c014a392163bd19a952
+ARG CARP_VERSION=0.6.0
+ARG CARP_SHA256=b31ca5e05318aa0d34baf32215099e167b7cef84731b15a17ac23720305e3911
+RUN curl -fsSL -o /tmp/stack.tgz https://github.com/commercialhaskell/stack/releases/download/v${STACK_VERSION}/stack-${STACK_VERSION}-linux-x86_64.tar.gz \
+ && echo "${STACK_SHA256}  /tmp/stack.tgz" | sha256sum -c - \
+ && tar xzf /tmp/stack.tgz -C /usr/local/bin --strip-components=1 stack-${STACK_VERSION}-linux-x86_64/stack
+RUN curl -fsSL -o /tmp/carp.tgz https://github.com/carp-lang/Carp/archive/refs/tags/v${CARP_VERSION}.tar.gz \
+ && echo "${CARP_SHA256}  /tmp/carp.tgz" | sha256sum -c - \
+ && mkdir /opt/carp && tar xzf /tmp/carp.tgz -C /opt/carp --strip-components=1
+WORKDIR /opt/carp
+RUN stack build --install-ghc \
+ && cp "$(stack path --local-install-root)/bin/carp" /opt/carp/carp \
+ && rm -rf /opt/carp/.stack-work /opt/carp/docs /opt/carp/docs-html /opt/carp/examples /opt/carp/test /opt/carp/bench \
+ && echo "${CARP_VERSION}" > /opt/carp/version
+
 # --- the image ---------------------------------------------------------------
 FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 
@@ -232,6 +280,9 @@ RUN fetch https://github.com/ocaml/opam-repository/archive/${OPAM_REPO_COMMIT}.t
  && eval "$(opam env)" && opam install eio_main.${EIO_VERSION} \
  && opam clean -a -c -r && rm -rf /opt/opam/download-cache /opt/opam/repo/*/packages /tmp/opam-repo
 
+# Coalton (an SBCL core, built above) and Carp (built above; it runs on the gcc and libgmp installed here)
+COPY --from=coalton-build /opt/coalton /opt/coalton
+COPY --from=carp-build /opt/carp /opt/carp
 COPY run.sh /opt/lang/run.sh
 RUN chmod +x /opt/lang/run.sh
 # Record each language's version now, so `lang.py` can print it without starting the language.

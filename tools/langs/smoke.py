@@ -56,6 +56,8 @@ SNIPPETS = {
     "hy": '(print "hello from hy")\n',
     "crystal": 'puts "hello from crystal"\n',
     "r": 'cat("hello from r\\n")\n',
+    "coalton": '(coalton-toplevel\n  (define-type Shape (Circle Integer) (Square Integer))\n  (declare area (Shape -> Integer))\n  (define (area s)\n    (match s\n      ((Circle r) (* 3 (* r r)))\n      ((Square w) (* w w)))))\n(cl:format cl:t "hello from coalton ~a~%" (coalton (area (Square 4))))\n',
+    "carp": '(deftype Shape (Circle [Int]) (Square [Int]))\n(defn area [s]\n  (match s\n    (Circle r) (* 3 (* r r))\n    (Square w) (* w w)))\n(defn main []\n  (println* "hello from carp " (area (Square 4))))\n',
     # Pre-installed libraries
     "python+anyio": 'import anyio\nasync def main():\n    await anyio.sleep(0)\n    print("hello from python+anyio")\nanyio.run(main)\n',
     "rust+tokio": 'use std::time::Duration;\n#[tokio::main]\nasync fn main() {\n    tokio::time::sleep(Duration::from_millis(1)).await;\n    let v = futures::future::ready(1).await;\n    println!("hello from rust+tokio {v}");\n}\n',
