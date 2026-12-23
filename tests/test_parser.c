@@ -597,8 +597,7 @@ static char *nested_source(char open, const char *atom, char close, int depth) {
 
 // Nesting deeper than the C stack allows is PARSE_TOO_DEEP (the stack guard,
 // stack_guard.h), not a crash, and not PARSE_ERROR or PARSE_INCOMPLETE. The
-// parser recurses once per '(' and per
-// quote shorthand, so both are covered. The depth comes from the real stack
+// parser recurses once per '(' and per quote shorthand, so both are covered. The depth comes from the real stack
 // (test_support.h). A fixed depth has to clear the biggest stack any
 // platform gives: one quote level costs the parser only a small frame, so
 // 100k levels fit in Linux's 8 MiB stack and parsed fine there.
@@ -614,6 +613,16 @@ START_TEST(test_parse_nesting_too_deep_is_error)
     ck_assert_int_eq(next_status(&gc, &src), PARSE_TOO_DEEP);
     ck_assert(parse_text_too_deep(&src));
     ck_assert_int_eq((int)src.too_deep_line, 1);
+
+    // The line reported is the one the parser was on, not always the first
+    char *below = malloc(strlen(parens) + 4);
+    ck_assert_ptr_nonnull(below);
+    memcpy(below, "\n\n\n", 3);
+    strcpy(below + 3, parens);
+    parse_source_init(&src, below, strlen(below));
+    ck_assert_int_eq(next_status(&gc, &src), PARSE_TOO_DEEP);
+    ck_assert_int_eq((int)src.too_deep_line, 4);
+    free(below);
     free(parens);
 
     char *unclosed = nested_source('(', "", 0, deep);

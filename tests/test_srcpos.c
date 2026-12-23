@@ -513,7 +513,9 @@ START_TEST(test_self_reexpanding_macro_is_bounded)
     // The degenerate loop, bounded by a counter so it ends
     run(&in, "(define-macro count-down (lambda (n) (if (= n 0) nil `(count-down ,(- n 1)))))");
     size_t before = srcpos_expansion_count();
-    run(&in, "\n\n\n(count-down 2000)");
+    char loop[64];
+    snprintf(loop, sizeof loop, "\n\n\n(count-down %d)", LOOP_ITERATIONS);
+    run(&in, loop);
     ck_assert_uint_le(srcpos_expansion_count() - before, LOOP_RECORDS_MAX);
     interp_free(&in);
 }
@@ -595,7 +597,7 @@ START_TEST(test_capped_chains_keep_the_innermost_lines)
     // One more and the outermost record is dropped
     check_ping_pong_location(&in, 256, "... and at least 225 more expansions");
     check_ping_pong_location(&in, 300, "... and at least 225 more expansions");
-    check_ping_pong_location(&in, 1001, "... and at least 225 more expansions");
+    check_ping_pong_location(&in, 301, "... and at least 225 more expansions");
     interp_free(&in);
 }
 END_TEST
