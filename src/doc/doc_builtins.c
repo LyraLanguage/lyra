@@ -26,7 +26,7 @@ const DocGroup doc_groups[] = {
      "everything else, including `0` and `\"\"`, is truthy."},
     {"arithmetic", "Arithmetic",
      "Integer and float arithmetic. Operands must all be ints or all floats: there is no implicit "
-     "conversion, so use `float` or `int` to convert. Floats are 32-bit and never NaN: an operation "
+     "conversion, so use `float` or `int` to convert. Floats are 64-bit (IEEE 754 double precision) and never NaN: an operation "
      "whose result would be NaN, such as `inf` minus `inf`, panics. Infinities are allowed."},
     {"comparison", "Equality and comparison",
      "`=` compares any two values; `<`, `<=`, `>` and `>=` order two numbers of the same type or two "
@@ -109,8 +109,8 @@ const BuiltinDoc builtin_docs[] = {
      "- **In a body**, a definition's scope is the whole body, as in Scheme's `letrec*`: the forms run in "
      "order, functions defined in one body can call each other, and reading a local before its "
      "`define` has run panics rather than reading an outer binding of the same name. Defining a name "
-     "twice in one body, or defining one of the function's parameters, is an error when the `lambda` "
-     "is evaluated.\n"
+     "twice in one body, or defining one of the function's parameters, is an error when the body is "
+     "expanded (with the top-level form it is in), even if it never runs.\n"
      "- **At the top level** of a file (or `-c` code) a name can be defined only once; a second "
      "`define`, `define-macro` or `import` of it panics. Top-level forms run in order, and a top-level "
      "function may call one defined later in the file. Only the REPL allows redefining a name.\n"
@@ -127,19 +127,25 @@ const BuiltinDoc builtin_docs[] = {
      "`(swap 1 -)` expands to `(- 1)` and gives `-1`. Macros usually build their expansion with a "
      "`quasiquote` template.\n"
      "\n"
-     "Like `define`, `define-macro` must stand at the top level of a body or a file.\n"
+     "`define-macro` must stand at the top level of a file, the REPL or `-c` code, or in a `begin` "
+     "there. Anywhere else, in a function body, an `if` branch or any other expression, it is an "
+     "error when that code is expanded, even if it would never run.\n"
      "\n"
-     "Macros are compile-time only. Each call site is expanded once, the first time it is evaluated "
-     "(or, for a call at the top level of a function body, when the `lambda` is evaluated, so that "
-     "definitions it expands to are known before the body runs), and the expansion is kept: evaluating the site again (in a loop, or on each call of the function "
-     "it is in) reuses it without running `transformer` again. So redefining a macro, at the REPL or "
-     "anywhere else, affects only code expanded afterwards: a function whose body has already run keeps "
-     "the old expansion. A macro can't be applied at run time: call it by its own name. `apply` on a "
-     "macro panics, and so does calling one through a function parameter, a `let` binding or a `match` "
-     "variable, whatever its name (`(map twice xs)` panics), or through a `define` under another name "
-     "(an alias). An imported macro is called by its own name and works like any other. Not yet caught: "
-     "a local `define` that gives a macro value the macro's own name, e.g. `(define f m)` inside a "
-     "function, for a macro named `f`."},
+     "Macros are compile-time only. Each top-level form is expanded completely before it runs, then "
+     "the next form is expanded: every macro call in it, including ones in function bodies and in "
+     "branches that never run, is replaced by its expansion, once. A top-level `begin` is taken apart "
+     "first, so each of its forms is expanded and run before the next is expanded, and a macro it "
+     "defines can be used by the forms after it. So define a macro before the code that uses it: a "
+     "call expanded before its macro was defined is a function call, and panics when it runs, as "
+     "does a function that uses a macro defined later in its file. Redefining a macro, at the REPL, "
+     "affects only code expanded afterwards: an existing function keeps the old expansion. Code a "
+     "macro will never reach is not expanded: quoted data, a `quasiquote` template except its holes, "
+     "and calls whose head is a local name (a parameter, a `let` or `match` variable, or a name "
+     "defined in the body), which are calls of that local. A macro can't be applied at run time: call "
+     "it by its own name. `apply` on a macro panics, and so does calling one through a function "
+     "parameter, a `let` binding or a `match` variable, whatever its name (`(map twice xs)` panics), "
+     "or through a `define` under another name (an alias). An imported macro is called by its own "
+     "name and works like any other."},
     {"let", "definitions", DOC_MACRO, NULL,
      "Bind local names, then evaluate a body: `(let ((x 1) (y 2)) (+ x y))` is `3`.\n"
      "\n"
@@ -156,8 +162,9 @@ const BuiltinDoc builtin_docs[] = {
      "\n"
      "Unlike a `lambda` body, `begin` makes no new scope: a `begin` at the top level of a body or a "
      "file has its forms at that level too, so a `define` inside it binds in the surrounding scope. "
-     "That makes it the way for a macro to expand into several definitions. A `begin` anywhere else is "
-     "an expression, and a `define` inside it panics. The last form is in tail position."},
+     "That makes it the way for a macro to expand into several definitions. At the top level, each of "
+     "its forms is expanded and run before the next is expanded (see `define-macro`). A `begin` "
+     "anywhere else is an expression, and a `define` inside it panics. The last form is in tail position."},
     {"match", "definitions", DOC_SPECIAL_FORM, "(match expr *clauses)",
      "Evaluate `expr` once, then run the first clause whose pattern matches it.\n"
      "\n"
@@ -239,7 +246,7 @@ const BuiltinDoc builtin_docs[] = {
      "Positive infinity, a float.\n"
      "\n"
      "Literal syntax, like a number: `inf` can't be bound. It is how `repr` prints infinity, so printed "
-     "floats read back. A float literal too large for a float, such as `1e39`, is `inf` too. There is "
+     "floats read back. A float literal too large for a float, such as `1e309`, is `inf` too. There is "
      "no `nan`: writing it is a syntax error, since floats are never NaN."},
     {"-inf", "arithmetic", DOC_LITERAL, NULL,
      "Negative infinity, a float.\n"
@@ -265,7 +272,7 @@ const BuiltinDoc builtin_docs[] = {
      "Divide `x` by the rest of the numbers, always giving a float; alone, the reciprocal `1/x`.\n"
      "\n"
      "Ints are converted to float first, as in Python 3: `(/ 7 2)` is `3.5` and `(/ 4)` is `0.25`. "
-     "Floats are 32-bit, so ints above 2^24 lose precision. Mixing an int and a float panics, as do "
+     "Every int converts exactly. Mixing an int and a float panics, as do "
      "division by zero, a result that would be NaN (`inf` divided by `inf`) and `(/)`. For integer division use `divmod`."},
     {"divmod", "arithmetic", DOC_FUNCTION, "(divmod a b)",
      "Integer quotient and remainder of `a` by `b`, as the list `(quotient remainder)`.\n"
@@ -324,8 +331,8 @@ const BuiltinDoc builtin_docs[] = {
     {"float", "conversion", DOC_FUNCTION, "(float x)",
      "Convert a number to a float.\n"
      "\n"
-     "Floats pass through. Floats are 32-bit, so ints beyond +-2^24 round to the nearest float: "
-     "`(float 16777217)` is `16777216.0`. A non-number panics."},
+     "Floats pass through. Every int converts exactly, since floats are 64-bit: "
+     "`(float 16777217)` is `16777217.0`. A non-number panics."},
     {"string", "conversion", DOC_FUNCTION, "(string *values)",
      "Convert each value to a string and concatenate the results.\n"
      "\n"
@@ -340,8 +347,9 @@ const BuiltinDoc builtin_docs[] = {
      "\n"
      "`(repr \"a\")` is `\"\\\"a\\\"\"`, while `(string \"a\")` is `\"a\"`. `(read (repr x))` equals `x` for "
      "ints, floats, booleans, strings, symbols and lists. Floats print the shortest text that reads back "
-     "exactly (`0.1`, `3.0`), never with an exponent (`1e10` prints as `10000000000.0`); infinities "
-     "print as `inf` and `-inf`. A symbol whose name wouldn't read back as that symbol (`(symbol \"a b\")`, "
+     "exactly (`0.1`, `3.0`). They are written out in full from `0.000001` up to below `1e21` "
+     "(`1e10` prints as `10000000000.0`), and with an exponent outside that range (`1e21`, `1.5e-7`); "
+     "infinities print as `inf` and `-inf`. A symbol whose name wouldn't read back as that symbol (`(symbol \"a b\")`, "
      "`(symbol \"true\")`, `(symbol \"1x\")`) prints escaped, as `@\"a b\"`. Dicts and sets print in "
      "constructor form, `(dict ('a 1))`. Exactly one argument.\n"
      "\n"

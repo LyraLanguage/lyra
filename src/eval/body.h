@@ -10,10 +10,17 @@
 // that expands to such a form. Anywhere else (an `if` branch, an argument)
 // the `define` special form itself panics when it runs.
 //
-// A body's definitions are found when its `lambda` is evaluated
-// (scan_body), or a `match` clause's when the clause is chosen: body-level
-// macro calls are expanded then, once, and memoized as usual
-// (Cons.expansion). Every call frame binds all of them to UNINITIALIZED
+// Macros are expanded eagerly (#167): every macro call in a top-level form
+// is expanded, and memoized on its call (Cons.expansion), before the form
+// runs, by a walker that knows each special form's syntax and the lexical
+// scope. A top-level `begin` is split: each of its forms is expanded and run
+// before the next is expanded. A `define-macro` anywhere but a top level is
+// an error at expansion time.
+//
+// A body's definitions are found when it is expanded, with its body-level
+// macro calls expanded first, and again (following the memos) when its
+// `lambda` is evaluated (scan_body), or a `match` clause's when the clause
+// is chosen. Every call frame binds all of them to UNINITIALIZED
 // (closure.h) before the body's first form runs, so each covers the whole
 // body, letrec*-style: reading one before its `define` has run is an error,
 // not a read of an outer binding.
@@ -22,6 +29,10 @@
 #include <stddef.h>
 #include "types/value.h"
 #include "gc/gc.h"
+
+// Where a `define-macro` may be written (#167, Q2), for its panics.
+#define DEFINE_MACRO_PLACE \
+    "only allowed at the top level of a file or the REPL, or in a `begin` there, not inside a function or an expression"
 
 typedef enum FormKind {
     FORM_EXPRESSION,    // anything else: evaluate it
@@ -40,10 +51,10 @@ FormKind resolve_form(GC *gc, Closure *closure, Value *form, bool expand, Value 
 
 // The names the body `body` of a `lambda` with processed parameter list
 // `params`, being evaluated in `closure`, defines at body level: the name
-// symbols, in order, or nil; `*count` gets how many. Expands (and memoizes)
-// body-level macro calls whose head isn't shadowed by a parameter or an
-// earlier definition. Panics, at definition time, if a name is defined
-// twice or is also a parameter, or a definition is malformed.
+// symbols, in order, or nil; `*count` gets how many. Follows the memos the
+// expander left on body-level macro calls; expands nothing. Panics if a
+// name is defined twice or is also a parameter, or a definition is
+// malformed (the expander has already checked the same).
 Value *scan_body(GC *gc, Closure *closure, Value *params, Value *body, size_t *count);
 
 // scan_body for the body of a `match` clause, whose pattern variables are
@@ -71,3 +82,19 @@ Value *eval_top_level(GC *gc, Closure *closure, Value *form);
 
 // eval_top_level with the last expression in tail position (`%eval`).
 Value *eval_top_level_tail(GC *gc, Closure *closure, Value *form);
+
+// Expand every macro call in `form`, an expression in `closure` (not a
+// top-level form), memoizing each expansion on its call, before it is
+// evaluated. eval_top_level does this itself; `%eval-string` in a body
+// uses it.
+void expand_expression(GC *gc, Closure *closure, Value *form);
+
+// Whether the expander knows the syntax of special form `value` (an
+// intrinsic macro), so it expands the macro calls inside one. For the test
+// that keeps it in step with the special forms.
+bool expand_knows_special_form(Value *value);
+
+// Whether the expander recognizes the syntax `name` by name, before
+// looking it up, as the evaluator does (`quote`, `quasiquote`, and the
+// `unquote` forms inside a template or a `match` pattern).
+bool expand_knows_syntax_name(const char *name);

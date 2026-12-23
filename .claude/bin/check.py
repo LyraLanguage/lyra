@@ -14,6 +14,8 @@ Checks, in the order they run:
   tests   ctest, the default tier (add --heavy for the heavy tier too)
   docs    `lyra doc --markdown` into a scratch dir must match docs/reference/
   gc      the same suite under LYRA_GC_STRESS, built in build-check-gc/
+  sanitize only with --sanitize (below): the suite under sanitizers, built
+          in build-check-san-<names>/
 
 Each can be skipped: --skip gc,docs. A check whose input failed (tests after
 a failed build) is reported as "not run" and counts as a failure.
@@ -47,7 +49,14 @@ side has just fetched. --cc picks the compiler there (gcc, the default, as in
 CI, or clang). Fedora's compilers are newer than CI's Ubuntu ones, so CI stays
 the authority; this catches Linux-only failures before a push.
 
-Usage: check.py [--skip CHECKS] [--quick] [--heavy] [--jobs N] [--linux [--cc CC]]
+--sanitize ubsan,address (either or both) adds a build with UBSan and
+ASan/LeakSanitizer (CMake's LYRA_SANITIZE) and runs the suite under it; any
+report fails the test that hit it. GCC and Clang only, so on Windows it needs
+--linux. It is a plain Debug build, not a GC-stress one: --skip gc,docs with
+it makes a sanitizer-only run. Suppressions are in tests/sanitizers/.
+
+Usage: check.py [--skip CHECKS] [--quick] [--heavy] [--jobs N]
+                [--linux [--cc CC]] [--sanitize LIST]
 """
 
 import argparse
@@ -59,12 +68,14 @@ import subprocess
 import sys
 import time
 
-CHECKS = ["branch", "eol", "scripts", "build", "tests", "docs", "gc"]
+CHECKS = ["branch", "eol", "scripts", "build", "tests", "docs", "gc", "sanitize"]
 BUILD_DIR = "build-check"
 GC_BUILD_DIR = "build-check-gc"
 TOOLCHAIN = os.path.join("external", "vcpkg", "scripts", "buildsystems", "vcpkg.cmake")
 # --cc: the C compiler, and the C++ compiler that goes with it (replxx is C++).
 COMPILERS = {"gcc": "g++", "clang": "clang++"}
+# --sanitize names, and the -fsanitize names CMake's LYRA_SANITIZE takes.
+SANITIZERS = {"ubsan": "undefined", "address": "address"}
 # Untracked files here pass locally but are missing from the pushed commit.
 WATCHED = ("src/", "tests/", "docs/", ".claude/bin/")
 SHOW_LINES = 60  # most lines of a failing check's output to print
@@ -211,7 +222,7 @@ class Checker:
 
     # --- build --------------------------------------------------------------
 
-    def build(self, build_dir, gc_stress, targets=None):
+    def build(self, build_dir, gc_stress, targets=None, sanitize=""):
         """Configure (once per call; cheap when nothing changed) and build."""
         cmake, _ = self.tools()
         log = self.log(build_dir, "build")
@@ -220,7 +231,8 @@ class Checker:
         configure = [cmake, "-S", self.root, "-B", os.path.join(self.root, build_dir),
                      f"-DCMAKE_TOOLCHAIN_FILE={find_toolchain(self.root)}",
                      "-DLYRA_HEAVY_TESTS=ON",
-                     f"-DLYRA_GC_STRESS={'ON' if gc_stress else 'OFF'}"]
+                     f"-DLYRA_GC_STRESS={'ON' if gc_stress else 'OFF'}",
+                     f"-DLYRA_SANITIZE={sanitize}"]
         configure += ["-A", "x64"] if os.name == "nt" else ["-DCMAKE_BUILD_TYPE=Debug"]
         status, out = run(configure, self.root, log, env=self.env)
         if status != 0:
@@ -265,7 +277,8 @@ class Checker:
         failed, lines = ctest_failures(out)
         note = (f"{len(failed)} of {total} failed: {', '.join(failed)}" if failed
                 else "ctest failed")
-        raise CheckFailed(note, "\n".join(tail(lines) + [f"(full log: {log})"]))
+        shown = sanitizer_reports(lines) or tail(lines)
+        raise CheckFailed(note, "\n".join(shown + [f"(full log: {log})"]))
 
     def check_tests(self):
         return self.ctest(BUILD_DIR)
@@ -322,12 +335,77 @@ class Checker:
         result = self.ctest(GC_BUILD_DIR, names)
         return (f"quick ({', '.join(names)}): " if names else "") + result
 
+    # --- sanitize -----------------------------------------------------------
+
+    def check_sanitize(self):
+        flags = ",".join(SANITIZERS[s] for s in self.args.sanitize)
+        build_dir = "build-check-san-" + "-".join(self.args.sanitize)
+        try:
+            self.build(build_dir, gc_stress=False, sanitize=flags)
+        except CheckFailed as e:
+            if missing_runtime(self.log(build_dir, "build")):
+                e.detail += ("\nThe sanitizer runtime is missing. In WSL, provision again: "
+                             "python .claude/bin/wsl.py provision")
+            raise
+        return f"{'+'.join(self.args.sanitize)}: " + self.ctest(build_dir)
+
 
 def ctest_failures(out):
     """The failed test names in ctest's output, and the output minus passing noise."""
     failed = re.findall(r"^\s*\d+ - (\S+) \(", out, re.M)
     noise = re.compile(r"^\s*(Start\s+\d+:|\d+/\d+ Test\s+#\d+: .*\bPassed\b)")
     return failed, [l for l in out.splitlines() if not noise.match(l)]
+
+
+def missing_runtime(log):
+    """Whether the build log at `log` says a sanitizer runtime library is missing."""
+    try:
+        with open(log, encoding="utf-8", errors="replace") as f:
+            text = f.read()
+    except OSError:
+        return False
+    return re.search(r"cannot find \S*(asan|ubsan|lsan|clang_rt)", text) is not None
+
+
+# The lines that open a sanitizer report: UBSan's, then ASan's and LSan's.
+SANITIZER_START = re.compile(r": runtime error: |^==\d+==ERROR: (Address|Leak)Sanitizer")
+SANITIZER_FRAMES = 8  # stack frames to show from each report
+# Check's line for a failed or erroring test: file:line:E|F:tcase:test:iter: message
+CHECK_RESULT = re.compile(r":\d+:[EF]:[^:]+:[^:]+:\d+: ")
+
+
+def sanitizer_reports(lines):
+    """The sanitizer reports in ctest output, shortened; [] if there are none.
+
+    A report's first line says what went wrong and its first frames where, so
+    each is cut to those; the full report stays in the log. Check's line for
+    each failed test, and cli_process_test's FAIL line, are kept too, so the
+    failing test is named. ctest prints a failing test's output after the
+    test's own summary line, so a short tail of the output would show only the
+    end of the last report.
+    """
+    shown, frames, seen = [], None, set()
+    for line in lines:
+        if SANITIZER_START.search(line):
+            # The same report from another process (another forked test)
+            # differs only in pid and addresses: show it once.
+            key = re.sub(r"==\d+==|0x[0-9a-f]+", "", line.strip())
+            frames = None if key in seen else 0
+            seen.add(key)
+            if frames is not None:
+                shown.append(line)
+        elif frames is not None and re.match(r"\s+#\d+ ", line):
+            if frames < SANITIZER_FRAMES:
+                shown.append(line)
+            frames += 1
+        elif frames is not None and line.startswith("SUMMARY: "):
+            shown.append(line)
+            frames = None
+        elif CHECK_RESULT.search(line) or line.startswith("FAIL: "):
+            shown.append(line)  # which Check test, or cli_process_test case, it was
+            frames = None
+    # Without a report, the test lines alone say less than the usual tail.
+    return shown[:SHOW_LINES * 2] if seen else []
 
 
 def tests_for(files):
@@ -384,6 +462,9 @@ def parse_args(argv):
                    help="run the checks on Linux, in WSL, on the commit HEAD")
     p.add_argument("--cc", choices=sorted(COMPILERS),
                    help="with --linux: the compiler (default: CMake's choice, gcc)")
+    p.add_argument("--sanitize", default="", metavar="LIST",
+                   help="also run the suite under sanitizers: " + ",".join(SANITIZERS)
+                   + " (GCC/Clang: with --linux on Windows)")
     p.add_argument("--in-wsl", action="store_true", help=argparse.SUPPRESS)
     args = p.parse_args(argv)
     args.skip_arg = args.skip
@@ -393,6 +474,16 @@ def parse_args(argv):
         p.error(f"unknown check(s) in --skip: {', '.join(sorted(unknown))}")
     if args.cc and not (args.linux or args.in_wsl):
         p.error("--cc needs --linux (a Windows clang-cl build is #300)")
+    args.sanitize_arg = args.sanitize
+    args.sanitize = sorted({s.strip() for s in args.sanitize.split(",") if s.strip()})
+    unknown = set(args.sanitize) - set(SANITIZERS)
+    if unknown:
+        p.error(f"unknown sanitizer(s) in --sanitize: {', '.join(sorted(unknown))} "
+                f"(from: {', '.join(SANITIZERS)})")
+    if args.sanitize and os.name == "nt" and not (args.linux or args.in_wsl):
+        p.error("--sanitize needs --linux on Windows: the sanitizers are GCC's and Clang's")
+    if args.sanitize and "sanitize" in args.skip:
+        p.error("--sanitize and --skip sanitize contradict each other")
     if args.jobs is None and not args.linux:
         args.jobs = os.cpu_count() or 2
     return args
@@ -414,7 +505,7 @@ def run_checks(run_one, skip):
     results = {}
     for name in CHECKS:
         if name in skip:
-            results[name] = ("skip", None, "--skip")
+            results[name] = ("skip", None, skip_note(name, skip))
             continue
         dep = needs.get(name)
         if dep and results[dep][0] in ("FAIL", "not run"):
@@ -433,6 +524,19 @@ def run_checks(run_one, skip):
     return results
 
 
+def skip_note(name, skip):
+    """Why a check is skipped: `skip` is a set, or a dict of name to reason."""
+    return (skip.get(name) or "--skip") if isinstance(skip, dict) else "--skip"
+
+
+def skips(args):
+    """The checks not to run, each with why: --skip, and sanitize without --sanitize."""
+    skip = {name: "--skip" for name in args.skip}
+    if not args.sanitize:
+        skip["sanitize"] = "no --sanitize"
+    return skip
+
+
 def failures(results):
     return [n for n in CHECKS if results[n][0] in ("FAIL", "not run")]
 
@@ -449,6 +553,8 @@ def linux_args(args):
         inner += ["--jobs", str(args.jobs)]
     if args.cc:
         inner += ["--cc", args.cc]
+    if args.sanitize:
+        inner += ["--sanitize", ",".join(args.sanitize)]
     return inner
 
 
@@ -507,11 +613,11 @@ def main(argv=None):
             return 1
     checker = Checker(root, args)
     total = time.monotonic()
-    results = run_checks(lambda name: getattr(checker, "check_" + name)(), args.skip)
+    results = run_checks(lambda name: getattr(checker, "check_" + name)(), skips(args))
     for name in CHECKS:
         status, secs, note = results[name]
         secs = f"{secs:.0f}s" if secs is not None else "-"
-        print(f"{name:<7} {status:<8} {secs:>5}  {note}")
+        print(f"{name:<8} {status:<8} {secs:>5}  {note}")
     status, out = run(["git", "status", "--porcelain", "--untracked-files=all"], root)
     loose = untracked(out) if status == 0 and not args.in_wsl else []
     if loose:

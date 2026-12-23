@@ -1,0 +1,2 @@
+# Seed inputs are bytes: keep CRLF, lone CR and NUL exactly as written.
+* -text

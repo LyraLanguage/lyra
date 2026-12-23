@@ -450,7 +450,9 @@ static Value *read_module_file(GC *gc, Value *path, const char *library) {
 }
 
 // Every form in `source` (a string named `path`), in order. Panics on a
-// parse error, after the parser has printed it.
+// parse error, after the parser has printed it. Running out of stack while
+// parsing is the file's fault only if it nests deeply (parse_text_too_deep);
+// otherwise the caller was already deep, and it is a stack overflow (#316).
 static Value *read_module_forms(GC *gc, Value *source, Value *path) {
     UT_string *code = source->data.as_string;
     ParseSource src;
@@ -464,6 +466,11 @@ static Value *read_module_forms(GC *gc, Value *source, Value *path) {
         ParseStatus status;
         Value *form = parse_next(gc, &src, &status, false);
         if (status == PARSE_EOF) break;
+        if (status == PARSE_TOO_DEEP) {
+            if (!parse_text_too_deep(&src)) stack_guard_overflow();
+            lyra_panic("import: could not parse \"%s\": nesting too deep (depth %zu at line %zu)",
+                       string_body(path), src.too_deep_depth, src.too_deep_line);
+        }
         if (status != PARSE_OK) {
             lyra_panic("import: could not parse \"%s\"", string_body(path));
         }
@@ -562,7 +569,7 @@ static bool eval_top_level_form(GC *gc, Closure *defs, Value *form, bool module_
         }
     } else if (!module_only) {
         note_script_form(gc, defs, resolved);
-        eval_s_expr(gc, defs, form);
+        eval_top_level(gc, defs, resolved);  // expanded, then run
         definition = false;
     } else {
         SrcLoc at = srcpos_of(resolved);
@@ -774,6 +781,11 @@ Value *intrinsic_import(GC *gc, Closure *closure, Value *args) {
         path = normalize_path(gc, string_body(dir), text);
     } else {
         // A library: `lib/NAME.lyra` beside the program's entry file
+        if (!symbol_is_interned(spec)) {
+            // Its key is `name NUL serial`, which the path would be cut at
+            lyra_panic("import: an uninterned symbol (from `gensym` or `unique`) cannot name a library, "
+                       "because it has no spelling to find a file by; use an ordinary symbol or a path string");
+        }
         library = utstring_body(spec->data.as_symbol);
         Value *entry = get_hidden(gc, top.program, HIDDEN(KEY_FILE));
         dir = entry != NULL ? dir_of(gc, string_body(entry)) : string_value(gc, "");

@@ -1,4 +1,5 @@
 #include <check.h>
+#include <float.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -12,6 +13,7 @@
 #include "types/symbol.h"
 #include "types/srcpos.h"
 #include "gc/gc.h"
+#include "panic/exec_context.h"
 #include "test_support.h"
 
 START_TEST(test_parse_integer)
@@ -45,7 +47,7 @@ START_TEST(test_parse_float)
     Value *result = parse(&gc, "3.14");
     ck_assert_ptr_nonnull(result);
     ck_assert_int_eq(result->type, TYPE_FLOAT);
-    ck_assert_float_eq(result->data.as_float, 3.14);
+    ck_assert(result->data.as_float == 3.14);  // exactly the double 3.14 (#325)
     gc_free_all(&gc);
 }
 END_TEST
@@ -296,10 +298,16 @@ START_TEST(test_parse_float_exponent)
 {
     GC gc;
     gc_init(&gc);
-    struct { const char *src; float want; } ok[] = {
-        {"1e10", 1e10f}, {"1E10", 1e10f}, {"2.5E-3", 2.5e-3f}, {"2.5e+3", 2500.0f},
-        {"1e3", 1000.0f}, {"-1e3", -1000.0f}, {"1.e3", 1000.0f}, {"0e0", 0.0f},
-        {"1e-50", 0.0f}, {"3.4028235e38", 3.4028235e38f},
+    // Floats are IEEE 754 doubles (#325): each literal reads as the nearest
+    // double, including the largest finite one and the subnormals.
+    struct { const char *src; double want; } ok[] = {
+        {"1e10", 1e10}, {"1E10", 1e10}, {"2.5E-3", 2.5e-3}, {"2.5e+3", 2500.0},
+        {"1e3", 1000.0}, {"-1e3", -1000.0}, {"1.e3", 1000.0}, {"0e0", 0.0},
+        {"1e-50", 1e-50}, {"3.4028235e38", 3.4028235e38}, {"1e39", 1e39},
+        {"0.1", 0.1}, {"0.30000000000000004", 0.30000000000000004}, {"1.2345678901234567", 1.2345678901234567},
+        {"1e308", 1e308}, {"1.7976931348623157e308", DBL_MAX}, {"-1.7976931348623157e308", -DBL_MAX},
+        {"2.2250738585072014e-308", DBL_MIN}, {"1e-310", 1e-310}, {"5e-324", 4.9406564584124654e-324},
+        {"1e-400", 0.0}, {"2e-324", 0.0},
     };
     for (size_t i = 0; i < sizeof ok / sizeof ok[0]; i++) {
         Value *v = parse(&gc, ok[i].src);
@@ -312,9 +320,23 @@ START_TEST(test_parse_float_exponent)
     ck_assert_int_eq(v->type, TYPE_INT);
     ck_assert_int_eq(v->data.as_int, 30);
     // Float overflow reads as inf, not an error (Ysanne, #186); underflow as 0.0.
-    v = parse(&gc, "1e39");
+    // The boundary is the double range: 1e308 is finite, 1e309 is inf, and so
+    // is anything that rounds past DBL_MAX.
+    v = parse(&gc, "1e309");
     ck_assert_ptr_nonnull(v);
     ck_assert(isinf(v->data.as_float) && v->data.as_float > 0);
+    v = parse(&gc, "-1e309");
+    ck_assert_ptr_nonnull(v);
+    ck_assert(isinf(v->data.as_float) && v->data.as_float < 0);
+    v = parse(&gc, "1.7976931348623159e308");
+    ck_assert_ptr_nonnull(v);
+    ck_assert(isinf(v->data.as_float) && v->data.as_float > 0);
+    v = parse(&gc, "1.7976931348623158e308");  // rounds down to DBL_MAX
+    ck_assert_ptr_nonnull(v);
+    ck_assert(v->data.as_float == DBL_MAX);
+    v = parse(&gc, "-1e-400");  // underflow keeps the sign
+    ck_assert_ptr_nonnull(v);
+    ck_assert(v->data.as_float == 0.0 && signbit(v->data.as_float));
     v = parse(&gc, "-1e999");
     ck_assert_ptr_nonnull(v);
     ck_assert(isinf(v->data.as_float) && v->data.as_float < 0);
@@ -335,9 +357,9 @@ START_TEST(test_parse_digit_separators)
         ck_assert_msg(v != NULL && v->type == TYPE_INT, "%s", ints[i].src);
         ck_assert_msg(v->data.as_int == ints[i].want, "%s", ints[i].src);
     }
-    struct { const char *src; float want; } floats[] = {
-        {"1_000.5", 1000.5f}, {"1.5_5", 1.55f}, {"1e1_0", 1e10f}, {"1_0e-1_0", 1e-9f},
-        {"1_0.2_5e+0_1", 102.5f},
+    struct { const char *src; double want; } floats[] = {
+        {"1_000.5", 1000.5}, {"1.5_5", 1.55}, {"1e1_0", 1e10}, {"1_0e-1_0", 1e-9},
+        {"1_0.2_5e+0_1", 102.5},
     };
     for (size_t i = 0; i < sizeof floats / sizeof floats[0]; i++) {
         Value *v = parse(&gc, floats[i].src);
@@ -417,7 +439,7 @@ static void check_hash_form(const char *src_text, ValueType type, const char *sy
     ck_assert_msg(v->type == type, "%s", src_text);
     if (type == TYPE_SYMBOL) ck_assert_str_eq(utstring_body(v->data.as_symbol), sym);
     if (type == TYPE_INT) ck_assert_int_eq(v->data.as_int, ival);
-    if (type == TYPE_FLOAT) ck_assert_float_eq(v->data.as_float, 1.5f);
+    if (type == TYPE_FLOAT) ck_assert(v->data.as_float == 1.5);
     ck_assert_msg(next_status(&gc, &src) == PARSE_EOF, "%s", src_text);
     gc_free_all(&gc);
 }
@@ -573,8 +595,9 @@ static char *nested_source(char open, const char *atom, char close, int depth) {
     return buf;
 }
 
-// Nesting deeper than the C stack allows is a parse error (the stack guard,
-// stack_guard.h), not a crash. The parser recurses once per '(' and per
+// Nesting deeper than the C stack allows is PARSE_TOO_DEEP (the stack guard,
+// stack_guard.h), not a crash, and not PARSE_ERROR or PARSE_INCOMPLETE. The
+// parser recurses once per '(' and per
 // quote shorthand, so both are covered. The depth comes from the real stack
 // (test_support.h). A fixed depth has to clear the biggest stack any
 // platform gives: one quote level costs the parser only a small frame, so
@@ -588,17 +611,19 @@ START_TEST(test_parse_nesting_too_deep_is_error)
 
     char *parens = nested_source('(', "1", ')', deep);
     parse_source_init(&src, parens, strlen(parens));
-    ck_assert_int_eq(next_status(&gc, &src), PARSE_ERROR);
+    ck_assert_int_eq(next_status(&gc, &src), PARSE_TOO_DEEP);
+    ck_assert(parse_text_too_deep(&src));
+    ck_assert_int_eq((int)src.too_deep_line, 1);
     free(parens);
 
     char *unclosed = nested_source('(', "", 0, deep);
     parse_source_init(&src, unclosed, strlen(unclosed));
-    ck_assert_int_eq(next_status(&gc, &src), PARSE_ERROR);
+    ck_assert_int_eq(next_status(&gc, &src), PARSE_TOO_DEEP);
     free(unclosed);
 
     char *quotes = nested_source('\'', "x", 0, deep);
     parse_source_init(&src, quotes, strlen(quotes));
-    ck_assert_int_eq(next_status(&gc, &src), PARSE_ERROR);
+    ck_assert_int_eq(next_status(&gc, &src), PARSE_TOO_DEEP);
     free(quotes);
 
     // Moderate nesting still parses, and so does anything after a failure
@@ -610,6 +635,40 @@ START_TEST(test_parse_nesting_too_deep_is_error)
     while (v->type == TYPE_CONS) { v = list_head(v); depth++; }
     ck_assert_int_eq(depth, 200);
     ck_assert_int_eq(v->data.as_int, 1);
+    gc_free_all(&gc);
+}
+END_TEST
+
+// With the stack already used up by the caller, even a flat form is
+// PARSE_TOO_DEEP: the status says the stack ran out, not that the text is
+// bad, so a caller reading code it knows is good can panic with the
+// stack-overflow message instead of calling it unparseable (#316). The guard
+// is made to trip at once by raising its limit above this frame.
+START_TEST(test_parse_out_of_stack_is_too_deep)
+{
+    GC gc;
+    gc_init(&gc);
+    ParseSource src;
+    const char *texts[] = {"(+ 1 2)", "'x", "7"};
+    for (size_t i = 0; i < sizeof texts / sizeof texts[0]; i++) {
+        uintptr_t saved = exec_context_current()->stack_guard_limit;
+        char probe;
+        exec_context_current()->stack_guard_limit = (uintptr_t)&probe + 4096;
+        parse_source_init(&src, texts[i], strlen(texts[i]));
+        ParseStatus status = next_status(&gc, &src);
+        exec_context_current()->stack_guard_limit = saved;
+        ck_assert_msg(status == PARSE_TOO_DEEP, "%s: status %d", texts[i], (int)status);
+        // Out of stack at once is the caller's doing, not the text's
+        ck_assert_msg(!parse_text_too_deep(&src), "%s: depth %zu", texts[i], src.too_deep_depth);
+    }
+
+    // With the stack back, the same text reads
+    const char *text = "(+ 1 2) 'x 7";
+    parse_source_init(&src, text, strlen(text));
+    ck_assert_int_eq(next_status(&gc, &src), PARSE_OK);
+    ck_assert_int_eq(next_status(&gc, &src), PARSE_OK);
+    ck_assert_int_eq(next_status(&gc, &src), PARSE_OK);
+    ck_assert_int_eq(next_status(&gc, &src), PARSE_EOF);
     gc_free_all(&gc);
 }
 END_TEST
@@ -850,6 +909,7 @@ START_TEST(test_parse_incomplete_vs_error)
     ck_assert_int_eq(parse_open_depth("", 0), 0);
     ck_assert_int_eq(parse_open_depth(BYTES("(a (b) # (((\n \"(\" (c")), 2);
     ck_assert_int_eq(parse_open_depth(BYTES("(a))")), 0);
+    gc_free_all(&gc);
 }
 END_TEST
 
@@ -1164,6 +1224,7 @@ Suite *parser_suite(void)
     tcase_add_test(tc_core, test_parse_int_out_of_range);
     tcase_add_test(tc_core, test_parse_nul_outside_string_is_error);
     tcase_add_test(tc_core, test_parse_nesting_too_deep_is_error);
+    tcase_add_test(tc_core, test_parse_out_of_stack_is_too_deep);
     tcase_add_test(tc_core, test_parse_radix_integers);
     tcase_add_test(tc_core, test_parse_radix_out_of_range);
     tcase_add_test(tc_core, test_parse_float_exponent);
