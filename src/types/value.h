@@ -216,7 +216,7 @@ typedef union ValueData {
     Callable *as_function;
     Callable *as_macro;
     ChampNode *as_champ;  // TYPE_DICT and TYPE_SET: the trie's root node
-    Closure *as_eval_env;  // TYPE_EVAL_ENV: the context's own root closure
+    Closure *as_eval_env;  // TYPE_EVAL_ENV: the context's own frame, under the prelude's root
 } ValueData;
 
 /// @brief A Lyra value: a type tag and its data.
