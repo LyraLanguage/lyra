@@ -36,13 +36,6 @@ const BuiltinDoc *doc_builtin(const char *name) {
     return NULL;
 }
 
-static const DocGroup *find_group(const char *id) {
-    for (size_t i = 0; i < doc_group_count; i++) {
-        if (strcmp(doc_groups[i].id, id) == 0) return &doc_groups[i];
-    }
-    return NULL;
-}
-
 static char *dup_bytes(const char *s, size_t len) {
     char *copy = malloc(len + 1);
     if (copy == NULL) {
