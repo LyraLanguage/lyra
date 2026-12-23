@@ -73,7 +73,7 @@ SNIPPETS = {
 # Programs that must fail, and the text of their error that must reach the output. A runner that
 # swallows a compiler's errors (as Lean's once did, under `set -e`) would pass every hello-world.
 ERRORS = {
-    "lean (type error)": ("lean", "theorem t : 1 + 1 = 3 := rfl\n", "error"),
+    "lean (type error)": ("lean", "theorem t : 1 + 1 = 3 := rfl\n", "error:"),
     "lean (nothing to run)": ("lean", "theorem t : 1 + 1 = 2 := rfl\n", "no `main` to run"),
     "typescript (type error)": ("typescript", 'const n: number = "x";\nconsole.log(n);\n', "TS2322"),
     "rust (compile error)": ("rust", "fn main() { let x: i32 = \"s\"; }\n", "mismatched types"),
