@@ -99,5 +99,3 @@ Value *list_reverse(GC *gc, Value *list);
 Value *list_map(GC *gc, Value *(*func)(Value *item), Value *list);
 
 Value *list_fold(GC *gc, Value *(*func)(GC *gc, Value *accumulator, Value *item), Value *list, Value *start);
-
-Value *list_filter(GC *gc, bool (*func)(Value *item), Value *list);
