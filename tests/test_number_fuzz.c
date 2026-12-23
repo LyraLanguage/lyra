@@ -570,7 +570,7 @@ static void check_input(GC *gc, const unsigned char *buf, size_t n, const char *
         ck_assert_msg(strstr(msg, where) != NULL, "%s: diagnostic should say %s on \"%s\", got: %s", ctx, where, shown, msg);
         // An out-of-range token is echoed up to its first 40 digits (#289),
         // worked out here independently of the reader.
-        char echo[256];
+        char echo[sizeof m.err_tok];
         snprintf(echo, sizeof echo, "%s", m.err_tok);
         if (m.first_err == K_RANGE) {
             const char *t = m.err_tok;
@@ -1091,7 +1091,7 @@ START_TEST(test_out_of_range_echo_is_bounded)
     snprintf(want, sizeof want, "-%s...", d40);
     check_range_echo(&gc, neg, want, 400);
     free(neg);
-    char h40[64], h41[64];
+    char h40[64], h41[sizeof h40 + 1];
     snprintf(h40, sizeof h40, "0x%s", "f" "fffffffffffffffffffffffffffffffffffffff");
     ck_assert_int_eq((int)strlen(h40), 42);
     check_range_echo(&gc, h40, h40, 400);                            // 40 hex digits: whole
