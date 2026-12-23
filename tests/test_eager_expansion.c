@@ -229,6 +229,12 @@ START_TEST(test_macro_in_body_local)
     ASSERT_PANICS(&in, "(fn h () (define m (k)) (m 3)) (h)", THROUGH_LOCAL("f", "macro"));
     ASSERT_PANICS(&in, "(fn ki () if) (fn j () (define if (ki)) (if true 1 2)) (j)",
                   THROUGH_LOCAL("if", "special form"));
+    // A `define` in a `let` body and in a `match` clause body, and the
+    // binders themselves: a `let` binding and a pattern variable
+    ASSERT_PANICS(&in, "(let () (define f (k)) (f 3))", THROUGH_LOCAL("f", "macro"));
+    ASSERT_PANICS(&in, "(match 1 (_ (define f (k)) (f 3)))", THROUGH_LOCAL("f", "macro"));
+    ASSERT_PANICS(&in, "(let ((f (k))) (f 3))", THROUGH_LOCAL("f", "macro"));
+    ASSERT_PANICS(&in, "(match (k) (f (f 3)))", THROUGH_LOCAL("f", "macro"));
     // Nothing was memoized: the macro still works by name, and a local
     // holding a function is called as usual
     ASSERT_REPR(&in, "(f 4)", "8");
