@@ -25,6 +25,66 @@ RUN curl -fsSL -o janet.tar.gz https://github.com/janet-lang/janet/archive/refs/
  && tar xzf janet.tar.gz && cd janet-${JANET_VERSION} \
  && make -j"$(nproc)" && make install PREFIX=/opt/janet
 
+# --- build-only stage: Coalton, as an SBCL core with everything loaded (#22) --------------------
+# Coalton has no releases of its own, so it is pinned by commit (the repository's `mine-v*` tags
+# version the Mine IDE). Its dependencies are the archives of the Quicklisp dist 2026-11-29, listed
+# with their sha256 in coalton/deps.sha256 and fetched over HTTPS; Quicklisp's client is not used,
+# since it checks only an archive's size. SBCL's ASDF loads the lot. The result is one file, a core
+# that starts with Coalton loaded, so a run needs no compiling.
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS coalton-build
+ARG DEBIAN_SNAPSHOT=20261123T000000Z
+RUN sed -i "s|http://deb.debian.org/debian-security|http://snapshot.debian.org/archive/debian-security/${DEBIAN_SNAPSHOT}|; s|http://deb.debian.org/debian$|http://snapshot.debian.org/archive/debian/${DEBIAN_SNAPSHOT}|" /etc/apt/sources.list.d/debian.sources \
+ && echo 'Acquire::Check-Valid-Until "false";' > /etc/apt/apt.conf.d/99snapshot
+RUN apt-get update && apt-get install -y --no-install-recommends sbcl ca-certificates curl
+ARG COALTON_COMMIT=a67e20fb8a900699c54b9516bc43881eac7415af
+ARG COALTON_DATE=2026-12-21
+ARG COALTON_TAG=mine-v0.3.0
+ARG COALTON_SHA256=312e2a676ece97d50bdd127080df22099905977f3fd0b946e0c6b47f330ce5dc
+COPY coalton/deps.sha256 /tmp/deps.sha256
+# `|| exit 1`: in a loop inside an && chain, `set -e` would not stop on a bad checksum.
+RUN mkdir -p /tmp/dl /opt/coalton-src/coalton /opt/coalton \
+ && while read -r sha path; do \
+        f=/tmp/dl/${path##*/}; \
+        curl -fsSL -o "$f" "https://beta.quicklisp.org/archive/$path" \
+        && echo "$sha  $f" | sha256sum -c - \
+        && tar xzf "$f" -C /opt/coalton-src || exit 1; \
+    done < /tmp/deps.sha256 \
+ && curl -fsSL -o /tmp/coalton.tgz https://github.com/coalton-lang/coalton/archive/${COALTON_COMMIT}.tar.gz \
+ && echo "${COALTON_SHA256}  /tmp/coalton.tgz" | sha256sum -c - \
+ && tar xzf /tmp/coalton.tgz -C /opt/coalton-src/coalton --strip-components=1
+RUN sbcl --noinform --non-interactive \
+        --eval '(require :asdf)' \
+        --eval '(asdf:initialize-source-registry (quote (:source-registry (:tree "/opt/coalton-src/") :ignore-inherited-configuration)))' \
+        --eval '(asdf:load-system "coalton")' \
+        --eval '(sb-ext:save-lisp-and-die "/opt/coalton/coalton.core")' \
+ && echo "$(echo ${COALTON_COMMIT} | cut -c1-7) (${COALTON_DATE}, tag ${COALTON_TAG})" > /opt/coalton/version
+
+# --- build-only stage: Carp, built with Stack ----------------------------------
+# Carp's latest release (0.6.0) has no binary, and 0.5.5 (2022) lacks recursive types and
+# order independence, so it is built here. Its stack.yaml names the Stackage snapshot by URL (lts-20.12,
+# GHC 9.2.6); carp/stack.yaml.lock pins that snapshot by sha256, and the build fails if it changes.
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS carp-build
+ARG DEBIAN_SNAPSHOT=20261123T000000Z
+RUN sed -i "s|http://deb.debian.org/debian-security|http://snapshot.debian.org/archive/debian-security/${DEBIAN_SNAPSHOT}|; s|http://deb.debian.org/debian$|http://snapshot.debian.org/archive/debian/${DEBIAN_SNAPSHOT}|" /etc/apt/sources.list.d/debian.sources \
+ && echo 'Acquire::Check-Valid-Until "false";' > /etc/apt/apt.conf.d/99snapshot
+RUN apt-get update && apt-get install -y --no-install-recommends build-essential ca-certificates curl git libgmp-dev zlib1g-dev libtinfo-dev xz-utils gnupg netbase
+ARG STACK_VERSION=3.11.1
+ARG STACK_SHA256=1fda71e657cd8d355625cc66b61b352699279dfee2664c014a392163bd19a952
+ARG CARP_VERSION=0.6.0
+ARG CARP_SHA256=b31ca5e05318aa0d34baf32215099e167b7cef84731b15a17ac23720305e3911
+RUN curl -fsSL -o /tmp/stack.tgz https://github.com/commercialhaskell/stack/releases/download/v${STACK_VERSION}/stack-${STACK_VERSION}-linux-x86_64.tar.gz \
+ && echo "${STACK_SHA256}  /tmp/stack.tgz" | sha256sum -c - \
+ && tar xzf /tmp/stack.tgz -C /usr/local/bin --strip-components=1 stack-${STACK_VERSION}-linux-x86_64/stack
+RUN curl -fsSL -o /tmp/carp.tgz https://github.com/carp-lang/Carp/archive/refs/tags/v${CARP_VERSION}.tar.gz \
+ && echo "${CARP_SHA256}  /tmp/carp.tgz" | sha256sum -c - \
+ && mkdir /opt/carp && tar xzf /tmp/carp.tgz -C /opt/carp --strip-components=1
+WORKDIR /opt/carp
+COPY carp/stack.yaml.lock /opt/carp/stack.yaml.lock
+RUN stack build --install-ghc --lock-file error-on-write \
+ && cp "$(stack path --local-install-root)/bin/carp" /opt/carp/carp \
+ && find /opt/carp -mindepth 1 -maxdepth 1 ! -name core ! -name carp ! -name LICENSE -exec rm -rf {} + \
+ && echo "${CARP_VERSION}" > /opt/carp/version
+
 # --- the image ---------------------------------------------------------------
 FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 
@@ -232,6 +292,9 @@ RUN fetch https://github.com/ocaml/opam-repository/archive/${OPAM_REPO_COMMIT}.t
  && eval "$(opam env)" && opam install eio_main.${EIO_VERSION} \
  && opam clean -a -c -r && rm -rf /opt/opam/download-cache /opt/opam/repo/*/packages /tmp/opam-repo
 
+# Coalton (an SBCL core, built above) and Carp (built above; it runs on the gcc and libgmp installed here)
+COPY --from=coalton-build /opt/coalton /opt/coalton
+COPY --from=carp-build /opt/carp /opt/carp
 COPY run.sh /opt/lang/run.sh
 RUN chmod +x /opt/lang/run.sh
 # Record each language's version now, so `lang.py` can print it without starting the language.

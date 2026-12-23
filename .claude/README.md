@@ -335,6 +335,8 @@ In Git Bash on Windows an inline argument that starts with `/` is rewritten befo
 | Hy | 1.0.0 | Debian trixie |
 | Crystal | 1.14.0 | Debian trixie |
 | R | 4.5.0 (`Rscript`) | Debian trixie |
+| Coalton | commit `a67e20f` (2026-12-21, tag `mine-v0.3.0`; Coalton has no releases of its own), on SBCL 2.5.2. Starts in package `coalton-user`, so Common Lisp symbols need `cl:` (`cl:format cl:t`). A non-exhaustive `match` is only a warning, and the run exits 0 | built into an SBCL core from the pinned commit; dependencies are archives of the Quicklisp dist 2026-11-29, sha256 pinned |
+| Carp | 0.6.0 (compiled with gcc, not clang). A program needs `(defn main [] ...)` | built from the pinned source tarball with Stack (Stackage lts-20.12, GHC 9.2.6, snapshot pinned by `carp/stack.yaml.lock`); no 0.6.0 binary is released |
 
 **Libraries.** Runs have no network, so a library is installed at build time at an exact version, and the `# ran it:` header names it. The set is small and chosen for what research keeps citing, which is mostly concurrency and async:
 
