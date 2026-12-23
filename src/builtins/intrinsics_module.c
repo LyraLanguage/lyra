@@ -1,29 +1,31 @@
 // Modules: `import`, `export` and the file loader (#122).
 //
-// A module is one file. Loading it gives it a context of its own, like
-// `%make-eval-env`: a fresh root closure P with its own run of the prelude,
-// and a child frame M of P that holds the module's own definitions. Its
-// functions close over M, so a module's free names resolve in the module,
-// never in the importer (#122's t11/t12). Splitting M from P is what lets
-// `export` tell "defined in this module" (an own binding of M, which an
-// import also makes) from "seen through the prelude".
+// A module is one file. Loading it gives it a frame of its own, like
+// `%make-eval-env`: a child frame M of the prelude's root P, which holds the
+// module's own definitions. There is one P per interpreter, evaluated once,
+// when the interpreter's program is made (module_new_program); every
+// program, context and module is a child frame of it (#346). A module's
+// functions close over M, so its free names resolve in the module, never in
+// the importer (#122's t11/t12). Splitting M from P is what lets `export`
+// tell "defined in this module" (an own binding of M, which an import also
+// makes) from "seen through the prelude".
 //
 // Bookkeeping lives in hidden bindings whose keys no symbol can spell (see
 // HIDDEN(KEY_FILE) below), so it costs the evaluator nothing and user code can
-// neither read nor rebind it:
-//   - On a module's P: its file (normalized path, for messages and
+// neither read nor rebind it. None of it is on P, which is shared:
+//   - On every top-level frame (make_definitions_frame): a marker.
+//   - On a module's M: its file (normalized path, for messages and
 //     positions), its id (canonical path, see module_id), its chain (the
 //     (id file) pairs from the program's entry file down to it, for cycle
 //     detection and reports), its program (an eval-env of the program's top
-//     level, below), its frame (an eval-env of M, which is how a closure is
-//     recognised as a module's top level) and its exports (the exported
-//     symbols, in order).
-//   - On a program's top level (its own frame under its prelude root, from
-//     module_new_program: the interpreter's program or a `%make-eval-env`
-//     context; or a bare root closure, in tests): the entry file and its id, if the program
-//     is one (main.c sets them), and the registry of loaded modules, a list
-//     of (id M-env) entries. A context has its own registry, so it loads its
-//     own instances.
+//     level, below; only a module has one, which is how M is told from a
+//     program's frame) and its exports (the exported symbols, in order).
+//   - On a program's top level (its own frame under P, from
+//     module_new_program or module_new_context: the interpreter's program or
+//     a `%make-eval-env` context; or a bare root closure, in tests): the entry
+//     file and its id, if the program is one (main.c sets them), and the
+//     registry of loaded modules, a list of (id M-env) entries. A context has
+//     its own registry, so it loads its own instances.
 //
 // A module is registered only once it has loaded completely, and the import
 // chain comes from the importer, so a panic halfway through a load leaves no
@@ -62,7 +64,7 @@
 #define KEY_ID "%\0module-id"
 #define KEY_CHAIN "%\0module-chain"
 #define KEY_PROGRAM "%\0module-program"
-#define KEY_FRAME "%\0module-frame"
+#define KEY_TOP_LEVEL "%\0module-top-level"
 #define KEY_EXPORTS "%\0module-exports"
 #define KEY_REGISTRY "%\0modules"
 #define KEY_EXPORTED "%\0module-exported"
@@ -302,51 +304,53 @@ size_t module_loaded_count(GC *gc, Closure *program) {
 typedef struct TopLevel {
     Closure *defs;     // where its definitions (and imports) go
     Closure *program;  // the program root, which holds the registry
-    Closure *meta;     // a module's P, or NULL at a program root
+    Closure *meta;     // a module's M (== defs), or NULL at a program root
     Value *file;       // its normalized path (a string), or NULL (REPL, -c)
     Value *chain;      // the (id file) pairs from the entry file to it, outermost first
 } TopLevel;
 
-// Make the frame where the definitions of a file (or a program) whose root
-// closure is `root` go: a child of `root`, recorded on it as its frame, so
-// the prelude in `root` never sees them (#286).
+// Make the frame where the definitions of a file (or a program) go: a child
+// of the prelude's root P, so the prelude never sees them (#286), marked as a
+// top level. Nothing is written into P, which every program shares (#346).
 static Closure *make_definitions_frame(GC *gc, Closure *root) {
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, root);
     Closure *defs = make_closure(gc, root);
     GC_ROOT(gc, defs);
-    set_hidden(gc, root, HIDDEN(KEY_FRAME), make_eval_env(gc, defs));
+    set_hidden(gc, defs, HIDDEN(KEY_TOP_LEVEL), TRUE);
     gc_root_restore(gc, roots);
     return defs;
 }
 
-// Whether `closure` is the definitions frame of a root (a module's M or a
-// program's own frame), and if so that root.
-static Closure *frame_root_of(GC *gc, Closure *closure) {
-    Closure *parent = closure->parent;
-    if (parent == NULL || parent->parent != NULL) return NULL;
-    Value *frame = get_hidden(gc, parent, HIDDEN(KEY_FRAME));
-    if (frame == NULL || frame->type != TYPE_EVAL_ENV || frame->data.as_eval_env != closure) {
-        return NULL;
-    }
-    return parent;
+// Whether `closure` could be a top-level frame: a child of a root. A cheap
+// test before looking for the hidden bindings.
+static bool is_root_child(Closure *closure) {
+    return closure->parent != NULL && closure->parent->parent == NULL;
 }
 
-// Whether `closure` is a module's top-level frame M, and if so its P. Only
-// a module's P knows its program.
+// Whether `closure` is a module's top-level frame M, and if so M, which
+// holds the module's bookkeeping. Only a module's M knows its program.
 static Closure *module_meta_of(GC *gc, Closure *closure) {
-    Closure *root = frame_root_of(gc, closure);
-    if (root == NULL || get_hidden(gc, root, HIDDEN(KEY_PROGRAM)) == NULL) return NULL;
-    return root;
+    if (!is_root_child(closure) || get_hidden(gc, closure, HIDDEN(KEY_PROGRAM)) == NULL) return NULL;
+    return closure;
 }
 
 // Whether `closure` is a program's top level, which holds the program's
 // bookkeeping (entry file, registry): a program's own frame
-// (module_new_program), or a bare root closure (the tests' global closure).
+// (module_new_program, module_new_context), or a bare root closure (the
+// tests' global closure).
 static bool is_program(GC *gc, Closure *closure) {
     if (closure->parent == NULL) return true;
-    Closure *root = frame_root_of(gc, closure);
-    return root != NULL && get_hidden(gc, root, HIDDEN(KEY_PROGRAM)) == NULL;
+    if (!is_root_child(closure)) return false;
+    return get_hidden(gc, closure, HIDDEN(KEY_TOP_LEVEL)) != NULL &&
+           get_hidden(gc, closure, HIDDEN(KEY_PROGRAM)) == NULL;
+}
+
+// The root of `closure`'s chain: the prelude's root P, for any closure of a
+// program built by module_new_program (a bare root closure in tests).
+static Closure *root_of(Closure *closure) {
+    while (closure->parent != NULL) closure = closure->parent;
+    return closure;
 }
 
 // Fill `top` for `closure`, or panic as `form` if it isn't a file's top
@@ -592,7 +596,7 @@ static Value *load_module(GC *gc, Closure *program, Value *chain, Value *path, V
 
     Value *source = NULL, *forms = NULL, *own_chain = NULL, *program_env = NULL, *frame_env = NULL;
     Value *entry = NULL, *registry = NULL;
-    Closure *meta = NULL, *defs = NULL;
+    Closure *defs = NULL;
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, program);
     GC_ROOT(gc, chain);
@@ -605,7 +609,6 @@ static Value *load_module(GC *gc, Closure *program, Value *chain, Value *path, V
     GC_ROOT(gc, frame_env);
     GC_ROOT(gc, entry);
     GC_ROOT(gc, registry);
-    GC_ROOT(gc, meta);
     GC_ROOT(gc, defs);
 
     // Read and parse the whole file first, so a syntax error anywhere stops
@@ -613,21 +616,20 @@ static Value *load_module(GC *gc, Closure *program, Value *chain, Value *path, V
     source = read_module_file(gc, path, library);
     forms = read_module_forms(gc, source, path);
 
-    meta = make_closure(gc, NULL);
-    prelude(gc, meta);
-    defs = make_definitions_frame(gc, meta);
-    frame_env = get_hidden(gc, meta, HIDDEN(KEY_FRAME));
+    // A frame under the program's prelude root, shared by every module (#346)
+    defs = make_definitions_frame(gc, root_of(program));
+    frame_env = make_eval_env(gc, defs);
     entry = gc_alloc_cons_value(gc, path, NIL);
     entry = gc_alloc_cons_value(gc, id, entry);  // this module's (id file)
     own_chain = list_reverse(gc, chain);
     own_chain = gc_alloc_cons_value(gc, entry, own_chain);
     own_chain = list_reverse(gc, own_chain);
     program_env = make_eval_env(gc, program);
-    set_hidden(gc, meta, HIDDEN(KEY_FILE), path);
-    set_hidden(gc, meta, HIDDEN(KEY_ID), id);
-    set_hidden(gc, meta, HIDDEN(KEY_CHAIN), own_chain);
-    set_hidden(gc, meta, HIDDEN(KEY_PROGRAM), program_env);
-    set_hidden(gc, meta, HIDDEN(KEY_EXPORTS), NIL);
+    set_hidden(gc, defs, HIDDEN(KEY_FILE), path);
+    set_hidden(gc, defs, HIDDEN(KEY_ID), id);
+    set_hidden(gc, defs, HIDDEN(KEY_CHAIN), own_chain);
+    set_hidden(gc, defs, HIDDEN(KEY_PROGRAM), program_env);
+    set_hidden(gc, defs, HIDDEN(KEY_EXPORTS), NIL);
     module_track_definitions(gc, defs);  // a name may be defined once (#121)
 
     SrcLoc saved = srcpos_current;
@@ -640,7 +642,7 @@ static Value *load_module(GC *gc, Closure *program, Value *chain, Value *path, V
 
     // Every exported name must be defined in the module (by a definition or
     // an import), checked once the whole file has run.
-    for (Value *exports = get_hidden(gc, meta, HIDDEN(KEY_EXPORTS)); !is_nil(exports); exports = list_tail(exports)) {
+    for (Value *exports = get_hidden(gc, defs, HIDDEN(KEY_EXPORTS)); !is_nil(exports); exports = list_tail(exports)) {
         Value *name = list_head(exports);
         if (get_own_var(defs, name->data.as_symbol) == NULL) {
             SrcLoc at = srcpos_of(name);
@@ -702,7 +704,7 @@ static void import_names(GC *gc, TopLevel *top, Value *path, Value *names, const
     id = module_id(gc, path);
     module_env = load_module(gc, top->program, top->chain, path, id, library);
     Closure *module_defs = module_env->data.as_eval_env;
-    Value *exports = get_hidden(gc, module_defs->parent, HIDDEN(KEY_EXPORTS));
+    Value *exports = get_hidden(gc, module_defs, HIDDEN(KEY_EXPORTS));
     for (Value *rest = names; !is_nil(rest); rest = list_tail(rest)) {
         Value *name = list_head(rest);
         if (!symbol_list_contains(exports, name)) {
@@ -854,6 +856,10 @@ Closure *module_new_program(GC *gc) {
     Closure *defs = make_definitions_frame(gc, root);
     gc_root_restore(gc, roots);
     return defs;
+}
+
+Closure *module_new_context(GC *gc, Closure *closure) {
+    return make_definitions_frame(gc, root_of(closure));
 }
 
 void module_track_definitions(GC *gc, Closure *defs) {

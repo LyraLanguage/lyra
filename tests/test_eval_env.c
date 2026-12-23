@@ -9,6 +9,7 @@
 #include "eval/body.h"
 #include "reader/parser.h"
 #include "builtins/prelude.h"
+#include "builtins/module.h"
 #include "eval/closure.h"
 #include "gc/gc.h"
 #include "types/repr.h"
@@ -25,9 +26,8 @@ typedef struct Interp {
 
 static void interp_init(Interp *in) {
     gc_init(&in->gc);
-    in->global = make_closure(&in->gc, NULL);
+    in->global = module_new_program(&in->gc);  // the program shape main.c runs
     GC_ROOT(&in->gc, in->global);
-    prelude(&in->gc, in->global);
 }
 
 static void interp_free(Interp *in) {
@@ -308,8 +308,7 @@ START_TEST(test_eval_env_survives_gc)
 END_TEST
 
 // import inside a context: the registry of loaded modules is the context's
-// own, since a context has its own root closure, so each context loads its
-// own instance of a module.
+// own (on its frame), so each context loads its own instance of a module.
 #define EVAL_ENV_MOD "lyra_evalenv_mod.lyra"
 START_TEST(test_eval_import_in_context)
 {
@@ -380,25 +379,27 @@ START_TEST(test_eval_string_renamed)
 END_TEST
 
 // ---- Near the end of the stack (#316) ----
-// `%make-eval-env` runs the prelude, which parses Lyra source, and
-// `%eval-string` parses its argument, so with the stack nearly used up the
-// parser's own guard can trip inside either. That must be the ordinary
+// `%make-eval-env` used to run the prelude, which parses Lyra source (it
+// shares the interpreter's one prelude now, #346), and `%eval-string`
+// parses its argument, so with the stack nearly used up the parser's own
+// guard can trip inside either. That must be the ordinary
 // stack-overflow panic: not a crash (the prelude used to evaluate the NULL
 // form a failed parse returns) and not a parse error for good code. The
 // stack is shrunk by raising the guard's limit, over a sweep of budgets fine
 // enough to land inside each parse; some budgets must succeed and some
 // overflow, or the sweep missed the window it is for.
 //
-// Under LYRA_GC_STRESS every allocation collects, so each `%make-eval-env`
-// (a whole prelude) is slow; the sweep takes coarser steps there, and the
-// ordinary build keeps the fine ones that land inside each parse.
+// Under LYRA_GC_STRESS every allocation collects, so each run of the swept
+// code is slow; the sweep takes coarser steps there, and the ordinary build
+// keeps the fine ones that land inside each parse.
 #ifdef LYRA_GC_STRESS
 #define STACK_SWEEP_STEP 512
 #else
 #define STACK_SWEEP_STEP 64
 #endif
 
-static void sweep_near_stack_limit(const char *src) {
+// With `can_overflow` false, every budget must work instead.
+static void sweep_near_stack_limit(const char *src, bool can_overflow) {
     Interp in; interp_init(&in);
     Value *form = parse(&in.gc, src);
     ck_assert_msg(form != NULL, "parse failed: %s", src);
@@ -427,13 +428,19 @@ static void sweep_near_stack_limit(const char *src) {
             worked++;
         }
     }
-    ck_assert_msg(overflowed > 0 && worked > 0, "%s: %d overflowed, %d worked", src, overflowed, worked);
+    if (can_overflow) {
+        ck_assert_msg(overflowed > 0 && worked > 0, "%s: %d overflowed, %d worked", src, overflowed, worked);
+    } else {
+        ck_assert_msg(overflowed == 0 && worked > 0, "%s: %d overflowed, %d worked", src, overflowed, worked);
+    }
     interp_free(&in);
 }
 
+// A context shares the interpreter's prelude (#346), so making one parses
+// nothing and needs almost no stack: it works with every budget.
 START_TEST(test_make_eval_env_near_stack_limit)
 {
-    sweep_near_stack_limit("(%make-eval-env)");
+    sweep_near_stack_limit("(%make-eval-env)", false);
 }
 END_TEST
 
@@ -447,7 +454,7 @@ START_TEST(test_eval_string_near_stack_limit)
     int n = snprintf(src, sizeof src, "(%%eval-string \"");
     for (int i = 0; i < 8; i++) src[n++] = '\'';
     snprintf(src + n, sizeof src - (size_t)n, "x\")");
-    sweep_near_stack_limit(src);
+    sweep_near_stack_limit(src, true);
 }
 END_TEST
 
