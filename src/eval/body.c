@@ -90,23 +90,33 @@ static bool is_macro_own_name(Callable *macro, Value *symbol) {
 // A call's expansion may be a macro call again, and so on: a chain of
 // expansions, which never ends if a form comes back, e.g. when two macros
 // each return a quoted call of the other (#342). A chain can be long without
-// that (a macro that counts down), so instead of every form it remembers one,
-// moved on after 1, 2, 4, ... steps (Brent's cycle detection): a cycle is
-// found within a few turns, by comparing one pointer per step.
+// that (a macro that counts down), so rather than every form it remembers one
+// at a time, for ever longer stretches of the chain, and compares each new
+// form with that one.
+//
+// In a cycle of p macros, perhaps only one returns the same list each time,
+// while the others build theirs afresh. So a form of every one of the p
+// positions must get its turn, for p steps. Remembering `limit` forms in a
+// row for `limit` steps each does that by the time `limit` is p + 1: each is
+// then one position further round the cycle than the last. (Doubling the
+// limit each time, as Brent's cycle detection does, can miss that one macro
+// forever.) That is about p^3 / 3 steps: 14 for two macros, 500 for ten.
 //
 // What is compared is the list each transformer returned, before
 // expand_derived_macro replaced its unpositioned parts by fresh copies, so a
-// shared list built with `list` is recognized too. A macro that builds a new
-// call each time isn't (#370).
+// shared list built with `list` is recognized too. If every macro in the
+// cycle builds a new call each time, nothing comes back to be found (#370).
 typedef struct Chain {
-    Value *seen;          // the form remembered: rooted, so its address can't be reused
-    size_t steps, limit;  // expansions since `seen`, and how many until the next is remembered
-    SrcLoc call_site;     // where the first call is, for the panic
+    Value *seen;       // the form remembered: rooted, so its address can't be reused
+    uint32_t steps;    // expansions since `seen`...
+    uint32_t limit;    // ...and how many until the next form is remembered
+    uint32_t held;     // how many forms were remembered for `limit` steps
+    SrcLoc call_site;  // where the first call is, for the panic
 } Chain;
 
 // The chain that starts at the call `form`. The caller roots `seen`.
 static Chain chain_start(Value *form) {
-    Chain chain = {form, 0, 1, form->pos != 0 ? srcpos_of(form) : srcpos_current};
+    Chain chain = {form, 0, 1, 0, form->pos != 0 ? srcpos_of(form) : srcpos_current};
     return chain;
 }
 
@@ -124,7 +134,10 @@ static Value *chain_expand(GC *gc, Chain *chain, Callable *macro, Value *form) {
     if (++chain->steps == chain->limit) {
         chain->seen = returned;
         chain->steps = 0;
-        chain->limit *= 2;
+        if (++chain->held == chain->limit) {
+            chain->limit++;
+            chain->held = 0;
+        }
     }
     return expansion;
 }
