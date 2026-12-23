@@ -205,6 +205,79 @@ START_TEST(test_macro_defined_after_use)
 }
 END_TEST
 
+#define THROUGH_LOCAL(name, kind)                                         \
+    "`" name "` is a " kind ", which can only be called by name, not through a local variable: " \
+    "macros are expanded at compile time, not applied at run time"
+
+// A macro obtained as a value and bound by a body's `define` is a local,
+// like a parameter: calling it panics as a macro called through a local
+// variable, also under the macro's own name, where it looks like a call by
+// name (it used to say the macro was defined too late, #341).
+START_TEST(test_macro_in_body_local)
+{
+    Interp in;
+    interp_init(&in);
+    run_repr(&in, "(define-macro f (lambda (x) `(* 2 ,x)))\n"
+                  "(fn k () f)\n"
+                  "(fn g ()\n"
+                  "  (define f (k))\n"
+                  "  (f 3))");
+    ASSERT_PANICS(&in, "(g)", THROUGH_LOCAL("f", "macro"));
+    ck_assert_str_eq(panic_location(), "  at line 5, column 3");
+    // Under another name, and a special form
+    ASSERT_PANICS(&in, "(fn h () (define m (k)) (m 3)) (h)", THROUGH_LOCAL("f", "macro"));
+    ASSERT_PANICS(&in, "(fn ki () if) (fn j () (define if (ki)) (if true 1 2)) (j)",
+                  THROUGH_LOCAL("if", "special form"));
+    // A `define` in a `let` body and in a `match` clause body, and the
+    // binders themselves: a `let` binding and a pattern variable
+    ASSERT_PANICS(&in, "(let () (define f (k)) (f 3))", THROUGH_LOCAL("f", "macro"));
+    ASSERT_PANICS(&in, "(match 1 (_ (define f (k)) (f 3)))", THROUGH_LOCAL("f", "macro"));
+    ASSERT_PANICS(&in, "(let ((f (k))) (f 3))", THROUGH_LOCAL("f", "macro"));
+    ASSERT_PANICS(&in, "(match (k) (f (f 3)))", THROUGH_LOCAL("f", "macro"));
+    // Nothing was memoized: the macro still works by name, and a local
+    // holding a function is called as usual
+    ASSERT_REPR(&in, "(f 4)", "8");
+    ASSERT_REPR(&in, "(fn l () (define f (lambda (x) (+ x 1))) (f 3)) (l)", "4");
+    interp_free(&in);
+}
+END_TEST
+
+// ---- Memo cycles (#342) ------------------------------------------------------
+
+#define NEVER_ENDS(name) "`" name "` expands to a form it was itself expanded from, so its expansion would never end"
+
+// Two macros that return each other's quoted call: the second expansion of
+// `a` returns the list `b`'s expansion came from, so following the memos
+// would never end. It panics at the call, even in a function never called,
+// at a top level, and for a macro that returns its own quoted call.
+START_TEST(test_memo_cycle_panics)
+{
+    const char *ab = "(define-macro a (lambda () '(b)))\n"
+                     "(define-macro b (lambda () '(a)))\n";
+    Interp in;
+    interp_init(&in);
+    run_repr(&in, ab);
+    ASSERT_PANICS(&in, "(fn g ()\n  (a))", NEVER_ENDS("a"));
+    ck_assert_str_eq(panic_location(), "  at line 2, column 3");
+    ASSERT_PANICS(&in, "(a)", NEVER_ENDS("a"));
+    ck_assert_str_eq(panic_location(), "  at line 1, column 1");
+    // From the other end, after those memos were left behind: the message
+    // names the macro whose expansion closes the cycle
+    ASSERT_PANICS(&in, "(fn h () (print 1) (b))", NEVER_ENDS("a"));
+    // The session still works
+    ASSERT_REPR(&in, "(fn ok () 1) (ok)", "1");
+    interp_free(&in);
+    assert_fresh_panics("(define-macro m (lambda () '(m)))\n(m)", NEVER_ENDS("m"));
+    assert_fresh_panics("(define-macro m (lambda () '(m)))\n(fn f () (list (m)))", NEVER_ENDS("m"));
+    // A shared constant expanded again without a cycle is fine
+    assert_fresh_repr("(define-macro two (lambda () 2))\n"
+                      "(define-macro one (lambda () '(two)))\n"
+                      "(fn f () (list (one) (one)))\n"
+                      "(list (one) (f))",
+                      "(2 (2 2))");
+}
+END_TEST
+
 // Within one body, a macro redefined before the first call reaches neither
 // a body-level call nor a nested one: both were expanded with the function
 // (#326 expanded only the body-level one early).
@@ -556,6 +629,8 @@ static Suite *eager_suite(void) {
     tcase_add_test(when, test_code_that_never_runs_is_expanded);
     tcase_add_test(when, test_expansion_errors_are_positioned);
     tcase_add_test(when, test_macro_defined_after_use);
+    tcase_add_test(when, test_macro_in_body_local);
+    tcase_add_test(when, test_memo_cycle_panics);
     tcase_add_test(when, test_redefinition_reaches_no_call_site);
     tcase_add_test(when, test_top_level_begin_is_split);
     tcase_add_test(when, test_one_form_at_a_time);

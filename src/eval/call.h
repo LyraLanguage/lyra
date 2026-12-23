@@ -56,3 +56,10 @@ Value *macroexpand(GC *gc, Closure *closure, Value *form, bool *expanded);
 // for an attempt to apply `macro` anyway (`apply` on one, or a call whose head
 // expression evaluated to one); `prefix` starts the message, e.g. "apply: ".
 LYRA_NORETURN void panic_macro_as_value(const char *prefix, Callable *macro);
+
+// panic_macro_as_value for a call whose head is a local (a parameter, a
+// pattern variable or a name a body defines) holding a macro or special
+// form: the message says so, since under the macro's own name, e.g.
+// `(define f (k))` in a body, then `(f 3)` (#341), it looks like a call by
+// name.
+LYRA_NORETURN void panic_macro_in_local(Callable *macro);

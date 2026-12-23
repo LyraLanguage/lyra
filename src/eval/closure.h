@@ -16,11 +16,13 @@ Closure *make_frame(GC *gc, Closure *parent, size_t slots);
 // existing binding of `key` there.
 void set_var(GC *gc, Closure *closure, UT_string *key, Value *value);
 
-// set_var for a run-time binding: a lambda parameter (and so a `let`
-// binding) or a `match` pattern variable. The binding is flagged, so the
-// evaluator can refuse a macro reached through it (#120). set_var (`define`
-// and the like) clears the flag again.
-void set_param(GC *gc, Closure *closure, UT_string *key, Value *value);
+// set_var for a local: a lambda parameter (and so a `let` binding), a
+// `match` pattern variable, or a name a body defines. The binding is
+// flagged, so the evaluator can refuse a macro reached through it: a local
+// is bound at run time, and a macro can only be called through its
+// top-level definition (#120, #341). set_var (a top-level definition and
+// the like) clears the flag again.
+void set_local(GC *gc, Closure *closure, UT_string *key, Value *value);
 
 // The value of a body local whose `define` hasn't run yet (#121). A call
 // frame binds every name its body defines to it before the body starts
@@ -40,10 +42,10 @@ void declare_local(GC *gc, Closure *closure, UT_string *key);
 Value *get_var(Closure *closure, UT_string *key);
 
 // The raw lookup: like get_var, but returns UNINITIALIZED for a local whose
-// `define` hasn't run, and reports in `*is_param` whether the binding found
-// was made by set_param (false if unbound). Only the evaluator uses it, to
+// `define` hasn't run, and reports in `*is_local` whether the binding found
+// is a local (set_local or declare_local; false if unbound). Only the evaluator uses it, to
 // tell "used before its definition" from "undefined".
-Value *get_var_binding(Closure *closure, UT_string *key, bool *is_param);
+Value *get_var_binding(Closure *closure, UT_string *key, bool *is_local);
 
 // The closure in `closure`'s chain that binds `key` (the innermost), or NULL.
 Closure *find_binding_closure(Closure *closure, UT_string *key);

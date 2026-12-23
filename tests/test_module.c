@@ -565,6 +565,66 @@ START_TEST(test_prelude_memos_not_module_specific)
 }
 END_TEST
 
+// The macro panics leave the shared prelude (#346) usable by every program
+// under it: a macro reached through a local (#341), including the parameter
+// `f` of the prelude's own `map`, and a memo cycle (#342), each raised from a
+// module's code, from the program and from a context. Nothing lands on the
+// prelude's code or in its root.
+#define THROUGH_LOCAL(name)                                                      \
+    "`" name "` is a macro, which can only be called by name, not through a local variable: " \
+    "macros are expanded at compile time, not applied at run time"
+#define NEVER_ENDS(name) "`" name "` expands to a form it was itself expanded from, so its expansion would never end"
+START_TEST(test_macro_panics_leave_shared_prelude_usable)
+{
+    dir("modt_mpanic");
+    write_file("modt_mpanic/m.lyra",
+               "(export f a b via-map via-local)\n"
+               "(define-macro f (lambda (x) `(* 2 ,x)))\n"
+               "(define-macro a (lambda () '(b)))\n"
+               "(define-macro b (lambda () '(a)))\n"
+               "(fn k () f)\n"
+               "(fn via-map () (map f '(1 2)))\n"
+               "(fn via-local () (define f (k)) (f 3))\n");
+    write_file("modt_mpanic/cyclic.lyra",
+               "(import \"m.lyra\" (a))\n(import \"m.lyra\" (b))\n(export g)\n(fn g () (let ((x 1)) (a)))\n");
+    const char *prelude_works = "(let ((n 1)) (map (lambda (x) (+ x n)) (filter (lambda (x) (> x 1)) (list 1 2 3))))";
+    char in_context[256];
+    snprintf(in_context, sizeof in_context, "(%%eval '%s e)", prelude_works);
+
+    Interp in; interp_init(&in);
+    Closure *root = root_of(in.global);
+    Snapshot before = snapshot(root);
+    run(&in, "(import \"modt_mpanic/m.lyra\" (f a b via-map via-local))");
+    run(&in, "(define e (%make-eval-env))");
+    run(&in, "(%eval '(import \"modt_mpanic/m.lyra\" (f a b via-map via-local)) e)");
+
+    // From the module's code, the program's and the context's; a context's
+    // panic comes after the prelude's code already ran for the others
+    ASSERT_PANICS(&in, "(via-map)", THROUGH_LOCAL("f"));
+    ASSERT_PANICS(&in, "(via-local)", THROUGH_LOCAL("f"));
+    ASSERT_PANICS(&in, "(map f '(1 2))", THROUGH_LOCAL("f"));
+    ASSERT_PANICS(&in, "(%eval '(via-local) e)", THROUGH_LOCAL("f"));
+    ASSERT_PANICS(&in, "(%eval '(map f (list 1 2)) e)", THROUGH_LOCAL("f"));
+    ASSERT_REPR(&in, prelude_works, "(3 4)");
+    ASSERT_REPR(&in, in_context, "(3 4)");
+
+    // The cycle, inside an expansion of the prelude's `let`
+    ASSERT_PANICS(&in, "(import \"modt_mpanic/cyclic.lyra\" (g))", NEVER_ENDS("a"));
+    ASSERT_PANICS(&in, "(fn h () (let ((x 1)) (b)))", NEVER_ENDS("a"));
+    ASSERT_PANICS(&in, "(%eval '(let ((x 1)) (a)) e)", NEVER_ENDS("a"));
+    ASSERT_REPR(&in, prelude_works, "(3 4)");
+    ASSERT_REPR(&in, in_context, "(3 4)");
+    // The macro still works by name everywhere
+    ASSERT_REPR(&in, "(list (f 4) (%eval '(f 5) e))", "(8 10)");
+
+    assert_unchanged(&before, root);
+    free(before.keys);
+    free(before.values);
+    interp_free(&in);
+    cleanup();
+}
+END_TEST
+
 // Neither a context nor a module runs the prelude again: making one costs a
 // handful of allocations, not the thousands a prelude run makes.
 START_TEST(test_contexts_and_modules_reuse_prelude)
@@ -990,6 +1050,7 @@ static Suite *module_suite(void) {
     tcase_add_test(tc, test_module_loaded_once);
     tcase_add_test(tc, test_one_prelude_shared);
     tcase_add_test(tc, test_prelude_memos_not_module_specific);
+    tcase_add_test(tc, test_macro_panics_leave_shared_prelude_usable);
     tcase_add_test(tc, test_contexts_and_modules_reuse_prelude);
     tcase_add_test(tc, test_import_cycle_is_error);
     tcase_add_test(tc, test_failed_load_retried);
