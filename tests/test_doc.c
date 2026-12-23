@@ -12,12 +12,14 @@
 #include "eval/body.h"
 #include "reader/parser.h"
 #include "builtins/prelude.h"
+#include "builtins/module.h"
 #include "eval/closure.h"
 #include "gc/gc.h"
 #include "builtins/intrinsics.h"
 #include "panic/panic.h"
 #include "types/value.h"
 #include "types/list.h"
+#include "types/int.h"
 #ifdef _WIN32
 #include <direct.h>
 #else
@@ -32,9 +34,8 @@ typedef struct Interp {
 
 static void interp_init(Interp *in) {
     gc_init(&in->gc);
-    in->global = make_closure(&in->gc, NULL);
+    in->global = module_new_program(&in->gc);  // the program shape main.c runs
     GC_ROOT(&in->gc, in->global);
-    prelude(&in->gc, in->global);
 }
 
 static void interp_free(Interp *in) {
@@ -126,7 +127,16 @@ static char *read_page(const char *dir, const char *file) {
 
 // ---- The table ---------------------------------------------------------------
 
+// The prelude's root, where the built-ins are bound: the program runs in a
+// frame under it (module_new_program).
+static Closure *prelude_root(Closure *closure) {
+    while (closure->parent != NULL) closure = closure->parent;
+    return closure;
+}
+
+// Whether the prelude binds `name` itself.
 static bool is_global_binding(Closure *global, const char *name, UT_string **key_out) {
+    global = prelude_root(global);
     for (size_t i = 0; i < global->count; i++) {
         if (strcmp(utstring_body(global->slots[i].key), name) == 0) {
             if (key_out) *key_out = global->slots[i].key;
@@ -156,11 +166,13 @@ static void check_documented(const char *name) {
 START_TEST(test_every_global_is_documented)
 {
     Interp in; interp_init(&in);
-    for (Variable *v = in.global->defs; v != NULL; v = v->hh.next) {
+    Closure *root = prelude_root(in.global);
+    ck_assert_ptr_ne(root, in.global);
+    for (Variable *v = root->defs; v != NULL; v = v->hh.next) {
         check_documented(utstring_body(v->key));
     }
-    for (size_t i = 0; i < in.global->count; i++) {
-        check_documented(utstring_body(in.global->slots[i].key));
+    for (size_t i = 0; i < root->count; i++) {
+        check_documented(utstring_body(root->slots[i].key));
     }
     interp_free(&in);
 }
@@ -518,7 +530,12 @@ END_TEST
 START_TEST(test_print_all)
 {
     Interp in; interp_init(&in);
-    run(&in, "(define zz-user 1)");
+    // `--all` lists the prelude's root, so an undocumented value there is
+    // listed under Other. Only C can put one there (#346).
+    UT_string *key = gc_alloc_string(&in.gc);
+    GC_ROOT(&in.gc, key);
+    utstring_printf(key, "zz-user");
+    set_var(&in.gc, prelude_root(in.global), key, make_int(&in.gc, 1));
     FILE *f = tmpfile();
     doc_print_all(f, in.global);
     char *out = slurp(f);

@@ -5,10 +5,11 @@
 // compile time without them clobbering its own definitions, so it evaluates
 // them in a context of their own, typically one per compilation unit.
 //
-// A context is a fresh program (module_new_program): a root closure with its
-// own copy of the prelude and a child frame for the context's definitions,
-// the same thing the interpreter's own program starts as. So code in a
-// context sees exactly the prelude (not the caller's definitions), its
+// A context is a fresh program (module_new_context): a child frame of the
+// prelude's root for the context's definitions, the same thing the
+// interpreter's own program starts as. The prelude is the interpreter's one
+// copy, not run again (#346). So code in a context sees exactly the prelude
+// (not the caller's definitions), its
 // definitions persist across `%eval` calls on that context and are invisible
 // outside it, and defining a prelude name shadows it only for the context's
 // own code (the prelude's functions keep theirs, #286). The registry of
@@ -26,16 +27,16 @@
 #include "types/srcpos.h"
 
 Value *intrinsic_make_eval_env(GC *gc, Closure *closure, Value *args) {
-    (void)closure;
     // (%make-eval-env) => a new evaluation context holding just the prelude
     if (!is_nil(args)) {
         lyra_panic("%%make-eval-env expects exactly 0 arguments, but got %d", list_length(args));
     }
-    // Built like the interpreter's own program (module_new_program): the
-    // context's definitions go in a frame under the prelude's root, so they
-    // shadow prelude names without the prelude's functions seeing them (#286)
+    // Built like the interpreter's own program: the context's definitions go
+    // in a frame under the prelude's root, so they shadow prelude names
+    // without the prelude's functions seeing them (#286). The root is the
+    // caller's, so the prelude is shared, not run again (#346).
     size_t roots = gc_root_depth(gc);
-    Closure *frame = module_new_program(gc);
+    Closure *frame = module_new_context(gc, closure);
     GC_ROOT(gc, frame);
     Value *env = make_eval_env(gc, frame);
     gc_root_restore(gc, roots);

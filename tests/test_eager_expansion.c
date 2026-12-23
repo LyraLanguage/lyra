@@ -47,9 +47,8 @@ typedef struct Interp {
 
 static void interp_init(Interp *in) {
     gc_init(&in->gc);
-    in->global = make_closure(&in->gc, NULL);
+    in->global = module_new_program(&in->gc);  // the program shape main.c runs
     GC_ROOT(&in->gc, in->global);
-    prelude(&in->gc, in->global);
     // `bad` panics whenever it is expanded
     ParseSource ps;
     const char *src = "(define-macro bad (lambda (*_) (panic \"bad was expanded\")))";
@@ -509,16 +508,19 @@ START_TEST(test_walker_knows_every_special_form)
 {
     Interp in;
     interp_init(&in);
+    // The built-ins are bound in the prelude's root, above the program's frame
+    Closure *root = in.global->parent;
+    ck_assert_ptr_nonnull(root);
     size_t seen = 0;
-    for (size_t i = 0; i < in.global->count; i++) {
-        Value *v = in.global->slots[i].value;
+    for (size_t i = 0; i < root->count; i++) {
+        Value *v = root->slots[i].value;
         if (v->type == TYPE_MACRO && v->data.as_macro->type == INTRINSIC_MACRO) {
             ck_assert_msg(expand_knows_special_form(v), "the expander doesn't know `%s`",
-                          utstring_body(in.global->slots[i].key));
+                          utstring_body(root->slots[i].key));
             seen++;
         }
     }
-    for (Variable *var = in.global->defs; var != NULL; var = var->hh.next) {
+    for (Variable *var = root->defs; var != NULL; var = var->hh.next) {
         Value *v = var->value;
         if (v->type == TYPE_MACRO && v->data.as_macro->type == INTRINSIC_MACRO) {
             ck_assert_msg(expand_knows_special_form(v), "the expander doesn't know `%s`", utstring_body(var->key));
