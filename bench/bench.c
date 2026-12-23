@@ -23,6 +23,7 @@
 #include "gc/gc.h"
 #include "eval/closure.h"
 #include "builtins/prelude.h"
+#include "builtins/module.h"
 #include "bench_mem.h"
 
 typedef struct {
@@ -72,9 +73,8 @@ static double now_seconds(void) {
 static int run_workload(const Workload *w, int n) {
     GC gc;
     gc_init(&gc);
-    Closure *global = make_closure(&gc, NULL);
+    Closure *global = module_new_program(&gc);  // the program shape main.c runs
     GC_ROOT(&gc, global);
-    prelude(&gc, global);
 
     char *setup = format_n(w->setup, n);
     eval(&gc, global, setup);
