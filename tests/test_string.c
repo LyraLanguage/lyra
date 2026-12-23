@@ -503,7 +503,7 @@ START_TEST(test_repr_uninterned)
     ck_assert_msg(sscanf(b_text, "<unique x %u%c", &sb, &end) == 2 && end == '>', "%s", b_text);
     ck_assert_uint_ne(sa, sb);
     // The same symbol prints the same each time, also inside a list
-    char want[128];
+    char want[sizeof a_text * 2 + sizeof b_text + 8];
     snprintf(want, sizeof want, "(%s %s %s)", a_text, b_text, a_text);
     assert_repr(&in, "(list a b a)", want);
     // gensym's names count separately from the serial
