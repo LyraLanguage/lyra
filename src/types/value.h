@@ -101,14 +101,6 @@ struct Cons {
     Value *car;
     /// @brief Pointer to tail of list
     Value *cdr;
-    /// @brief Hidden: when this cons has been evaluated as a call to a derived
-    /// macro, the macro's expansion, memoized so the call site is expanded
-    /// only once (#120); NULL otherwise. Not part of the list's value:
-    /// nothing but the evaluator reads it (not `car`, `=`, `repr`, hashing or
-    /// `expand-macro`), so a quoted list that looks like a macro call, or
-    /// shares structure with code, reads exactly as before. The GC traces it,
-    /// so the expansion lives exactly as long as its call site.
-    Value *expansion;
 };
 
 /// @struct Variable
@@ -118,9 +110,9 @@ struct Variable {
     UT_string *key;
     /// @brief The variable's value
     Value *value;
-    /// @brief Bound at run time by a parameter or `match` pattern
-    /// (set_param), not by `define` (closure.h)
-    bool is_param;
+    /// @brief A local: bound by a parameter, a `match` pattern or a body's
+    /// `define` (set_local), not by a top-level definition (closure.h)
+    bool is_local;
     /// @brief Mandatory struct member for uthash items
     UT_hash_handle hh;
 };
@@ -129,7 +121,7 @@ struct Variable {
 typedef struct Binding {
     UT_string *key;
     Value *value;
-    bool is_param;  // as Variable.is_param
+    bool is_local;  // as Variable.is_local
 } Binding;
 
 /// @struct Closure

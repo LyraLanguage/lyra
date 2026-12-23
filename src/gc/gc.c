@@ -185,7 +185,6 @@ Value *gc_alloc_cons_value(GC *gc, Value *car, Value *cdr) {
     Cons *cons = gc_alloc_block_nocollect(gc, sizeof(Cons), GC_CONS);
     cons->car = car;
     cons->cdr = cdr;
-    cons->expansion = NULL;
     Value *value = gc_alloc_block_nocollect(gc, sizeof(Value), GC_VALUE);
     GC_STATS_VALUE_TYPE(TYPE_CONS);
     value->type = TYPE_CONS;
@@ -199,7 +198,6 @@ Cons *gc_alloc_cons(GC *gc) {
     // a panic unwinds never holds garbage pointers.
     cons->car = NIL;
     cons->cdr = NIL;
-    cons->expansion = NULL;
     return cons;
 }
 
@@ -312,7 +310,6 @@ static void gc_trace(GC *gc, void *obj, GCObjectType type) {
             // cdr first: the stack is LIFO, so the car (usually small) is
             // traced next and a long list's spine doesn't pile up on the stack.
             Cons *cons = obj;
-            push_value(gc, cons->expansion);  // a memoized macro expansion (value.h)
             push_value(gc, cons->cdr);
             push_value(gc, cons->car);
             break;

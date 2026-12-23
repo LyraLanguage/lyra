@@ -11,14 +11,15 @@
 // the `define` special form itself panics when it runs.
 //
 // Macros are expanded eagerly (#167): every macro call in a top-level form
-// is expanded, and memoized on its call (Cons.expansion), before the form
-// runs, by a walker that knows each special form's syntax and the lexical
-// scope. A top-level `begin` is split: each of its forms is expanded and run
+// is expanded before the form runs, by a walker that knows each special
+// form's syntax and the lexical scope. It returns new code, sharing the parts
+// without macro calls, and never writes into the code it is given, which may
+// be data or be shared with code in another scope (#355). A top-level `begin` is split: each of its forms is expanded and run
 // before the next is expanded. A `define-macro` anywhere but a top level is
 // an error at expansion time.
 //
 // A body's definitions are found when it is expanded, with its body-level
-// macro calls expanded first, and again (following the memos) when its
+// macro calls expanded first, and again (in the expanded code) when its
 // `lambda` is evaluated (scan_body), or a `match` clause's when the clause
 // is chosen. Every call frame binds all of them to UNINITIALIZED
 // (closure.h) before the body's first form runs, so each covers the whole
@@ -41,20 +42,19 @@ typedef enum FormKind {
     FORM_BEGIN          // (begin form ...): its forms are at the same level
 } FormKind;
 
-// What `form`, written at body or top level in `closure`, is: follows its
-// memoized expansion at the head, and returns the form that decides it in
-// `*resolved` (`form` itself if it isn't a macro call). With `expand`, a
-// derived-macro call at the head that has no memo yet is expanded and
-// memoized first, by the evaluator's rules (by its own name, not through a
-// parameter), and so on until the head is no macro call.
+// What `form`, written at body or top level in `closure`, is. With `expand`,
+// a derived-macro call at the head is expanded first, by the evaluator's
+// rules (by its own name, not through a parameter), and so on until the head
+// is no macro call. `*resolved` gets the form that decides it: the last
+// expansion, or `form` itself if it isn't a macro call.
 FormKind resolve_form(GC *gc, Closure *closure, Value *form, bool expand, Value **resolved);
 
 // The names the body `body` of a `lambda` with processed parameter list
 // `params`, being evaluated in `closure`, defines at body level: the name
-// symbols, in order, or nil; `*count` gets how many. Follows the memos the
-// expander left on body-level macro calls; expands nothing. Panics if a
-// name is defined twice or is also a parameter, or a definition is
-// malformed (the expander has already checked the same).
+// symbols, in order, or nil; `*count` gets how many. The expander has
+// already expanded the body, so this expands nothing. Panics if a name is
+// defined twice or is also a parameter, or a definition is malformed (the
+// expander has already checked the same).
 Value *scan_body(GC *gc, Closure *closure, Value *params, Value *body, size_t *count);
 
 // scan_body for the body of a `match` clause, whose pattern variables are
@@ -83,11 +83,11 @@ Value *eval_top_level(GC *gc, Closure *closure, Value *form);
 // eval_top_level with the last expression in tail position (`%eval`).
 Value *eval_top_level_tail(GC *gc, Closure *closure, Value *form);
 
-// Expand every macro call in `form`, an expression in `closure` (not a
-// top-level form), memoizing each expansion on its call, before it is
-// evaluated. eval_top_level does this itself; `%eval-string` in a body
-// uses it.
-void expand_expression(GC *gc, Closure *closure, Value *form);
+// `form`, an expression in `closure` (not a top-level form), with every
+// macro call in it expanded: what to evaluate in its place. `form` itself is
+// unchanged, and is returned if it has no macro call. eval_top_level does
+// this itself; `%eval-string` in a body uses it.
+Value *expand_expression(GC *gc, Closure *closure, Value *form);
 
 // Whether the expander knows the syntax of special form `value` (an
 // intrinsic macro), so it expands the macro calls inside one. For the test

@@ -9,6 +9,11 @@
 // panics: wherever the walker expands, defining a function that is never
 // called panics; wherever it must not (data, shadowed names), it doesn't.
 //
+// The expander returns new code and never writes into the code it is given,
+// so code reached in two contexts is expanded for each (#355): see "Shared
+// code" below, with a seeded generated test. LYRA_EXPANSION_FUZZ_ITERS=<n>
+// runs more programs and LYRA_EXPANSION_FUZZ_SEED=<s> starts at another seed.
+//
 // Module files are written under a directory of this test's own and removed
 // afterwards (Check forks per test on Linux, not on Windows).
 #include <check.h>
@@ -202,6 +207,143 @@ START_TEST(test_macro_defined_after_use)
                         "(define-macro def-later (lambda () `(define x 1)))\n"
                         "(f)",
                         LATER("def-later"));
+}
+END_TEST
+
+#define THROUGH_LOCAL(name, kind)                                         \
+    "`" name "` is a " kind ", which can only be called by name, not through a local variable: " \
+    "macros are expanded at compile time, not applied at run time"
+
+// A macro obtained as a value and bound by a body's `define` is a local,
+// like a parameter: calling it panics as a macro called through a local
+// variable, also under the macro's own name, where it looks like a call by
+// name (it used to say the macro was defined too late, #341).
+START_TEST(test_macro_in_body_local)
+{
+    Interp in;
+    interp_init(&in);
+    run_repr(&in, "(define-macro f (lambda (x) `(* 2 ,x)))\n"
+                  "(fn k () f)\n"
+                  "(fn g ()\n"
+                  "  (define f (k))\n"
+                  "  (f 3))");
+    ASSERT_PANICS(&in, "(g)", THROUGH_LOCAL("f", "macro"));
+    ck_assert_str_eq(panic_location(), "  at line 5, column 3");
+    // Under another name, and a special form
+    ASSERT_PANICS(&in, "(fn h () (define m (k)) (m 3)) (h)", THROUGH_LOCAL("f", "macro"));
+    ASSERT_PANICS(&in, "(fn ki () if) (fn j () (define if (ki)) (if true 1 2)) (j)",
+                  THROUGH_LOCAL("if", "special form"));
+    // A `define` in a `let` body and in a `match` clause body, and the
+    // binders themselves: a `let` binding and a pattern variable
+    ASSERT_PANICS(&in, "(let () (define f (k)) (f 3))", THROUGH_LOCAL("f", "macro"));
+    ASSERT_PANICS(&in, "(match 1 (_ (define f (k)) (f 3)))", THROUGH_LOCAL("f", "macro"));
+    ASSERT_PANICS(&in, "(let ((f (k))) (f 3))", THROUGH_LOCAL("f", "macro"));
+    ASSERT_PANICS(&in, "(match (k) (f (f 3)))", THROUGH_LOCAL("f", "macro"));
+    // The macro still works by name, and a local
+    // holding a function is called as usual
+    ASSERT_REPR(&in, "(f 4)", "8");
+    ASSERT_REPR(&in, "(fn l () (define f (lambda (x) (+ x 1))) (f 3)) (l)", "4");
+    interp_free(&in);
+}
+END_TEST
+
+// ---- Endless expansion (#342) --------------------------------------------------
+
+#define NEVER_ENDS(name) "`" name "` expands to a form it was itself expanded from, so its expansion would never end"
+
+// Two macros that return each other's quoted call: expanding either comes
+// back to a list it was expanded from, and would never end. It panics at the
+// call, even in a function never called, at a top level, and for a macro that
+// returns its own quoted call.
+START_TEST(test_expansion_cycle_panics)
+{
+    const char *ab = "(define-macro a (lambda () '(b)))\n"
+                     "(define-macro b (lambda () '(a)))\n";
+    Interp in;
+    interp_init(&in);
+    run_repr(&in, ab);
+    ASSERT_PANICS(&in, "(fn g ()\n  (a))", NEVER_ENDS("a"));
+    ck_assert_str_eq(panic_location(), "  at line 2, column 3");
+    ASSERT_PANICS(&in, "(a)", NEVER_ENDS("a"));
+    ck_assert_str_eq(panic_location(), "  at line 1, column 1");
+    // From the other end the message names `b`, whatever was expanded before:
+    // it is the call of `b` that comes back
+    ASSERT_PANICS(&in, "(fn h () (print 1) (b))", NEVER_ENDS("b"));
+    ASSERT_PANICS(&in, "(b)", NEVER_ENDS("b"));
+    // The session still works
+    ASSERT_REPR(&in, "(fn ok () 1) (ok)", "1");
+    interp_free(&in);
+    assert_fresh_panics("(define-macro m (lambda () '(m)))\n(m)", NEVER_ENDS("m"));
+    assert_fresh_panics("(define-macro m (lambda () '(m)))\n(fn f () (list (m)))", NEVER_ENDS("m"));
+    // A shared constant expanded again without a cycle is fine
+    assert_fresh_repr("(define-macro two (lambda () 2))\n"
+                      "(define-macro one (lambda () '(two)))\n"
+                      "(fn f () (list (one) (one)))\n"
+                      "(list (one) (f))",
+                      "(2 (2 2))");
+}
+END_TEST
+
+// A macro that returns a shared list built at run time: it has no source
+// position, so each expansion is a positioned copy of it. The cycle is still
+// recognized, by the list the transformer returned.
+START_TEST(test_expansion_cycle_through_unpositioned_list)
+{
+    assert_fresh_panics("(define p (list 'q))\n(define-macro q (lambda () p))\n(q)", NEVER_ENDS("q"));
+    assert_fresh_panics("(define p (list 'q))\n(define-macro q (lambda () p))\n(fn f () (list 1 (q)))",
+                        NEVER_ENDS("q"));
+    assert_fresh_panics("(define to-a (list 'a))\n(define to-b (list 'b))\n"
+                        "(define-macro a (lambda () to-b))\n(define-macro b (lambda () to-a))\n"
+                        "(fn f () (a))",
+                        NEVER_ENDS("a"));
+}
+END_TEST
+
+// A cycle of `count` macros m0 -> m1 -> ... -> m0 in which only m<shared>
+// returns the same list each time and the others build a new call. Remembering
+// one earlier form at positions 1, 3, 7, ... would never meet that list when
+// `count` is even.
+START_TEST(test_expansion_cycle_with_one_shared_list)
+{
+#ifdef LYRA_GC_STRESS
+    const int max_count = 3;
+#else
+    const int max_count = 6;
+#endif
+    char src[2048], expected[256];
+    for (int count = 1; count <= max_count; count++) {
+        for (int shared = 0; shared < count; shared++) {
+            for (int first = 0; first < count; first++) {
+                size_t len = 0;
+                for (int i = 0; i < count; i++) {
+                    len += (size_t)snprintf(src + len, sizeof src - len, "(define-macro m%d (lambda () %s(m%d)))\n", i,
+                                            i == shared ? "'" : "`", (i + 1) % count);
+                }
+                snprintf(src + len, sizeof src - len, "(fn f () (m%d))", first);
+                snprintf(expected, sizeof expected,
+                         "`m%d` expands to a form it was itself expanded from, so its expansion would never end",
+                         shared);
+                assert_fresh_panics(src, expected);
+            }
+        }
+    }
+}
+END_TEST
+
+// A long chain that ends isn't a cycle.
+START_TEST(test_long_expansion_chain_ends)
+{
+#ifdef LYRA_GC_STRESS
+    const char *call = "(count-down 20)";
+#else
+    const char *call = "(count-down 2000)";
+#endif
+    char src[256];
+    snprintf(src, sizeof src,
+             "(define-macro count-down (lambda (n) (if (= n 0) ''done `(count-down ,(- n 1)))))\n"
+             "(fn f () %s)\n(list %s (f))",
+             call, call);
+    assert_fresh_repr(src, "(done done)");
 }
 END_TEST
 
@@ -498,6 +640,276 @@ START_TEST(test_program_frame)
 }
 END_TEST
 
+// ---- Shared code (#355) ----------------------------------------------------------
+//
+// The same conses can be reached in several contexts: a macro's quoted
+// constant goes to every caller, and an argument can be put in the expansion
+// twice. Each use is expanded for its own scope and with the macros defined
+// then, whatever was expanded before it.
+
+// `b` is a macro (`(macro 1)`), and `a` returns the constant `(b 1)`
+#define DEFINE_B "(define-macro b (lambda (x) `(list 'macro ,x)))\n"
+#define DEFINE_A "(define-macro a (lambda () '(b 1)))\n"
+#define FN "(lambda (x) (list 'fn x))"
+
+START_TEST(test_shared_code_in_two_scopes)
+{
+    // An argument used in two scopes, by a plain template: both orders
+    assert_fresh_repr(DEFINE_B "(define-macro both (lambda (e) `(list ,e ((lambda (b) ,e) " FN "))))\n(both (b 1))",
+                      "((macro 1) (fn 1))");
+    assert_fresh_repr(DEFINE_B "(define-macro both (lambda (e) `(list ((lambda (b) ,e) " FN ") ,e)))\n(both (b 1))",
+                      "((fn 1) (macro 1))");
+    // A constant, with the name shadowed by a parameter: whichever is first
+    assert_fresh_repr(DEFINE_B DEFINE_A "(define first (a))\n(fn f (b) (a))\n(list first (f " FN ") (a))",
+                      "((macro 1) (fn 1) (macro 1))");
+    assert_fresh_repr(DEFINE_B DEFINE_A "(fn f (b) (a))\n(list (f " FN ") (a) (f " FN "))",
+                      "((fn 1) (macro 1) (fn 1))");
+    // ...by a `let`, a `match` variable and a body's `define`
+    assert_fresh_repr(DEFINE_B DEFINE_A "(list (a) (let ((b " FN ")) (a)) (a))", "((macro 1) (fn 1) (macro 1))");
+    assert_fresh_repr(DEFINE_B DEFINE_A "(list (a) (match " FN " (b (a))) (a))", "((macro 1) (fn 1) (macro 1))");
+    assert_fresh_repr(DEFINE_B DEFINE_A "(define first (a))\n(fn f () (define b " FN ") (a))\n(list first (f) (a))",
+                      "((macro 1) (fn 1) (macro 1))");
+    // A new outer list around a shared inner one
+    assert_fresh_repr(DEFINE_B "(define inner '(b 1))\n(define-macro a (lambda () `(list 0 ,inner)))\n"
+                               "(define first (a))\n(fn f (b) (a))\n(list first (f " FN ") (a) inner)",
+                      "((0 (macro 1)) (0 (fn 1)) (0 (macro 1)) (b 1))");
+    // A shadowed special form
+    assert_fresh_repr("(define-macro a (lambda () '(if true 1 2)))\n"
+                      "(define first (a))\n(fn f (if) (a))\n(list first (f list) (a))",
+                      "(1 (true 1 2) 1)");
+}
+END_TEST
+
+// Redefining a macro reaches everything expanded afterwards (#167, Q4), and
+// nothing expanded before.
+START_TEST(test_shared_code_after_redefinition)
+{
+#define REDEFINE_B "(define-macro b (lambda (x) `(list 'new ,x)))\n"
+    assert_fresh_repr(DEFINE_B DEFINE_A "(define first (a))\n(fn f () (a))\n" REDEFINE_B
+                      "(fn g () (a))\n(list first (f) (a) (g) (f))",
+                      "((macro 1) (macro 1) (new 1) (new 1) (macro 1))");
+    // Rebound to a function
+    assert_fresh_repr(DEFINE_B DEFINE_A "(define first (a))\n(define b " FN ")\n(list first (a))",
+                      "((macro 1) (fn 1))");
+    // Expanded before `b` was a macro, `f` calls a function: a later use of
+    // the same constant doesn't change that
+    assert_fresh_panics(DEFINE_A "(fn f () (a))\n" DEFINE_B "(a)\n(f)", LATER("b"));
+    assert_fresh_repr(DEFINE_A "(define b " FN ")\n(fn f () (a))\n(define first (f))\n" DEFINE_B "(list first (a))",
+                      "((fn 1) (macro 1))");
+    // The same data evaluated in two contexts, and it reads as before
+    assert_fresh_repr("(define form '(b 1))\n(define e (%make-eval-env))\n(define g (%make-eval-env))\n"
+                      "(%eval '(define-macro b (lambda (x) `(list 'e ,x))) e)\n"
+                      "(%eval '(define-macro b (lambda (x) `(list 'g ,x))) g)\n"
+                      "(list (%eval form e) (%eval form g) (%eval form e) form)",
+                      "((e 1) (g 1) (e 1) (b 1))");
+}
+END_TEST
+
+// Module A's macro returns a constant that uses `let`. Module B shadows
+// `let`, module C doesn't: each gets its own, whichever is loaded first.
+START_TEST(test_shared_code_across_modules)
+{
+    make_dir(DIR);
+    write_file(DIR "/a.lyra", "(export m)\n(define-macro m (lambda () '(let ((x 1)) x)))\n");
+    write_file(DIR "/b.lyra", "(import \"a.lyra\" (m))\n(export b-result)\n"
+                              "(define-macro let (lambda (*xs) ''b-let))\n(define b-result (list (m) (m)))\n");
+    write_file(DIR "/c.lyra", "(import \"a.lyra\" (m))\n(export c-result)\n(define c-result (list (m) (m)))\n");
+    const char *import_b = "(import \"" DIR "/b.lyra\" (b-result))\n";
+    const char *import_c = "(import \"" DIR "/c.lyra\" (c-result))\n";
+    for (int b_first = 0; b_first < 2; b_first++) {
+        char src[512];
+        snprintf(src, sizeof src, "%s%s(list b-result c-result)", b_first ? import_b : import_c,
+                 b_first ? import_c : import_b);
+        assert_fresh_repr(src, "((b-let b-let) (1 1))");
+    }
+    remove(DIR "/a.lyra");
+    remove(DIR "/b.lyra");
+    remove(DIR "/c.lyra");
+    remove_dir(DIR);
+}
+END_TEST
+
+// A panic in a list the expander copied is reported where the original is.
+START_TEST(test_copied_code_keeps_positions)
+{
+    static const struct { const char *src, *location; } cases[] = {
+        {"(fn f ()\n  (car (two)))\n(f)", "  at line 2, column 3"},
+        {"(fn f ()\n  (list (two)\n    (car (two))))\n(f)", "  at line 3, column 5"},
+        {"(fn f ()\n  (define a (two))\n  (define b\n    (car (two)))\n  b)\n(f)", "  at line 4, column 5"},
+        {"(fn f ()\n  (begin (two)\n   (car (two))))\n(f)", "  at line 3, column 4"},
+        {"(fn f ()\n  (match (two)\n    (x (car (two)))))\n(f)", "  at line 3, column 8"},
+        {"(fn f ()\n  (let ((x (two)))\n    (car (two))))\n(f)", "  at line 3, column 5"},
+        {"(fn f ()\n  `(a ,(car (two))))\n(f)", "  at line 2, column 8"},
+        {"(if (two)\n  (car (two)))", "  at line 2, column 3"},
+        {"(define x\n  (car (two)))", "  at line 2, column 3"},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        Interp in;
+        interp_init(&in);
+        run_repr(&in, "(define-macro two (lambda () 2))");
+        ASSERT_PANICS(&in, cases[i].src, "car expects a list, but got 2");
+        ck_assert_msg(strcmp(panic_location(), cases[i].location) == 0, "%s: %s", cases[i].src, panic_location());
+        interp_free(&in);
+    }
+}
+END_TEST
+
+// Generated programs, each in two spellings that must behave alike: in the
+// `shared` one, macros return quoted constants and use an argument several
+// times, so the same conses are expanded in many contexts; in the `fresh`
+// one, each of those uses is a list of its own, read from text. They shadow
+// macros with parameters, `let`, `match` variables and local definitions,
+// and redefine them, as the REPL allows. With expansions stored on the source
+// (before #355), about one program in fifteen differed.
+typedef struct Gen {
+    uint32_t state;
+    char shared[1024], fresh[2048];
+} Gen;
+
+static uint32_t gen_below(Gen *g, uint32_t n) {
+    g->state ^= g->state << 13;
+    g->state ^= g->state >> 17;
+    g->state ^= g->state << 5;
+    return (g->state >> 8) % n;
+}
+
+static void gen_add(char *buf, size_t cap, const char *text) {
+    size_t len = strlen(buf), more = strlen(text);
+    ck_assert_msg(len + more < cap, "generated form too long");
+    memcpy(buf + len, text, more + 1);
+}
+
+static void gen_emit2(Gen *g, const char *shared, const char *fresh) {
+    gen_add(g->shared, sizeof g->shared, shared);
+    gen_add(g->fresh, sizeof g->fresh, fresh);
+}
+
+// `text` in both spellings, with each `%d` replaced by `n`.
+static void gen_emit(Gen *g, const char *text, int n) {
+    char buf[128];
+    snprintf(buf, sizeof buf, text, n, n);
+    gen_emit2(g, buf, buf);
+}
+
+#define GEN_MACROS 4
+
+// An expression that may call the macros m0 to m<macros - 1>; `v` is bound
+// if `has_v`.
+static void gen_expr(Gen *g, int macros, int depth, bool has_v) {
+    uint32_t pick = gen_below(g, 100);
+    if (depth == 0 || pick < 15) {
+        gen_emit(g, has_v && gen_below(g, 2) ? "v" : "%d", (int)gen_below(g, 3));
+    } else if (pick < 50 && macros > 0) {
+        gen_emit(g, "(m%d ", (int)gen_below(g, (uint32_t)macros));
+        gen_expr(g, macros, depth - 1, has_v);
+        gen_emit(g, ")", 0);
+    } else if (pick < 60) {
+        gen_emit(g, "(list ", 0);
+        gen_expr(g, macros, depth - 1, has_v);
+        gen_emit(g, " ", 0);
+        gen_expr(g, macros, depth - 1, has_v);
+        gen_emit(g, ")", 0);
+    } else {
+        int name = (int)gen_below(g, GEN_MACROS);
+        const char *before, *after;
+        if (pick < 72) {
+            before = "((lambda (m%d) ", after = ") (lambda (x) (list 'param%d x)))";
+        } else if (pick < 82) {
+            before = "(let ((v %d)) ", after = ")", has_v = true;
+        } else if (pick < 91) {
+            before = "((lambda () (define m%d (lambda (x) (list 'local%d x))) ", after = "))";
+        } else {
+            before = "(match (lambda (x) (list 'matched x)) (m%d ", after = "))";
+        }
+        gen_emit(g, before, name);
+        gen_expr(g, macros, depth - 1, has_v);
+        gen_emit(g, after, name);
+    }
+}
+
+// The next top-level form. A macro calls only macros numbered below it, so
+// every expansion ends.
+static void gen_form(Gen *g, int step) {
+    g->shared[0] = g->fresh[0] = '\0';
+    uint32_t pick = gen_below(g, 100);
+    int name = (int)gen_below(g, GEN_MACROS);
+    const char *arg_shared = ",x", *arg_fresh = ",(read (repr x))";
+    if (step >= GEN_MACROS && pick < 20) {
+        gen_emit(g, "(f%d)", (int)gen_below(g, 2));
+    } else if (step >= GEN_MACROS && pick < 45) {
+        gen_emit(g, "(define f%d (lambda () ", (int)gen_below(g, 2));
+        gen_expr(g, GEN_MACROS, 3, false);
+        gen_emit(g, "))", 0);
+    } else if (step >= GEN_MACROS && pick < 70) {
+        gen_expr(g, GEN_MACROS, 3, false);
+    } else if (pick < 75) {
+        gen_emit(g, "(define m%d (lambda (x) (list 'function x)))", name);
+    } else if (pick < 85) {
+        // A quoted constant
+        gen_emit(g, "(define-macro m%d (lambda (x) ", name);
+        gen_emit2(g, "'", "(read \"");
+        gen_expr(g, name, 2, false);
+        gen_emit2(g, "", "\")");
+        gen_emit(g, "))", 0);
+    } else {
+        // Its argument twice, once where a macro may be shadowed
+        gen_emit(g, "(define-macro m%d (lambda (x) `(list ", name);
+        gen_emit(g, "'macro%d ", step);
+        gen_emit2(g, arg_shared, arg_fresh);
+        gen_emit(g, " ((lambda (m%d) ", (int)gen_below(g, GEN_MACROS));
+        gen_emit2(g, arg_shared, arg_fresh);
+        gen_emit(g, ") (lambda (x) (list 'twice x))))))", 0);
+    }
+}
+
+static long env_number(const char *name, long otherwise) {
+    const char *text = getenv(name);
+    return text != NULL && *text != '\0' ? strtol(text, NULL, 10) : otherwise;
+}
+
+START_TEST(test_generated_shared_code)
+{
+#ifdef LYRA_GC_STRESS
+    const long default_programs = 2;
+#else
+    const long default_programs = 150;
+#endif
+    const int forms = 24;
+    long programs = env_number("LYRA_EXPANSION_FUZZ_ITERS", default_programs);
+    long seed = env_number("LYRA_EXPANSION_FUZZ_SEED", 1);
+    static char program[64 * 1024];
+    Interp in;
+    interp_init(&in);
+    for (long p = 0; p < programs; p++, seed++) {
+        // Each spelling runs in a context of its own, a top level that may
+        // redefine names; `in.global` (rooted) is whichever is running
+        size_t roots = gc_root_depth(&in.gc);
+        Closure *shared_top = module_new_context(&in.gc, in.global);
+        GC_ROOT(&in.gc, shared_top);
+        Closure *fresh_top = module_new_context(&in.gc, in.global);
+        GC_ROOT(&in.gc, fresh_top);
+        Gen g = {.state = (uint32_t)seed * 2654435761u + 1};
+        program[0] = '\0';
+        for (int step = 0; step < forms; step++) {
+            gen_form(&g, step);
+            gen_add(program, sizeof program, g.shared);
+            gen_add(program, sizeof program, "\n");
+            char shared_result[2048];
+            bool shared_panicked, fresh_panicked;
+            in.global = shared_top;
+            snprintf(shared_result, sizeof shared_result, "%s", eval_all(&in, g.shared, &shared_panicked));
+            in.global = fresh_top;
+            const char *fresh_result = eval_all(&in, g.fresh, &fresh_panicked);
+            ck_assert_msg(shared_panicked == fresh_panicked && strcmp(shared_result, fresh_result) == 0,
+                          "seed %ld: the last form gives %s, but %s if no code is shared:\n%s", seed, shared_result,
+                          fresh_result, program);
+        }
+        gc_root_restore(&in.gc, roots);
+    }
+    interp_free(&in);
+}
+END_TEST
+
 // ---- The walker knows every special form ---------------------------------------
 
 // Every special form must be known to the walker, or the macro calls inside
@@ -556,11 +968,25 @@ static Suite *eager_suite(void) {
     tcase_add_test(when, test_code_that_never_runs_is_expanded);
     tcase_add_test(when, test_expansion_errors_are_positioned);
     tcase_add_test(when, test_macro_defined_after_use);
+    tcase_add_test(when, test_macro_in_body_local);
+    tcase_add_test(when, test_expansion_cycle_panics);
+    tcase_add_test(when, test_expansion_cycle_through_unpositioned_list);
+    tcase_add_test(when, test_expansion_cycle_with_one_shared_list);
+    tcase_add_test(when, test_long_expansion_chain_ends);
     tcase_add_test(when, test_redefinition_reaches_no_call_site);
     tcase_add_test(when, test_top_level_begin_is_split);
     tcase_add_test(when, test_one_form_at_a_time);
     tcase_add_test(when, test_define_macro_only_at_top_level);
     suite_add_tcase(s, when);
+
+    TCase *shared = tcase_create("Shared");
+    tcase_set_timeout(shared, 60);
+    tcase_add_test(shared, test_shared_code_in_two_scopes);
+    tcase_add_test(shared, test_shared_code_after_redefinition);
+    tcase_add_test(shared, test_shared_code_across_modules);
+    tcase_add_test(shared, test_copied_code_keeps_positions);
+    tcase_add_test(shared, test_generated_shared_code);
+    suite_add_tcase(s, shared);
 
     TCase *walker = tcase_create("Walker");
     tcase_add_test(walker, test_quoted_data_is_not_expanded);

@@ -321,7 +321,7 @@ START_TEST(test_body_level_forms)
 END_TEST
 
 // A body-level call whose head is a parameter or a local isn't a macro call,
-// even if a global macro has that name: it isn't expanded (or memoized).
+// even if a global macro has that name: it isn't expanded.
 START_TEST(test_shadowed_macro_names)
 {
     Interp in;

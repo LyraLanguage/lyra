@@ -39,7 +39,10 @@ Closure *bind_args(GC *gc, Closure *parent, Value *params, Value *args, size_t e
 // expansion gets an expansion record (types/srcpos.h), the transformer runs
 // with it as srcpos_expanding, and the expansion's unpositioned lists and
 // symbols are replaced by copies positioned at the call (srcpos_stamp_expansion).
-Value *expand_derived_macro(GC *gc, Callable *macro, Value *form);
+// `*returned` (may be NULL) gets the value the transformer itself returned,
+// before that copying: the same list each time if the macro returns a shared
+// one, which is how the expander recognizes an endless expansion (body.c).
+Value *expand_derived_macro(GC *gc, Callable *macro, Value *form, Value **returned);
 
 // Expand `form` one step if its head is a symbol bound (in `closure`) to a
 // derived macro. Anything else -- atoms, nil, non-macro heads, intrinsic
@@ -56,3 +59,10 @@ Value *macroexpand(GC *gc, Closure *closure, Value *form, bool *expanded);
 // for an attempt to apply `macro` anyway (`apply` on one, or a call whose head
 // expression evaluated to one); `prefix` starts the message, e.g. "apply: ".
 LYRA_NORETURN void panic_macro_as_value(const char *prefix, Callable *macro);
+
+// panic_macro_as_value for a call whose head is a local (a parameter, a
+// pattern variable or a name a body defines) holding a macro or special
+// form: the message says so, since under the macro's own name, e.g.
+// `(define f (k))` in a body, then `(f 3)` (#341), it looks like a call by
+// name.
+LYRA_NORETURN void panic_macro_in_local(Callable *macro);

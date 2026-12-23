@@ -28,6 +28,14 @@ void panic_macro_as_value(const char *prefix, Callable *macro) {
                prefix, name, kind);
 }
 
+void panic_macro_in_local(Callable *macro) {
+    const char *kind = macro->type == INTRINSIC_MACRO ? "special form" : "macro";
+    const char *name = macro->name != NULL ? utstring_body(macro->name) : "?";
+    lyra_panic("`%s` is a %s, which can only be called by name, not through a local variable: "
+               "macros are expanded at compile time, not applied at run time",
+               name, kind);
+}
+
 Value *spread_operand(Value *form) {
     int argc = list_length(form) - 1;
     if (argc != 1) {
@@ -117,7 +125,7 @@ void assign_args(GC *gc, Closure *closure, Value *params, Value *args) {
         } else if (param->type == TYPE_VARIADIC_MARKER) {
             // Variadic assignment: takes whatever is left (possibly nothing)
             if (!is_throwaway_param(param)) {
-                set_param(gc, closure, param->data.as_symbol, args_iter);
+                set_local(gc, closure, param->data.as_symbol, args_iter);
             }
             params = NIL;
             args_iter = NIL;
@@ -126,7 +134,7 @@ void assign_args(GC *gc, Closure *closure, Value *params, Value *args) {
             // Assumed that param->type == TYPE_SYMBOL
             // Regular assignment (a `_` throwaway binds nothing)
             if (!is_throwaway_param(param)) {
-                set_param(gc, closure, param->data.as_symbol, list_head(args_iter));
+                set_local(gc, closure, param->data.as_symbol, list_head(args_iter));
             }
         }
 
@@ -143,7 +151,7 @@ void assign_args(GC *gc, Closure *closure, Value *params, Value *args) {
     gc_root_restore(gc, roots);
 }
 
-Value *expand_derived_macro(GC *gc, Callable *macro, Value *form) {
+Value *expand_derived_macro(GC *gc, Callable *macro, Value *form, Value **returned) {
     // The macro body runs lexically: in a fresh child of the closure captured
     // where the macro was defined, not the caller's. `macro` keeps its
     // closure, parameters and body alive, and `form` its arguments.
@@ -174,6 +182,8 @@ Value *expand_derived_macro(GC *gc, Callable *macro, Value *form) {
     // Evaluate the body to get the expansion (`macro` keeps `callable` alive)
     Value *expansion = eval_lambda_body(gc, new_closure, callable, false);
     srcpos_expanding = saved_expanding;
+    Value *result = expansion;
+    GC_ROOT(gc, result);  // the caller compares it: it must outlive the copying
     if (expansion != NULL) {
         expansion = srcpos_stamp_expansion(gc, expansion, fallback);
     }
@@ -200,6 +210,7 @@ Value *expand_derived_macro(GC *gc, Callable *macro, Value *form) {
 #endif
 
     gc_root_restore(gc, roots);
+    if (returned != NULL) *returned = result;
     return expansion;
 }
 
@@ -231,7 +242,7 @@ Value *macroexpand_1(GC *gc, Closure *closure, Value *form, bool *expanded) {
         return form;
     }
 
-    Value *expansion = expand_derived_macro(gc, macro, form);
+    Value *expansion = expand_derived_macro(gc, macro, form, NULL);
     if (expansion != NULL && expanded != NULL) {
         *expanded = true;
     }
