@@ -97,13 +97,15 @@ Several PRs have passed `check.py` on Windows and then failed on Linux CI. On a 
 python .claude/bin/wsl.py provision
 ```
 
-It installs the toolchain as root with `dnf` (`wsl_provision.sh`; root needs no password in WSL). Re-running it is safe and takes a second when nothing is missing; a later tool (perf, AFL++) is one more line in its package list. It targets Fedora; another distro would need its own package list.
+It installs the toolchain as root with `dnf` (`wsl_provision.sh`; root needs no password in WSL). Re-running it is safe and takes a second when nothing is missing; a later tool (AFL++) is one more line in its package list. It targets Fedora; another distro would need its own package list.
 
 **When WSL isn't available**, `check.py --linux` fails at once with what to do: install WSL (`wsl.exe` not found), install a distro, provision it (names the missing tools), or restart WSL with `wsl --shutdown` if it doesn't answer within two minutes. It never hangs on a missing WSL. Then rely on `check.py` and Linux CI, and say in the PR that the Linux check didn't run.
 
+**Performance.** `python bench/instr.py --linux --base origin/main` compares the instruction counts of HEAD and main under `perf stat` (#298). Instruction counts hold still while other agents build, so one run can judge a GC or evaluator change; wall time can't. Use it for a PR that might slow Lyra down, and put the table in the PR. Details and noise levels: [bench/README.md](../bench/README.md).
+
 **Other commands in WSL.** `.claude/bin/wsl.sh run -- CMD...` runs any command in a fresh Linux-side clone of HEAD, with `VCPKG_ROOT` set to vcpkg at the submodule's commit, and exits with CMD's status (`--keep always` keeps the clone; `--no-tree` runs in the WSL home directory instead). Call `wsl.sh` from Git Bash rather than `python wsl.py`: Git Bash rewrites arguments that look like POSIX paths (`/usr/bin` becomes `C:/Program Files/Git/usr/bin`) when it starts a Windows program, and `wsl.sh` turns that off. `wsl.py` refuses arguments that look rewritten.
 
-**How it works**, for whoever extends it (sanitizers, fuzzing and perf are #298's later deliverables). `wsl.py` runs `wsl_run.sh` in the distro, which keeps its state under `~/.cache/lyra-wsl/`:
+**How it works**, for whoever extends it (fuzzing is a later deliverable of #298). `wsl.py` runs `wsl_run.sh` in the distro, which keeps its state under `~/.cache/lyra-wsl/`:
 - `mirror.git`, a bare repo that commits are fetched into from the Windows repo by SHA. Each keeps a ref, `refs/lyra-wsl/<sha>`, so later fetches negotiate against them and only new objects cross `/mnt/c`. Every fetch lands as one pack, the newest 200 refs are kept, and once there are more than 20 packs, `gc` repacks the mirror and drops what only pruned refs reached.
 - `vcpkg/<commit>/`, shallow vcpkg checkouts per submodule commit, bootstrapped once.
 - `runs/<worktree>-<commit>-<pid>-<random>/`, one clone per run.
