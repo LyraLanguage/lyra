@@ -34,6 +34,7 @@
 #include "eval/body.h"
 #include "reader/parser.h"
 #include "builtins/prelude.h"
+#include "builtins/module.h"
 #include "eval/closure.h"
 #include "gc/gc.h"
 #include "builtins/intrinsics.h"
@@ -67,9 +68,8 @@ typedef struct Interp {
 
 static void interp_init(Interp *in) {
     gc_init(&in->gc);
-    in->global = make_closure(&in->gc, NULL);
+    in->global = module_new_program(&in->gc);  // the program shape main.c runs
     GC_ROOT(&in->gc, in->global);
-    prelude(&in->gc, in->global);
 }
 
 static void interp_free(Interp *in) { gc_free_all(&in->gc); }

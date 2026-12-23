@@ -42,10 +42,11 @@ void define_intrinsic_function(GC *gc, Closure *closure, char *key, Intrinsic in
 // means nothing to a user, and code without positions leaves an error
 // reported at the user's own call (into `map`, or of a macro such as `let`).
 //
-// The parse is quiet. Every module load and `%make-eval-env` runs the
-// prelude, possibly deep in the user's recursion, so the stack can run out
-// while this text is read (#316): that is the user's stack overflow, and
-// panics as one, without a parse diagnostic about text the user never wrote.
+// The parse is quiet. The prelude runs once, when the interpreter's program
+// is made (module_new_program; modules and contexts share it, #346), so on
+// a shallow stack; but should the stack run out while this text is read
+// (#316), that is a stack overflow, and panics as one, without a parse
+// diagnostic about text the user never wrote.
 // Any other failure is an interpreter bug: re-parse loudly to show it, and
 // panic rather than evaluate a NULL form.
 static Value *prelude_eval(GC *gc, Closure *closure, const char *code) {
