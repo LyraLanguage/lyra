@@ -1658,18 +1658,14 @@ static bool pattern_matches_impl(GC *gc, Closure *closure, Value *pattern, Value
         if (pattern_head->type == TYPE_CONS && !is_nil(pattern_head)) {
             Value *pattern_head_first = list_head(pattern_head);
             if (symbol_is(pattern_head_first, "quote")) {
-                // This is a quoted value - must match exactly
-                Value *pattern_quoted = list_index(pattern_head, 1);
-                Value *value_head = is_nil(value) ? NIL : list_head(value);
-
-                if (!values_equal(pattern_quoted, value_head)) {
+                // This is a quoted value - an element must be there (a
+                // missing one isn't `'()`, #366) and match exactly
+                if (is_nil(value) || !values_equal(list_index(pattern_head, 1), list_head(value))) {
                     return false;
                 }
 
                 // Continue matching the rest
-                Value *pattern_tail = list_tail(pattern);
-                Value *value_tail = is_nil(value) ? NIL : list_tail(value);
-                return pattern_matches_impl(gc, closure, pattern_tail, value_tail);
+                return pattern_matches_impl(gc, closure, list_tail(pattern), list_tail(value));
             }
         }
 
