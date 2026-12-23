@@ -33,8 +33,10 @@ PACKAGES=(
     liblsan
     compiler-rt
     llvm          # llvm-symbolizer, for symbolized clang sanitizer reports
-    valgrind      # memcheck by hand (check.py uses ASan); callgrind for perf work
-    # Later deliverables of #298 add theirs here, e.g. perf, aflplusplus.
+    # Instruction counts for bench/ (bench/instr.py)
+    perf
+    valgrind      # callgrind if perf has no counters; memcheck by hand (check.py uses ASan)
+    # Later deliverables of #298 add theirs here, e.g. aflplusplus.
 )
 
 main() {
