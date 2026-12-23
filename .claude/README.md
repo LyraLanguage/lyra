@@ -178,56 +178,19 @@ The Reviewer's summary block on each PR opens with a list of the questions await
 
 ### Tiering metrics
 
-The custodian measures each run whether tiering is working (`agents/custodian.md`). The window runs from the previous report's end date to today; the first report starts at 2026-12-06, when tier labels began (#125). In Git Bash, with `R=LyraLanguage/lyra` and `FROM=<YYYY-MM-DD>`:
+The custodian measures each run whether tiering is working (`agents/custodian.md`). The window runs from the previous report's end date to today; the first report starts at 2026-12-06, when tier labels began (#125).
 
-**PRs that reached Ysanne, by tier.** Every PR merged in the window, with its tier label and who merged it:
 ```
-gh pr list -R $R --state merged --search "merged:>=$FROM" --limit 200 --json number,labels,mergedBy \
-  --jq '.[] | [.number, (.labels|map(.name|select(startswith("tier: ")))|join(",")), .mergedBy.login] | @tsv'
-gh pr list -R $R --state closed --search "closed:>=$FROM is:unmerged" --limit 200 --json number,title
-```
-A PR merged by `au-to-pi-lot` reached Ysanne; one merged by `app/lyra-agent-app` merged without her. Count both groups by tier (`none` for an unlabelled PR), and count PRs closed unmerged separately. A merge by anyone else is an anomaly: count it in neither group, list it on its own, and flag it in the trend line.
-
-**Review rounds per PR.** For each PR closed in the window, and each PR still open, count the reviewer's reviews (each starts `**reviewer ·`, except interaction re-checks, which are not rounds) and the escalations among them (first line ends `· reconsider the approach`):
-```
-for state in closed open; do
-  search=$([ "$state" = closed ] && echo "closed:>=$FROM" || echo "is:open")
-  for n in $(gh pr list -R $R --state $state --search "$search" --limit 200 --json number --jq '.[].number'); do
-    printf '%s\t%s\t%s\n' "$state" "$n" "$(gh api repos/$R/pulls/$n/reviews --paginate \
-      --jq '[.[] | select((.body|startswith("**reviewer")) and (.body|split("\n")[0]|contains("interaction re-check")|not))] | "\(length)\t\(map(select(.body|split("\n")[0]|contains("reconsider the approach")))|length)"')"
-  done
-done
-```
-These are raw totals, not reset by Ysanne's replies or adjusted for disputes. For closed PRs, report the median and maximum, and list every PR at three rounds or more. Report open PRs with two or more rounds separately, as currently looping. PRs with no reviewer review predate the reviewer agent, or haven't been reviewed yet; leave them out.
-
-**Disputes.** For the same PRs, count the disputed findings the reviewer withdrew and those it upheld, and among the upheld ones those the implementer took to Ysanne rather than fixing (`agents/reviewer.md`, "Replies and disputes"). Many withdrawals suggest reviews that are too quick to block; many taken to Ysanne, disputes agents can't settle between themselves:
-```
-for n in <the PR numbers above>; do
-  gh api repos/$R/pulls/$n/reviews --paginate \
-    --jq '.[] | select(.body|startswith("**reviewer")) | .body | scan("(?m)^- \\*\\*(Withdrawn|Upheld)\\*\\*") | "'"$n"'\t\(.[0])"'
-  gh api repos/$R/issues/$n/comments --paginate \
-    --jq '.[] | select(.body|startswith("**implementer")) | .body | scan("(?m)^- \\*\\*B[0-9]+\\*\\* \\(.*\\): \\*\\*For Ysanne as") | "'"$n"'\tFor Ysanne"'
-done | sort | uniq -c
+python .claude/bin/metrics.py --from YYYY-MM-DD [--to YYYY-MM-DD]
 ```
 
-**Update churn.** For each PR merged in the window, count the commits whose message starts "Merge branch" (what `gh pr update-branch` adds), and the interaction re-checks among its reviews (first line contains `interaction re-check`, `agents/reviewer.md`). Raw totals and the maximum, with PR numbers; they feed the merge-queue threshold above:
-```
-for n in $(gh pr list -R $R --state merged --search "merged:>=$FROM" --limit 200 --json number --jq '.[].number'); do
-  printf '%s\t%s\t%s\n' "$n" \
-    "$(gh api repos/$R/pulls/$n/commits --paginate --jq '[.[] | select(.commit.message|startswith("Merge branch"))] | length')" \
-    "$(gh api repos/$R/pulls/$n/reviews --paginate --jq '[.[] | select(.body|split("\n")[0]|contains("interaction re-check"))] | length')"
-done
-```
+Both dates are inclusive UTC days, and `--to` defaults to today. It prints each measure with the PR numbers behind it (the counting rules are in the script, tested by `bin/test_metrics.py`):
 
-**Reverts and follow-up fixes on mechanical merges.** A problem can surface weeks after a merge, so look back over every `tier: mechanical` PR merged in the last 60 days, and list what cross-referenced it during the window:
-```
-for n in $(gh pr list -R $R --state merged --label "tier: mechanical" --search "merged:>=<60 days ago>" --limit 200 --json number --jq '.[].number'); do
-  gh api repos/$R/issues/$n/timeline --paginate --jq ".[] | select(.event==\"cross-referenced\" and .created_at >= \"$FROM\") \
-    | [\"#$n\", .source.issue.number, (if .source.issue.pull_request then \"PR\" else \"issue\" end), .source.issue.title] | @tsv"
-done
-git log origin/main --since="$FROM" -i --grep='^revert' --format='%h %s'
-```
-Read each cross-reference and count it only if it reverts the mechanical PR or fixes something that PR broke (implementers write `Fixes a regression from #N` for those, `agents/implementer.md`). A revert through GitHub's button says `Reverts LyraLanguage/lyra#N` and so shows up as a cross-reference. A revert made with `git revert` says `This reverts commit <sha>`: find its PR with `gh api repos/$R/commits/<sha>/pulls --jq '.[].number'`. Bug issues that blame a mechanical PR without linking it are found only by reading; mention any you know of.
+- **PRs that reached Ysanne, by tier.** A PR merged by `au-to-pi-lot` reached her; one merged by the bot merged without her; `none` is an unlabelled PR. A merge by anyone else is an anomaly: it is in neither group, and belongs in the trend line. PRs closed unmerged are counted separately.
+- **Review rounds.** The reviewer's reviews per PR, interaction re-checks left out, and the escalations ("reconsider the approach") among them, for PRs closed in the window and, separately, those open now (two or more rounds means currently looping). These are raw totals, not reset by Ysanne's replies or adjusted for disputes. PRs with no reviewer review predate the reviewer agent or haven't been reviewed yet, so they are left out.
+- **Disputes.** Disputed findings the reviewer withdrew or upheld, and those the implementer took to Ysanne rather than fixing (`agents/reviewer.md`, "Replies and disputes"). Many withdrawals suggest reviews that are too quick to block; many taken to Ysanne, disputes agents can't settle between themselves.
+- **Update churn.** "Merge branch" commits (what `gh pr update-branch` adds) and interaction re-checks per merged PR; they feed the merge-queue threshold above.
+- **Reverts and follow-up fixes on mechanical merges.** A problem can surface weeks after a merge, so the script lists what cross-referenced, during the window, any `tier: mechanical` PR merged in the 60 days up to `--to`, and the revert commits on `main`. These are candidates. Read each one and count it only if it reverts the mechanical PR or fixes something that PR broke (implementers write `Fixes a regression from #N` for those, `agents/implementer.md`). Bug issues that blame a mechanical PR without linking it are found only by reading; mention any you know of.
 
 ## The decision board
 
@@ -331,6 +294,8 @@ In Git Bash on Windows an inline argument that starts with `/` is rewritten befo
 | Hy | 1.0.0 | Debian trixie |
 | Crystal | 1.14.0 | Debian trixie |
 | R | 4.5.0 (`Rscript`) | Debian trixie |
+| Coalton | commit `a67e20f` (2026-12-21, tag `mine-v0.3.0`; Coalton has no releases of its own), on SBCL 2.5.2. Starts in package `coalton-user`, so Common Lisp symbols need `cl:` (`cl:format cl:t`). A non-exhaustive `match` is only a warning, and the run exits 0 | built into an SBCL core from the pinned commit; dependencies are archives of the Quicklisp dist 2026-11-29, sha256 pinned |
+| Carp | 0.6.0 (compiled with gcc, not clang). A program needs `(defn main [] ...)` | built from the pinned source tarball with Stack (Stackage lts-20.12, GHC 9.2.6, snapshot pinned by `carp/stack.yaml.lock`); no 0.6.0 binary is released |
 
 **Libraries.** Runs have no network, so a library is installed at build time at an exact version, and the `# ran it:` header names it. The set is small and chosen for what research keeps citing, which is mostly concurrency and async:
 
