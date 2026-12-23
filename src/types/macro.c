@@ -19,6 +19,7 @@ Value *make_derived_macro(GC *gc, Derived derived) {
     GC_ROOT(gc, derived.closure);
     GC_ROOT(gc, derived.params);
     GC_ROOT(gc, derived.definition);
+    GC_ROOT(gc, derived.locals);
     Callable *callable = gc_alloc_callable(gc);
     gc_root_restore(gc, roots);
     *callable = (Callable){
