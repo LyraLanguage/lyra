@@ -1,6 +1,7 @@
 """Tests for .github/scripts/c_relevant.sh, the CI gate's path filter.
 
-Needs bash; skipped without it. Run: python .claude/bin/test_c_relevant.py
+Needs bash. On Windows it is skipped if no usable one is found (find_bash);
+elsewhere it always runs. Run: python .claude/bin/test_c_relevant.py
 """
 import os
 import shutil
@@ -11,7 +12,39 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 SCRIPT = Path(__file__).resolve().parents[2] / ".github" / "scripts" / "c_relevant.sh"
-BASH = shutil.which("bash")
+
+
+def usable(bash):
+    """Whether `bash` can do what gate() needs on Windows: read the script by
+    its Windows path, see our environment, and find grep. WSL's can't (#359).
+    """
+    try:
+        r = subprocess.run([bash, "-c", 'test -f "$1" && test "$PROBE" = 1 && command -v grep',
+                            "probe", str(SCRIPT)],
+                           capture_output=True, env=dict(os.environ, PROBE="1"), timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return r.returncode == 0
+
+
+def find_bash():
+    """The bash to run the script with, or None to skip (Windows only).
+
+    On Windows the first `bash` on PATH can be WSL's launcher (in System32 or
+    WindowsApps), so Git's own bash, found from git's location, comes first.
+    """
+    if os.name != "nt":
+        return "bash"  # a missing one must fail the tests, not skip them
+    candidates = []
+    git = shutil.which("git")
+    if git:  # .../Git/cmd/git.exe or .../Git/mingw64/bin/git.exe
+        candidates = [d / "bin" / "bash.exe" for d in Path(git).parents]
+    candidates = [str(c) for c in candidates if c.is_file()]
+    candidates.append(shutil.which("bash"))
+    return next((c for c in candidates if c and usable(c)), None)
+
+
+BASH = find_bash()
 
 
 def gate(paths, pattern=None):
@@ -23,7 +56,8 @@ def gate(paths, pattern=None):
     return r.stdout.strip()
 
 
-@unittest.skipUnless(BASH, "bash not found")
+@unittest.skipUnless(BASH, "no usable bash: Git for Windows' bash not found, and any bash on PATH "
+                           "can't run a script by its Windows path (WSL's can't)")
 class CRelevant(unittest.TestCase):
     def test_relevant_paths_build(self):
         for p in ["src/eval/eval.c", "tests/test_gc.c", "CMakeLists.txt", "vcpkg.json",
