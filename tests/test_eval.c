@@ -2208,6 +2208,39 @@ START_TEST(test_match_literals_by_value)
 }
 END_TEST
 
+// Regression for #366: a quoted `'()` or `'nil` element of a list pattern
+// also matched when the value had no element there.
+START_TEST(test_match_quoted_empty_list_element)
+{
+    GC gc;
+    gc_init(&gc);
+    Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
+    prelude(&gc, closure);
+
+    assert_eval_repr(&gc, closure, "(match '() (('()) 'bad) (_ 'ok))", "ok");
+    assert_eval_repr(&gc, closure, "(match '(1) ((a '()) 'bad) (_ 'ok))", "ok");
+    assert_eval_repr(&gc, closure, "(match '(1) ((a 'nil) 'bad) (_ 'ok))", "ok");
+    assert_eval_repr(&gc, closure, "(match '() (('nil) 'bad) (_ 'ok))", "ok");
+    // Nested, repeated, and before a rest pattern
+    assert_eval_repr(&gc, closure, "(match '(()) ((('())) 'bad) (_ 'ok))", "ok");
+    assert_eval_repr(&gc, closure, "(match '(1 ()) ((a ('())) 'bad) (_ 'ok))", "ok");
+    assert_eval_repr(&gc, closure, "(match '(()) (('() '()) 'bad) (_ 'ok))", "ok");
+    assert_eval_repr(&gc, closure, "(match '() (('() *r) 'bad) (_ 'ok))", "ok");
+    // An element that is there still matches
+    assert_eval_repr(&gc, closure, "(match '(()) (('()) 'ok) (_ 'no))", "ok");
+    assert_eval_repr(&gc, closure, "(match '(1 ()) ((a 'nil) a) (_ 'no))", "1");
+    assert_eval_repr(&gc, closure, "(match '(() 2) (('() *r) r) (_ 'no))", "(2)");
+    // The unquoted spellings and `,expr` already required the element
+    assert_eval_repr(&gc, closure, "(match '(1) ((a ()) 'bad) (_ 'ok))", "ok");
+    assert_eval_repr(&gc, closure, "(match '(1) ((a nil) 'bad) (_ 'ok))", "ok");
+    assert_eval_repr(&gc, closure, "(match '(1) ((a ,(list)) 'bad) (_ 'ok))", "ok");
+    // A value that isn't a list has no elements
+    assert_eval_repr(&gc, closure, "(match 5 (('()) 'bad) (_ 'ok))", "ok");
+    gc_free_all(&gc);
+}
+END_TEST
+
 START_TEST(test_match_literal_int)
 {
     GC gc;
@@ -5737,6 +5770,7 @@ Suite *eval_suite(void)
     tcase_add_test(tc_core, test_match_literal_int);
     tcase_add_test(tc_core, test_literals_cannot_be_bound);
     tcase_add_test(tc_core, test_match_literals_by_value);
+    tcase_add_test(tc_core, test_match_quoted_empty_list_element);
     tcase_add_test(tc_core, test_match_literal_symbol);
     tcase_add_test(tc_core, test_match_variable_binding);
     tcase_add_test(tc_core, test_match_list_pattern_fixed);
