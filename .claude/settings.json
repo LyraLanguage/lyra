@@ -1,0 +1,6 @@
+{
+  "agent": "coordinator",
+  "permissions": {
+    "deny": ["Agent(coordinator)"]
+  }
+}

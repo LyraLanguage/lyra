@@ -59,6 +59,10 @@ Git follows the same identity, via environment variables that apply only inside 
 
 Requirements: Python 3 and an `openssl` binary (Git for Windows ships one). No pip packages.
 
+### The main session is the coordinator
+
+`claude` started anywhere in this repo runs as the **coordinator**, `agents/coordinator.md`, with nothing to remember: the tracked `.claude/settings.json` sets `"agent": "coordinator"`. That file's body becomes the session's system prompt, so its rules survive compaction, and CLAUDE.md loads alongside it as usual. It replaces Claude Code's default system prompt rather than adding to it, as a subagent's prompt does. `model` is left unset, so the session's own choice (`--model`, `/model`) applies, and `tools` is unset, so it has every tool. The same file denies `Agent(coordinator)`, so no session can spawn the coordinator as a subagent. `claude --agent <name>` overrides the setting for one session, for example to start a plain session with `--agent claude`.
+
 ## Pre-push check
 
 Implementers, qa and the custodian run `python .claude/bin/check.py` before every push or PR, instead of a hand-typed recipe. It runs these checks and prints one summary table, exiting non-zero if any fails:
