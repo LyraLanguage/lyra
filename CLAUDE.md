@@ -14,7 +14,7 @@ This file is loaded into every session's context, so it stays intentionally shor
 
 ## How We Work: Coordinator and Subagents
 
-The main session acts as a **coordinator** ([.claude/agents/coordinator.md](.claude/agents/coordinator.md), which holds its own rules): it delegates work to subagents, which run in parallel in isolated worktrees. Ysanne's attention (reading issues, deciding, reviewing) is the project's bottleneck, so agent effort is spent to save it. Each agent type's details live in its file in `.claude/agents/`:
+The main session acts as a **coordinator** ([.claude/agents/coordinator.md](.claude/agents/coordinator.md), which holds its own rules): it delegates work to subagents, which run in parallel in isolated worktrees. Ysanne's attention (reading issues, deciding, reviewing) is the project's bottleneck, so agent effort is spent to save it. If you are the main session (not a subagent) and that file isn't your system prompt, because you were started below the repo root or with another `--agent`, read it before you delegate, merge or relay anything, and again after a compaction, and tell Ysanne. Each agent type's details live in its file in `.claude/agents/`:
 - **implementer**: code changes, delivered as PRs against `main`.
 - **reviewer**: reviews every agent PR before Ysanne sees it, and confirms its tier. Never edits code.
 - **researcher**: evidence for a decision (spikes, surveys, measurements), posted on the issue. No code.

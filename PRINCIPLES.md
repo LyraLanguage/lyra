@@ -1,6 +1,6 @@
 # Decision principles
 
-Ysanne's taste, as shown by her past decisions, written down so that a question which clearly follows from precedent can be settled without her. CLAUDE.md says how the coordinator uses this file (the "decided per principle" rule and its veto window). A genuinely new question still goes to Ysanne. So does any question two principles pull different ways on, or one this file only half covers.
+Ysanne's taste, as shown by her past decisions, written down so that a question which clearly follows from precedent can be settled without her. [coordinator.md](.claude/agents/coordinator.md) says how the coordinator uses this file (the "decided per principle" rule and its veto window). A genuinely new question still goes to Ysanne. So does any question two principles pull different ways on, or one this file only half covers.
 
 Each principle cites where it comes from, so it can be checked. Quotes are Ysanne's own words. *Italics mark an inference*: a generalisation from her decisions rather than something she said, and the first thing to correct if it's wrong. Language-design principles already in DESIGN.md (Core Philosophy, Anti-Patterns to Avoid, Naming) apply too and aren't repeated here.
 
@@ -87,4 +87,4 @@ Context for reading the principles, not rules in themselves, and **not an exhaus
 
 ## Workflow
 
-**P21. Enforce with mechanism, not instruction.** Wanting every PR current with `main`, Ysanne pointed to the GitHub setting and asked "How do we make sure that happens?" (PR #152). She made status checks strict (PR #154) and required the workflows (PR #125) and GC stress (PR #162). Identity checks test "if it matches my username, not that it isn't the agent app" (PR #142). Scripts for agents' routine steps eliminate "some decision points where an agent could make a mistake" (#133, #198). *This is a workflow principle, so it guides proposals; per CLAUDE.md it never settles a question by "Decided per".*
+**P21. Enforce with mechanism, not instruction.** Wanting every PR current with `main`, Ysanne pointed to the GitHub setting and asked "How do we make sure that happens?" (PR #152). She made status checks strict (PR #154) and required the workflows (PR #125) and GC stress (PR #162). Identity checks test "if it matches my username, not that it isn't the agent app" (PR #142). Scripts for agents' routine steps eliminate "some decision points where an agent could make a mistake" (#133, #198). *This is a workflow principle, so it guides proposals; per [coordinator.md](.claude/agents/coordinator.md) it never settles a question by "Decided per".*
