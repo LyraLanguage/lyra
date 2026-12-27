@@ -1,5 +1,5 @@
 // Number-literal fuzzing against a reference model (#175, PR #186). Digit-heavy
-// tokens (prefixes, separators, signs, dots, exponents, junk, int32 and double
+// tokens (prefixes, separators, signs, dots, exponents, junk, int64 and double
 // edges) are glued to parens, strings, comments, quote characters and
 // whitespace, run through parse_next, and compared with an independent model of
 // the decided rules:
@@ -9,12 +9,14 @@
 //     bit, #325);
 //     float overflow is +-inf, underflow 0.0
 //   * '-' prefix allowed on every form (-0xFF is accepted; decided, #186 Q4)
-//   * an int outside int32 is an error; leading zeros on a decimal int are an
+//   * an int outside int64 is an error; leading zeros on a decimal int are an
 //     error (00.5 is fine)
 //   * a token starting with a digit, or '-' and a digit, must be a well-formed
 //     number or it is a syntax error
 //   * repr prints plain decimal (exponent form below 1e-6 and from 1e21 up,
 //     #325) and `read (repr v)` gives v back
+// Int arithmetic (+ - *, negation, divmod, div, mod) has a model of its own, at
+// the end (#398).
 // What is compared: accept vs reject, the final parse status, the number of
 // forms, every number in every form (in order), the error kind (read from the
 // diagnostic text) and the line/column it names. Seeded; the seed and the input
@@ -31,7 +33,6 @@
 #include <string.h>
 #include <stdint.h>
 #include <time.h>
-#include <limits.h>
 #include <math.h>
 #include <fcntl.h>
 #ifdef _WIN32
@@ -60,6 +61,9 @@
 #include "types/repr.h"
 #include "types/value.h"
 #include "gc/gc.h"
+#include "types/int.h"
+#include "types/list.h"
+#include "builtins/intrinsics.h"
 #include "test_support.h"
 
 #ifdef LYRA_GC_STRESS
@@ -134,7 +138,7 @@ typedef enum { K_OK, K_SHAPE, K_LEAD, K_RANGE, K_OTHER } Kind;
 typedef struct {
     Kind kind;
     bool is_float;
-    int ival;
+    int64_t ival;
     uint64_t fbits;  // the double's bits
 } Num;
 
@@ -160,13 +164,15 @@ static bool is_run(const char *s, size_t n, int radix) {
     return true;
 }
 
-// Digits (separators dropped) as an int64, saturating well above 2^32
+// Digits (separators dropped) as a uint64, saturating at its maximum, which is
+// past every int
 static uint64_t run_value(const char *s, size_t n, int radix) {
     uint64_t v = 0;
     for (size_t i = 0; i < n; i++) {
         if (s[i] == '_') continue;
-        v = v * (uint64_t)radix + (uint64_t)digit_value((unsigned char)s[i]);
-        if (v > (1ULL << 40)) v = 1ULL << 40;
+        uint64_t d = (uint64_t)digit_value((unsigned char)s[i]);
+        if (v > (UINT64_MAX - d) / (uint64_t)radix) return UINT64_MAX;
+        v = v * (uint64_t)radix + d;
     }
     return v;
 }
@@ -216,9 +222,9 @@ static Num model_number(const char *t, size_t tn) {
     }
     if (!radix && ilen > 1 && ipart[0] == '0') { r.kind = K_LEAD; return r; }
     uint64_t v = run_value(ipart, ilen, radix ? radix : 10);
-    if (neg ? v > 2147483648ULL : v > 2147483647ULL) { r.kind = K_RANGE; return r; }
+    if (neg ? v > 1ULL << 63 : v >= 1ULL << 63) { r.kind = K_RANGE; return r; }
     r.kind = K_OK;
-    r.ival = neg ? (int)(-(int64_t)v) : (int)v;
+    r.ival = !neg ? (int64_t)v : v == 1ULL << 63 ? INT64_MIN : -(int64_t)v;
     return r;
 }
 
@@ -396,7 +402,7 @@ static bool same_num(const Num *a, const Num *b) {
 }
 static void show_num(char *dst, size_t cap, const Num *n) {
     if (n->is_float) { double f; memcpy(&f, &n->fbits, sizeof f); snprintf(dst, cap, "float %.17g (bits %016llx)", f, (unsigned long long)n->fbits); }
-    else snprintf(dst, cap, "int %d", n->ival);
+    else snprintf(dst, cap, "int %" PRId64, n->ival);
 }
 
 // A value read from a number: repr is plain decimal and reads back identically
@@ -592,7 +598,11 @@ static void check_input(GC *gc, const unsigned char *buf, size_t n, const char *
 
 // ---- the generator ----
 static const char *const BOUNDARY[] = {
-    "0", "-0", "1", "-1", "9", "2147483647", "2147483648", "-2147483647", "-2147483648", "-2147483649",
+    "0", "-0", "1", "-1", "9", "-9223372036854775807", "-9223372036854775808", "-9223372036854775809", "9_223_372_036_854_775_807",
+    "0x7fffffffffffffff", "0x8000000000000000", "-0x8000000000000000", "-0x8000000000000001",
+    "0o777777777777777777777", "0o1000000000000000000000", "-0o1000000000000000000000",
+    "0b111111111111111111111111111111111111111111111111111111111111111", "0b1000000000000000000000000000000000000000000000000000000000000000", "-0b1000000000000000000000000000000000000000000000000000000000000000",
+    "2147483647", "2147483648", "-2147483647", "-2147483648", "-2147483649",
     "4294967295", "4294967296", "9223372036854775807", "9223372036854775808", "18446744073709551615",
     "18446744073709551616", "99999999999999999999999",
     "0x7fffffff", "0x80000000", "-0x80000000", "-0x80000001", "0xffffffff", "0x100000000", "0xFFFFFFFFFFFFFFFF",
@@ -636,7 +646,7 @@ static size_t gen_token(char *out, size_t cap) {
         if (k == 1) { tmp[n++] = '0'; tmp[n++] = 'x'; radix = 16; }
         if (k == 2) { tmp[n++] = '0'; tmp[n++] = 'o'; radix = 8; }
         if (k == 3) { tmp[n++] = '0'; tmp[n++] = 'b'; radix = 2; }
-        int len = 1 + (int)rnd(radix == 2 ? 34 : radix == 16 ? 10 : radix == 8 ? 13 : 12);
+        int len = 1 + (int)rnd(radix == 2 ? 66 : radix == 16 ? 18 : radix == 8 ? 24 : 21);
         if (rnd(6) == 0) len = 1 + (int)rnd(3);
         n += put_digits(tmp + n, radix, len, true);
     } else if (mode < 5) {                        // floats
@@ -750,21 +760,26 @@ START_TEST(test_numbers_match_model_long)
 END_TEST
 
 // ---- hand-written expectations (independent of the model; they also check it) ----
-typedef struct { const char *text; Kind kind; bool is_float; int ival; uint64_t fbits; } Row;
+typedef struct { const char *text; Kind kind; bool is_float; int64_t ival; uint64_t fbits; } Row;
 #define INT_(t, v) {t, K_OK, false, v, 0}
 #define FLT_(t, b) {t, K_OK, true, 0, b}
 #define BAD_(t, k) {t, k, false, 0, 0}
 
 static const Row TABLE[] = {
-    INT_("0", 0), INT_("-0", 0), INT_("7", 7), INT_("-7", -7), INT_("2147483647", 2147483647), INT_("-2147483648", INT_MIN),
-    INT_("-2147483647", -2147483647), BAD_("2147483648", K_RANGE), BAD_("-2147483649", K_RANGE), BAD_("4294967296", K_RANGE),
+    INT_("0", 0), INT_("-0", 0), INT_("7", 7), INT_("-7", -7), INT_("2147483647", 2147483647), INT_("-2147483648", -2147483648LL),
+    INT_("2147483648", 2147483648LL), INT_("-2147483649", -2147483649LL), INT_("4294967296", 4294967296LL),   // past 32 bits
+    INT_("9223372036854775807", INT64_MAX), INT_("-9223372036854775807", -INT64_MAX), INT_("-9223372036854775808", INT64_MIN),
+    BAD_("9223372036854775808", K_RANGE), BAD_("-9223372036854775809", K_RANGE), BAD_("18446744073709551615", K_RANGE),
     BAD_("99999999999999999999999", K_RANGE), BAD_("18446744073709551616", K_RANGE),
-    INT_("0x7fffffff", 2147483647), INT_("0x7FFFFFFF", 2147483647), INT_("0x7FfFffFf", 2147483647), BAD_("0x80000000", K_RANGE),
-    INT_("-0x80000000", INT_MIN), BAD_("-0x80000001", K_RANGE), BAD_("0xffffffff", K_RANGE), BAD_("0x10000000000000000", K_RANGE),
+    INT_("0x7fffffff", 2147483647), INT_("0x7FFFFFFF", 2147483647), INT_("0x7FfFffFf", 2147483647), INT_("0xffffffff", 4294967295LL),
+    INT_("0x7fffffffffffffff", INT64_MAX), BAD_("0x8000000000000000", K_RANGE), BAD_("0xffffffffffffffff", K_RANGE),
+    INT_("-0x8000000000000000", INT64_MIN), BAD_("-0x8000000000000001", K_RANGE), BAD_("0x10000000000000000", K_RANGE),
     INT_("0xFF", 255), INT_("-0xFF", -255), INT_("0x00", 0), INT_("0x0", 0), INT_("0x7ead_beef", 0x7eadbeef),
-    INT_("0o17", 15), INT_("0o017", 15), INT_("0o17777777777", 2147483647), BAD_("0o20000000000", K_RANGE), INT_("-0o20000000000", INT_MIN),
-    INT_("0b101", 5), INT_("0b0", 0), INT_("0b01", 1), INT_("0b1111111111111111111111111111111", 2147483647),
-    BAD_("0b10000000000000000000000000000000", K_RANGE), INT_("-0b10000000000000000000000000000000", INT_MIN),
+    INT_("0o17", 15), INT_("0o017", 15), INT_("0o777777777777777777777", INT64_MAX), BAD_("0o1000000000000000000000", K_RANGE), INT_("-0o1000000000000000000000", INT64_MIN),
+    INT_("0b101", 5), INT_("0b0", 0), INT_("0b01", 1), 
+    INT_("0b111111111111111111111111111111111111111111111111111111111111111", INT64_MAX),
+    BAD_("0b1000000000000000000000000000000000000000000000000000000000000000", K_RANGE),
+    INT_("-0b1000000000000000000000000000000000000000000000000000000000000000", INT64_MIN),
     INT_("1_000", 1000), INT_("1_0_0", 100), INT_("-1_000", -1000), INT_("0xf_f", 255), INT_("0b1_0", 2), INT_("0o1_7", 15),
     BAD_("00", K_LEAD), BAD_("-00", K_LEAD), BAD_("017", K_LEAD), BAD_("-017", K_LEAD), BAD_("08", K_LEAD), BAD_("0_0", K_LEAD), BAD_("0_1", K_LEAD),
     BAD_("0X1F", K_SHAPE), BAD_("0B1", K_SHAPE), BAD_("0O7", K_SHAPE), BAD_("0x", K_SHAPE), BAD_("0b", K_SHAPE), BAD_("0o", K_SHAPE),
@@ -830,7 +845,7 @@ START_TEST(test_table_of_literals)
                         uint64_t bits; memcpy(&bits, &v->data.as_float, sizeof bits);
                         ck_assert_msg(bits == r->fbits, "%s: bits %016llx, expected %016llx", r->text, (unsigned long long)bits, (unsigned long long)r->fbits);
                     } else {
-                        ck_assert_msg(v->type == TYPE_INT && v->data.as_int == r->ival, "%s should be the int %d", r->text, r->ival);
+                        ck_assert_msg(v->type == TYPE_INT && v->data.as_int == r->ival, "%s should be the int %" PRId64, r->text, r->ival);
                     }
                 } else {
                     ck_assert_msg(v == NULL && st == PARSE_ERROR, "%s should be a syntax error (status %s)", r->text, status_name(st));
@@ -888,7 +903,7 @@ START_TEST(test_every_prefix_of_a_number)
     GC gc;
     gc_init(&gc);
     cap_start();
-    const char *words[] = {"-0x1F_ab", "1_000.5e+10", "0b101", "-12.5E-3", "0o17_7", "(a 1.e3 -0b1)", "'0xZ", "(-12", "0x80000000", "00.5"};
+    const char *words[] = {"-0x1F_ab", "1_000.5e+10", "0b101", "-12.5E-3", "0o17_7", "(a 1.e3 -0b1)", "'0xZ", "(-12", "0x8000000000000000", "00.5"};
     for (size_t w = 0; w < sizeof words / sizeof *words; w++) {
         size_t len = strlen(words[w]);
         for (size_t k = 0; k <= len; k++) {
@@ -908,7 +923,7 @@ START_TEST(test_error_position_across_line_endings)
     GC gc;
     gc_init(&gc);
     cap_start();
-    const char *ins[] = {"1\n2\n  0x", "1\r\n2\r\n  0x", "1\r2\r  0x", "(a\r\n (b 017\r\n))", "#c\r\n\r\n   99999999999", "\n\n\n-1e"};
+    const char *ins[] = {"1\n2\n  0x", "1\r\n2\r\n  0x", "1\r2\r  0x", "(a\r\n (b 017\r\n))", "#c\r\n\r\n   99999999999999999999", "\n\n\n-1e"};
     for (size_t i = 0; i < sizeof ins / sizeof *ins; i++) {
         char ctx[80];
         snprintf(ctx, sizeof ctx, "position input %zu", i);
@@ -934,7 +949,7 @@ static void long_digit_runs(size_t N)
     GC gc;
     gc_init(&gc);
     cap_start();
-    struct { char *text; Kind kind; bool is_float; int ival; uint64_t fbits; } cases[] = {
+    struct { char *text; Kind kind; bool is_float; int64_t ival; uint64_t fbits; } cases[] = {
         {repeat("1", '0', N, ""), K_RANGE, false, 0, 0},
         {repeat("-1", '0', N, ""), K_RANGE, false, 0, 0},
         {repeat("", '0', N, ""), K_LEAD, false, 0, 0},
@@ -1078,9 +1093,9 @@ START_TEST(test_out_of_range_echo_is_bounded)
     char d40[41], d41[42], want[64];
     memset(d40, '9', 40); d40[40] = 0;
     memset(d41, '9', 41); d41[41] = 0;
-    check_range_echo(&gc, "4294967296", "4294967296", 400);          // short: whole
-    check_range_echo(&gc, "-2147483649", "-2147483649", 400);
-    check_range_echo(&gc, "0xFFFFFFFF", "0xFFFFFFFF", 400);
+    check_range_echo(&gc, "18446744073709551616", "18446744073709551616", 400);  // short: whole
+    check_range_echo(&gc, "-9223372036854775809", "-9223372036854775809", 400);
+    check_range_echo(&gc, "0xFFFFFFFFFFFFFFFF", "0xFFFFFFFFFFFFFFFF", 400);
     check_range_echo(&gc, d40, d40, 400);                            // exactly 40: whole
     snprintf(want, sizeof want, "%s...", d40);
     check_range_echo(&gc, d41, want, 400);                           // 41: cut
@@ -1194,6 +1209,119 @@ START_TEST(test_malformed_echo_never_splits_utf8)
 }
 END_TEST
 
+// ---- int arithmetic against a model (#398) ----
+// The model must not share the interpreter's method, so it uses none of C's
+// 64-bit * / %: a product is a shift-and-add, and a quotient a shift-and-
+// subtract on magnitudes, turned into a floored one by the sign rules.
+
+static uint64_t model_mul(uint64_t a, uint64_t b) {
+    uint64_t product = 0;
+    for (; b; b >>= 1, a <<= 1) if (b & 1) product += a;
+    return product;
+}
+
+static uint64_t magnitude(int64_t n) { return n < 0 ? 0 - (uint64_t)n : (uint64_t)n; }
+
+// a / b rounded toward negative infinity (wrapped to 64 bits) and its remainder
+static void model_divide(int64_t a, int64_t b, uint64_t *quot, uint64_t *rem) {
+    uint64_t ua = magnitude(a), ub = magnitude(b), q = 0, r = 0;
+    for (int bit = 63; bit >= 0; bit--) {
+        r = (r << 1) | ((ua >> bit) & 1);   // r < ub <= 2^63 before the shift, so it fits
+        q <<= 1;
+        if (r >= ub) { r -= ub; q |= 1; }
+    }
+    if ((a < 0) == (b < 0)) { *quot = q; }
+    else if (r == 0) { *quot = 0 - q; }
+    else { *quot = 0 - (q + 1); r = ub - r; }   // round down: one further from zero
+    *rem = b < 0 ? 0 - r : r;                   // the divisor's sign
+}
+
+// Ints of every size, near the powers of two where a narrower type wraps
+static int64_t gen_operand(void) {
+    static const int EDGES[] = {0, 8, 16, 31, 32, 33, 53, 62, 63, 64};
+    uint64_t bits = ((uint64_t)rng_next() << 32) | rng_next();
+    switch (rnd(4)) {
+        case 0: return (int64_t)bits;
+        case 1: bits >>= rnd(64); return (int64_t)(rnd(2) ? bits : 0 - bits);
+        case 2: return (int64_t)rnd(21) - 10;
+        default: {
+            int e = EDGES[rnd(sizeof EDGES / sizeof *EDGES)];
+            uint64_t n = (e == 64 ? 0 : 1ULL << e) + rnd(5) - 2;
+            return (int64_t)(rnd(2) ? n : 0 - n);
+        }
+    }
+}
+
+typedef Value *(*IntrinsicFn)(GC *gc, Closure *closure, Value *args);
+
+static Value *call2(GC *gc, IntrinsicFn fn, int64_t a, int64_t b) {
+    size_t roots = gc_root_depth(gc);
+    Value *args = NIL;
+    GC_ROOT(gc, args);
+    Value *y = make_int(gc, b);
+    args = list_append(gc, y, args);
+    Value *x = make_int(gc, a);
+    args = list_append(gc, x, args);
+    Value *result = fn(gc, NULL, args);
+    gc_root_restore(gc, roots);
+    return result;
+}
+
+static void check_int_op(GC *gc, const char *name, IntrinsicFn fn, int64_t a, int64_t b, uint64_t want) {
+    Value *v = call2(gc, fn, a, b);
+    ck_assert_msg(v->type == TYPE_INT && v->data.as_int == (int64_t)want,
+                  "(%s %" PRId64 " %" PRId64 ") is %" PRId64 ", the model says %" PRId64, name, a, b,
+                  v->type == TYPE_INT ? v->data.as_int : 0, (int64_t)want);
+}
+
+static void check_arithmetic(GC *gc, int64_t a, int64_t b) {
+    check_int_op(gc, "+", intrinsic_add, a, b, (uint64_t)a + (uint64_t)b);
+    check_int_op(gc, "-", intrinsic_sub, a, b, (uint64_t)a - (uint64_t)b);
+    check_int_op(gc, "*", intrinsic_mul, a, b, model_mul((uint64_t)a, (uint64_t)b));
+    if (b == 0) return;   // panics; tests/test_eval.c
+    uint64_t q, r;
+    model_divide(a, b, &q, &r);
+    check_int_op(gc, "div", intrinsic_floor_div, a, b, q);
+    check_int_op(gc, "mod", intrinsic_floor_mod, a, b, r);
+    Value *both = call2(gc, intrinsic_divmod, a, b);
+    ck_assert_msg(list_length(both) == 2 && list_index(both, 0)->data.as_int == (int64_t)q &&
+                  list_index(both, 1)->data.as_int == (int64_t)r,
+                  "(divmod %" PRId64 " %" PRId64 ") should be (%" PRId64 " %" PRId64 ")", a, b, (int64_t)q, (int64_t)r);
+}
+
+static void fuzz_arithmetic(uint64_t seed, int iterations) {
+    rng_state = seed;
+    GC gc;
+    gc_init(&gc);
+    for (int i = 0; i < iterations; i++) {
+        int64_t a = gen_operand(), b = gen_operand();
+        check_arithmetic(&gc, a, b);
+        // A dividend at and next to a multiple of b, where rounding down matters
+        if (b != 0) check_arithmetic(&gc, (int64_t)(model_mul((uint64_t)b, (uint64_t)a >> rnd(64)) + rnd(3) - 1), b);
+    }
+    gc_free_all(&gc);
+}
+
+START_TEST(test_int_arithmetic_matches_model)
+{
+    // Every pair of edges, INT64_MIN with -1 included
+    static const int64_t EDGES[] = {0, 1, -1, 2, -2, 7, -7, INT32_MAX, INT32_MIN, 4294967295LL, 4294967296LL, -4294967296LL,
+                                    4294967297LL, 9007199254740993LL, INT64_MAX, INT64_MAX - 1, INT64_MIN, INT64_MIN + 1};
+    GC gc;
+    gc_init(&gc);
+    for (size_t i = 0; i < sizeof EDGES / sizeof *EDGES; i++)
+        for (size_t j = 0; j < sizeof EDGES / sizeof *EDGES; j++) check_arithmetic(&gc, EDGES[i], EDGES[j]);
+    gc_free_all(&gc);
+    fuzz_arithmetic(0x398ULL, ITERS_DEFAULT);
+}
+END_TEST
+
+START_TEST(test_int_arithmetic_matches_model_long)
+{
+    for (uint64_t seed = 1; seed <= 4; seed++) fuzz_arithmetic(seed * 15485863ULL, ITERS_HEAVY);
+}
+END_TEST
+
 static Suite *number_suite(void)
 {
     Suite *s = suite_create("NumberFuzz");
@@ -1210,6 +1338,7 @@ static Suite *number_suite(void)
     tcase_add_test(tc, test_out_of_range_echo_is_bounded);
     tcase_add_test(tc, test_malformed_echo_is_bounded);
     tcase_add_test(tc, test_malformed_echo_never_splits_utf8);
+    tcase_add_test(tc, test_int_arithmetic_matches_model);
     suite_add_tcase(s, tc);
 
     TCase *tc_heavy = tcase_create("ModelHeavy");
@@ -1217,6 +1346,7 @@ static Suite *number_suite(void)
     tcase_set_timeout(tc_heavy, 900);
     tcase_add_test(tc_heavy, test_numbers_match_model_long);
     tcase_add_test(tc_heavy, test_very_long_digit_runs_huge);
+    tcase_add_test(tc_heavy, test_int_arithmetic_matches_model_long);
     suite_add_tcase(s, tc_heavy);
     return s;
 }

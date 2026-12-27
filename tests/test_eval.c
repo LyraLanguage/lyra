@@ -3217,8 +3217,8 @@ START_TEST(test_loud_arithmetic)
     ck_assert_panics(&gc, closure, "(/ 1 0)", "division by zero");
     ck_assert_panics(&gc, closure, "(/ 1.0 0.0)", "division by zero");
     ck_assert_panics(&gc, closure, "(divmod 7 0)", "division by zero");
-    // INT_MIN / -1 wraps: quotient INT_MIN, remainder 0
-    ck_assert_str_eq(eval_repr(&gc, closure, "(divmod (- 0 2147483647 1) -1)"), "(-2147483648 0)");
+    // The least int / -1 wraps: quotient the least int, remainder 0. (x86 traps on both.)
+    ck_assert_str_eq(eval_repr(&gc, closure, "(divmod -9223372036854775808 -1)"), "(-9223372036854775808 0)");
     ck_assert_str_eq(eval_repr(&gc, closure, "(divmod 7 -1)"), "(-7 0)");
 
     // divmod arity and types
@@ -3474,11 +3474,20 @@ START_TEST(test_no_implicit_promotion)
     ck_assert_str_eq(eval_repr(&gc, closure, "(- 0)"), "0");
     ck_assert_panics(&gc, closure, "(-)", "- expects at least 1 argument, but got 0");
     // Int arithmetic wraps in two's complement
-    ck_assert_str_eq(eval_repr(&gc, closure, "(- (- 0 2147483647 1))"), "-2147483648");
-    ck_assert_str_eq(eval_repr(&gc, closure, "(+ 2147483647 1)"), "-2147483648");
-    ck_assert_str_eq(eval_repr(&gc, closure, "(- (- 0 2147483647 1) 1)"), "2147483647");
-    ck_assert_str_eq(eval_repr(&gc, closure, "(* 2147483647 2)"), "-2");
-    ck_assert_str_eq(eval_repr(&gc, closure, "(* (- 0 2147483647 1) -1)"), "-2147483648");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(- -9223372036854775808)"), "-9223372036854775808");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(+ 9223372036854775807 1)"), "-9223372036854775808");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(- -9223372036854775808 1)"), "9223372036854775807");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(* 9223372036854775807 2)"), "-2");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(* -9223372036854775808 -1)"), "-9223372036854775808");
+    // ... at 64 bits, not 32 (#398)
+    ck_assert_str_eq(eval_repr(&gc, closure, "(+ 2147483647 1)"), "2147483648");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(- -2147483648 1)"), "-2147483649");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(- -2147483648)"), "2147483648");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(- 4294967296)"), "-4294967296");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(* 65536 65536)"), "4294967296");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(* 4294967296 4294967296)"), "0");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(* 3037000500 3037000500)"), "-9223372036709301616");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(string -9223372036854775808 \" \" 9223372036854775807)"), "\"-9223372036854775808 9223372036854775807\"");
     ck_assert_str_eq(eval_repr(&gc, closure, "(* 2.5 2.0)"), "5.0");
     // Floats are doubles (#325)
     ck_assert_str_eq(eval_repr(&gc, closure, "(+ 0.1 0.2)"), "0.30000000000000004");
@@ -3495,6 +3504,100 @@ START_TEST(test_no_implicit_promotion)
     // Explicit conversion makes mixed arithmetic expressible
     ck_assert_str_eq(eval_repr(&gc, closure, "(+ (float 1) 2.5)"), "3.5");
     ck_assert_str_eq(eval_repr(&gc, closure, "(+ 1 (int 2.9))"), "3");
+
+    gc_free_all(&gc);
+}
+END_TEST
+
+// Two ints that differ only above bit 31 are different everywhere: compared,
+// matched, hashed and used as keys (#398).
+START_TEST(test_ints_differing_above_32_bits)
+{
+    GC gc;
+    gc_init(&gc);
+    Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
+    prelude(&gc, closure);
+
+    ck_assert(eval_string(&gc, closure, "(= 1 4294967297)") == FALSE);
+    ck_assert(eval_string(&gc, closure, "(= 4294967297 (+ 4294967296 1))") == TRUE);
+    ck_assert(eval_string(&gc, closure, "(< 4294967296 1)") == FALSE);
+    ck_assert(eval_string(&gc, closure, "(<= 4294967297 1)") == FALSE);
+    ck_assert(eval_string(&gc, closure, "(> 4294967296 1)") == TRUE);
+    ck_assert(eval_string(&gc, closure, "(>= -4294967296 0)") == FALSE);
+    ck_assert(eval_string(&gc, closure, "(< -9223372036854775808 9223372036854775807)") == TRUE);
+    // Exact above 2^53 too: nothing compares through a float
+    ck_assert(eval_string(&gc, closure, "(< 9007199254740992 9007199254740993)") == TRUE);
+    ck_assert(eval_string(&gc, closure, "(= 9007199254740992 9007199254740993)") == FALSE);
+    ck_assert_panics(&gc, closure, "(< 9007199254740993 9007199254740992.0)",
+                     "< cannot compare 9007199254740993 and 9007199254740992.0: mixed int and float");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(match 4294967297 (1 'low) (4294967297 'whole) (_ 'none))"), "whole");
+    // Equal ints hash equally however they were made
+    ck_assert_str_eq(eval_repr(&gc, closure, "(get (dict (4294967297 'a) (1 'b)) (+ 4294967296 1))"), "a");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(= missing (get (dict (4294967297 'a)) 1))"), "true");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(count (set 0 4294967296 -4294967296 -9223372036854775808 9223372036854775807 (+ 9223372036854775807 1)))"), "5");
+
+    gc_free_all(&gc);
+}
+END_TEST
+
+// An int that becomes an exit status is range-checked before it is cut to one.
+START_TEST(test_panic_status_is_not_truncated)
+{
+    GC gc;
+    gc_init(&gc);
+    Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
+    prelude(&gc, closure);
+    ck_assert_panics(&gc, closure, "(panic-with-status 4294967297 \"x\")",
+                     "panic-with-status exit status must be between 1 and 255, got 4294967297");
+    ck_assert_panics(&gc, closure, "(panic-with-status -4294967295 \"x\")",
+                     "panic-with-status exit status must be between 1 and 255, got -4294967295");
+    gc_free_all(&gc);
+}
+END_TEST
+
+START_TEST(test_div_and_mod)
+{
+    GC gc;
+    gc_init(&gc);
+    Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
+    prelude(&gc, closure);
+
+    // Rounded toward negative infinity; mod takes the divisor's sign
+    static const struct { const char *a, *b, *div, *mod; } CASES[] = {
+        {"7", "2", "3", "1"}, {"-7", "2", "-4", "1"}, {"7", "-2", "-4", "-1"}, {"-7", "-2", "3", "-1"},
+        {"8", "2", "4", "0"}, {"-8", "2", "-4", "0"}, {"8", "-2", "-4", "0"}, {"-8", "-2", "4", "0"},
+        {"0", "5", "0", "0"}, {"0", "-5", "0", "0"}, {"1", "3", "0", "1"}, {"-1", "3", "-1", "2"}, {"1", "-3", "-1", "-2"},
+        {"7", "-1", "-7", "0"},
+        // Needs all 64 bits of both operands
+        {"4294967296", "3", "1431655765", "1"}, {"5", "4294967296", "0", "5"}, {"-5", "4294967296", "-1", "4294967291"},
+        {"9007199254740993", "2", "4503599627370496", "1"},
+        {"9223372036854775807", "-9223372036854775808", "-1", "-1"}, {"-9223372036854775808", "9223372036854775807", "-2", "9223372036854775806"},
+        {"-9223372036854775808", "-9223372036854775808", "1", "0"}, {"-9223372036854775808", "1", "-9223372036854775808", "0"}, {"-9223372036854775808", "2", "-4611686018427387904", "0"},
+        // Wraps, as divmod does; x86 traps on both unless they are special-cased
+        {"-9223372036854775808", "-1", "-9223372036854775808", "0"},
+    };
+    for (size_t i = 0; i < sizeof CASES / sizeof CASES[0]; i++) {
+        char src[128], want[128];
+        snprintf(src, sizeof src, "(div %s %s)", CASES[i].a, CASES[i].b);
+        ck_assert_msg(strcmp(eval_repr(&gc, closure, src), CASES[i].div) == 0, "%s should be %s", src, CASES[i].div);
+        snprintf(src, sizeof src, "(mod %s %s)", CASES[i].a, CASES[i].b);
+        ck_assert_msg(strcmp(eval_repr(&gc, closure, src), CASES[i].mod) == 0, "%s should be %s", src, CASES[i].mod);
+        snprintf(src, sizeof src, "(divmod %s %s)", CASES[i].a, CASES[i].b);
+        snprintf(want, sizeof want, "(%s %s)", CASES[i].div, CASES[i].mod);
+        ck_assert_msg(strcmp(eval_repr(&gc, closure, src), want) == 0, "%s should be %s", src, want);
+    }
+
+    ck_assert_panics(&gc, closure, "(div 7 0)", "division by zero");
+    ck_assert_panics(&gc, closure, "(mod 7 0)", "division by zero");
+    ck_assert_panics(&gc, closure, "(div 0 0)", "division by zero");
+    ck_assert_panics(&gc, closure, "(div 1)", "div expects exactly 2 arguments, but got 1");
+    ck_assert_panics(&gc, closure, "(mod 1 2 3)", "mod expects exactly 2 arguments, but got 3");
+    ck_assert_panics(&gc, closure, "(div 1 2.0)", "div expects integers, but got 1 and 2.0");
+    ck_assert_panics(&gc, closure, "(mod 1.0 2)", "mod expects integers, but got 1.0 and 2");
+    ck_assert_panics(&gc, closure, "(div \"a\" 0)", "div expects integers, but got \"a\" and 0");
 
     gc_free_all(&gc);
 }
@@ -3530,31 +3633,49 @@ START_TEST(test_int_float_conversion)
     ck_assert_str_eq(eval_repr(&gc, closure, "(round -3.5)"), "-4");
     ck_assert_str_eq(eval_repr(&gc, closure, "(truncate -2.9)"), "-2");
     ck_assert_str_eq(eval_repr(&gc, closure, "(truncate 5)"), "5");
-    ck_assert_panics(&gc, closure, "(truncate 3000000000.0)", "truncate cannot convert 3000000000.0: out of range");
+    ck_assert_panics(&gc, closure, "(truncate 1e19)", "truncate cannot convert 10000000000000000000.0: out of range");
     ck_assert_str_eq(eval_repr(&gc, closure, "(floor 7)"), "7");
-    ck_assert_panics(&gc, closure, "(floor 3000000000.0)", "floor cannot convert 3000000000.0: out of range");
+    ck_assert_panics(&gc, closure, "(floor 1e19)", "floor cannot convert 10000000000000000000.0: out of range");
     ck_assert_panics(&gc, closure, "(round 'x)", "round expects a number, but got x");
     ck_assert_panics(&gc, closure, "(ceiling)", "ceiling expects exactly 1 argument, but got 0");
     ck_assert_panics(&gc, closure, "(int)", "int expects exactly 1 argument, but got 0");
     ck_assert_panics(&gc, closure, "(float 1 2)", "float expects exactly 1 argument, but got 2");
     ck_assert_panics(&gc, closure, "(int \"42\")", "int expects a number, but got \"42\"");
     ck_assert_panics(&gc, closure, "(float 'x)", "float expects a number, but got x");
-    ck_assert_panics(&gc, closure, "(int 3000000000.0)", "int cannot convert 3000000000.0: out of range");
-    ck_assert_panics(&gc, closure, "(int -3000000000.0)", "int cannot convert -3000000000.0: out of range");
-    // Floats are doubles (#325), so every int converts exactly and back, and
-    // the edges of the int range are reachable from a float; the range check
-    // is on the rounded value.
-    ck_assert_str_eq(eval_repr(&gc, closure, "(int (float 2147483647))"), "2147483647");
+    ck_assert_panics(&gc, closure, "(int 1e300)", "int cannot convert 1e300: out of range");
+    ck_assert_panics(&gc, closure, "(int -1e19)", "int cannot convert -10000000000000000000.0: out of range");
+    // An int converts to the nearest double (#398): exactly up to 2^53, then
+    // ties to even.
     ck_assert_str_eq(eval_repr(&gc, closure, "(float 16777217)"), "16777217.0");
-    ck_assert_str_eq(eval_repr(&gc, closure, "(float 2147483647)"), "2147483647.0");
-    ck_assert_str_eq(eval_repr(&gc, closure, "(int 2147483647.9)"), "2147483647");
-    ck_assert_str_eq(eval_repr(&gc, closure, "(floor 2147483647.5)"), "2147483647");
-    ck_assert_str_eq(eval_repr(&gc, closure, "(ceiling -2147483648.5)"), "-2147483648");
-    ck_assert_str_eq(eval_repr(&gc, closure, "(int -2147483648.9)"), "-2147483648");
-    ck_assert_panics(&gc, closure, "(int 2147483648.0)", "int cannot convert 2147483648.0: out of range");
-    ck_assert_panics(&gc, closure, "(round 2147483647.5)", "round cannot convert 2147483647.5: out of range");
-    ck_assert_panics(&gc, closure, "(ceiling 2147483647.1)", "ceiling cannot convert 2147483647.1: out of range");
-    ck_assert_panics(&gc, closure, "(floor -2147483648.5)", "floor cannot convert -2147483648.5: out of range");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(int (float 4294967297))"), "4294967297");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(int (float 9007199254740991))"), "9007199254740991");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(int (float 9007199254740992))"), "9007199254740992");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(int (float 9007199254740993))"), "9007199254740992");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(int (float 9007199254740995))"), "9007199254740996");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(int (float -9007199254740993))"), "-9007199254740992");
+    // `/` converts the same way, which is why `div` exists.
+    ck_assert_str_eq(eval_repr(&gc, closure, "(int (/ 9007199254740993 1))"), "9007199254740992");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(div 9007199254740993 1)"), "9007199254740993");
+    // The edges: -2^63 is an int and 2^63 isn't, and the check is on the
+    // rounded value. The greatest double below 2^63 is 2^63 - 1024.
+    ck_assert_str_eq(eval_repr(&gc, closure, "(int 2147483648.0)"), "2147483648");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(floor -4294967296.5)"), "-4294967297");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(int 9223372036854774784.0)"), "9223372036854774784");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(int -9223372036854775808.0)"), "-9223372036854775808");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(int (float -9223372036854775808))"), "-9223372036854775808");
+    // (float 9223372036854775807) rounds up to 2^63, out of range
+    ck_assert(eval_string(&gc, closure, "(= (float 9223372036854775807) 9223372036854775808.0)") == TRUE);
+    static const char *const FNS[] = {"int", "truncate", "floor", "ceiling", "round"};
+    static const char *const TOO_BIG[] = {"9223372036854775808.0", "-9223372036854777856.0", "inf", "-inf"};
+    for (size_t f = 0; f < sizeof FNS / sizeof FNS[0]; f++) {
+        for (size_t i = 0; i < sizeof TOO_BIG / sizeof TOO_BIG[0]; i++) {
+            char src[64], want[128], value[64];
+            snprintf(value, sizeof value, "%s", eval_repr(&gc, closure, TOO_BIG[i]));
+            snprintf(src, sizeof src, "(%s %s)", FNS[f], TOO_BIG[i]);
+            snprintf(want, sizeof want, "%s cannot convert %s: out of range", FNS[f], value);
+            ck_assert_panics(&gc, closure, src, want);
+        }
+    }
 
     gc_free_all(&gc);
 }
@@ -5695,6 +5816,9 @@ Suite *eval_suite(void)
     tcase_add_test(tc_core, test_loud_comparison);
     tcase_add_test(tc_core, test_no_implicit_promotion);
     tcase_add_test(tc_core, test_int_float_conversion);
+    tcase_add_test(tc_core, test_ints_differing_above_32_bits);
+    tcase_add_test(tc_core, test_panic_status_is_not_truncated);
+    tcase_add_test(tc_core, test_div_and_mod);
     tcase_add_test(tc_core, test_loud_eval_and_special_forms);
     tcase_add_test(tc_core, test_loud_call_arity);
     tcase_add_test(tc_core, test_repr_float_writes_into_string);

@@ -1,7 +1,7 @@
 #pragma once
 
 #include <stdbool.h>
-#include <stdint.h>
+#include <inttypes.h>  // stdint.h, and PRId64 to print an as_int
 #include <utstring.h>
 #include <uthash.h>
 #include <utarray.h>
@@ -208,7 +208,7 @@ struct Callable {
 /// @brief Union accessors for Value.
 typedef union ValueData {
     Cons *as_cons;
-    int as_int;
+    int64_t as_int;  // wraps on overflow: compute in uint64_t (src/types/README.md)
     double as_float;
     bool as_boolean;
     UT_string *as_string;
