@@ -47,6 +47,7 @@
 #define LY_CLOSE _close
 #define LY_DUP _dup
 #define LY_DUP2 _dup2
+#define LY_FILENO _fileno
 #define LY_NULL_DEVICE "NUL"
 #define LY_O_WRITE _O_WRONLY
 #else
@@ -59,6 +60,7 @@
 #define LY_CLOSE close
 #define LY_DUP dup
 #define LY_DUP2 dup2
+#define LY_FILENO fileno
 #define LY_NULL_DEVICE "/dev/null"
 #define LY_O_WRITE O_WRONLY
 #endif
@@ -74,7 +76,7 @@
 #include "types/repr.h"
 #include "panic/panic.h"
 #include "types/value.h"
-#include "panic/exec_context.h"
+#include "stack_sweep.h"
 #include "test_support.h"
 
 #ifdef LYRA_GC_STRESS
@@ -156,13 +158,17 @@ static bool eval_catching(Interp *in, const char *src, char *msg, size_t msg_cap
 // failures Check reports on stdout.
 static int saved_stderr = -1;
 
+static void redirect_stderr(int fd) {
+    fflush(stderr);
+    if (saved_stderr < 0) saved_stderr = LY_DUP(2);
+    LY_DUP2(fd, 2);
+}
+
 static void quiet_start(void) {
     if (getenv("LYRA_MODULE_FUZZ_TRACE")) return;
-    fflush(stderr);
     int null_fd = LY_OPEN(LY_NULL_DEVICE, LY_O_WRITE);
     if (null_fd < 0) return;
-    if (saved_stderr < 0) saved_stderr = LY_DUP(2);
-    LY_DUP2(null_fd, 2);
+    redirect_stderr(null_fd);
     LY_CLOSE(null_fd);
 }
 
@@ -1199,57 +1205,77 @@ START_TEST(test_paths_normalize_like_model_long)
 END_TEST
 
 // ---- Loading near the end of the stack -----------------------------------------
-// Every module load parses the module (and used to run the prelude, which
-// parses Lyra source too, until #346 shared it); with the stack nearly used
-// up, the parser's own guard can trip inside the parse. Whatever the stack left, loading must either work or
-// panic with the stack-overflow message: never crash, and never call a good
-// file unparseable. The stack is shrunk by raising the guard's limit (as
-// test_eval's TailCalls do), over a sweep of budgets fine enough to land
-// inside each parse.
-// Before #316 it failed with "could not parse" and then a segfault.
+// Every module load parses the module; with the stack nearly used up, the
+// parser's own guard can trip inside the parse. Whatever the stack left,
+// loading must either work or panic with the stack-overflow message: never
+// crash, and never call a good file unparseable (before #316 it did both).
+// The prelude's own parses are swept in test_eval_env.c.
+
+typedef struct LoadAttempt {
+    Interp in;
+    Value *import_form, *name;
+    Value *loaded;  // what the import bound `name` to, or NULL
+} LoadAttempt;
+
+static void load_body(void *arg) {
+    LoadAttempt *a = arg;
+    // A context of its own (#346), so that each attempt loads the module anew
+    Closure *context = module_new_context(&a->in.gc, a->in.global);
+    size_t roots = gc_root_depth(&a->in.gc);
+    GC_ROOT(&a->in.gc, context);
+    eval_top_level(&a->in.gc, context, a->import_form);
+    a->loaded = get_own_var(context, a->name->data.as_symbol);
+    gc_root_restore(&a->in.gc, roots);
+}
+
+static bool load_attempt(void *arg, int budget) {
+    LoadAttempt *a = arg;
+    a->loaded = NULL;
+    bool overflowed = overflows_stack_budget(&a->in.gc, budget, load_body, a);
+    ck_assert_msg(overflowed || a->loaded != NULL, "budget %d: the import neither panicked nor bound its name", budget);
+    return overflowed;
+}
+
 START_TEST(test_load_near_stack_limit)
 {
     make_base_dirs();
     char path[128];
     snprintf(path, sizeof path, "%s/leaf.lyra", base_dir);
-    write_text(path, "(export v)\n(define v 1)\n");
+    // Nested so that parsing it goes deeper than the evaluation before it,
+    // whatever the build's frame sizes: some budgets then run out in the parse
+    write_text(path, "(export v)\n(define v '((((((((((((((((1)))))))))))))))))\n");
     char src[256];
     snprintf(src, sizeof src, "(import \"%s\" (v))", path);
-    uintptr_t saved = exec_context_current()->stack_guard_limit;
-    int loaded = 0, overflowed = 0;
-    for (int budget = 2048; budget <= 96 * 1024; budget += 64) {
-        Interp in;
-        interp_init(&in);
-        ParseSource ps;
-        parse_source_init(&ps, src, strlen(src));
-        ParseStatus status;
-        Value *form = parse_next(&in.gc, &ps, &status, false);
-        ck_assert(status == PARSE_OK);
-        GC_ROOT(&in.gc, form);
-        bool panicked = false;
-        PanicHandler handler;
-        panic_push(&handler, &in.gc);
-        if (setjmp(handler.env) == 0) {
-            char probe;
-            exec_context_current()->stack_guard_limit = (uintptr_t)&probe - (uintptr_t)budget;
-            eval_top_level(&in.gc, in.global, form);
-            exec_context_current()->stack_guard_limit = saved;
-            panic_pop(&handler);
-        } else {
-            exec_context_current()->stack_guard_limit = saved;
-            panicked = true;
-        }
-        if (panicked) {
-            ck_assert_msg(strcmp(panic_message(), "stack overflow: recursion too deep") == 0,
-                          "budget %d: panicked with %s", budget, panic_message());
-            overflowed++;
-        } else {
-            loaded++;
-        }
-        interp_free(&in);
+
+    LoadAttempt a;
+    interp_init(&a.in);
+    a.import_form = parse(&a.in.gc, src);
+    ck_assert_ptr_nonnull(a.import_form);
+    GC_ROOT(&a.in.gc, a.import_form);
+    a.name = parse(&a.in.gc, "v");
+    ck_assert_ptr_nonnull(a.name);
+    GC_ROOT(&a.in.gc, a.name);
+
+    // The parser says on stderr that it ran out of stack, which is how the
+    // sweep is known to have reached it
+    char stderr_path[128];
+    snprintf(stderr_path, sizeof stderr_path, "%s/stderr.txt", base_dir);
+    FILE *log = fopen(stderr_path, "w+b");
+    ck_assert_ptr_nonnull(log);
+    redirect_stderr(LY_FILENO(log));
+    sweep_stack_budgets(load_attempt, &a);
+    quiet_stop();
+    bool in_parser = false;
+    char line[256];
+    rewind(log);
+    while (fgets(line, sizeof line, log)) {
+        if (strstr(line, "Parse error: nesting too deep") != NULL) in_parser = true;
     }
-    ck_assert_int_gt(overflowed, 0);
-    ck_assert_int_gt(loaded, 0);
+    fclose(log);
+    ck_assert_msg(in_parser, "no budget ran out of stack inside the module's parse");
+
+    interp_free(&a.in);
+    remove(stderr_path);
     remove(path);
     snprintf(path, sizeof path, "%s/sub", base_dir);
     remove_dir(path);
