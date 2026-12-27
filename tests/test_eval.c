@@ -3315,6 +3315,36 @@ START_TEST(test_float_nan_panics)
 }
 END_TEST
 
+// A float sum starts from its first operand, so a sum of negative zeros is
+// -0.0, as in IEEE 754 (#368). `=` can't tell the zeros apart: compare reprs.
+START_TEST(test_float_signed_zero)
+{
+    GC gc;
+    gc_init(&gc);
+    Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
+    prelude(&gc, closure);
+
+    ck_assert_str_eq(eval_repr(&gc, closure, "(+ -0.0)"), "-0.0");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(+ -0.0 -0.0)"), "-0.0");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(+ -0.0 -0.0 -0.0)"), "-0.0");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(+ 0.0)"), "0.0");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(+ -0.0 0.0)"), "0.0");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(+ 0.0 -0.0)"), "0.0");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(+ -0.0 -0.0 0.0)"), "0.0");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(+ 1.0 -1.0)"), "0.0");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(- -0.0 0.0)"), "-0.0");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(- 0.0)"), "-0.0");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(- -0.0)"), "0.0");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(* -0.0)"), "-0.0");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(* -1.0 0.0)"), "-0.0");
+    // The empty sum is the int 0
+    ck_assert_str_eq(eval_repr(&gc, closure, "(+)"), "0");
+
+    gc_free_all(&gc);
+}
+END_TEST
+
 // Property (#218): float + - * / either give exactly the IEEE result, which is
 // never NaN, or panic because the IEEE result would be NaN (or for division by
 // zero). The operands are drawn from the edge cases (+-inf, +-0.0, +-max,
@@ -5660,6 +5690,7 @@ Suite *eval_suite(void)
     tcase_add_test(tc_core, test_loud_list_ops);
     tcase_add_test(tc_core, test_loud_arithmetic);
     tcase_add_test(tc_core, test_float_nan_panics);
+    tcase_add_test(tc_core, test_float_signed_zero);
     tcase_add_test(tc_core, test_float_arithmetic_never_nan);
     tcase_add_test(tc_core, test_loud_comparison);
     tcase_add_test(tc_core, test_no_implicit_promotion);
