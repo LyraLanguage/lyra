@@ -3,7 +3,8 @@
 Lyra's error model is **panic** for programmer errors and, later, ok/err **result values** for recoverable ones (results don't exist yet). `panic.c` implements panics; `stack_guard.c` turns running out of C stack into one; `oom.c` ends the process when memory runs out; `exec_context.c` holds the state both keep per thread of execution.
 
 ## Out of memory
-- **It is not a panic:** it can't be caught. `lyra_out_of_memory(doing)` (oom.h) writes `lyra: out of memory <doing>` to stderr and calls `abort`, without allocating.
+- **It is not a panic:** it can't be caught. `lyra_out_of_memory(doing)` (oom.h) writes `lyra: out of memory <doing>` to stderr and calls `abort`, without allocating. Aborting skips `lyra_exit`'s flush and the `atexit` handlers, the one that restores the Windows console code page included. `print` and `write` flush on every call, so program output isn't lost.
+- **An executable that may run out of memory unattended calls `platform_no_abort_dialog`** ([platform](../platform/README.md)) at startup, as `lyra` does.
 - **utstring, utarray and uthash report through it,** by the hooks oom.h defines. Their macros don't return an error, and their default hooks exit silently. CMake force-includes oom.h ahead of every file that builds against `lyra_core`, so don't include it by hand, and don't include anything from it. A target that uses these libraries without linking `lyra_core` gets the silent defaults.
 - **A file may word one hook more precisely** by `#undef`ing it and calling `lyra_out_of_memory` (gc/gc.c does for its mark stack).
 - **Check your own `malloc`s.** Those hooks only cover the libraries.
@@ -11,7 +12,7 @@ Lyra's error model is **panic** for programmer errors and, later, ok/err **resul
 ## How a panic works
 - `lyra_panic(fmt, ...)` formats a message into the current execution context's fixed buffer (1024 bytes, truncated beyond), pops that context's innermost `PanicHandler` and `longjmp`s to it. With no handler, it prints the message and exits 1. `lyra_panic_with_status` sets the exit status; `lyra_panic_bytes` keeps a message containing NUL bytes (for `(panic ...)`), and `panic_report` writes every byte.
 - **Only C installs handlers.** Lyra code can't catch a panic, so it always unwinds to a top-level handler: the REPL's (`repl_eval`) or file/`-c` mode's (`run_source`), both in [../cli/main.c](../cli/main.c), and the test helpers.
-- Every deliberate process exit goes through `lyra_exit` (flush stdout and stderr, then `exit`).
+- Every deliberate process exit goes through `lyra_exit` (flush stdout and stderr, then `exit`), except running out of memory, which aborts ("Out of memory" below).
 
 ## The execution context
 - **Panic and stack-guard state is per context, not global** (#215). The handler chain, the last message (with its length), location lines and exit status, and the stack guard's limit live in an `ExecContext` ([exec_context.h](exec_context.h)). Under the concurrency design (#18) each task will have its own, so a panic only reaches handlers on its own stack and the guard measures the stack that is running.

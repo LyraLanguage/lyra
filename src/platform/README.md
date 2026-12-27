@@ -8,6 +8,7 @@ Each file hides one OS difference behind a small platform-neutral header, so `#i
 | `platform_dir` | `platform_list_directory`: a directory's entries as a `char **` of UTF-8 names | `FindFirstFileW`/`FindNextFileW` | `opendir`/`readdir` |
 | `platform_args` | `platform_utf8_argv`: `main`'s `argv` as UTF-8 | `GetCommandLineW`, `CommandLineToArgvW` | pass-through |
 | `platform_console` | `platform_console_use_utf8`: UTF-8 console output | `SetConsoleOutputCP(CP_UTF8)`, restored at exit and on Ctrl-C/close | nothing |
+| `platform_console` | `platform_no_abort_dialog`: `abort()` without the Debug message box, which would wait for a click | `_set_abort_behavior` | nothing |
 | `platform_random` | `platform_random_bytes`: the hash key | `BCryptGenRandom` (CMake links `bcrypt`) | `/dev/urandom` |
 | `platform_stack` | `platform_stack_low_limit`: the stack's low end, for the stack guard | `GetCurrentThreadStackLimits` | `pthread_getattr_np` (Linux), `pthread_get_stackaddr_np` (macOS), else 0 (guard off) |
 

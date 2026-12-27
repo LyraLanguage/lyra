@@ -4,6 +4,7 @@
 // their headers, makes them fail on demand without using any memory. It
 // deliberately does nothing about the hooks themselves: they must arrive by
 // the build's force-include (src/panic/oom.h), as in any other file.
+#include "platform/platform_console.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -33,10 +34,12 @@ typedef struct {
 int main(int argc, char **argv) {
     const char *which = argc > 1 ? argv[1] : "";
 #ifdef _MSC_VER
-    // No Windows Error Reporting, which takes over a second per abort, and no
-    // Debug CRT message box, which would wait for someone to close it.
-    _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL_REPORTFAULT);
+    // No Windows Error Reporting, which takes over a second per abort.
+    _set_abort_behavior(0, _CALL_REPORTFAULT);
 #endif
+    // As lyra does. Without it a Debug build waits on a message box here, and
+    // the case times out.
+    platform_no_abort_dialog();
     UT_string *s;
     UT_array *array;
     if (strcmp(which, "string-new") == 0) {

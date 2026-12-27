@@ -19,3 +19,9 @@ bool platform_console_use_utf8(void);
 // Restores the code page saved by platform_console_use_utf8, if it changed
 // one. Registered with atexit by platform_console_use_utf8; exposed for tests.
 void platform_console_restore(void);
+
+// Keeps abort() from waiting on a message box: a Windows Debug build opens one
+// after writing its own "abort() has been called" notice, so a process that ran
+// out of memory would hang, still holding it (#394). The process still aborts.
+// Does nothing elsewhere.
+void platform_no_abort_dialog(void);
