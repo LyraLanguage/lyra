@@ -10,6 +10,30 @@
 // Windows). `mode` must be ASCII.
 FILE *platform_fopen_utf8(const char *path, const char *mode);
 
+// Why a path can't be read as a file: what it is instead.
+typedef enum {
+    PLATFORM_FILE_REGULAR,    // not a problem
+    PLATFORM_FILE_DIRECTORY,
+    PLATFORM_FILE_DEVICE,     // CON, NUL, /dev/zero, a terminal
+    PLATFORM_FILE_PIPE,       // a FIFO or named pipe
+    PLATFORM_FILE_OTHER,      // a socket, ...
+} PlatformFileKind;
+
+// "a directory", "a device", "a pipe" or "a special file", for an error
+// message of the form `"x" is <noun>, not a file`. Same on every platform.
+const char *platform_file_kind_noun(PlatformFileKind kind);
+
+// Opens the UTF-8 `path` for reading in binary mode, but only if it is a
+// regular file. Returns NULL with *kind == PLATFORM_FILE_REGULAR if it can't
+// be opened (missing, no permission, invalid UTF-8), and NULL with another
+// *kind if it opened but is something else (the file is closed again). The
+// kind is checked on the open handle, so it can't change between check and
+// read, and opening never blocks (a FIFO on POSIX is opened O_NONBLOCK,
+// then switched back; a device on Windows is opened, never read).
+// Reading a directory, a device or a pipe until EOF can hang or run forever,
+// so code that reads a named file to its end should open it with this.
+FILE *platform_fopen_regular_utf8(const char *path, PlatformFileKind *kind);
+
 // The canonical absolute path of the existing file at UTF-8 `path`, as a
 // malloc'd UTF-8 string the caller frees, or NULL if it can't be resolved
 // (no such file, an invalid UTF-8 path). Symlinks and `..` are resolved, so
