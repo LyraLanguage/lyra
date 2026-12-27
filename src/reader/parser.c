@@ -5,13 +5,14 @@
 #include "types/string.h"
 #include "types/symbol.h"
 #include "types/boolean.h"
+#include "types/ascii.h"
+#include "types/decimal.h"
 #include "panic/stack_guard.h"
 #include "types/srcpos.h"
 #include "gc/gc.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <ctype.h>
 #include <errno.h>
 #include <limits.h>
 #include <math.h>
@@ -83,8 +84,8 @@ static void buffer_append(UT_string *buf, const char *bytes, size_t len) {
 // a NUL (0) is never mistaken for the end.
 #define LEX_EOF (-1)
 
-// The byte `offset` past the current one as an unsigned char value (so the
-// ctype functions get a valid argument), or LEX_EOF past the end.
+// The byte `offset` past the current one as an unsigned char value, or
+// LEX_EOF past the end (which is in no character class, types/ascii.h).
 static int peek_at(Lexer *lex, size_t offset) {
     if (offset >= lex->length - lex->pos) return LEX_EOF;
     return (unsigned char)lex->input[lex->pos + offset];
@@ -123,7 +124,7 @@ static void advance_into(Lexer *lex, UT_string *buf) {
 // `#` (which starts a comment, #103) and `;` (an error, #103 Q12). So a
 // symbol never contains `#` or `;`: `a#b` is the symbol `a` and a comment.
 static bool is_delimiter(int c) {
-    return c == LEX_EOF || c == '\0' || isspace(c) || c == '(' || c == ')' ||
+    return c == LEX_EOF || c == '\0' || ascii_is_space(c) || c == '(' || c == ')' ||
            c == '"' || c == '#' || c == ';';
 }
 
@@ -152,9 +153,9 @@ bool reader_symbol_name_is_bare(const char *name, size_t len) {
     }
     unsigned char c = (unsigned char)name[0];
     int next = len > 1 ? (unsigned char)name[1] : LEX_EOF;
-    if (isdigit(c) || (c == '-' && next != LEX_EOF && isdigit(next))) return false;  // a number
+    if (ascii_is_digit(c) || (c == '-' && ascii_is_digit(next))) return false;       // a number
     if (c == '\'' || c == '`' || c == ',') return false;                            // a quote prefix
-    if (c == '<' && next != LEX_EOF && isalpha(next)) return false;                  // a printed value
+    if (c == '<' && ascii_is_letter(next)) return false;                             // a printed value
     if (c == '*' && next != LEX_EOF) return false;                                   // a spread (#295)
     return true;  // `@"` can't start it: `"` is a delimiter
 }
@@ -186,7 +187,7 @@ static bool at_token_prefix(Lexer *lex, const char *prefix, size_t len) {
 static void skip_whitespace(Lexer* lex) {
     while (true) {
         int c = peek(lex);
-        if (c != LEX_EOF && isspace(c)) {
+        if (ascii_is_space(c)) {
             advance(lex);
         } else if (c == '#') {
             // Line comment (#103): skip until a line break (LF or CR, #179).
@@ -244,7 +245,7 @@ static Token lex_string(Lexer* lex) {
                 default:
                     // Unknown escapes are errors, so a meaning can be added
                     // later without breaking existing programs.
-                    if (isprint((unsigned char)next)) {
+                    if (ascii_is_printable((unsigned char)next)) {
                         parse_diag("Unknown escape sequence in string literal: \\%c (line %zu)\n",
                                 next, lex->line);
                     } else {
@@ -273,8 +274,7 @@ static Token lex_string(Lexer* lex) {
 }
 
 static bool is_digit_at(Lexer *lex, size_t offset) {
-    int c = peek_at(lex, offset);
-    return c != LEX_EOF && isdigit(c);
+    return ascii_is_digit(peek_at(lex, offset));
 }
 
 // The radix for a 0x / 0o / 0b prefix character, or 0 if c is none of them.
@@ -284,7 +284,7 @@ static int radix_of_prefix(int c) {
 }
 
 static bool is_radix_digit(int c, int radix) {
-    if (radix == 16) return isxdigit(c) != 0;
+    if (radix == 16) return ascii_is_hex_digit(c);
     return c >= '0' && c < '0' + radix;
 }
 
@@ -486,7 +486,7 @@ static Token next_token(Lexer* lex) {
         return make_token(TOKEN_ERROR, NULL, line, col);
     }
 
-    if (c == '<' && peek_at(lex, 1) != LEX_EOF && isalpha(peek_at(lex, 1))) {
+    if (c == '<' && ascii_is_letter(peek_at(lex, 1))) {
         // `<` and a letter starts no token (#103 Q10). It is how repr prints
         // a value that has no source form, `<function>` or `<unique G__0 3>`,
         // so pasting one back in is an error, never a symbol. `<`, `<=`,
@@ -508,7 +508,7 @@ static Token next_token(Lexer* lex) {
     }
 
     // Number: starts with digit or negative sign followed by digit
-    if (isdigit(c) || (c == '-' && is_digit_at(lex, 1))) {
+    if (ascii_is_digit(c) || (c == '-' && is_digit_at(lex, 1))) {
         return lex_number(lex);
     }
 
@@ -754,7 +754,7 @@ static Value* parse_atom(GC *gc, Lexer *lex, Token* tok) {
             if (radix == 0 && strpbrk(digits, ".eE") != NULL) {
                 // Overflow reads as inf (or -inf), underflow as 0.0: not
                 // errors (Ysanne, #186).
-                val = make_float(gc, strtod(text, NULL));
+                val = make_float(gc, decimal_text_to_double(text, (size_t)(w - text)));
             } else {
                 // strtoull, not strtoul: long is 32-bit on Windows. The sign
                 // is applied after, so the most negative int is writable.

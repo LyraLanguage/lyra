@@ -5,9 +5,9 @@
 // the decided rules:
 //   * 0x/0o/0b lower-case prefixes only; hex digits and e/E either case
 //   * '_' only between two digits, in every digit run
-//   * an exponent or a '.' makes a float, a double (strtod semantics, bit for
-//     bit, #325);
-//     float overflow is +-inf, underflow 0.0
+//   * an exponent or a '.' makes a float, the double nearest the literal
+//     (#325), ties to even, checked bit for bit against exact arithmetic
+//     (exact_float.h, #367); float overflow is +-inf, underflow 0.0
 //   * '-' prefix allowed on every form (-0xFF is accepted; decided, #186 Q4)
 //   * an int outside int32 is an error; leading zeros on a decimal int are an
 //     error (00.5 is fine)
@@ -60,6 +60,7 @@
 #include "types/repr.h"
 #include "types/value.h"
 #include "gc/gc.h"
+#include "exact_float.h"
 #include "test_support.h"
 
 #ifdef LYRA_GC_STRESS
@@ -208,9 +209,8 @@ static Num model_number(const char *t, size_t tn) {
         char *clean = malloc(tn + 1), *w = clean;
         for (size_t i = 0; i < tn; i++) if (t[i] != '_') *w++ = t[i];
         *w = 0;
-        double f = strtod(clean, NULL);
+        r.fbits = exact_literal_bits(clean);
         free(clean);
-        memcpy(&r.fbits, &f, sizeof r.fbits);
         r.kind = K_OK;
         return r;
     }
@@ -605,6 +605,7 @@ static const char *const BOUNDARY[] = {
     "2.2250738585072014e-308", "2.225073858507201e-308", "1e-320", "4.9406564584124654e-324", "5e-324", "2e-324",
     "2.4703282292062327e-324", "2.4703282292062328e-324", "1e-324", "1e-400", "-1e-400",
     "9007199254740992.0", "9007199254740993.0", "9007199254740993.0000000001", "0.30000000000000004", "1.2345678901234567",
+    "46481183511433.17578125", "25517976927739.361328125", "4503599627370497.5", "-4503599627370496.5",
     "16777216.0", "16777217.0", "16777217.0000000001", "16777217", "0.1", "0.3", "123456789.0", "1_000", "1_0_0", "0_0", "00", "01", "017", "08",
     "1_000.000_1e1_0", "0x_1", "0x1_", "0x1__2", "1_", "1__0", "1_.5", "1._5", "1e_5", "1e5_", "0_x1", "0X1F", "0B1", "0O7", "0x", "0b", "0o",
     "0b2", "0o8", "0xg", "12abc", "1+", "1e", "1e+", "1.5.2", "1..2", "1-2", "0x1.8", "0x1p3", "1f", "1L", "1u8", "-", "-a", "--1", "-.5",
@@ -791,9 +792,11 @@ static const Row TABLE[] = {
     FLT_("2.4703282292062328e-324", 0x0000000000000001ull), FLT_("1e-400", 0x0000000000000000ull), FLT_("-1e-400", 0x8000000000000000ull),
     FLT_("16777217.0", 0x4170000010000000ull), FLT_("16777217.0000000001", 0x4170000010000000ull), FLT_("9007199254740992.0", 0x4340000000000000ull),
     // 2^53 + 1 is a tie between two doubles and rounds to even; a digit past it breaks the tie.
-    // strtod must round once, correctly, from the decimal text.
+    // The reader must round once, correctly, from the decimal text.
     FLT_("9007199254740993.0", 0x4340000000000000ull), FLT_("9007199254740993.0000000001", 0x4340000000000001ull), FLT_("-9007199254740993.0000000001", 0xc340000000000001ull),
     FLT_("9007199254740995.0", 0x4340000000000002ull),
+    // Exact ties that Windows' strtod rounds to the odd neighbour (#367)
+    FLT_("46481183511433.17578125", 0x42c5231f3749c496ull), FLT_("25517976927739.361328125", 0x42b7355df33dfb5cull),
 };
 #define NROWS (sizeof TABLE / sizeof TABLE[0])
 

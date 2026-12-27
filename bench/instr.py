@@ -21,14 +21,15 @@ Every run sets LYRA_HASH_SEED, since Lyra's hash key is otherwise random per
 process and moves the counts of dict-heavy benchmarks.
 
 Benchmarks: `startup` (an empty program: prelude load), `macros` (1000
-macros and functions using them, never called), the `lyra_bench`
-workloads, and each bench/gc/*.lyra. One present in only one of the two
+macros and functions using them, never called), `floats` (reading 100,000
+float literals), the `lyra_bench` workloads, and each bench/gc/*.lyra. One present in only one of the two
 commits is listed with its count and no delta.
 """
 
 import argparse
 import glob
 import os
+import random
 import re
 import shutil
 import statistics
@@ -75,6 +76,17 @@ def macro_dense(n=1000):
     return "\n".join(out) + "\n"
 
 
+def float_literals(n=100000):
+    """A file that is one quoted list of n float literals, a third each of
+    prices, 17-digit fractions and wide exponents: reading floats (#367)."""
+    r = random.Random(367)
+    out = []
+    for i in range(n):
+        x = r.random()
+        out.append((f"{x * 1000:.2f}", repr(x), f"{x!r}e{r.randint(-300, 300)}")[i % 3])
+    return "'(" + "\n".join(out) + ")\n"
+
+
 def benchmarks(tree, build_dir, scratch):
     """name -> command, for the benchmarks this tree has. The executables and
     files are copied into `scratch`, so the commands name only paths there."""
@@ -83,11 +95,14 @@ def benchmarks(tree, build_dir, scratch):
     shutil.copy(os.path.join(build_dir, "lyra"), lyra)
     shutil.copy(os.path.join(build_dir, "lyra_bench"), bench)
     startup, macros = os.path.join(scratch, "startup.lyra"), os.path.join(scratch, "macros.lyra")
+    floats = os.path.join(scratch, "floats.lyra")
     with open(startup, "w") as f:
         f.write("(+ 1 1)\n")
     with open(macros, "w") as f:
         f.write(macro_dense())
-    b = {"startup": [lyra, startup], "macros": [lyra, macros]}
+    with open(floats, "w") as f:
+        f.write(float_literals())
+    b = {"startup": [lyra, startup], "macros": [lyra, macros], "floats": [lyra, floats]}
     for w in ("tail-loop", "fn-loop", "map"):
         b["bench:" + w] = [bench, w, BENCH_N]
     for f in sorted(glob.glob(os.path.join(tree, "bench", "gc", "*.lyra"))):
