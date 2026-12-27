@@ -22,8 +22,8 @@ process and moves the counts of dict-heavy benchmarks.
 
 Benchmarks: `startup` (an empty program: prelude load), `macros` (1000
 macros and functions using them, never called), `floats` (reading 100,000
-float literals), the `lyra_bench` workloads, and each bench/gc/*.lyra. One present in only one of the two
-commits is listed with its count and no delta.
+float literals), the `lyra_bench` workloads, and each bench/gc/*.lyra. One
+present in only one of the two commits is listed with its count and no delta.
 """
 
 import argparse
@@ -83,7 +83,7 @@ def float_literals(n=100000):
     out = []
     for i in range(n):
         x = r.random()
-        out.append((f"{x * 1000:.2f}", repr(x), f"{x!r}e{r.randint(-300, 300)}")[i % 3])
+        out.append((f"{x * 1000:.2f}", f"{x:.17f}", f"{x:.17f}e{r.randint(-300, 300)}")[i % 3])
     return "'(" + "\n".join(out) + ")\n"
 
 
