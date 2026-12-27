@@ -17,6 +17,7 @@
 #include "panic/stack_guard.h"
 #include "panic/exec_context.h"
 #include "types/value.h"
+#include "stack_sweep.h"
 #include "test_support.h"
 
 typedef struct Interp {
@@ -379,82 +380,105 @@ START_TEST(test_eval_string_renamed)
 END_TEST
 
 // ---- Near the end of the stack (#316) ----
-// `%make-eval-env` used to run the prelude, which parses Lyra source (it
-// shares the interpreter's one prelude now, #346), and `%eval-string`
-// parses its argument, so with the stack nearly used up the parser's own
-// guard can trip inside either. That must be the ordinary
+// Making a program runs the prelude, which parses Lyra source, and
+// `%eval-string` parses its argument, so with the stack nearly used up the
+// parser's own guard can trip inside either. That must be the ordinary
 // stack-overflow panic: not a crash (the prelude used to evaluate the NULL
 // form a failed parse returns) and not a parse error for good code. The
-// stack is shrunk by raising the guard's limit, over a sweep of budgets fine
-// enough to land inside each parse; some budgets must succeed and some
-// overflow, or the sweep missed the window it is for.
-//
-// Under LYRA_GC_STRESS every allocation collects, so each run of the swept
-// code is slow; the sweep takes coarser steps there, and the ordinary build
-// keeps the fine ones that land inside each parse.
-#ifdef LYRA_GC_STRESS
-#define STACK_SWEEP_STEP 512
-#else
-#define STACK_SWEEP_STEP 64
-#endif
+// sweeps (stack_sweep.h) try budgets from none up to the first that suffices.
+// `import` is swept the same way in test_module_fuzz.c.
 
-// With `can_overflow` false, every budget must work instead.
-static void sweep_near_stack_limit(const char *src, bool can_overflow) {
-    Interp in; interp_init(&in);
-    Value *form = parse(&in.gc, src);
-    ck_assert_msg(form != NULL, "parse failed: %s", src);
-    GC_ROOT(&in.gc, form);
-    uintptr_t saved = exec_context_current()->stack_guard_limit;
-    int worked = 0, overflowed = 0;
-    for (int budget = 2048; budget <= 96 * 1024; budget += STACK_SWEEP_STEP) {
-        bool panicked = false;
-        PanicHandler handler;
-        panic_push(&handler, &in.gc);
-        if (setjmp(handler.env) == 0) {
-            char probe;
-            exec_context_current()->stack_guard_limit = (uintptr_t)&probe - (uintptr_t)budget;
-            eval_s_expr(&in.gc, in.global, form);
-            exec_context_current()->stack_guard_limit = saved;
-            panic_pop(&handler);
-        } else {
-            exec_context_current()->stack_guard_limit = saved;
-            panicked = true;
-        }
-        if (panicked) {
-            ck_assert_msg(strcmp(panic_message(), STACK_OVERFLOW_MESSAGE) == 0,
-                          "%s with a %d-byte budget panicked with \"%s\"", src, budget, panic_message());
-            overflowed++;
-        } else {
-            worked++;
-        }
+typedef struct ProgramAttempt {
+    GC gc;
+    Closure *program;
+} ProgramAttempt;
+
+static void program_body(void *arg) {
+    ProgramAttempt *a = arg;
+    a->program = module_new_program(&a->gc);
+}
+
+// Each attempt makes a whole interpreter, in a GC of its own.
+static bool program_attempt(void *arg, int budget) {
+    ProgramAttempt *a = arg;
+    gc_init(&a->gc);
+    a->program = NULL;
+    bool overflowed = overflows_stack_budget(&a->gc, budget, program_body, a);
+    if (!overflowed) {
+        GC_ROOT(&a->gc, a->program);
+        UT_string *key;
+        utstring_new(key);
+        utstring_printf(key, "let");  // the prelude's last definition
+        bool complete = get_var(a->program, key) != NULL;
+        utstring_free(key);
+        ck_assert_msg(complete, "budget %d: the prelude neither panicked nor finished", budget);
     }
-    if (can_overflow) {
-        ck_assert_msg(overflowed > 0 && worked > 0, "%s: %d overflowed, %d worked", src, overflowed, worked);
-    } else {
-        ck_assert_msg(overflowed == 0 && worked > 0, "%s: %d overflowed, %d worked", src, overflowed, worked);
-    }
-    interp_free(&in);
+    gc_free_all(&a->gc);
+    return overflowed;
+}
+
+// The prelude's first guard check is in the parser, reading its first form,
+// so the sweep's first budgets always trip there.
+START_TEST(test_new_program_near_stack_limit)
+{
+    ProgramAttempt a;
+    sweep_stack_budgets(program_attempt, &a);
+}
+END_TEST
+
+typedef struct EvalAttempt {
+    Interp in;
+    Value *form;
+    Value *result;
+} EvalAttempt;
+
+static void eval_body(void *arg) {
+    EvalAttempt *a = arg;
+    a->result = eval_s_expr(&a->in.gc, a->in.global, a->form);
+}
+
+static bool eval_attempt(void *arg, int budget) {
+    EvalAttempt *a = arg;
+    return overflows_stack_budget(&a->in.gc, budget, eval_body, a);
+}
+
+static void eval_attempt_init(EvalAttempt *a, const char *src) {
+    interp_init(&a->in);
+    a->form = parse(&a->in.gc, src);
+    ck_assert_msg(a->form != NULL, "parse failed: %s", src);
+    GC_ROOT(&a->in.gc, a->form);
 }
 
 // A context shares the interpreter's prelude (#346), so making one parses
-// nothing and needs almost no stack: it works with every budget.
+// nothing and needs almost no stack: far less than making a program.
 START_TEST(test_make_eval_env_near_stack_limit)
 {
-    sweep_near_stack_limit("(%make-eval-env)", false);
+    EvalAttempt a;
+    eval_attempt_init(&a, "(%make-eval-env)");
+    int context = sweep_stack_budgets(eval_attempt, &a);
+    ck_assert_int_eq(a.result->type, TYPE_EVAL_ENV);
+    interp_free(&a.in);
+    ProgramAttempt p;
+    ck_assert_msg(program_attempt(&p, context), "making a context takes as much stack as running the prelude");
 }
 END_TEST
 
 START_TEST(test_eval_string_near_stack_limit)
 {
-    // A few nested quotes: a parse spanning several budgets, and an
-    // evaluation that is shallow (it returns the data). Kept shallow so the
-    // sweep, which trips the parser's loud diagnostic on every budget inside
-    // the parse, prints dozens of lines to stderr rather than hundreds.
+    // A few nested quotes: a parse that goes deeper than the evaluation
+    // before it, and an evaluation that is shallow (it returns the data).
+    // Kept shallow so that the sweep, which trips the parser's loud
+    // diagnostic on every budget inside the parse, prints dozens of lines to
+    // stderr rather than hundreds.
     char src[128];
     int n = snprintf(src, sizeof src, "(%%eval-string \"");
     for (int i = 0; i < 8; i++) src[n++] = '\'';
     snprintf(src + n, sizeof src - (size_t)n, "x\")");
-    sweep_near_stack_limit(src, true);
+    EvalAttempt a;
+    eval_attempt_init(&a, src);
+    sweep_stack_budgets(eval_attempt, &a);
+    ck_assert_int_eq(a.result->type, TYPE_CONS);
+    interp_free(&a.in);
 }
 END_TEST
 
@@ -476,9 +500,10 @@ static Suite *eval_env_suite(void) {
     tcase_add_test(tc, test_eval_string_renamed);
     suite_add_tcase(s, tc);
 
-    // Each sweep runs ~1500 evaluations (a prelude each, for %make-eval-env)
+    // test_new_program runs a prelude per budget, slow under LYRA_GC_STRESS
     TCase *sweeps = tcase_create("EvalEnvStackSweeps");
     tcase_set_timeout(sweeps, 60);
+    tcase_add_test(sweeps, test_new_program_near_stack_limit);
     tcase_add_test(sweeps, test_make_eval_env_near_stack_limit);
     tcase_add_test(sweeps, test_eval_string_near_stack_limit);
     suite_add_tcase(s, sweeps);
