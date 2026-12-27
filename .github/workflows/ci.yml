@@ -93,11 +93,11 @@ jobs:
       # warm runs just unpack them instead of recompiling.
       #
       # vcpkg names each zip by a hash of everything that went into the build,
-      # the compiler and other tools on the runner image included, so an image
-      # update can make every saved zip useless. actions/cache never saves over
-      # a key it hit, so the cache key names the image version: a new image
-      # misses, restores the newest older cache through restore-keys, and saves
-      # what it had to rebuild.
+      # the runner image's compiler and PowerShell versions included, so an
+      # image update can make every saved zip useless. actions/cache never
+      # saves over a key it hit, so the cache key names the image version: a
+      # new image misses, restores the newest older cache through restore-keys,
+      # and saves what it had to rebuild.
       VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}/.vcpkg-binary-cache,readwrite
 
     steps:
@@ -155,23 +155,6 @@ jobs:
           else
             cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DLYRA_HEAVY_TESTS=ON ${{ matrix.cmake_flags }}
           fi
-
-      # TEMPORARY (#387): what each cached zip and each installed package was
-      # hashed from. Removed before review.
-      - name: TEMP vcpkg ABI inputs
-        if: needs.changes.outputs.c != 'false' && runner.os == 'Windows'
-        shell: python
-        run: |
-          import glob, zipfile
-          for z in glob.glob(".vcpkg-binary-cache/*/*.zip"):
-              with zipfile.ZipFile(z) as f:
-                  for n in f.namelist():
-                      if n.endswith("vcpkg_abi_info.txt"):
-                          print("=== zip", z, n)
-                          print(f.read(n).decode().replace("\r", ""))
-          for p in glob.glob("build/vcpkg_installed/x64-windows/share/*/vcpkg_abi_info.txt"):
-              print("=== installed", p)
-              print(open(p).read())
 
       - name: Build (CMake)
         if: needs.changes.outputs.c != 'false' && matrix.build == 'cmake'
