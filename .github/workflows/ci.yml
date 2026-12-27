@@ -91,6 +91,13 @@ jobs:
       # vcpkg builds every dependency from source. Its binary cache stores the
       # built packages as zips; we persist that directory with actions/cache so
       # warm runs just unpack them instead of recompiling.
+      #
+      # vcpkg names each zip by a hash of everything that went into the build,
+      # the compiler and other tools on the runner image included, so an image
+      # update can make every saved zip useless. actions/cache never saves over
+      # a key it hit, so the cache key names the image version: a new image
+      # misses, restores the newest older cache through restore-keys, and saves
+      # what it had to rebuild.
       VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}/.vcpkg-binary-cache,readwrite
 
     steps:
@@ -106,14 +113,16 @@ jobs:
         run: |
           mkdir -p .vcpkg-binary-cache
           echo "vcpkg-sha=$(git rev-parse HEAD:external/vcpkg)" >> "$GITHUB_OUTPUT"
+          echo "image=$ImageVersion" >> "$GITHUB_OUTPUT"
 
       - name: Cache vcpkg binaries
         if: needs.changes.outputs.c != 'false'
         uses: actions/cache@v4
         with:
           path: .vcpkg-binary-cache
-          key: vcpkg-${{ runner.os }}-${{ steps.vcpkg-key.outputs.vcpkg-sha }}-${{ hashFiles('vcpkg.json') }}
+          key: vcpkg-${{ runner.os }}-${{ steps.vcpkg-key.outputs.vcpkg-sha }}-${{ hashFiles('vcpkg.json') }}-${{ steps.vcpkg-key.outputs.image }}
           restore-keys: |
+            vcpkg-${{ runner.os }}-${{ steps.vcpkg-key.outputs.vcpkg-sha }}-${{ hashFiles('vcpkg.json') }}-
             vcpkg-${{ runner.os }}-${{ steps.vcpkg-key.outputs.vcpkg-sha }}-
             vcpkg-${{ runner.os }}-
 
@@ -146,6 +155,21 @@ jobs:
           else
             cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DLYRA_HEAVY_TESTS=ON ${{ matrix.cmake_flags }}
           fi
+
+      # TEMPORARY (#387): what each cached zip and each installed package was
+      # hashed from. Removed before review.
+      - name: TEMP vcpkg ABI inputs
+        if: needs.changes.outputs.c != 'false' && runner.os == 'Windows'
+        shell: bash
+        run: |
+          for z in .vcpkg-binary-cache/*/*.zip; do
+            echo "=== zip $z"
+            unzip -p "$z" 'share/*/vcpkg_abi_info.txt' | tr -d '\r'
+          done
+          for f in build/vcpkg_installed/x64-windows/share/*/vcpkg_abi_info.txt; do
+            echo "=== installed $f"
+            tr -d '\r' < "$f"
+          done
 
       - name: Build (CMake)
         if: needs.changes.outputs.c != 'false' && matrix.build == 'cmake'
