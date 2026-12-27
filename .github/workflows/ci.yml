@@ -160,16 +160,18 @@ jobs:
       # hashed from. Removed before review.
       - name: TEMP vcpkg ABI inputs
         if: needs.changes.outputs.c != 'false' && runner.os == 'Windows'
-        shell: bash
+        shell: python
         run: |
-          for z in .vcpkg-binary-cache/*/*.zip; do
-            echo "=== zip $z"
-            unzip -p "$z" 'share/*/vcpkg_abi_info.txt' | tr -d '\r'
-          done
-          for f in build/vcpkg_installed/x64-windows/share/*/vcpkg_abi_info.txt; do
-            echo "=== installed $f"
-            tr -d '\r' < "$f"
-          done
+          import glob, zipfile
+          for z in glob.glob(".vcpkg-binary-cache/*/*.zip"):
+              with zipfile.ZipFile(z) as f:
+                  for n in f.namelist():
+                      if n.endswith("vcpkg_abi_info.txt"):
+                          print("=== zip", z, n)
+                          print(f.read(n).decode().replace("\r", ""))
+          for p in glob.glob("build/vcpkg_installed/x64-windows/share/*/vcpkg_abi_info.txt"):
+              print("=== installed", p)
+              print(open(p).read())
 
       - name: Build (CMake)
         if: needs.changes.outputs.c != 'false' && matrix.build == 'cmake'
