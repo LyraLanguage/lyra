@@ -527,7 +527,8 @@ static int wrapping_negate(int n) {
 // Shared by + - * : folds `args` left to right. All operands must be the same
 // numeric type (all ints or all floats); mixing them panics, since Lyra has no
 // implicit conversions (use `int` / `float` to convert explicitly).
-// For - the first argument is the starting value instead of being subtracted.
+// For + and - the first argument is the starting value: 0.0 + -0.0 is 0.0, so
+// summing from zero would lose the sign of a negative zero (#368).
 // The empty fold is the int identity (0 for +, 1 for *); (-) panics.
 // A float step whose result would be NaN (inf - inf, 0.0 * inf) panics.
 // With a single argument, - negates it.
@@ -537,7 +538,7 @@ typedef enum { ARITH_ADD, ARITH_SUB, ARITH_MUL } ArithOp;
 
 static Value *arith_fold(GC *gc, const char *name, ArithOp op, Value *args) {
     unsigned int int_result = (op == ARITH_MUL) ? 1u : 0u;
-    double float_result = 0.0;
+    double float_result = 1.0;  // used by * only: + and - start from the first operand
     Value *first_arg = NULL;  // determines the type of the whole fold
     Value *all_args = args;
 
@@ -547,10 +548,7 @@ static Value *arith_fold(GC *gc, const char *name, ArithOp op, Value *args) {
 
         if (!first_arg) {
             first_arg = arg;
-            if (arg->type == TYPE_FLOAT) {
-                float_result = (op == ARITH_MUL) ? 1.0 : 0.0;
-            }
-            if (op == ARITH_SUB) {
+            if (op != ARITH_MUL) {
                 if (arg->type == TYPE_FLOAT) float_result = arg->data.as_float;
                 else int_result = (unsigned int)arg->data.as_int;
                 continue;
