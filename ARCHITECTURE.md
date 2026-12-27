@@ -58,7 +58,7 @@ Where things are tested:
 | `test_eval_env.c` | `%make-eval-env`/`%eval`: isolation, persistence, shadowing prelude names without breaking the prelude, tail position, GC, `import` in a context |
 | `test_parser.c` | lexing and parsing: literals and bounds, `true`/`nil`/`inf` and the `nan` error, `@"..."` escaped symbols, `#` comments, the `;` and `<letter` errors, NUL bytes, positions across forms, line endings, unbalanced-paren diagnostics, nesting depth |
 | `test_reader_fuzz.c` | seeded fuzz of the reader against a small reference model |
-| `test_number_fuzz.c` | seeded fuzz of number literals |
+| `test_number_fuzz.c` | seeded fuzz of number literals, and of int arithmetic (`div` and `mod` included) against a model |
 | `test_read.c` | `read`/`read-many`: round trips with `repr`, failures as `missing`, NUL bytes, nesting depth |
 | `test_srcpos.c` | source positions (#66): what the reader stamps, quasiquote and macro expansion keeping them, `%source-position`, panic locations and expansion chains, state after a panic, the expansion table staying bounded, loop macros and capped chains (#288; heavy tier: 300,000 iterations) |
 | `test_repr_props.c` | property tests of printing: `repr`/`read` round trip (symbols with any name included), unreadable values staying unreadable, `string` vs `repr`, `print`/`write` |

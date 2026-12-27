@@ -57,13 +57,13 @@
 #define LY_READ read
 #define LY_O_FLAGS (O_RDWR | O_CREAT | O_TRUNC)
 #endif
+#include "builtins/intrinsics.h"
 #include "reader/parser.h"
+#include "types/int.h"
+#include "types/list.h"
 #include "types/repr.h"
 #include "types/value.h"
 #include "gc/gc.h"
-#include "types/int.h"
-#include "types/list.h"
-#include "builtins/intrinsics.h"
 #include "test_support.h"
 
 #ifdef LYRA_GC_STRESS
