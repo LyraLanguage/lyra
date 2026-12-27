@@ -418,13 +418,13 @@ static Closure *bind_arg_exprs(GC *gc, Closure *caller, Derived *derived, Value 
         // A `_` argument is still evaluated (for its effects), then dropped.
         Value *arg = eval_s_expr(gc, caller, list_head(arg_exprs));
         if (!is_throwaway_param(list_head(p))) {
-            set_param(gc, frame, list_head(p)->data.as_symbol, arg);
+            set_local(gc, frame, list_head(p)->data.as_symbol, arg);
         }
     }
     if (variadic) {
         Value *rest = eval_args(gc, caller, arg_exprs);
         if (!is_throwaway_param(list_head(p))) {
-            set_param(gc, frame, list_head(p)->data.as_symbol, rest);
+            set_local(gc, frame, list_head(p)->data.as_symbol, rest);
         }
     }
     gc_root_restore(gc, roots);
@@ -515,8 +515,8 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
             // ---- Evaluate `expr` in `closure` ----
             if (expr->type == TYPE_SYMBOL) {
                 reject_throwaway_read(expr);
-                bool is_param;
-                Value *value = get_var_binding(closure, expr->data.as_symbol, &is_param);
+                bool is_local;
+                Value *value = get_var_binding(closure, expr->data.as_symbol, &is_local);
                 if (value == NULL) {
                     note_symbol_position(expr);
                     lyra_panic("undefined variable: `%s`", utstring_body(expr->data.as_symbol));
@@ -547,7 +547,7 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
 
             Value *head = list_head(expr);
             Value *value;
-            bool head_is_param = false;  // a symbol head bound by a parameter or pattern (set_param)
+            bool head_is_local = false;  // a symbol head bound by a local (set_local)
             if (head->type == TYPE_SYMBOL) {
                 // Special form: quote
                 if (symbol_is(head, "quote")) {
@@ -570,7 +570,7 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
 
                 // Normal function/macro lookup
                 reject_throwaway_read(head);
-                value = get_var_binding(closure, head->data.as_symbol, &head_is_param);
+                value = get_var_binding(closure, head->data.as_symbol, &head_is_local);
                 if (value == UNINITIALIZED) {
                     panic_used_before_definition(closure, head);
                 }
@@ -616,12 +616,15 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
                 Callable *macro = value->data.as_macro;
                 // A macro is compile-time syntax, used by its own name
                 // (#120). One reached by evaluating a head expression,
-                // through a run-time binding (a lambda or `let` parameter, a
-                // `match` variable: `f` inside `map`, whatever it's called),
-                // or through a `define` under another name (an alias) is a
-                // run-time value: panic before expanding, so no memo lands on
-                // code that other calls share.
-                if (head->type != TYPE_SYMBOL || head_is_param || !is_macro_own_name(macro, head)) {
+                // through a local (a lambda or `let` parameter, a `match`
+                // variable: `f` inside `map`, whatever it's called; a name a
+                // body defines, #341), or through a `define` under another
+                // name (an alias) is a run-time value: panic before
+                // expanding, so no memo lands on code that other calls
+                // share. The message for a local says so, since under the
+                // macro's own name the call looks like one by name.
+                if (head_is_local) panic_macro_in_local(macro);
+                if (head->type != TYPE_SYMBOL || !is_macro_own_name(macro, head)) {
                     panic_macro_as_value("", macro);
                 }
                 if (macro->type == DERIVED_MACRO) {

@@ -52,18 +52,18 @@ static Variable *find_def(Closure *closure, UT_string *key) {
     return def;
 }
 
-static void bind_var(GC *gc, Closure *closure, UT_string *key, Value *value, bool is_param) {
+static void bind_var(GC *gc, Closure *closure, UT_string *key, Value *value, bool is_local) {
     Binding *slot = find_slot(closure, key);
     if (slot != NULL) {
         slot->value = value;
-        slot->is_param = is_param;
+        slot->is_local = is_local;
         return;
     }
 
     Variable *def = find_def(closure, key);
     if (def != NULL) {
         def->value = value;
-        def->is_param = is_param;
+        def->is_local = is_local;
         return;
     }
 
@@ -71,7 +71,7 @@ static void bind_var(GC *gc, Closure *closure, UT_string *key, Value *value, boo
         slot = &closure->slots[closure->count++];
         slot->key = key;
         slot->value = value;
-        slot->is_param = is_param;
+        slot->is_local = is_local;
         return;
     }
 
@@ -83,7 +83,7 @@ static void bind_var(GC *gc, Closure *closure, UT_string *key, Value *value, boo
     gc_root_restore(gc, roots);
     def->key = key;
     def->value = value;
-    def->is_param = is_param;
+    def->is_local = is_local;
     HASH_ADD_KEYPTR(hh, closure->defs, utstring_body(key), utstring_len(key), def);
 }
 
@@ -91,7 +91,7 @@ void set_var(GC *gc, Closure *closure, UT_string *key, Value *value) {
     bind_var(gc, closure, key, value, false);
 }
 
-void set_param(GC *gc, Closure *closure, UT_string *key, Value *value) {
+void set_local(GC *gc, Closure *closure, UT_string *key, Value *value) {
     bind_var(gc, closure, key, value, true);
 }
 
@@ -100,10 +100,10 @@ void declare_local(GC *gc, Closure *closure, UT_string *key) {
         Binding *slot = &closure->slots[closure->count++];
         slot->key = key;
         slot->value = UNINITIALIZED;
-        slot->is_param = false;
+        slot->is_local = true;
         return;
     }
-    bind_var(gc, closure, key, UNINITIALIZED, false);
+    bind_var(gc, closure, key, UNINITIALIZED, true);
 }
 
 Closure *find_binding_closure(Closure *closure, UT_string *key) {
@@ -115,26 +115,26 @@ Closure *find_binding_closure(Closure *closure, UT_string *key) {
     return NULL;
 }
 
-Value *get_var_binding(Closure *closure, UT_string *key, bool *is_param) {
+Value *get_var_binding(Closure *closure, UT_string *key, bool *is_local) {
     for (; closure != NULL; closure = closure->parent) {
         Binding *slot = find_slot(closure, key);
         if (slot != NULL) {
-            *is_param = slot->is_param;
+            *is_local = slot->is_local;
             return slot->value;
         }
         Variable *def = find_def(closure, key);
         if (def != NULL) {
-            *is_param = def->is_param;
+            *is_local = def->is_local;
             return def->value;
         }
     }
-    *is_param = false;
+    *is_local = false;
     return NULL;
 }
 
 Value *get_var(Closure *closure, UT_string *key) {
-    bool is_param;
-    Value *value = get_var_binding(closure, key, &is_param);
+    bool is_local;
+    Value *value = get_var_binding(closure, key, &is_local);
     return value == UNINITIALIZED ? NULL : value;
 }
 
