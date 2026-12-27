@@ -124,6 +124,15 @@ list(REMOVE_ITEM LYRA_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/main.c")
 # Core interpreter, shared by the CLI executable and the test binaries.
 add_library(lyra_core STATIC ${LYRA_SOURCES})
 target_include_directories(lyra_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src" ${UTHASH_INCLUDE_DIR})
+# panic/oom.h goes in front of every file that builds against the core, so
+# utstring, utarray and uthash can't be included without its out-of-memory
+# hooks (#394).
+set(LYRA_OOM_HEADER "${CMAKE_CURRENT_SOURCE_DIR}/src/panic/oom.h")
+if(MSVC)
+    target_compile_options(lyra_core PUBLIC "/FI${LYRA_OOM_HEADER}")
+else()
+    target_compile_options(lyra_core PUBLIC "SHELL:-include \"${LYRA_OOM_HEADER}\"")
+endif()
 
 add_executable(lyra src/cli/main.c)
 target_link_libraries(lyra PRIVATE lyra_core replxx::replxx)
@@ -204,6 +213,18 @@ add_test(NAME cli_process_test
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_process_test.cmake)
 if(LYRA_TEST_ENV)
     set_tests_properties(cli_process_test PROPERTIES ENVIRONMENT "${LYRA_TEST_ENV}")
+endif()
+
+# Running out of memory inside utstring, utarray and uthash (#394): a probe
+# that makes each one's allocation fail (see the script). Not a Check binary,
+# since each case ends the process.
+add_executable(oom_probe tests/oom/oom_probe.c)
+target_link_libraries(oom_probe PRIVATE lyra_core)
+add_test(NAME oom_test
+    COMMAND ${CMAKE_COMMAND} -DPROBE=$<TARGET_FILE:oom_probe>
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/oom/oom_test.cmake)
+if(LYRA_TEST_ENV)
+    set_tests_properties(oom_test PROPERTIES ENVIRONMENT "${LYRA_TEST_ENV}")
 endif()
 
 if(LYRA_FUZZ)
