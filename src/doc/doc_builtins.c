@@ -449,12 +449,6 @@ const BuiltinDoc builtin_docs[] = {
      "`(apply + '(1 2 3))` is `6`, and `(apply f xs)` is the call `(f *xs)` (a spread, see "
      "`lambda`). The call is in tail position. A non-callable `f` panics, and so does "
      "a macro or special form: macros are expanded at compile time, so they can only be called by name."},
-    {"Z", "functions", DOC_FUNCTION, NULL,
-     "The Z combinator: recursion without naming a function.\n"
-     "\n"
-     "`(Z (lambda (self) (lambda (n) ...)))` returns a function in which `self` refers to that function "
-     "itself. Mostly of historical interest: `fn` is the usual way to define a recursive function, and "
-     "is much faster."},
 
     // ---- Dicts and sets -------------------------------------------------------
     {"dict", "dicts", DOC_SPECIAL_FORM, "(dict *pairs)",
