@@ -118,9 +118,9 @@ struct Variable {
     UT_string *key;
     /// @brief The variable's value
     Value *value;
-    /// @brief Bound at run time by a parameter or `match` pattern
-    /// (set_param), not by `define` (closure.h)
-    bool is_param;
+    /// @brief A local: bound by a parameter, a `match` pattern or a body's
+    /// `define` (set_local), not by a top-level definition (closure.h)
+    bool is_local;
     /// @brief Mandatory struct member for uthash items
     UT_hash_handle hh;
 };
@@ -129,7 +129,7 @@ struct Variable {
 typedef struct Binding {
     UT_string *key;
     Value *value;
-    bool is_param;  // as Variable.is_param
+    bool is_local;  // as Variable.is_local
 } Binding;
 
 /// @struct Closure
