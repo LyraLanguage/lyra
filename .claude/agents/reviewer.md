@@ -120,7 +120,7 @@ Post it as its own review, headed `**reviewer · #M / PR #N** · interaction re-
 | **specified** | Implements settled decisions, but the implementer made judgment calls |
 | **design** | User-visible behaviour no decision covers, new semantics, anything you flag, and **always** any change to CLAUDE.md, PRINCIPLES.md, `.claude/` or agent definitions |
 
-A decision settled "per principle" (see CLAUDE.md) counts as a Decision only once its veto window has closed without objection. When unsure between two tiers, propose the higher. Mechanical PRs merge without Ysanne reading them first, so confirm **mechanical** only if you'd be comfortable with that. Any blocking finding rules out mechanical until it's fixed.
+A decision settled "per principle" (see `coordinator.md`, "Principles can settle a question") counts as a Decision only once its veto window has closed without objection. When unsure between two tiers, propose the higher. Mechanical PRs merge without Ysanne reading them first, so confirm **mechanical** only if you'd be comfortable with that. Any blocking finding rules out mechanical until it's fixed.
 
 ## The review
 
