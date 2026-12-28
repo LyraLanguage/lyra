@@ -688,16 +688,55 @@ static Value *walk_lambda(GC *gc, Closure *closure, Scan *scope, Value *form, Va
     return with_tail(gc, form, args, body);
 }
 
-// `(let ((name value) ...) body...)`. Everything that can be wrong with the
-// form itself is an error here, when it is expanded, even in a function that
-// never runs; intrinsic_let relies on that and checks nothing.
+// Push onto `*names` the names a `let` binding's name or pattern binds.
+static void add_let_names(GC *gc, Value *binding, Value **names) {
+    Value *name = list_head(binding);
+    if (name->type == TYPE_CONS) {
+        add_param_names(gc, name, names);  // destructuring
+    } else {
+        add_binder(gc, name, names);
+    }
+}
+
+// The expanded `let` `form` with a `let` of its own for each binding, so that
+// each value is evaluated in the scope of the names before it and no others:
 //
-// **The scope of the values is decided here, and only here** (#302 Q1): each
-// is walked in `scope`, outside the `let`, as intrinsic_let evaluates it, so a
-// value doesn't see the names bound before it. To let it, return one nested
-// `let` per binding, `(let ((a 1)) (let ((b a)) body...))`, after the checks
-// below, walking each value in the scope of the names before it: a `let` of
-// one binding means the same either way, so intrinsic_let needn't change.
+//   (let ((a 1) (b a)) body...) => (let ((a 1)) (let ((b a)) body...))
+//
+// (One frame for all of them would be cheaper, but a closure one value makes
+// would then see the names bound after it.) The inner `let`s have no
+// position, so what they report themselves is reported at the outer one.
+static Value *nest_let(GC *gc, Value *form) {
+    Value *cell = list_tail(form);
+    Value *bindings = list_head(cell);
+    if (is_nil(list_tail(bindings))) return form;
+    Value *body = list_tail(cell);
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, form);
+    GC_ROOT(gc, body);
+    Value *rest = list_reverse(gc, bindings);  // the last binding is innermost
+    GC_ROOT(gc, rest);
+    Value *one = NIL;  // the list of one binding
+    GC_ROOT(gc, one);
+    for (;; rest = list_tail(rest)) {
+        one = gc_alloc_cons_value(gc, list_head(rest), NIL);
+        if (is_nil(list_tail(rest))) {
+            form = with_item(gc, form, cell, one);
+            form = with_tail(gc, form, list_tail(form), body);
+            break;
+        }
+        body = gc_alloc_cons_value(gc, one, body);
+        body = gc_alloc_cons_value(gc, list_head(form), body);
+        body = gc_alloc_cons_value(gc, body, NIL);
+    }
+    gc_root_restore(gc, roots);
+    return form;
+}
+
+// `(let ((name value) ...) body...)`, each value seeing the names before it
+// (Scheme's `let*`, #383 item 25). Everything that can be wrong with the form
+// itself is an error here, when it is expanded, even in a function that never
+// runs; intrinsic_let relies on that and checks nothing.
 LYRA_NOINLINE static Value *walk_let(GC *gc, Closure *closure, Scan *scope, Value *form) {
     check_let_args(gc, list_tail(form));
     Value *cell = list_tail(form);  // whose head is the list of bindings
@@ -708,13 +747,7 @@ LYRA_NOINLINE static Value *walk_let(GC *gc, Closure *closure, Scan *scope, Valu
     GC_ROOT(gc, names);
     rebuild_root(gc, &rb);
     for (Value *b = rb.list; !is_nil(b); b = list_tail(b)) {
-        Value *binding = list_head(b);
-        Value *name = list_head(binding);
-        if (name->type == TYPE_CONS) {
-            add_param_names(gc, name, &names);  // destructuring
-        } else {
-            add_binder(gc, name, &names);
-        }
+        add_let_names(gc, list_head(b), &names);
     }
     for (Value *n = names; !is_nil(n); n = list_tail(n)) {
         // Latest first, so this is reported at the second of the two
@@ -724,16 +757,20 @@ LYRA_NOINLINE static Value *walk_let(GC *gc, Closure *closure, Scan *scope, Valu
             lyra_panic("let binds `%s` more than once", utstring_body(name->data.as_symbol));
         }
     }
+    Scan before = {scope, true, NIL, NULL, NIL, LET_BOUND_AS, NIL, 0, NIL};  // the names bound so far
+    GC_ROOT(gc, before.params);
     for (Value *b = rb.list; !is_nil(b); b = list_tail(b)) {
         Value *binding = list_head(b);
-        Value *value = walk(gc, closure, scope, list_index(binding, 1));
+        Value *value = walk(gc, closure, &before, list_index(binding, 1));
         rebuild_set(gc, &rb, b, with_item(gc, binding, list_tail(binding), value));
+        add_let_names(gc, binding, &before.params);
     }
     form = with_item(gc, form, cell, rebuild_done(&rb));
     cell = list_tail(form);
     Value *body = walk_body(gc, closure, scope, names, LET_BOUND_AS, list_tail(cell));
+    form = with_tail(gc, form, cell, body);
     gc_root_restore(gc, roots);
-    return with_tail(gc, form, cell, body);
+    return nest_let(gc, form);
 }
 
 // One `(pattern body...)` clause of a `match`.

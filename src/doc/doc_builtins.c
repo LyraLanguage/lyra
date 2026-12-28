@@ -152,8 +152,9 @@ const BuiltinDoc builtin_docs[] = {
     {"let", "definitions", DOC_SPECIAL_FORM, "(let (*bindings) *body)",
      "Bind local names, then evaluate a body: `(let ((x 1) (y 2)) (+ x y))` is `3`.\n"
      "\n"
-     "Each binding is `(name value)`. The values are evaluated in order, all in the outer scope: a "
-     "value can't refer to an earlier binding in the same `let`. As in a `lambda`'s parameters, the "
+     "Each binding is `(name value)`, and its value can use the names bound before it: "
+     "`(let ((x 1) (y (+ x 1))) y)` is `2`. It can't use its own name or a later one, which mean outer "
+     "variables there: `(let ((x (+ x 1))) x)` adds 1 to an outer `x`. As in a `lambda`'s parameters, the "
      "name may be a list pattern, which destructures the value, `(let (((a *rest) xs)) ...)`, or `_`, "
      "which binds nothing.\n"
      "\n"

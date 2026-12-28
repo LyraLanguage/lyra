@@ -1280,7 +1280,7 @@ START_TEST(test_let_macro)
     GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
-    // Test let macro with multiple bindings
+    // Test let with multiple bindings
     Value *result = eval_string(&gc, closure,
         "(let ((x 10) (y 20)) (+ x y))");
     ck_assert_ptr_nonnull(result);
@@ -4902,6 +4902,10 @@ START_TEST(test_tail_positions_in_special_forms)
     assert_tail_loop(
         "(define f (lambda (n) (if (= n 0) 'done (let ((m (- n 1))) (+ m 1) (f m)))))",
         "(f %d)", tail_loop_short, "done");
+    // ...with several bindings, destructuring and a definition too
+    assert_tail_loop(
+        "(define f (lambda (n) (if (= n 0) 'done (let ((m (- n 1)) ((k) (list m)) (g f)) (define j k) (g j)))))",
+        "(f %d)", tail_loop_short, "done");
     // match clause body
     assert_tail_loop(
         "(define f (lambda (n) (match n (0 'done) (k (+ k 1) (f (- k 1))))))",
@@ -5101,7 +5105,7 @@ START_TEST(test_throwaway_parameters)
     assert_frame_eval("((lambda ((a *_)) a) '(1 2 3))", "1");
     // The general (non-direct) call path too
     assert_frame_eval("(apply (lambda (_ x _) x) '(1 2 3))", "2");
-    // let bindings and macros
+    // let bindings, and a macro's parameters
     assert_frame_eval("(let ((_ 1) (_ 2) (x 3)) x)", "3");
     assert_frame_eval("(begin (define-macro m (lambda (_ x) x)) (m (undefined-thing) 5))", "5");
 }

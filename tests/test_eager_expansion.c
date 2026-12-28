@@ -493,7 +493,7 @@ START_TEST(test_expression_positions)
     // A `define`'s value, at a top level and in a body
     assert_fresh_panics("(define x (lambda () (bad)))", BAD);
     assert_fresh_panics("(fn f () (define y (bad)) y)", BAD);
-    // In a macro's expansion, and in the prelude's `let` and `fn`
+    // In a macro's expansion, and in a `let` and the prelude's `fn`
     assert_fresh_panics("(define-macro wrap (lambda (e) `(list ,e)))\n(fn f () (wrap (bad)))", BAD);
     assert_fresh_panics("(fn f () (let ((x (bad))) x))", BAD);
     assert_fresh_panics("(fn f () (let ((x 1)) (bad)))", BAD);
@@ -1011,12 +1011,8 @@ START_TEST(test_let_evaluation)
     assert_fresh_repr("(let ((x 1) (y 2)) (define z (+ x y)) (list x y z))", "(1 2 3)");
     assert_fresh_repr("(let () 5)", "5");
     assert_fresh_repr("(let ((x 1)))", "()");
-    // The values are evaluated in the scope around the `let`, in order
-    assert_fresh_repr("(define x 5) (let ((x 1) (y x)) (list x y))", "(1 5)");
-    assert_fresh_repr("(let ((x 1) (y 2)) (let ((x y) (y x)) (list x y)))", "(2 1)");
+    // The values are evaluated in order
     assert_fresh_panics("(let ((a (panic \"first\")) (b (panic \"second\"))) 1)", "first");
-    // ...and so is a macro call in one: `bad` is no local there
-    assert_fresh_panics("(let ((bad list) (x (bad))) x)", BAD);
     // Destructuring and throwaways, as in a parameter list
     assert_fresh_repr("(let (((a (b *c)) '(1 (2 3 4))) (_ 5) (_ 6) (d 7)) (list a b c d))", "(1 2 (3 4) 7)");
     assert_fresh_repr("(let (((a *_) '(1 2 3))) a)", "1");
@@ -1033,6 +1029,58 @@ START_TEST(test_let_evaluation)
     // A `define` in the body, by an outer alias of `define` that the `let`
     // rebinds: it is a call
     assert_fresh_repr("(define def define) (let ((def list) (x 1)) (def x 2))", "(1 2)");
+}
+END_TEST
+
+// Each value sees the names bound before it, and no others of the `let`
+// (#383 item 25).
+START_TEST(test_let_is_sequential)
+{
+    assert_fresh_repr("(let ((x 1) (y (+ x 1)) (z (+ x y))) (list x y z))", "(1 2 3)");
+    assert_fresh_repr("(define x 5) (let ((x 1) (y x)) (list x y))", "(1 1)");
+    assert_fresh_repr("(let ((x 1) (y 2)) (let ((x y) (y x)) (list x y)))", "(2 2)");
+    assert_fresh_repr("(let (((a *b) '(1 2 3)) ((c d) b) (e (list a c d))) e)", "(1 2 3)");
+    assert_fresh_repr("(let ((x 1) (_ x) (y x)) y)", "1");
+    // A name in its own value, or in an earlier one, is an outer variable
+    assert_fresh_repr("(define x 1) (let ((x (+ x 1))) x)", "2");
+    assert_fresh_repr("(define x 1) (let ((a 5) (x (+ x a)) (b x)) (list x b))", "(6 6)");
+    assert_fresh_panics("(let ((a 1) (b x) (x 2)) b)", "undefined variable: `x`");
+    assert_fresh_panics("(let ((a 1) (x (+ x 1))) x)", "undefined variable: `x`");
+    // ...also in a closure called once everything is bound, and if it is the
+    // body that defines the name
+    assert_fresh_repr("(let ((x 1) (f (lambda () x)) (y (f))) (list (f) y))", "(1 1)");
+    assert_fresh_repr("(define x 9) (let ((a 1) (f (lambda () (list a x))) (x 2)) (list (f) x))", "((1 9) 2)");
+    assert_fresh_repr("(define x 9) (let ((a 1) (x (lambda () x))) (x))", "9");
+    assert_fresh_repr("(define x 9) (let ((a 1) (f (lambda () x))) (define x 2) (list (f) x))", "(9 2)");
+    // A macro's name is shadowed in the values after its binding only
+    assert_fresh_repr("(let ((bad list) (x (bad 1))) x)", "(1)");
+    assert_fresh_panics("(let ((x (bad)) (bad list)) x)", BAD);
+    assert_fresh_panics("(let ((a 1) (bad (bad))) 1)", BAD);
+    // Macro calls in later values are expanded, and the body may not redefine
+    // any of the names
+    assert_fresh_repr("(define-macro twice (lambda (x) `(* 2 ,x))) (let ((x 1) (y (twice x)) (z (twice y))) z)", "4");
+    assert_fresh_panics("(fn f () (let ((x 1) (y 2)) (define x 3) y))",
+                        "`x` is defined in a body where it is already a variable of the `let`: "
+                        "give the definition another name");
+    // `expand-macro` shows it as written
+    assert_fresh_repr("(expand-macro '(let ((x 1) (y x)) y))", "(let ((x 1) (y x)) y)");
+
+    // An error is reported in the value it is in, or at the `let` itself
+    static const struct { const char *src, *message, *location; } cases[] = {
+        {"(let ((x 5)\n      (y (car x)))\n  y)", "car expects a list, but got 5", "  at line 2, column 10"},
+        {"(let ((x 5)\n      (y x)\n      (z y))\n  (car z))", "car expects a list, but got 5",
+         "  at line 4, column 3"},
+        {"(let ((x 5)\n      (y zz))\n  y)", "undefined variable: `zz`", "  at line 2, column 10"},
+        {"(list\n (let ((x 5)\n       ((a b) x))\n  a))", "cannot destructure 5: expected a list",
+         "  at line 2, column 2"},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        Interp in;
+        interp_init(&in);
+        ASSERT_PANICS(&in, cases[i].src, cases[i].message);
+        ck_assert_msg(strcmp(panic_location(), cases[i].location) == 0, "%s: %s", cases[i].src, panic_location());
+        interp_free(&in);
+    }
 }
 END_TEST
 
@@ -1135,6 +1183,7 @@ static Suite *eager_suite(void) {
     tcase_add_test(walker, test_walker_knows_every_special_form);
     tcase_add_test(walker, test_let_checks_its_syntax_when_expanded);
     tcase_add_test(walker, test_let_evaluation);
+    tcase_add_test(walker, test_let_is_sequential);
     tcase_add_test(walker, test_special_forms_cannot_be_bound);
     suite_add_tcase(s, walker);
     return s;

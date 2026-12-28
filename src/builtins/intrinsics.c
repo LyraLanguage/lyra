@@ -309,9 +309,9 @@ void check_let_args(GC *gc, Value *args) {
 static size_t pattern_symbol_count(Value *pattern);
 
 // (let ((name value) ...) body...): the expander has checked the form
-// (walk_let in eval/body.c). The values are evaluated in order, in the scope
-// around the `let` (walk_let says how that would change), then the body in a
-// frame with the names, its last form in tail position.
+// (walk_let in eval/body.c) and nested a `let` with several bindings, so there
+// is at most one here. Its value is evaluated in the scope around the `let`,
+// then the body in a frame with the names, its last form in tail position.
 Value *intrinsic_let(GC *gc, Closure *closure, Value *args) {
     Value *bindings = list_head(args);
     Value *body = list_tail(args);
@@ -319,28 +319,20 @@ Value *intrinsic_let(GC *gc, Closure *closure, Value *args) {
     Value *locals = scan_let_body(gc, closure, bindings, body, &local_count);
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, locals);
-    size_t slots = local_count;
-    for (Value *b = bindings; !is_nil(b); b = list_tail(b)) {
-        slots += pattern_symbol_count(list_head(list_head(b)));
-    }
-    Closure *frame = make_frame(gc, closure, slots);
+    Value *binding = list_head(bindings);  // nil if there is none
+    Value *name = list_head(binding);
+    Closure *frame = make_frame(gc, closure, local_count + pattern_symbol_count(name));
     GC_ROOT(gc, frame);
-    for (Value *b = bindings; !is_nil(b); b = list_tail(b)) {
-        Value *binding = list_head(b);
-        Value *name = list_head(binding);
-        Value *value = eval_s_expr(gc, closure, list_index(binding, 1));
-        if (name->type == TYPE_SYMBOL) {
-            if (!is_throwaway_param(name)) set_local(gc, frame, name->data.as_symbol, value);
-            continue;
-        }
+    Value *value = is_nil(binding) ? NIL : eval_s_expr(gc, closure, list_index(binding, 1));
+    if (name->type == TYPE_SYMBOL) {
+        if (!is_throwaway_param(name)) set_local(gc, frame, name->data.as_symbol, value);
+    } else if (!is_nil(binding)) {
         // Destructuring: bound as a function's one parameter would be
-        size_t binding_roots = gc_root_depth(gc);
         GC_ROOT(gc, value);
         Value *params = list_append(gc, name, NIL);
         GC_ROOT(gc, params);
         params = process_params(gc, params);
         assign_args(gc, frame, params, list_append(gc, value, NIL));
-        gc_root_restore(gc, binding_roots);
     }
     gc_root_restore(gc, roots);
     return eval_scoped_body(gc, frame, body, locals, true);

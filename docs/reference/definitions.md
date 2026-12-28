@@ -92,7 +92,7 @@ Macros are compile-time only. Each top-level form is expanded completely before 
 
 Bind local names, then evaluate a body: `(let ((x 1) (y 2)) (+ x y))` is `3`.
 
-Each binding is `(name value)`. The values are evaluated in order, all in the outer scope: a value can't refer to an earlier binding in the same `let`. As in a [`lambda`](#lambda)'s parameters, the name may be a list pattern, which destructures the value, `(let (((a *rest) xs)) ...)`, or `_`, which binds nothing.
+Each binding is `(name value)`, and its value can use the names bound before it: `(let ((x 1) (y (+ x 1))) y)` is `2`. It can't use its own name or a later one, which mean outer variables there: `(let ((x (+ x 1))) x)` adds 1 to an outer `x`. As in a [`lambda`](#lambda)'s parameters, the name may be a list pattern, which destructures the value, `(let (((a *rest) xs)) ...)`, or `_`, which binds nothing.
 
 The body may hold several forms, [`define`](#define)s included. The last one's value is the result ([`nil`](lists.md#nil) for an empty body), and it is in tail position.
 
