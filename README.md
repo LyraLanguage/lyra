@@ -70,6 +70,8 @@ Libraries (`uthash`, `check`, `replxx`) are installed via vcpkg, which is compil
 
 ### Linux / macOS (CMake)
 
+macOS is untested: CI doesn't build it, and Lyra hasn't been run on a Mac ([#14](https://github.com/LyraLanguage/lyra/issues/14)).
+
 Prerequisites: `git`, a C and a C++ compiler (`gcc` and `g++`, or clang; replxx is C++), `cmake` (3.21+), `automake`, `autoconf`, `libtool`, plus `curl`, `zip`, `unzip` and `tar` for vcpkg. `pkg-config` is optional (some vcpkg ports use it if present).
 
 ```shell
