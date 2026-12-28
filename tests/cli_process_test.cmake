@@ -80,6 +80,8 @@ run("exit with no argument is status 0" EXPECT_STATUS 0 EXPECT_OUT "" ARGS -c "(
 run("exit with a code" EXPECT_STATUS 7 EXPECT_OUT "" ARGS -c "(exit 7)")
 run("exit stops evaluation, keeps earlier output" EXPECT_STATUS 3 EXPECT_OUT "a"
     ARGS -c "(begin (write \"a\") (exit 3) (write \"b\"))")
+run("exit with a status whose low 32 bits are 0 does not report success (#398)" EXPECT_STATUS 1
+    EXPECT_ERR_CONTAINS "exit status must be between" ARGS -c "(exit 4294967296)")
 run("exit ends a file's run" EXPECT_STATUS 4 EXPECT_OUT "x" ARGS -c "(begin (write \"x\") (exit 4))")
 run("exit with a non-int panics" EXPECT_STATUS 1 EXPECT_ERR_CONTAINS "exit expects an int exit code, but got \"1\""
     ARGS -c "(exit \"1\")")
@@ -268,8 +270,8 @@ run("-c: a leading zero on a non-octal literal does not suggest octal (#175)" EX
     EXPECT_ERR_CONTAINS "Syntax error: malformed number literal '08' (line 1, column 7): leading zeros are not allowed in decimal integers (write 8)"
     ARGS -c "(list 08)")
 run("-c: an out-of-range int names its position and the range (#175)" EXPECT_STATUS 1
-    EXPECT_ERR_CONTAINS "Syntax error: integer literal 0xFFFFFFFF is out of range for int, which holds -2147483648 to 2147483647 (line 1, column 7)"
-    ARGS -c "(list 0xFFFFFFFF)")
+    EXPECT_ERR_CONTAINS "Syntax error: integer literal 0xFFFFFFFFFFFFFFFF is out of range for int, which holds -9223372036854775808 to 9223372036854775807 (line 1, column 7)"
+    ARGS -c "(list 0xFFFFFFFFFFFFFFFF)")
 
 # ---- stack overflow (#54) ----
 # Under GC stress every allocation marks the whole heap, which grows with the

@@ -50,6 +50,8 @@ Value *intrinsic_sub(GC *gc, Closure *closure, Value *args);
 Value *intrinsic_mul(GC *gc, Closure *closure, Value *args);
 Value *intrinsic_div(GC *gc, Closure *closure, Value *args);
 Value *intrinsic_divmod(GC *gc, Closure *closure, Value *args);
+Value *intrinsic_floor_div(GC *gc, Closure *closure, Value *args);
+Value *intrinsic_floor_mod(GC *gc, Closure *closure, Value *args);
 
 // Comparison intrinsics
 Value *intrinsic_eq(GC *gc, Closure *closure, Value *args);

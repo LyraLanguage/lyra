@@ -4,7 +4,7 @@
 
 [Reference index](index.md)
 
-Integer and float arithmetic. Operands must all be ints or all floats: there is no implicit conversion, so use [`float`](conversion.md#float) or [`int`](conversion.md#int) to convert. Floats are 64-bit (IEEE 754 double precision) and never NaN: an operation whose result would be NaN, such as [`inf`](#inf) minus [`inf`](#inf), panics. Infinities are allowed.
+Integer and float arithmetic. Operands must all be ints or all floats: there is no implicit conversion, so use [`float`](conversion.md#float) or [`int`](conversion.md#int) to convert. Ints are 64-bit, from -9223372036854775808 to 9223372036854775807, and wrap around on overflow. Floats are 64-bit (IEEE 754 double precision) and never NaN: an operation whose result would be NaN, such as [`inf`](#inf) minus [`inf`](#inf), panics. Infinities are allowed.
 
 <a id="inf"></a>
 
@@ -82,7 +82,7 @@ All operands must be ints or all floats; mixing them panics. Int arithmetic wrap
 
 Divide `x` by the rest of the numbers, always giving a float; alone, the reciprocal `1/x`.
 
-Ints are converted to float first, as in Python 3: `(/ 7 2)` is `3.5` and `(/ 4)` is `0.25`. Every int converts exactly. Mixing an int and a float panics, as do division by zero, a result that would be NaN ([`inf`](#inf) divided by [`inf`](#inf)) and `(/)`. For integer division use [`divmod`](#divmod).
+Ints are converted to float first: `(/ 7 2)` is `3.5` and `(/ 4)` is `0.25`. An int past 2^53 (9007199254740992) may be rounded by that, as in [`float`](conversion.md#float), so `(int (/ a b))` is not an exact division: use [`div`](#div) for that. Mixing an int and a float panics, as do division by zero, a result that would be NaN ([`inf`](#inf) divided by [`inf`](#inf)) and `(/)`.
 
 <a id="divmod"></a>
 
@@ -96,5 +96,33 @@ Ints are converted to float first, as in Python 3: `(/ 7 2)` is `3.5` and `(/ 4)
 
 Integer quotient and remainder of `a` by `b`, as the list `(quotient remainder)`.
 
-Floors, like Python's `divmod`: the quotient rounds toward negative infinity and the remainder takes the divisor's sign. `(divmod 17 5)` is `(3 2)`, `(divmod -7 2)` is `(-4 1)`. Division by zero panics. Overflow wraps, as in [`*`](#star): `(divmod -2147483648 -1)` is `(-2147483648 0)`.
+Floors, like Python's `divmod`: the quotient rounds toward negative infinity and the remainder takes the divisor's sign. `(divmod 17 5)` is `(3 2)`, `(divmod -7 2)` is `(-4 1)`. [`div`](#div) and [`mod`](#mod) give just one of the two. Division by zero panics. Overflow wraps, as in [`*`](#star): `(divmod -9223372036854775808 -1)` is `(-9223372036854775808 0)`.
+
+<a id="div"></a>
+
+## `div`
+
+*function*
+
+```lisp
+(div a b)
+```
+
+Integer quotient of `a` by `b`, rounded toward negative infinity.
+
+The first element of `(divmod a b)`: `(div 17 5)` is `3` and `(div -7 2)` is `-4`. Takes ints only and is exact, unlike [`/`](#slash), which gives a float. Division by zero panics. Overflow wraps, as in [`*`](#star): `(div -9223372036854775808 -1)` is `-9223372036854775808`.
+
+<a id="mod"></a>
+
+## `mod`
+
+*function*
+
+```lisp
+(mod a b)
+```
+
+Remainder of `a` divided by `b`, with the sign of `b`.
+
+The second element of `(divmod a b)`: `(mod 17 5)` is `2`, `(mod -7 2)` is `1` and `(mod 7 -2)` is `-1`. `a` equals `(+ (* b (div a b)) (mod a b))`. Takes ints only. A `b` of zero panics.
 

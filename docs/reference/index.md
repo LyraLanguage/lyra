@@ -9,7 +9,7 @@ Every built-in name: special forms, functions, macros, values and literals. From
 - [Definitions and control flow](definitions.md): Making functions and macros, binding names, and choosing what to evaluate.
 - [Quoting and templates](quoting.md): Code as data: [`quote`](quoting.md#quote), and [`quasiquote`](quoting.md#quasiquote) templates with [`unquote`](quoting.md#unquote) holes.
 - [Booleans and logic](logic.md): Truth values, the short-circuiting [`and`](logic.md#and) and [`or`](logic.md#or), and [`not`](logic.md#not). Only [`false`](logic.md#false) and [`nil`](lists.md#nil) are falsy; everything else, including `0` and `""`, is truthy.
-- [Arithmetic](arithmetic.md): Integer and float arithmetic. Operands must all be ints or all floats: there is no implicit conversion, so use [`float`](conversion.md#float) or [`int`](conversion.md#int) to convert. Floats are 64-bit (IEEE 754 double precision) and never NaN: an operation whose result would be NaN, such as [`inf`](arithmetic.md#inf) minus [`inf`](arithmetic.md#inf), panics. Infinities are allowed.
+- [Arithmetic](arithmetic.md): Integer and float arithmetic. Operands must all be ints or all floats: there is no implicit conversion, so use [`float`](conversion.md#float) or [`int`](conversion.md#int) to convert. Ints are 64-bit, from -9223372036854775808 to 9223372036854775807, and wrap around on overflow. Floats are 64-bit (IEEE 754 double precision) and never NaN: an operation whose result would be NaN, such as [`inf`](arithmetic.md#inf) minus [`inf`](arithmetic.md#inf), panics. Infinities are allowed.
 - [Equality and comparison](comparison.md): [`=`](comparison.md#eq) compares any two values; [`<`](comparison.md#lt), [`<=`](comparison.md#lt-eq), [`>`](comparison.md#gt) and [`>=`](comparison.md#gt-eq) order two numbers of the same type or two strings.
 - [Conversion](conversion.md): Turning one type into another. Conversions are named after the type they produce.
 - [Type predicates](predicates.md): Asking what type a value is. Each takes one value and returns [`true`](logic.md#true) or [`false`](logic.md#false).
@@ -54,6 +54,7 @@ Every built-in name: special forms, functions, macros, values and literals. From
 | [`dict`](dicts.md#dict) | special form | A dict built from `(key value)` pairs, both parts evaluated: `(dict ('a 1) ('b (+ 1 1)))`. |
 | [`difference`](dicts.md#difference) | function | The members of `s` that are in none of the other sets. |
 | [`dissoc`](dicts.md#dissoc) | function | A copy of dict `d` without `key`; `d` itself if `key` is absent. |
+| [`div`](arithmetic.md#div) | function | Integer quotient of `a` by `b`, rounded toward negative infinity. |
 | [`divmod`](arithmetic.md#divmod) | function | Integer quotient and remainder of `a` by `b`, as the list `(quotient remainder)`. |
 | [`doc`](meta.md#doc) | special form | Print the documentation of `name`: its kind, parameter list and description. |
 | [`ends-with`](strings.md#ends-with) | function | [`true`](logic.md#true) if string `s` ends with `suffix`. Every string ends with `""`. |
@@ -101,6 +102,7 @@ Every built-in name: special forms, functions, macros, values and literals. From
 | [`match`](definitions.md#match) | special form | Evaluate `expr` once, then run the first clause whose pattern matches it. |
 | [`members`](dicts.md#members) | function | A list of the members of set `s`, in no particular order. |
 | [`missing`](dicts.md#missing) | value | The value [`get`](dicts.md#get) returns for an absent key, and string functions return on failure. |
+| [`mod`](arithmetic.md#mod) | function | Remainder of `a` divided by `b`, with the sign of `b`. |
 | [`nil`](lists.md#nil) | literal | The empty list, `()`. With [`false`](logic.md#false), one of the only two falsy values. |
 | [`not`](logic.md#not) | function | [`true`](logic.md#true) if `x` is falsy ([`false`](logic.md#false) or [`nil`](lists.md#nil)), otherwise [`false`](logic.md#false). |
 | [`or`](logic.md#or) | special form | Evaluate operands left to right and return the first truthy one's value, else the last one's. |

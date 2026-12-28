@@ -26,7 +26,8 @@ const DocGroup doc_groups[] = {
      "everything else, including `0` and `\"\"`, is truthy."},
     {"arithmetic", "Arithmetic",
      "Integer and float arithmetic. Operands must all be ints or all floats: there is no implicit "
-     "conversion, so use `float` or `int` to convert. Floats are 64-bit (IEEE 754 double precision) and never NaN: an operation "
+     "conversion, so use `float` or `int` to convert. Ints are 64-bit, from -9223372036854775808 to "
+     "9223372036854775807, and wrap around on overflow. Floats are 64-bit (IEEE 754 double precision) and never NaN: an operation "
      "whose result would be NaN, such as `inf` minus `inf`, panics. Infinities are allowed."},
     {"comparison", "Equality and comparison",
      "`=` compares any two values; `<`, `<=`, `>` and `>=` order two numbers of the same type or two "
@@ -279,15 +280,29 @@ const BuiltinDoc builtin_docs[] = {
     {"/", "arithmetic", DOC_FUNCTION, "(/ x)\n(/ x *numbers)",
      "Divide `x` by the rest of the numbers, always giving a float; alone, the reciprocal `1/x`.\n"
      "\n"
-     "Ints are converted to float first, as in Python 3: `(/ 7 2)` is `3.5` and `(/ 4)` is `0.25`. "
-     "Every int converts exactly. Mixing an int and a float panics, as do "
-     "division by zero, a result that would be NaN (`inf` divided by `inf`) and `(/)`. For integer division use `divmod`."},
+     "Ints are converted to float first: `(/ 7 2)` is `3.5` and `(/ 4)` is `0.25`. "
+     "An int past 2^53 (9007199254740992) may be rounded by that, as in `float`, so `(int (/ a b))` is "
+     "not an exact division: use `div` for that. Mixing an int and a float panics, as do "
+     "division by zero, a result that would be NaN (`inf` divided by `inf`) and `(/)`."},
     {"divmod", "arithmetic", DOC_FUNCTION, "(divmod a b)",
      "Integer quotient and remainder of `a` by `b`, as the list `(quotient remainder)`.\n"
      "\n"
      "Floors, like Python's `divmod`: the quotient rounds toward negative infinity and the remainder "
-     "takes the divisor's sign. `(divmod 17 5)` is `(3 2)`, `(divmod -7 2)` is `(-4 1)`. Division by "
-     "zero panics. Overflow wraps, as in `*`: `(divmod -2147483648 -1)` is `(-2147483648 0)`."},
+     "takes the divisor's sign. `(divmod 17 5)` is `(3 2)`, `(divmod -7 2)` is `(-4 1)`. "
+     "`div` and `mod` give just one of the two. Division by "
+     "zero panics. Overflow wraps, as in `*`: `(divmod -9223372036854775808 -1)` is "
+     "`(-9223372036854775808 0)`."},
+    {"div", "arithmetic", DOC_FUNCTION, "(div a b)",
+     "Integer quotient of `a` by `b`, rounded toward negative infinity.\n"
+     "\n"
+     "The first element of `(divmod a b)`: `(div 17 5)` is `3` and `(div -7 2)` is `-4`. Takes ints only "
+     "and is exact, unlike `/`, which gives a float. Division by zero panics. Overflow wraps, as in `*`: "
+     "`(div -9223372036854775808 -1)` is `-9223372036854775808`."},
+    {"mod", "arithmetic", DOC_FUNCTION, "(mod a b)",
+     "Remainder of `a` divided by `b`, with the sign of `b`.\n"
+     "\n"
+     "The second element of `(divmod a b)`: `(mod 17 5)` is `2`, `(mod -7 2)` is `1` and `(mod 7 -2)` is "
+     "`-1`. `a` equals `(+ (* b (div a b)) (mod a b))`. Takes ints only. A `b` of zero panics."},
 
     // ---- Equality and comparison ----------------------------------------------
     {"=", "comparison", DOC_FUNCTION, "(= a b)",
@@ -339,8 +354,9 @@ const BuiltinDoc builtin_docs[] = {
     {"float", "conversion", DOC_FUNCTION, "(float x)",
      "Convert a number to a float.\n"
      "\n"
-     "Floats pass through. Every int converts exactly, since floats are 64-bit: "
-     "`(float 16777217)` is `16777217.0`. A non-number panics."},
+     "Floats pass through. An int converts exactly up to 2^53 (9007199254740992) either "
+     "side of zero. Past that it may fall between two floats and becomes the nearest, or the even one if "
+     "they are equally near: `(float 9007199254740993)` is `9007199254740992.0`. A non-number panics."},
     {"string", "conversion", DOC_FUNCTION, "(string *values)",
      "Convert each value to a string and concatenate the results.\n"
      "\n"
@@ -634,7 +650,7 @@ const BuiltinDoc builtin_docs[] = {
      "End the process with exit status `code` (default 0), after flushing output.\n"
      "\n"
      "Remaining forms are not evaluated and no final value is printed. In the REPL it ends the "
-     "session. A non-int code panics."},
+     "session. A code that isn't an int, or doesn't fit in 32 bits, panics."},
     {"command-line-args", "process", DOC_FUNCTION, "(command-line-args)",
      "A fresh list of strings: the script path, then the program's arguments.\n"
      "\n"
