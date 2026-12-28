@@ -21,10 +21,8 @@
 #include "panic/panic.h"
 #include "builtins/module.h"
 #include "types/repr.h"
-#include "panic/stack_guard.h"
 #include "types/eval_env.h"
 #include "types/list.h"
-#include "types/srcpos.h"
 
 Value *intrinsic_make_eval_env(GC *gc, Closure *closure, Value *args) {
     // (%make-eval-env) => a new evaluation context holding just the prelude
@@ -43,39 +41,6 @@ Value *intrinsic_make_eval_env(GC *gc, Closure *closure, Value *args) {
     return env;
 }
 
-// A copy of `form` with fresh cons cells all the way down (atoms shared), so
-// none of the caller's cells is ever evaluated as code. Evaluating a macro
-// call memoizes its expansion on the call's cons (Cons.expansion, #120);
-// without the copy, data the caller still holds would carry memos into a
-// later %eval of it (in another context, or after a redefinition).
-static Value *copy_code(GC *gc, Value *form) {
-    stack_guard_check();  // recursion depth follows the form's nesting
-    if (form->type != TYPE_CONS || is_nil(form)) {
-        return form;
-    }
-    Value *result = NULL;
-    Value *end = NULL;
-    // `form` keeps the rest of the original alive, `result` keeps `end` alive
-    size_t roots = gc_root_depth(gc);
-    GC_ROOT(gc, form);
-    GC_ROOT(gc, result);
-    for (; form->type == TYPE_CONS && !is_nil(form); form = list_tail(form)) {
-        Value *item = copy_code(gc, list_head(form));
-        Value *cell = gc_alloc_cons_value(gc, item, NIL);
-        srcpos_set(cell, srcpos_of(form));  // the copy keeps positions (#66)
-        if (result == NULL) {
-            result = cell;
-        } else {
-            end->data.as_cons->cdr = cell;
-        }
-        end = cell;
-    }
-    // A dotted tail (an atom) is shared like any other atom
-    end->data.as_cons->cdr = form;
-    gc_root_restore(gc, roots);
-    return result;
-}
-
 Value *intrinsic_eval(GC *gc, Closure *closure, Value *args) {
     (void)closure;
     // (%eval form env) => the value of `form`, evaluated at the top level of
@@ -92,5 +57,5 @@ Value *intrinsic_eval(GC *gc, Closure *closure, Value *args) {
     // In tail position, like a function body: the evaluator carries on with
     // `form` in the context's closure, without growing the C stack.
     // A context's top level, so the form may define names (#121).
-    return eval_top_level_tail(gc, env->data.as_eval_env, copy_code(gc, form));
+    return eval_top_level_tail(gc, env->data.as_eval_env, form);
 }
