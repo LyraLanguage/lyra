@@ -43,7 +43,7 @@ size_t gc_stats_threshold(size_t live, size_t ordinary);
 bool gc_stats_fixed_interval(void);
 bool gc_stats_collect_due(void);
 
-// gc_alloc_block_nocollect, before the malloc. Counts the allocation and
+// gc_alloc_block, before the malloc. Counts the allocation and
 // returns whether to time this malloc (one in 64).
 bool gc_stats_on_alloc(size_t size, GCObjectType type);
 void gc_stats_note_malloc(double seconds);

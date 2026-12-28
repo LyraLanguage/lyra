@@ -97,6 +97,13 @@ if(LYRA_GC_STATS)
     add_compile_definitions(LYRA_GC_STATS)
 endif()
 
+# One malloc per GC object instead of cells in blocks (src/gc/heap.h), for tools
+# that watch malloc: valgrind, or ASan's "allocated here, freed here" stacks.
+option(LYRA_GC_MALLOC "Give every GC object its own malloc (slow; for memory checkers)" OFF)
+if(LYRA_GC_MALLOC)
+    add_compile_definitions(LYRA_GC_MALLOC)
+endif()
+
 # libFuzzer targets (fuzz/README.md): clang only, in a build directory of
 # their own. Instruments every target, lyra_core included, with ASan, UBSan
 # and coverage, so this must precede add_library(lyra_core).

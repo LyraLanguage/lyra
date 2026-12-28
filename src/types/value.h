@@ -37,7 +37,7 @@ typedef enum CallableType{
     DERIVED_MACRO
 } CallableType;
 
-// Object types for GC (so we know how to free them properly)
+// Object types for GC (so we know how to trace and free them properly)
 typedef enum GCObjectType {
     GC_VALUE,
     GC_CONS,  // a list cell: a TYPE_CONS Value and its Cons
@@ -45,38 +45,41 @@ typedef enum GCObjectType {
     GC_CALLABLE,
     GC_VARIABLE,
     GC_UTSTRING,
-    GC_CHAMP_NODE  // a dict/set trie node (types/champ.h)
+    GC_CHAMP_NODE,  // a dict/set trie node (types/champ.h)
+    GC_FREE         // not an object: a free cell
 } GCObjectType;
 
-// GC object header. Lives immediately before the object it describes (one
-// malloc block), so an object's header is `(GCObject *)object - 1`.
-//
-// Layout constraint (gc/README.md, "Object layout"): on 64-bit targets the
-// header is exactly 32 bytes, and `expansion` and `source` sit in what would
-// otherwise be padding after `type`. They belong to a Value's source
-// position (types/srcpos.h, #66) and stay 0 in every other object. A field
-// added here must keep sizeof(GCObject) at 32 (gc.c asserts it), or every
-// object grows.
+// GC object header. Lives immediately before the object it describes, so an
+// object's header is `(GCObject *)object - 1`. Every object pays for it, so
+// it is kept to 8 bytes (heap.c asserts it; gc/README.md, "The header").
+// `expansion` and `source` belong to a Value's source position
+// (types/srcpos.h, #66) and stay 0 in every other object.
 typedef struct GCObject {
-    struct GCObject *next;
-    size_t size;
-    GCObjectType type;
-    uint32_t expansion;  // a Value's macro expansion id (srcpos.h); 0 if none
-    uint16_t source;     // a Value's source name id (srcpos.h); 0 if unnamed
+    uint8_t type;        // GCObjectType
     bool marked;
+    uint16_t source;     // a Value's source name id (srcpos.h); 0 if unnamed
+    uint32_t expansion;  // a Value's macro expansion id (srcpos.h); 0 if none
 #ifdef LYRA_GC_STATS
-    unsigned epoch;  // measurement only (gc_stats.h): collections completed when allocated
+    // Measurement only (gc_stats.h)
+    uint32_t epoch;  // collections completed when allocated
+    uint32_t size;   // bytes after the header
 #endif
 } GCObject;
 
+// Where the objects live (gc/heap.h)
+typedef struct GCHeap GCHeap;
+
 // GC state
 typedef struct GC {
-    GCObject *head;
+    GCHeap *heap;
     size_t num_objects;
     size_t max_objects;  // trigger GC when we hit this
     size_t gensym_counter;  // numbers gensym print names (G__0, G__1, ...)
     size_t uninterned_counter;  // serial in uninterned symbol keys (see symbol.h)
     UT_array *mark_stack;  // the mark phase's worklist of object pointers, kept between collections
+    Closure **tables;  // the closures that have a `defs` table (gc_note_table)
+    size_t table_count;
+    size_t table_capacity;
     void ***roots;  // the shadow stack: addresses of rooted C variables (gc.h)
     size_t root_count;
     size_t root_capacity;
