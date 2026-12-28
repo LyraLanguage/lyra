@@ -120,7 +120,7 @@ vcpkg's binary cache (`~/.cache/vcpkg/archives`) keeps built packages across run
 
 ## Waiting on commands
 
-A `PreToolUse` hook on every Bash and PowerShell call (`settings.json`, `bin/shell_guard.py`, #414) refuses a foreground command that sleeps 20 seconds or more or loops around a sleep, and any git command that waits for someone to type (`git add -p`, `git rebase -i`). The refusal says what to do instead. It reads commands only roughly, and any error of its own lets the command through. It runs `python`, so it does nothing on a machine without one by that name.
+A `PreToolUse` hook on every Bash, PowerShell and Monitor call (`settings.json`, `bin/shell_guard.py`, #414) refuses a foreground command that sleeps 20 seconds or more or loops around a sleep, and any git command that waits for someone to type (`git add -p`, `git rebase -i`). Monitor commands get only the git check, since they block nobody. The refusal says what to do instead. It reads commands only roughly, and any error of its own lets the command through. It runs `python`, so it does nothing on a machine without one by that name.
 
 ## File references on GitHub
 

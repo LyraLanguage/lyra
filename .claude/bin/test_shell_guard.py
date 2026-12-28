@@ -105,6 +105,63 @@ class Sleeping(unittest.TestCase):
             "Get-ChildItem | Where-Object { $_.Name -eq 'sleep' }",
         ], "PowerShell")
 
+    def test_scripts_given_to_a_shell_are_read(self):
+        self.check(shell_guard.SLEEP_MESSAGE, [
+            "timeout 118 bash -c 'until [ -f x ]; do sleep 5; done'; tail log",
+            'bash -c "sleep 60"',
+            "sh -ec 'sleep 60'",
+            "bash -o pipefail -c 'sleep 60'",
+            "timeout -k 5 100 bash -lc 'sleep 60'",
+            "timeout 100 sleep 60",
+            "for i in 1 2; do bash -c 'sleep 1'; done",
+        ])
+        self.check(shell_guard.SLEEP_MESSAGE, ['bash -c "while true; do sleep 1; done"'],
+                   "PowerShell")
+        self.check(None, [
+            "bash -c 'echo sleep 60'",
+            "bash -c 'sleep 5'",
+            "bash run.sh -c 'sleep 60'",
+            "bash -c 'sleep 60' &",
+            "grep -c 'sleep 60' log",
+        ])
+
+    def test_the_messages_own_command(self):
+        command = shell_guard.SLEEP_MESSAGE.split("`")[-2]
+        self.assertTrue(command.startswith("timeout "), command)
+        self.assertEqual(refused(command), shell_guard.SLEEP_MESSAGE)
+        self.assertIsNone(refused(command, background=True))
+
+    def test_backgrounded_groups_and_loops(self):
+        self.check(None, [
+            "(sleep 30; kill $p) &",
+            "( sleep 30 && kill $p ) >log 2>&1 & wait",
+            "{ sleep 30; kill $p; } &",
+            "while true; do date; sleep 5; done &",
+            "for i in 1 2; do sleep 30; done > log 2>&1 &\necho $!",
+            "(while true; do sleep 5; done) &",
+        ])
+        self.check(shell_guard.SLEEP_MESSAGE, [
+            "(sleep 30; kill $p)",
+            "(sleep 30); ls &",
+            "while true; do (date) & sleep 5; done",
+            "while true; do sleep 5; done; ls &",
+            "sleep 30; (ls) &",
+            "case $x in a) sleep 30 ;; esac; ls &",
+        ])
+
+    def test_monitor_may_sleep_but_not_prompt(self):
+        self.assertIsNone(refused("while true; do date; sleep 30; done", "Monitor"))
+        self.assertEqual(refused("git add -p", "Monitor"), shell_guard.GIT_MESSAGE)
+
+    def test_the_cheap_look_keeps_what_could_be_refused(self):
+        for command in ["sleep 1", "Start-Sleep 1", "git add -p", "git add -up", "git add -i",
+                        "git add --patch", "git rebase --interactive", "git commit -qp"]:
+            data = json.dumps({"tool_input": {"command": command}}).encode()
+            self.assertTrue(shell_guard.may_refuse(data), command)
+        for command in ["ls -la", "git status --short", "git log --oneline -5", "git add -A"]:
+            data = json.dumps({"tool_input": {"command": command}}).encode()
+            self.assertFalse(shell_guard.may_refuse(data), command)
+
     def test_background_commands_may_sleep(self):
         self.assertIsNone(refused("sleep 600", background=True))
         self.assertIsNone(refused("until [ -f x ]; do sleep 5; done", background=True))
@@ -119,7 +176,8 @@ class Git(unittest.TestCase):
             "git rebase --interactive main", "git -C ../x rebase -i main",
             "git -c core.x=y add -p", "git --no-pager add -p", "git reset -p",
             "git restore --patch .", "git stash -p", "git stash push -p",
-            "git commit -p -m x", "ls && git add -p",
+            "git commit -p -m x", "ls && git add -p", "bash -c 'git add -p'", "timeout 60 git add -p",
+            "echo y || git add -p", "echo y | git rebase -i main",
         ]:
             for tool in ("Bash", "PowerShell"):
                 with self.subTest(command=command, tool=tool):
@@ -136,6 +194,8 @@ class Git(unittest.TestCase):
             "GIT_SEQUENCE_EDITOR=: git rebase -i --autosquash main",
             "git -c sequence.editor=: rebase -i main",
             "echo git add -p", "gh issue create --title 'git add -p hangs'",
+            "printf 'y\\n' | git add -p f", "git add -p f < answers", "git add -p f <<<y",
+            "git checkout -p <<'EOF'\ny\nEOF",
             "python comment.py - <<'EOF'\ngit rebase -i\nEOF",
         ]:
             with self.subTest(command=command):
@@ -148,7 +208,7 @@ class AsHook(unittest.TestCase):
     def run_hook(self, stdin, project=ROOT):
         with open(os.path.join(ROOT, ".claude", "settings.json"), encoding="utf-8") as f:
             [entry] = json.load(f)["hooks"]["PreToolUse"]
-        self.assertEqual(entry["matcher"], "Bash|PowerShell")
+        self.assertEqual(entry["matcher"], "Bash|PowerShell|Monitor")
         [hook] = entry["hooks"]
         args = [a.replace("${CLAUDE_PROJECT_DIR}", project) for a in hook["args"]]
         with tempfile.TemporaryDirectory() as cwd:
@@ -170,9 +230,9 @@ class AsHook(unittest.TestCase):
         self.assertEqual(self.run_hook(self.event("ls")), "")
 
     def test_its_own_errors_let_the_command_through(self):
-        for stdin in (b"", b"not json", b"[]", b'{"tool_name": "Bash"}',
-                      b'{"tool_name": "Bash", "tool_input": {"command": 3}}',
-                      self.event("$(" * 100000)):
+        for stdin in (b"sleep", b'["sleep"]', b'{"tool_name": "sleep"}',
+                      b'{"tool_name": "Bash", "tool_input": {"command": 3, "x": "sleep"}}',
+                      self.event("sleep 60; " + "$(" * 100000)):
             with self.subTest(stdin=stdin[:60]):
                 self.assertEqual(self.run_hook(stdin), "")
 

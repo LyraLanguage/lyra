@@ -2,15 +2,16 @@
 
 Refused, with a reason the agent reads:
   - in a foreground command, a sleep of 20 seconds or more, or a loop around
-    a sleep;
+    a sleep, also inside `bash -c '...'`;
   - a git command that waits for someone to type (`git add -p`, `rebase -i`).
 
 It's a nudge, not a security boundary: it reads enough shell to tell a command
 from a word in a string, heredoc or comment, and misses exotic spellings
-(`bash -c "..."`, `[Threading.Thread]::Sleep`). It runs before every shell
+(`eval`, `[Threading.Thread]::Sleep`). The Monitor tool may sleep and loop,
+as it blocks nobody, but its git commands are checked too. It runs before every shell
 command, so any error of its own lets the command through, and it imports
-json and re only for a command that mentions sleep or git: they cost more than
-the rest of its startup.
+json and re only for a command that mentions sleep, or git and a flag that
+could prompt: they cost more than the rest of its startup.
 
 Input: the hook's JSON on stdin. Output: a deny decision, or nothing.
 """
@@ -23,8 +24,8 @@ SLEEP_MESSAGE = (
     "Don't sleep or poll in the foreground: start a long command (build, tests) with "
     "run_in_background, then end your turn or do other work, and you'll be woken when it "
     "exits. For CI, run `gh pr checks N --watch` that way. For a condition with no command "
-    "of its own, run one background command that loops until it's true, with a time limit "
-    "(`timeout 600 bash -c 'until [ -f FILE ]; do sleep 5; done'`)."
+    "of its own, pass run_in_background with a loop that has a time limit: "
+    "`timeout 600 bash -c 'until [ -f FILE ]; do sleep 5; done'`."
 )
 GIT_MESSAGE = (
     "This git command waits for someone to type, and nobody will, so the shell would hang. "
@@ -45,7 +46,9 @@ class Scanner:
         self.ps = powershell
         self.escape = "`" if powershell else "\\"
         self.i = 0
-        self.found = []
+        self.found = []    # [words, ending]
+        self.opens = []    # where each open group or loop starts in `found`
+        self.closed = None  # where the group or loop just closed started
 
     def scan(self, closer=""):
         """Scan up to the end, or past the `)` that closes a `$(`."""
@@ -61,8 +64,14 @@ class Scanner:
             nonlocal words
             end_word()
             if words or ending in ("{", "}"):
-                self.found.append((words, ending))
+                start = len(self.found)
+                self.found.append([words, ending])
+                if not self.ps:
+                    self.track_group(words, start)
                 words = []
+            if ending == "&" and not self.ps and self.closed is not None:
+                for entry in self.found[self.closed:]:
+                    entry[1] = "&"  # `(...) &`, `done &`: all of it is in the background
 
         while self.i < len(text):
             c, rest = text[self.i], text[self.i:self.i + 3]
@@ -99,12 +108,14 @@ class Scanner:
                 self.i = len(text) if end < 0 else end
             elif not self.ps and rest == "<<<":
                 end_word()
+                words.append("<")  # input is supplied
                 self.i += 3
             elif not self.ps and rest[:2] == "<<":
                 m = re.compile(r"<<(-?)[ \t]*\\?(['\"]?)([A-Za-z_]\w*)\2").match(text, self.i)
                 if m:
                     heredocs.append((m.group(3), m.group(1) == "-"))
                 end_word()
+                words.append("<")
                 self.i = m.end() if m else self.i + 2
             elif c == "\n":
                 end_command(";")
@@ -125,13 +136,16 @@ class Scanner:
             elif c == "(":
                 depth += 1
                 end_command(c)
+                self.opens.append(len(self.found))
                 self.i += 1
             elif c == ")":
                 end_command(c)
                 self.i += 1
                 if depth == 0 and closer:
                     return
-                depth -= 1
+                if depth > 0:  # not a `case` pattern's
+                    depth -= 1
+                    self.closed = self.opens.pop() if self.opens else None
             elif self.ps and c in "{}":
                 end_command(c)
                 self.i += 1
@@ -139,6 +153,19 @@ class Scanner:
                 word = (word or "") + c
                 self.i += 1
         end_command("")
+
+    def track_group(self, words, start):
+        """Follow bash's `{ }` and loops through the command at `found[start]`."""
+        if words[0] in ("}", "done"):
+            self.closed = self.opens.pop() if self.opens else None
+            return
+        if words[0][:1] not in "<>" and not words[0][1:2] == ">":  # not a redirection
+            self.closed = None
+        for word in words:
+            if word in ("{", "while", "until", "for", "select"):
+                self.opens.append(start)
+            elif word not in PREFIXES:
+                return
 
     def double_quoted(self):
         text, out = self.text, []
@@ -172,15 +199,45 @@ PREFIXES = {"do", "then", "else", "elif", "if", "while", "until", "!", "{", "tim
             "command", "exec"}
 
 
+def scan(text, powershell):
+    scanner = Scanner(text, powershell)
+    scanner.scan()
+    return scanner.found
+
+
 def split_command(words):
     """(leading keywords and assignments, the command's name, its arguments)."""
     i = 0
-    while i < len(words) and (words[i] in PREFIXES or re.match(r"[A-Za-z_]\w*=", words[i])):
-        i += 1
-    if i == len(words):
-        return words, "", []
-    name = words[i].replace("\\", "/").rsplit("/", 1)[-1]
-    return words[:i], name[:-4] if name.lower().endswith(".exe") else name, words[i + 1:]
+    while i < len(words):
+        if words[i] in PREFIXES or re.match(r"[A-Za-z_]\w*=", words[i]):
+            i += 1
+            continue
+        name = words[i].replace("\\", "/").rsplit("/", 1)[-1]
+        if name.lower().endswith(".exe"):
+            name = name[:-4]
+        if name != "timeout":
+            return words[:i], name, words[i + 1:]
+        i += 1  # go on to the command that `timeout` runs
+        while i < len(words) and words[i].startswith("-"):
+            i += 2 if words[i] in ("-k", "-s", "--kill-after", "--signal") else 1
+        i += 1  # the duration
+    return words, "", []
+
+
+def inner_script(name, args):
+    """The script of a `bash -c SCRIPT`, or None."""
+    if name not in ("bash", "sh", "zsh", "dash"):
+        return None
+    command_flag = value = False
+    for arg in args:
+        if value:
+            value = False
+        elif arg.startswith(("-", "+")):
+            value = not arg.startswith("--") and arg.endswith("o")  # -o pipefail
+            command_flag = command_flag or (not arg.startswith("--") and "c" in arg)
+        else:
+            return arg if command_flag else None
+    return None
 
 
 def seconds(args, powershell):
@@ -197,7 +254,7 @@ def seconds(args, powershell):
     return total
 
 
-def waits_on_sleep(commands, powershell):
+def waits_on_sleep(commands, powershell, in_loop=False):
     loops = 0          # bash: open while/until/for
     blocks = []        # PowerShell: one entry per open brace, True for a loop's body
     pending = ""       # PowerShell: loop keyword still waiting for its brace
@@ -215,11 +272,15 @@ def waits_on_sleep(commands, powershell):
                 closed_do = False
         else:
             loops += sum(w in ("while", "until", "for") for w in prefix + [name])
-        if is_sleep and not (ending == "&" and not powershell):
-            if loops > 0 or any(b == "loop" or b == "do" for b in blocks):
+        looping = in_loop or loops > 0 or "loop" in blocks or "do" in blocks
+        script = inner_script(name, args)
+        if ending == "&" and not powershell:
+            pass  # backgrounded by the shell: nothing waits for it
+        elif is_sleep:
+            if looping or seconds(args, powershell) >= LIMIT:
                 return True
-            if seconds(args, powershell) >= LIMIT:
-                return True
+        elif script is not None and waits_on_sleep(scan(script, False), False, looping):
+            return True
         if powershell and ending == "{":
             blocks.append("do" if pending == "do" else "loop" if pending else "")
             pending = ""
@@ -242,7 +303,8 @@ PROMPTING = {
 }
 
 
-def git_prompts(prefix, args, commands_env):
+def git_prompts(prefix, args, commands_env, fed):
+    """`fed`: input is piped or redirected to the command, so it can answer."""
     i = 0
     while i < len(args) and args[i].startswith("-"):
         if args[i] == "-c" and args[i + 1:i + 2] and args[i + 1].startswith("sequence.editor="):
@@ -256,6 +318,8 @@ def git_prompts(prefix, args, commands_env):
         return False  # `git stash show -p` is a diff
     if sub == "rebase" and (commands_env or any(w.startswith("GIT_SEQUENCE_EDITOR=")
                                                  for w in prefix)):
+        return False
+    if fed and sub != "rebase":  # rebase -i opens an editor, whatever stdin is
         return False
     skip = False
     for arg in rest:
@@ -275,30 +339,53 @@ def git_prompts(prefix, args, commands_env):
     return False
 
 
+def prompting_git(text, powershell, editor_set=False):
+    piped = False
+    for words, ending in scan(text, powershell):
+        prefix, name, args = split_command(words)
+        if name == "export" and any(a.startswith("GIT_SEQUENCE_EDITOR=") for a in args):
+            editor_set = True
+        fed = piped or any(a.startswith("<") for a in args)
+        if name == "git" and git_prompts(prefix, args, editor_set, fed):
+            return True
+        script = inner_script(name, args)
+        if script is not None and prompting_git(script, False, editor_set):
+            return True
+        piped = ending == "|"
+    return False
+
+
 def refusal(tool_name, tool_input):
     """The reason to refuse the call, or None to let it through."""
     global re
     import re
     powershell = tool_name == "PowerShell"
-    scanner = Scanner(tool_input["command"], powershell)
-    scanner.scan()
-    editor_set = "GIT_SEQUENCE_EDITOR" in tool_input["command"] and powershell
-    for words, _ in scanner.found:
-        prefix, name, args = split_command(words)
-        if name == "export" and any(a.startswith("GIT_SEQUENCE_EDITOR=") for a in args):
-            editor_set = True
-        if name == "git" and git_prompts(prefix, args, editor_set):
-            return GIT_MESSAGE
-    if not tool_input.get("run_in_background") and waits_on_sleep(scanner.found, powershell):
+    command = tool_input["command"]
+    if prompting_git(command, powershell, powershell and "GIT_SEQUENCE_EDITOR" in command):
+        return GIT_MESSAGE
+    if tool_name == "Monitor" or tool_input.get("run_in_background"):
+        return None
+    if waits_on_sleep(scan(command, powershell), powershell):
         return SLEEP_MESSAGE
     return None
+
+
+def may_refuse(data):
+    """A cheap look at the raw input, to skip the imports for most commands."""
+    low = data.lower()
+    if b"sleep" in low:
+        return True
+    return b"git" in low and (
+        b"--patch" in low or b"--interactive" in low
+        # A short option cluster holding p or i: -p, -i, -up, -qp.
+        or any(w[:1] == b"-" and w[1:2] != b"-" and (b"p" in w or b"i" in w)
+               for w in low.split()))
 
 
 def main():
     try:
         data = sys.stdin.buffer.read()
-        low = data.lower()
-        if b"sleep" not in low and b"git" not in low:
+        if not may_refuse(data):
             return
         import json
         event = json.loads(data)
