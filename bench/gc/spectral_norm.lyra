@@ -5,7 +5,7 @@
 # differ from a library sqrt in the last digit or two.
 (define n 60)
 
-(fn half (x) (car (divmod x 2)))
+(fn half (x) (div x 2))
 
 (fn a (i j)
   (/ 1.0 (float (+ (half (* (+ i j) (+ i j 1))) i 1))))

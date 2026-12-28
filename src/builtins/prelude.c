@@ -94,6 +94,8 @@ void prelude(GC *gc, Closure *closure) {
     define_intrinsic_function(gc, closure, "*", &intrinsic_mul);
     define_intrinsic_function(gc, closure, "/", &intrinsic_div);
     define_intrinsic_function(gc, closure, "divmod", &intrinsic_divmod);
+    define_intrinsic_function(gc, closure, "div", &intrinsic_floor_div);
+    define_intrinsic_function(gc, closure, "mod", &intrinsic_floor_mod);
 
     // Comparison operators
     define_intrinsic_function(gc, closure, "=", &intrinsic_eq);
