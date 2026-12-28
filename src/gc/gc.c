@@ -17,6 +17,7 @@
 #include "builtins/intrinsics.h"
 #include "eval/closure.h"
 #include "gc/gc_stats.h"
+#include <assert.h>
 
 // Source positions live in padding (types/srcpos.h, #66): Value.pos between
 // `type` and `data`, and GCObject.expansion/.source after the header's
@@ -87,6 +88,13 @@ static GCObject *header_of(void *p) {
     return (GCObject *)p - 1;
 }
 
+// A list cell is one GC object (GC_CONS): the TYPE_CONS Value and, after it,
+// the Cons its data points at. The Cons has no header of its own.
+typedef struct {
+    Value value;  // first, so the cell's header is the Value's header
+    Cons cons;
+} ConsCell;
+
 // Collect if the heap has grown past the threshold (always, in stress mode).
 // Every allocation comes through here first, so this is the only place a
 // collection starts during evaluation.
@@ -147,7 +155,6 @@ static void *gc_alloc_block(GC *gc, size_t size, GCObjectType type) {
 // Whether a Value of `type` holds a GC object pointer in its data.
 static bool value_type_has_pointer(ValueType type) {
     switch (type) {
-        case TYPE_CONS:
         case TYPE_STRING:
         case TYPE_SYMBOL:
         case TYPE_VARIADIC_MARKER:
@@ -164,6 +171,7 @@ static bool value_type_has_pointer(ValueType type) {
 
 // Allocate a new Value through the GC
 Value *gc_alloc_value(GC *gc, ValueType type, ValueData data) {
+    assert(type != TYPE_CONS);  // a cell owns its Cons: gc_alloc_cons_value
     // Every pointer member of ValueData is an object pointer at offset 0, so
     // rooting the union through one of them protects whichever it holds.
     size_t roots = gc_root_depth(gc);
@@ -180,25 +188,14 @@ Value *gc_alloc_cons_value(GC *gc, Value *car, Value *cdr) {
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, car);
     GC_ROOT(gc, cdr);
-    gc_maybe_collect(gc);
+    ConsCell *cell = gc_alloc_block(gc, sizeof(ConsCell), GC_CONS);
     gc_root_restore(gc, roots);
-    Cons *cons = gc_alloc_block_nocollect(gc, sizeof(Cons), GC_CONS);
-    cons->car = car;
-    cons->cdr = cdr;
-    Value *value = gc_alloc_block_nocollect(gc, sizeof(Value), GC_VALUE);
     GC_STATS_VALUE_TYPE(TYPE_CONS);
-    value->type = TYPE_CONS;
-    value->data.as_cons = cons;
-    return value;
-}
-
-Cons *gc_alloc_cons(GC *gc) {
-    Cons *cons = gc_alloc_block(gc, sizeof(Cons), GC_CONS);
-    // Start as (nil . nil) so a cons whose car is still being computed when
-    // a panic unwinds never holds garbage pointers.
-    cons->car = NIL;
-    cons->cdr = NIL;
-    return cons;
+    cell->cons.car = car;
+    cell->cons.cdr = cdr;
+    cell->value.type = TYPE_CONS;
+    cell->value.data.as_cons = &cell->cons;
+    return &cell->value;
 }
 
 Closure *gc_alloc_closure(GC *gc, size_t capacity) {
@@ -280,9 +277,6 @@ static void gc_trace(GC *gc, void *obj, GCObjectType type) {
         case GC_VALUE: {
             Value *value = obj;
             switch (value->type) {
-                case TYPE_CONS:
-                    push_object(gc, value->data.as_cons);
-                    break;
                 case TYPE_STRING:
                     push_object(gc, value->data.as_string);
                     break;
@@ -309,9 +303,9 @@ static void gc_trace(GC *gc, void *obj, GCObjectType type) {
         case GC_CONS: {
             // cdr first: the stack is LIFO, so the car (usually small) is
             // traced next and a long list's spine doesn't pile up on the stack.
-            Cons *cons = obj;
-            push_value(gc, cons->cdr);
-            push_value(gc, cons->car);
+            ConsCell *cell = obj;
+            push_value(gc, cell->cons.cdr);
+            push_value(gc, cell->cons.car);
             break;
         }
         case GC_CLOSURE: {
