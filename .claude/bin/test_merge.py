@@ -4,6 +4,8 @@ No network. The History tests run git in a throwaway repo (skipped without git).
 Run: python .claude/bin/test_merge.py
 """
 
+import contextlib
+import io
 import os
 import shutil
 import subprocess
@@ -203,7 +205,7 @@ class Others(unittest.TestCase):
         self.assertEqual([p.split(" changes")[0] for p in problems],
                          ["#9 (merged since the review)", "#2 (ready-to-merge)", "#3 (in the queue)"])
         self.assertIn("--overlap-ok 2", problems[1])
-        self.assertEqual(out, "note: open PR #4 changes the same files: a.c")  # can't merge yet
+        self.assertEqual(out, "note: #4 (open) changes the same files: a.c")  # can't merge yet
 
         _, problems = self.before(prs, files, merged=[("9", ["a.c"])], ok=["9", "3"])
         self.assertEqual(len(problems), 1)
@@ -215,6 +217,73 @@ class Others(unittest.TestCase):
 
     def test_queueing_is_silent_without_an_overlap(self):
         self.assertEqual(self.before([listed(2, queued=True)], {1: ["a.c"], 2: ["b.c"]}), ("", []))
+
+
+    def test_architecture_alone_is_noted_and_not_refused(self):
+        prs, arch = [listed(2, queued=True), listed(3, queued=True)], "ARCHITECTURE.md"
+        files = {1: [arch, "a.c"], 2: [arch], 3: [arch, "a.c"]}
+        out, problems = self.before(prs, files, merged=[("9", [arch])])
+        self.assertEqual(out.count("note:"), 2)
+        self.assertEqual([p[:2] for p in problems], ["#3"])
+        self.assertNotIn("#2", self.after(prs, files))
+
+
+class Main(unittest.TestCase):
+    """The whole command, with git, GitHub and the board replaced."""
+
+    def run_main(self, *argv, tier="mechanical", state="OPEN", overlap=()):
+        info = pr(id="PR_1", number=1, title="T", url="u", headRefOid="abc", state=state,
+                  labels=labels(f"tier: {tier}"), closingIssuesReferences=[])
+        answers = {merge.QUEUE_STATE: {"node": {"isMergeQueueEnabled": True, "isInMergeQueue": False}},
+                   merge.OPEN_PRS: {"repository": {"pullRequests": {"nodes": [listed(n, queued=True) for n in overlap]}}}}
+        self.calls = []
+
+        def note(name, result=None):
+            return lambda *a, **kw: (self.calls.append(name), result)[1]
+
+        patches = dict(gh_json=lambda *a: info, graphql=lambda q, **kw: answers[q], enqueue=note("enqueue", 1),
+                       refresh_token=note("token"), setup_stdout=note("stdout"), check_origin=note("origin"),
+                       git=note("git", ""), fetch_problems=lambda *a: [], history_problems=lambda *a, **kw: ([], "abc"),
+                       merged_since=lambda *a, **kw: [], changed_files=lambda n: {"a.c"}, api_list=lambda path: [],
+                       auto_merge_tree=lambda *a, **kw: "tree", move_to_done=note("board"),
+                       report_after_merge=note("report"))
+        with mock.patch.multiple(merge, **patches), mock.patch.object(sys, "argv", ["merge.py", "1", *argv]), \
+                contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(out):
+            try:
+                merge.main()
+                status = 0
+            except SystemExit as e:
+                status = e.code
+        return status, out.getvalue()
+
+    def test_mechanical_pr_is_queued(self):
+        self.assertEqual(self.run_main("--sha", "abc")[0], 0)
+        self.assertIn("enqueue", self.calls)
+
+    def test_dry_run_passes_a_pr_that_waits_for_ysanne_and_a_real_run_refuses_it(self):
+        for tier in ("specified", "design"):
+            status, out = self.run_main("--sha", "abc", "--dry-run", tier=tier)
+            self.assertEqual(status, 0, out)
+            self.assertIn("waits only for Ysanne", out)
+            self.assertNotIn("enqueue", self.calls)
+            status, out = self.run_main("--sha", "abc", tier=tier)
+            self.assertEqual(status, 1)
+            self.assertIn("--allow-tier", out)
+            self.assertNotIn("enqueue", self.calls)
+
+    def test_overlap_refuses_until_settled(self):
+        for extra in ((), ("--dry-run",)):
+            status, out = self.run_main("--sha", "abc", *extra, overlap=[2])
+            self.assertEqual(status, 1)
+            self.assertIn("--overlap-ok 2", out)
+            self.assertNotIn("enqueue", self.calls)
+        self.assertEqual(self.run_main("--sha", "abc", "--overlap-ok", "#2", overlap=[2])[0], 0)
+        self.assertIn("enqueue", self.calls)
+
+    def test_after_merge_names_affected_prs_before_the_board(self):
+        self.assertEqual(self.run_main("--after-merge", state="MERGED")[0], 0)
+        self.assertEqual(self.calls[-2:], ["report", "board"])
+        self.assertNotIn("enqueue", self.calls)
 
 
 class Queue(unittest.TestCase):
