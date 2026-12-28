@@ -7,7 +7,7 @@
 - The parser is the deliberate exception: its tokens are plain `malloc`'d `UT_string`s, freed with `free_token`, because they never outlive a parse (see [../reader/README.md](../reader/README.md)).
 
 ## The rooting rule
-Any allocation may collect: every allocator goes through `gc_maybe_collect`, which collects once the heap reaches the threshold (twice the live set after the last collection). So:
+Any allocation may collect: every allocator goes through `gc_maybe_collect`, which collects once the heap reaches the threshold (four times the live set after the last collection, `GC_GROWTH`). So:
 
 **A GC object that a C frame still uses after a call that may allocate must be reachable from a root at that call.** "May allocate" covers any allocator, `eval_s_expr`/`call`, `repr`, `parse`, `set_var`, and anything that calls one of them.
 

@@ -166,7 +166,7 @@ def sweep_report(results, label):
     ws = list(results)
     lines = [f"### {label}: collection threshold sweep", "",
              "Rows: growth factor x minimum objects (the next collection runs when the heap reaches "
-             "max(growth x live, minimum)); 2 x 1,000 is the current policy. Cells: wall time / peak "
+             "max(growth x live, minimum)); 4 x 1,000 is the current policy. Cells: wall time / peak "
              "memory of the process / collections. Instrumented build with the survival walk off.", ""]
     lines.append("| growth x min | " + " | ".join(ws) + " |")
     lines.append("|---|" + "---|" * len(ws))
@@ -175,7 +175,7 @@ def sweep_report(results, label):
         for w in ws:
             d = results[w][f"{g}/{m}"]
             cells.append(f"{d['wall_s']:.2f} s / {d['peak_bytes'] / 1e6:.0f} MB / {d['collections']:,}")
-        mark = " **(current)**" if (g, m) == (2, 1_000) else ""
+        mark = " **(current)**" if (g, m) == (4, 1_000) else ""
         lines.append(f"| {g} x {m:,}{mark} | " + " | ".join(cells) + " |")
     return "\n".join(lines)
 
@@ -196,7 +196,7 @@ def survival(d, age=1):
 
 def report(results, label):
     lines = [f"### {label}", ""]
-    lines.append("Collecting at the ordinary threshold (2x the last live set). Wall time and peak memory "
+    lines.append("Collecting at the ordinary threshold (4x the last live set). Wall time and peak memory "
                  "are from the plain build; the rest from the instrumented one, whose GC share excludes "
                  "its own bookkeeping.")
     lines.append("")
