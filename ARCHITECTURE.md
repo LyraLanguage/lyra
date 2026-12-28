@@ -67,6 +67,7 @@ Where things are tested:
 | `test_dict.c` | SipHash vectors, value hashing, CHAMP persistence, collisions and `champ_validate`, dict and set intrinsics |
 | `test_list.c` | list operations from C |
 | `test_gc_heap.c` | the GC's heap: random allocations of every size, memory after a peak, closures' tables, and that freed objects are poisoned, quarantined and reported when marked or written |
+| `gc/` | a GC bug the collector detects ends the process at once, on Windows too |
 | `test_doc.c` | the doc table against the bindings, lookup, `(doc ...)`, wrapping, `--all`, Markdown |
 | `test_cli.c` | `cli_parse`, `(command-line-args)`, `exit` |
 | `test_platform_console.c` | the Windows console code page |

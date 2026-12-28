@@ -113,6 +113,11 @@ struct GCHeap {
 
 // ---- Functions ---------------------------------------------------------------
 
+// Print a message and a newline on stderr and abort. Every deliberate abort in
+// gc/ goes through here: a plain abort() in a Windows Debug build waits on a
+// message box, in any program that hasn't turned it off.
+_Noreturn void gc_abort(const char *format, ...);
+
 GCHeap *gc_heap_new(void);
 
 // Free every unmarked object and unmark the others. Returns how many were freed.

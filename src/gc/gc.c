@@ -3,10 +3,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #ifndef utarray_oom
-#define utarray_oom() do { \
-        fputs("lyra: out of memory growing the GC mark stack\n", stderr); \
-        abort(); \
-    } while (0)
+#define utarray_oom() gc_abort("lyra: out of memory growing the GC mark stack")
 #endif
 
 #include "gc/gc.h"
@@ -18,7 +15,6 @@
 #include "builtins/intrinsics.h"
 #include "eval/closure.h"
 #include "gc/gc_stats.h"
-#include <assert.h>
 
 // A Value's source position (types/srcpos.h, #66) lives in padding on 64-bit
 // targets: Value.pos sits between `type` and `data`. This check keeps it so: a
@@ -68,8 +64,7 @@ void gc_root_grow(GC *gc) {
     size_t capacity = gc->root_capacity ? gc->root_capacity * 2 : GC_INITIAL_ROOTS;
     void ***grown = realloc(gc->roots, capacity * sizeof *grown);
     if (!grown) {
-        fputs("lyra: out of memory growing the GC shadow stack\n", stderr);
-        abort();
+        gc_abort("lyra: out of memory growing the GC shadow stack");
     }
     gc->roots = grown;
     gc->root_capacity = capacity;
@@ -154,7 +149,7 @@ static bool value_type_has_pointer(ValueType type) {
 
 // Allocate a new Value through the GC
 Value *gc_alloc_value(GC *gc, ValueType type, ValueData data) {
-    assert(type != TYPE_CONS);  // a cell owns its Cons: gc_alloc_cons_value
+    if (type == TYPE_CONS) gc_abort("lyra: GC bug: a list cell owns its Cons, so use gc_alloc_cons_value");
     // Every pointer member of ValueData is an object pointer at offset 0, so
     // rooting the union through one of them protects whichever it holds.
     size_t roots = gc_root_depth(gc);
@@ -338,8 +333,7 @@ static void gc_trace(GC *gc, void *obj, GCObjectType type) {
             // Something reachable points to an object that was already freed:
             // it was unreachable at an earlier collection, so a root or a
             // case above is missing.
-            fprintf(stderr, "lyra: GC bug: freed object %p is still in use\n", obj);
-            abort();
+            gc_abort("lyra: GC bug: freed object %p is still in use", obj);
     }
 }
 
@@ -363,8 +357,7 @@ void gc_note_table(GC *gc, Closure *closure) {
         size_t capacity = gc->table_capacity ? gc->table_capacity * 2 : GC_INITIAL_TABLES;
         Closure **grown = realloc(gc->tables, capacity * sizeof *grown);
         if (!grown) {
-            fputs("lyra: out of memory growing the GC's list of tables\n", stderr);
-            abort();
+            gc_abort("lyra: out of memory growing the GC's list of tables");
         }
         gc->tables = grown;
         gc->table_capacity = capacity;
