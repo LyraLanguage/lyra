@@ -118,9 +118,10 @@ deadline=$(($(date +%s) + seconds))
 # diagnostics (libFuzzer keeps its own report on a copy of stderr); --repro
 # shows them.
 worker() {
-    local status=0 left
+    local status=0 left start
     while left=$((deadline - $(date +%s))); [ "$left" -gt 0 ]; do
         status=0
+        start=$(date +%s)
         "$bin" "$state/corpus" "$seeds" -dict="$root/fuzz/lyra.dict" \
             -max_total_time="$left" -timeout=10 -max_len=4096 -close_fd_mask=2 \
             -artifact_prefix="$state/artifacts/" -print_final_stats=1 "$@" || status=$?
@@ -128,8 +129,11 @@ worker() {
         # Failing again at once means a corpus or seed input fails, or the
         # same shallow bug was found again: stop rather than save artifacts
         # for it over and over.
-        if [ $((deadline - $(date +%s))) -gt $((left - 5)) ]; then
-            echo "run.sh: failed within 5s of starting: a corpus input fails, or the same bug was found again at once (see above)" >&2
+        # With under 5s left there was no restart to give up on, so say
+        # nothing: the artifact list below reports what was found.
+        if [ $(($(date +%s) - start)) -lt 5 ]; then
+            [ "$left" -lt 5 ] ||
+                echo "run.sh: failed within 5s of starting: a corpus input fails, or the same bug was found again at once (see above)" >&2
             break
         fi
     done
