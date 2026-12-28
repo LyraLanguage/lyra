@@ -23,6 +23,7 @@
 #include "types/int.h"
 #include "types/symbol.h"
 #include "types/champ.h"
+#include "test_support.h"
 
 // ---- Helpers ----------------------------------------------------------------
 
@@ -753,7 +754,6 @@ END_TEST
 #else
 #define BIG_DICT 3000
 #endif
-#include "test_support.h"
 
 START_TEST(test_deep_dict_from_lyra)
 {
