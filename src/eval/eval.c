@@ -534,17 +534,6 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
                 srcpos_current = srcpos_of(expr);
             }
 
-            // A derived-macro call, expanded before its top-level form ran
-            // (#167): carry on with the expansion, in its place. Checked
-            // before the head is looked up, so a call site stays expanded
-            // even if its head is later rebound, to a new macro or to
-            // anything else.
-            Value *memo = expr->data.as_cons->expansion;
-            if (memo != NULL) {
-                expr = memo;
-                continue;
-            }
-
             Value *head = list_head(expr);
             Value *value;
             bool head_is_local = false;  // a symbol head bound by a local (set_local)
@@ -619,10 +608,9 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
                 // through a local (a lambda or `let` parameter, a `match`
                 // variable: `f` inside `map`, whatever it's called; a name a
                 // body defines, #341), or through a `define` under another
-                // name (an alias) is a run-time value: panic before
-                // expanding, so no memo lands on code that other calls
-                // share. The message for a local says so, since under the
-                // macro's own name the call looks like one by name.
+                // name (an alias) is a run-time value. The message for a
+                // local says so, since under the macro's own name the call
+                // looks like one by name.
                 if (head_is_local) panic_macro_in_local(macro);
                 if (head->type != TYPE_SYMBOL || !is_macro_own_name(macro, head)) {
                     panic_macro_as_value("", macro);
