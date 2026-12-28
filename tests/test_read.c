@@ -119,6 +119,8 @@ START_TEST(test_read_roundtrip_repr)
     assert_roundtrip(&in, "\"a\\0b\\n\\\"q\\\"\\\\\\t\\r\\01\"");
     assert_roundtrip(&in, "'abc");
     assert_roundtrip(&in, "-123");
+    assert_roundtrip(&in, "9223372036854775807");
+    assert_roundtrip(&in, "-9223372036854775808");
     assert_roundtrip(&in, "0.25");
     assert_roundtrip(&in, "''x");
     assert_roundtrip(&in, "'(quasiquote (a (unquote b) (unquote-splicing c)))");
@@ -141,7 +143,7 @@ START_TEST(test_read_failures_are_missing)
     ASSERT_MISSING(&in, "(read \"(1 2\")");
     ASSERT_MISSING(&in, "(read \")\")");
     ASSERT_MISSING(&in, "(read \"\\\"bad \\\\q escape\\\"\")");
-    ASSERT_MISSING(&in, "(read \"99999999999\")");
+    ASSERT_MISSING(&in, "(read \"99999999999999999999\")");
     ASSERT_MISSING(&in, "(read \"'\")");
     ASSERT_MISSING(&in, "(read \"\\\"abc\")");
     ASSERT_MISSING(&in, "(read \"(a \\\"abc)\")");
