@@ -30,9 +30,11 @@ Resolve a conflict only when both sides' changes survive as they were meant:
 **Stop and report** when any of these is true:
 - both sides changed the same logic differently, or keeping both would make one change undo the other;
 - one side deleted or moved what the other changed, and where the change belongs isn't obvious;
-- the resolution needs a design or semantic choice. That includes new behaviour neither side had, even if it looks obvious, such as a configure error for two options that now clash;
+- the resolution needs a design or semantic choice;
 - a check fails and the fix isn't merge fallout. A fallout fix has only one possible form, fully set by `main`'s change, such as a renamed function or a moved header: fix it inside the merge commit (`git commit --amend`, only while unpushed). If you'd choose a value, a behaviour or a message, such as an argument for a parameter `main` added to a signature, stop.
 - CI fails after your push. Report the failure; never amend or force a pushed commit.
+
+When both sides can be kept but together call for new behaviour neither had (such as a configure error for two options that now clash), don't add it and don't stop: push the plain combination and report it as a follow-up.
 
 A count in prose that both sides bumped ("Tests: 20") is recomputed from the merged tree, not taken from one side.
 
@@ -48,11 +50,11 @@ If `check.py`'s branch check fails because `main` moved, merge `origin/main` aga
 
 ## After pushing
 
-Post one comment on the PR with `python .claude/bin/comment.py - --on N`, headed `**integrator · PR #N**`: the `main` SHA you merged, the new head SHA and the per-file list below. If you stopped, post nothing.
+Post one comment on the PR with `python .claude/bin/comment.py - --on N`, headed `**integrator · PR #N**`: the `main` SHA you merged, the new head SHA, the per-file list below and any follow-up. If you stopped, post nothing.
 
 ## Your final report
 
 - **Done** or **Stopped** (and at which step).
 - The new head SHA, and the CI result on it. If you stopped, say that nothing was pushed, or what was.
 - Every conflicting file, one line each: how you resolved it, or what each side wants and why you couldn't combine them. The coordinator briefs the reviewer's interaction re-check from this list, so also name any file you edited that didn't conflict.
-- Anything you couldn't run.
+- Any follow-up, and anything you couldn't run.
