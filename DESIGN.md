@@ -346,6 +346,8 @@ Lyra uses familiar operators with clear, consistent semantics:
 **Named functions for ambiguous operations:**
 ```scheme
 divmod(10, 3)              # (3, 1) - integer division + remainder
+div(-7, 2)                 # -4 - integer division, rounding down (as divmod does)
+mod(-7, 2)                 # 1 - its remainder, with the divisor's sign
 intersection(set1, set2)   # Set intersection (not *)
 cartesian(set1, set2)      # Cartesian product
 union(set1, set2)          # Set union (+ also works)
@@ -796,7 +798,7 @@ let s := "hello 世界"
 
 **Numeric Types:**
 
-Rust-style explicit sizing when performance matters:
+`int` is the default integer: 64-bit on every platform, wrapping on overflow (#227). Rust-style explicit sizing when performance matters:
 - `i8`, `i16`, `i32`, `i64` - signed integers
 - `u8`, `u16`, `u32`, `u64` - unsigned integers
 - `f32`, `f64` - floats

@@ -6,14 +6,13 @@
 // follow the decided grammar (src/reader/README.md, "Numbers"; #175, #186):
 //   ['-'] ( 0x hex+ | 0o oct+ | 0b bin+ | dec+ ['.' dec*] [(e|E) ['+'|'-'] dec+] )
 // with '_' only between two digits of one run, no leading zero on a decimal
-// int, an int in int32 range (never wrapped), and a float read by strtof or
+// int, an int in int64 range (never wrapped), and a float read by strtof or
 // strtod, whichever matches Lyra's float type (bit for bit). The model below is written from that text, not from the
 // parser, so the two can disagree. Any other input is only read (no crash).
 // tests/test_number_fuzz.c has a fuller hand-rolled model; this one lets
 // coverage guidance choose the tokens. Run it with fuzz/run.sh number SECONDS.
 
 #include <ctype.h>
-#include <limits.h>
 #include <string.h>
 #include "fuzz_support.h"
 #include "gc/gc.h"
@@ -22,9 +21,9 @@
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size);
 
-// The model's range check is INT_MIN..INT_MAX, the decided int32 range. If
+// The model's range check is INT64_MIN..INT64_MAX (#227). If
 // Lyra's int changes width, the grammar's range changed too: update the model.
-_Static_assert(sizeof(LyraInt) == 4, "fuzz_number's model assumes a 32-bit Lyra int");
+_Static_assert(sizeof(LyraInt) == 8, "fuzz_number's model assumes a 64-bit Lyra int");
 
 enum { M_ERROR, M_INT, M_FLOAT };
 
@@ -44,12 +43,13 @@ static int digit_value(uint8_t c) {
 // Advances *i past it; returns its length in digits (0: no run here, or a
 // misplaced '_', which nothing else in the grammar accepts, so the caller
 // rejects the token either way). Adds the digits to *mag, saturating.
-static size_t run(const uint8_t *t, size_t n, size_t *i, int radix, unsigned long long *mag) {
+static size_t run(const uint8_t *t, size_t n, size_t *i, int radix, uint64_t *mag) {
     size_t digits = 0;
     while (*i < n) {
         uint8_t c = t[*i];
         if (digit_value(c) < radix) {
-            if (*mag <= (1ULL << 40)) *mag = *mag * (unsigned)radix + (unsigned)digit_value(c);
+            unsigned d = (unsigned)digit_value(c);
+            *mag = *mag > (UINT64_MAX - d) / (unsigned)radix ? UINT64_MAX : *mag * (unsigned)radix + d;
             digits++;
             (*i)++;
         } else if (c == '_' && digits > 0 && *i + 1 < n && digit_value(t[*i + 1]) < radix) {
@@ -62,11 +62,11 @@ static size_t run(const uint8_t *t, size_t n, size_t *i, int radix, unsigned lon
 }
 
 // The model's verdict on token t[0..n): M_ERROR, M_INT (*iv) or M_FLOAT (*fv).
-static int model(const uint8_t *t, size_t n, long long *iv, LyraFloat *fv) {
+static int model(const uint8_t *t, size_t n, int64_t *iv, LyraFloat *fv) {
     size_t i = 0;
     bool neg = t[0] == '-';
     if (neg) i++;
-    unsigned long long mag = 0;
+    uint64_t mag = 0;
     int radix = 0;
     if (n - i >= 2 && t[i] == '0') radix = t[i + 1] == 'x' ? 16 : t[i + 1] == 'o' ? 8 : t[i + 1] == 'b' ? 2 : 0;
     bool is_float = false;
@@ -77,7 +77,7 @@ static int model(const uint8_t *t, size_t n, long long *iv, LyraFloat *fv) {
         size_t int_start = i;
         if (run(t, n, &i, 10, &mag) == 0) return M_ERROR;
         size_t int_len = i - int_start;  // separators included, as the README's rule reads
-        unsigned long long ignored = 0;
+        uint64_t ignored = 0;
         if (i < n && t[i] == '.') {
             is_float = true;
             i++;
@@ -102,9 +102,8 @@ static int model(const uint8_t *t, size_t n, long long *iv, LyraFloat *fv) {
         *fv = lyra_strtofloat(clean, NULL);
         return M_FLOAT;
     }
-    long long v = neg ? -(long long)mag : (long long)mag;
-    if (v < INT_MIN || v > INT_MAX) return M_ERROR;
-    *iv = v;
+    if (mag > (1ULL << 63) - !neg) return M_ERROR;
+    *iv = !neg ? (int64_t)mag : mag == 1ULL << 63 ? INT64_MIN : -(int64_t)mag;
     return M_INT;
 }
 
@@ -122,7 +121,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     if (number) {
         size_t n = 0;
         while (n < size && !is_delim(data[n])) n++;
-        long long iv = 0;
+        int64_t iv = 0;
         LyraFloat fv = 0;
         int want = model(data, n, &iv, &fv);
         const char *t = (const char *)data;
@@ -134,7 +133,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
                        (int)status);
             if (want == M_INT) {
                 FUZZ_CHECK(v->type == TYPE_INT && v->data.as_int == iv,
-                           "`%.*s` should read as the int %lld", (int)n, t, iv);
+                           "`%.*s` should read as the int %" PRId64, (int)n, t, iv);
             } else {
                 FUZZ_CHECK(v->type == TYPE_FLOAT && memcmp(&v->data.as_float, &fv, sizeof fv) == 0,
                            "`%.*s` should read as the float %a", (int)n, t, (double)fv);

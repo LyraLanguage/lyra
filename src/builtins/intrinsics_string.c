@@ -15,7 +15,6 @@
 #include "types/boolean.h"
 #include "types/string.h"
 #include <errno.h>
-#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -37,7 +36,9 @@ static UT_string *expect_str(GC *gc, const char *name, Value *v) {
     return v->data.as_string;
 }
 
-static int expect_int_arg(GC *gc, const char *name, Value *v) {
+// Keep the result an int64_t until it is range-checked: cut to an int (or a
+// 32-bit size_t), 2^32 would be offset 0.
+static int64_t expect_int_arg(GC *gc, const char *name, Value *v) {
     if (v->type != TYPE_INT) lyra_panic("%s expects an int, but got %s", name, describe(gc, v));
     return v->data.as_int;
 }
@@ -61,11 +62,11 @@ static bool at_boundary(const char *s, size_t len, size_t off) {
 
 // First occurrence of needle in hay at or after `from`, or -1. Byte-wise, so
 // NULs are ordinary bytes.
-static long find_bytes(const char *hay, size_t hay_len, const char *needle, size_t needle_len, size_t from) {
-    if (needle_len == 0) return (long)from;
+static ptrdiff_t find_bytes(const char *hay, size_t hay_len, const char *needle, size_t needle_len, size_t from) {
+    if (needle_len == 0) return (ptrdiff_t)from;
     if (needle_len > hay_len) return -1;
     for (size_t i = from; i + needle_len <= hay_len; i++) {
-        if (hay[i] == needle[0] && memcmp(hay + i, needle, needle_len) == 0) return (long)i;
+        if (hay[i] == needle[0] && memcmp(hay + i, needle, needle_len) == 0) return (ptrdiff_t)i;
     }
     return -1;
 }
@@ -87,8 +88,8 @@ Value *intrinsic_byte(GC *gc, Closure *closure, Value *args) {
     // (byte s i) => int 0-255, or missing if i is out of range
     expect_n_args("byte", args, 2);
     UT_string *s = expect_str(gc, "byte", list_index(args, 0));
-    int i = expect_int_arg(gc, "byte", list_index(args, 1));
-    if (i < 0 || (size_t)i >= utstring_len(s)) return MISSING;
+    int64_t i = expect_int_arg(gc, "byte", list_index(args, 1));
+    if (i < 0 || (uint64_t)i >= utstring_len(s)) return MISSING;
     return make_int(gc, (unsigned char)utstring_body(s)[i]);
 }
 
@@ -97,10 +98,10 @@ Value *intrinsic_slice(GC *gc, Closure *closure, Value *args) {
     // (slice s start end) => the bytes [start, end), or missing
     expect_n_args("slice", args, 3);
     UT_string *s = expect_str(gc, "slice", list_index(args, 0));
-    int start = expect_int_arg(gc, "slice", list_index(args, 1));
-    int end = expect_int_arg(gc, "slice", list_index(args, 2));
+    int64_t start = expect_int_arg(gc, "slice", list_index(args, 1));
+    int64_t end = expect_int_arg(gc, "slice", list_index(args, 2));
     size_t len = utstring_len(s);
-    if (start < 0 || end < start || (size_t)end > len) return MISSING;
+    if (start < 0 || end < start || (uint64_t)end > len) return MISSING;
     const char *body = utstring_body(s);
     if (!at_boundary(body, len, (size_t)start) || !at_boundary(body, len, (size_t)end)) return MISSING;
     return new_string(gc, body + start, (size_t)(end - start));
@@ -116,12 +117,12 @@ Value *intrinsic_find(GC *gc, Closure *closure, Value *args) {
     if (n != 2 && n != 3) lyra_panic("find expects 2 or 3 arguments, but got %d", n);
     UT_string *s = expect_str(gc, "find", list_index(args, 0));
     UT_string *sub = expect_str(gc, "find", list_index(args, 1));
-    int start = n == 3 ? expect_int_arg(gc, "find", list_index(args, 2)) : 0;
+    int64_t start = n == 3 ? expect_int_arg(gc, "find", list_index(args, 2)) : 0;
     size_t len = utstring_len(s);
-    if (start < 0 || (size_t)start > len) return MISSING;
+    if (start < 0 || (uint64_t)start > len) return MISSING;
     if (!at_boundary(utstring_body(s), len, (size_t)start)) return MISSING;
-    long at = find_bytes(utstring_body(s), len, utstring_body(sub), utstring_len(sub), (size_t)start);
-    return at < 0 ? MISSING : make_int(gc, (int)at);
+    ptrdiff_t at = find_bytes(utstring_body(s), len, utstring_body(sub), utstring_len(sub), (size_t)start);
+    return at < 0 ? MISSING : make_int(gc, at);
 }
 
 Value *intrinsic_starts_with(GC *gc, Closure *closure, Value *args) {
@@ -149,7 +150,7 @@ Value *intrinsic_ends_with(GC *gc, Closure *closure, Value *args) {
 Value *intrinsic_parse_int(GC *gc, Closure *closure, Value *args) {
     (void)closure;
     // (parse-int s) => int, or missing. Same range rules as an integer
-    // literal (strtoll, then INT_MIN..INT_MAX), plus an optional sign. The
+    // literal (INT64_MIN..INT64_MAX: strtoll's own range), plus an optional sign. The
     // whole string must be the number: no whitespace, no trailing text.
     expect_n_args("parse-int", args, 1);
     UT_string *s = expect_str(gc, "parse-int", list_index(args, 0));
@@ -162,8 +163,8 @@ Value *intrinsic_parse_int(GC *gc, Closure *closure, Value *args) {
     }
     errno = 0;
     long long n = strtoll(body, NULL, 10);  // UT_string bodies are NUL-terminated
-    if (errno == ERANGE || n < INT_MIN || n > INT_MAX) return MISSING;
-    return make_int(gc, (int)n);
+    if (errno == ERANGE) return MISSING;
+    return make_int(gc, n);
 }
 
 Value *intrinsic_bytes(GC *gc, Closure *closure, Value *args) {
@@ -193,7 +194,7 @@ Value *intrinsic_from_bytes(GC *gc, Closure *closure, Value *args) {
         Value *b = list_head(r);
         if (b->type != TYPE_INT) lyra_panic("from-bytes expects a list of ints, but got element %s", describe(gc, b));
         if (b->data.as_int < 0 || b->data.as_int > 255) {
-            lyra_panic("from-bytes expects bytes in 0-255, but got %d", b->data.as_int);
+            lyra_panic("from-bytes expects bytes in 0-255, but got %" PRId64, b->data.as_int);
         }
         char c = (char)b->data.as_int;
         utstring_bincpy(out, &c, 1);

@@ -46,7 +46,7 @@ static void hash_into(Hasher *h, Value *v) {
         }
         case TYPE_INT:
             hasher_write_u8(h, HASH_TAG_INT);
-            hasher_write_u64(h, (uint64_t)(int64_t)v->data.as_int);
+            hasher_write_u64(h, (uint64_t)v->data.as_int);
             break;
         case TYPE_FLOAT: {
             // -0.0 and 0.0 are equal (values_equal uses C's ==), so they hash
