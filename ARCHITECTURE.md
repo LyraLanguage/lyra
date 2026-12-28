@@ -50,8 +50,9 @@ Where things are tested:
 
 | File | Covers |
 |---|---|
-| `test_eval.c` | evaluation, special forms, macros and their memoized expansions, quasiquote, recursion, tail calls, frames, `match`, print, panics, the stack guard, GC under deep and long data |
-| `test_eager_expansion.c` | eager macro expansion (#167): the #120 example, code that never runs is expanded, define before use, splitting a top-level `begin`, `define-macro` only at a top level, what the walker treats as code (quote, quasiquote depth, `match` patterns, `dict`, `doc`, spread arguments), local shadowing, `%eval` and module files, and that the walker knows every special form |
+| `test_eval.c` | evaluation, special forms, macros, quasiquote, recursion, tail calls, frames, `match`, print, panics, the stack guard, GC under deep and long data |
+| `test_eager_expansion.c` | eager macro expansion (#167): the #120 example, code that never runs is expanded, define before use, splitting a top-level `begin`, `define-macro` only at a top level, what the walker treats as code (quote, quasiquote depth, `match` patterns, `dict`, `doc`, spread arguments), local shadowing, `%eval` and module files, that the walker knows every special form, endless expansion (#342), and code shared between contexts (#355), with a seeded generated test (`LYRA_EXPANSION_FUZZ_ITERS`, `_SEED`) |
+| `test_expander.c` | what `expand_expression` returns: new code that shares what didn't change, the source untouched, positions kept (#355) |
 | `test_define_scope.c` | static block scope for `define` (#121): the research's cases 1-9 (case 9: a program's definitions shadow prelude names, #286), letrec* bodies and uninitialized locals, repeated names in a body and in a file, `define` outside a body or top level, macro calls at body level, REPL redefinition |
 | `test_module.c` | file modules: `import`/`export`, module scope, re-export, cycles, paths and libraries, loading once, the definitions-only rule, the Q9 gap, one prelude shared by every module and context and never written to (#346) |
 | `test_module_fuzz.c` | seeded fuzz of the loader against a reference model: random module graphs (load order, loaded once, cycles, hoisting, faults, values bound), malformed `import`/`export` forms, path normalization; `LYRA_MODULE_FUZZ_ITERS`, `_SEED`, `_MODS` and `_TRACE` run more or show the scenarios |
