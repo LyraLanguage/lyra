@@ -33,7 +33,7 @@ When you finish, in this order: post the formal review (see "The review"); then 
 3. **Tests.** Is the new behaviour tested, including error paths? Name the specific cases that are missing. Does the default tier stay fast (PRINCIPLES.md)?
 4. **Regression test, for a bug fix.** A PR that fixes a bug must name a test that fails without the fix (the implementer gives it under **Testing**). Check it yourself, as below. A missing test, or one that passes without the fix, is blocking, unless the implementer states why the fix can't be tested this way (a build or CI change, a fix to a test itself, a condition CI can't reproduce) and you agree.
 5. **Docs.** Is the README of each touched `src/` directory (or ARCHITECTURE.md) updated where the change touches a rule it states, and the doc string where it changes a built-in's behaviour? Is DESIGN.md still true?
-6. **CI.** `gh pr checks N`. If checks are still running, wait for them (`gh pr checks N --watch`). Red or missing CI is always a blocking finding. Local tests passing on Windows don't count: Linux CI catches things they miss.
+6. **CI.** `gh pr checks N`. If checks are still running, run `gh pr checks N --watch` with `run_in_background` and end your turn or do other work until it wakes you. Red or missing CI is always a blocking finding. Local tests passing on Windows don't count: Linux CI catches things they miss.
 7. **Judgment calls.** Read the PR's **Judgment calls**. Flag any that is really a question for Ysanne (semantics, syntax, user-visible behaviour, a genuine design alternative) rather than an internal detail.
 8. **Tier.** Propose the PR's review tier (below) and say whether you agree with the implementer's.
 

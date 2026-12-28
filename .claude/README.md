@@ -118,6 +118,10 @@ It installs the toolchain as root with `dnf` (`wsl_provision.sh`; root needs no 
 
 vcpkg's binary cache (`~/.cache/vcpkg/archives`) keeps built packages across runs. Everything shared is guarded by `flock`: the mirror by one lock, each run directory by a lock its run holds for its whole life (on the directory itself), each vcpkg checkout by a lock file that runs share and its bootstrap holds exclusively. Lock files are never deleted. `clean` and the stale-run sweep remove only what they can lock, so concurrent runs from different worktrees never lose a tree. `test_wsl_run.py` tests the script under plain bash on Linux CI, with a stub `wslpath`.
 
+## Waiting on commands
+
+A `PreToolUse` hook on every Bash and PowerShell call (`settings.json`, `bin/shell_guard.py`, #414) refuses a foreground command that sleeps 20 seconds or more or loops around a sleep, and any git command that waits for someone to type (`git add -p`, `git rebase -i`). The refusal says what to do instead. It reads commands only roughly, and any error of its own lets the command through. It runs `python`, so it does nothing on a machine without one by that name.
+
 ## File references on GitHub
 
 Ysanne reads agent text on GitHub and wants to click through to the code, so in anything an agent writes there (issue comments, PR bodies including the Reviewer's summary block, reviews, research findings), a reference to a file and line is a permalink pinned to a commit, with a line or range anchor: `https://github.com/LyraLanguage/lyra/blob/<commit_sha>/src/builtins/intrinsics.c#L785` (a range is `#L10-L15`). The link text can stay short: [`src/builtins/intrinsics.c:785`](https://github.com/LyraLanguage/lyra/blob/<commit_sha>/src/builtins/intrinsics.c#L785).
