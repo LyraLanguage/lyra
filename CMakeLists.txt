@@ -69,10 +69,11 @@ if(LYRA_SANITIZE)
     set(SAN_DIR "${CMAKE_CURRENT_SOURCE_DIR}/tests/sanitizers")
     add_compile_options(-fsanitize=${LYRA_SANITIZE_FLAGS} -fno-omit-frame-pointer)
     add_link_options(-fsanitize=${LYRA_SANITIZE_FLAGS})
-    # Instrumented code runs a few times slower; scale Check's timeouts as
+    # Instrumented code runs a few times slower, and more so under ASan's
+    # use-after-return detection in deep recursion; scale Check's timeouts as
     # for GC stress (which sets its own, larger multiplier above).
     if(NOT LYRA_GC_STRESS)
-        list(APPEND LYRA_TEST_ENV CK_TIMEOUT_MULTIPLIER=5)
+        list(APPEND LYRA_TEST_ENV CK_TIMEOUT_MULTIPLIER=10)
     endif()
     if("undefined" IN_LIST LYRA_SANITIZE_LIST)
         list(APPEND LYRA_TEST_ENV
