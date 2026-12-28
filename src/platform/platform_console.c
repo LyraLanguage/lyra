@@ -32,9 +32,16 @@ void platform_console_restore(void) {
     saved_output_cp = 0;
 }
 
+void platform_no_abort_dialog(void) {
+#ifdef _MSC_VER
+    _set_abort_behavior(0, _WRITE_ABORT_MSG);
+#endif
+}
+
 #else
 
 bool platform_console_use_utf8(void) { return false; }
 void platform_console_restore(void) {}
+void platform_no_abort_dialog(void) {}
 
 #endif

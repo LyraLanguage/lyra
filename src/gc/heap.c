@@ -1,8 +1,10 @@
 #include "gc/heap.h"
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <utstring.h>
+#include "platform/platform_console.h"
 
 #ifndef LYRA_GC_STATS
 _Static_assert(sizeof(GCObject) == 8, "GCObject must stay 8 bytes (gc/README.md)");
@@ -11,9 +13,18 @@ _Static_assert(sizeof(GCObject) % GC_GRANULE == 0, "objects must stay aligned");
 _Static_assert(sizeof(GCBlock) % GC_GRANULE == 0, "cells must stay aligned");
 _Static_assert(sizeof(GCLarge) % GC_GRANULE == 0, "large objects must stay aligned");
 
-static void out_of_memory(void) {
-    fputs("lyra: out of memory\n", stderr);
+void gc_abort(const char *format, ...) {
+    va_list args;
+    va_start(args, format);
+    vfprintf(stderr, format, args);
+    va_end(args);
+    fputc('\n', stderr);
+    platform_no_abort_dialog();
     abort();
+}
+
+static void out_of_memory(void) {
+    gc_abort("lyra: out of memory");
 }
 
 GCHeap *gc_heap_new(void) {
@@ -87,9 +98,8 @@ void gc_heap_check_poison(const GCFreeCell *cell, size_t bytes) {
     const unsigned char *p = (const unsigned char *)cell;
     for (size_t i = sizeof *cell; i < bytes; i++) {
         if (p[i] != GC_POISON_BYTE) {
-            fprintf(stderr, "lyra: GC bug: freed object %p was written to at byte %zu\n",
-                    (const void *)(&cell->header + 1), i - sizeof(GCObject));
-            abort();
+            gc_abort("lyra: GC bug: freed object %p was written to at byte %zu",
+                     (const void *)(&cell->header + 1), i - sizeof(GCObject));
         }
     }
 }

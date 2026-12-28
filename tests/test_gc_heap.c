@@ -10,6 +10,7 @@
 #include "gc/heap.h"
 #include "types/champ.h"
 #include "types/list.h"
+#include "test_support.h"
 
 // Every test drives the collector itself: collection during allocation is off,
 // and `collect` runs until freed cells are out of quarantine (GC_QUARANTINE).
@@ -303,10 +304,9 @@ static Suite *gc_heap_suite(void) {
     return s;
 }
 
-int main(void) {
+int main(int argc, char **argv) {
     SRunner *sr = srunner_create(gc_heap_suite());
-    srunner_run_all(sr, CK_NORMAL);
-    int failed = srunner_ntests_failed(sr);
+    int failed = run_test_tier(sr, argc, argv);
     srunner_free(sr);
     return failed == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

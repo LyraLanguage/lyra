@@ -35,8 +35,9 @@ return list;
 - **Statics have no header:** `nil`, `true`, `false`, `missing` and the two empty CHAMP tries. The tracer and root scan filter them (`is_static_value`, `champ_is_static`). A new static value must be added there.
 - **A new GC object type needs a case in `gc_trace`**, the one function that lists an object's direct children, and a destructor case in `finalize` (heap.c) if it owns non-GC memory.
 - **Marking is an explicit worklist, not recursion,** so a million-element list or a deep nest can't overflow the C stack. Keep it that way: don't add recursive marking.
-- **Sweep** releases dead closures' uthash tables (`release_closure_tables`) before freeing anything, because `HASH_CLEAR` reads a `Variable` that may itself be swept. The GC keeps a list of the closures that have a table (`gc->tables`), so whatever adds the first entry to a closure's `defs` calls `gc_note_table` first.
+- **Sweep** releases dead closures' uthash tables (`release_closure_tables`) before freeing anything, because `HASH_CLEAR` reads a `Variable` that may itself be swept. The GC keeps a list of the closures that have a table (`gc->tables`), so whatever adds the first entry to a closure's `defs` calls `gc_note_table` first. A closure can be in the list twice, if `del_var` empties its table and it fills again before a collection; that is harmless, since clearing a table twice does nothing.
 - **Mutation sites** (future write barriers, #62): closure bindings in `set_var`/`set_local`/`del_var` (eval/closure.c), and the `cdr` of the last cell of a list still being built (`eval_args`, `list_copy_internal`, `list_concat`, the macro expander's `rebuild_append` and `rebuild_done` in eval/body.c, `srcpos_stamp_expansion` in types/srcpos.c, the reader's `parse_list`), and `doc_set` (doc/doc.c), which rewrites a callable's `doc`. Everything else is filled in right after allocation and never changed. Funnel new mutation through these places.
+- **Abort with `gc_abort`** (heap.h), never `abort()` or `assert`: on Windows, those make a Debug build wait on a message box, so a test run would hang instead of failing.
 
 ## The heap
 heap.h's `GCHeap` holds every object. Only gc.c and gc_stats.c use it.
@@ -45,7 +46,7 @@ heap.h's `GCHeap` holds every object. Only gc.c and gc_stats.c use it.
 - **Sweeping** visits every cell of every block, in place: there is no list of objects. It rebuilds each block's free list and takes out the blocks with no live object, which can then serve any size.
 - **Memory goes back:** after each collection, `gc_heap_trim` returns empty blocks to the C allocator, keeping as many as the heap would need to reach the next threshold with objects of today's average size. So a peak is given back once its objects are dead, and steady work doesn't return blocks only to ask for them again. A block with one live object stays, since nothing moves, but its other cells are reused.
 - **A free cell** has type `GC_FREE` and a link to the next one in its first word. `gc_trace` aborts with `lyra: GC bug: freed object ... is still in use` if it reaches one, in every build.
-- **Use after free stays visible.** Don't weaken these; `tests/test_gc_heap.c` checks them:
+- **Use after free stays visible.** Don't weaken these; `tests/test_gc_heap.c` and `tests/gc/` check them:
   - Debug and stress builds fill freed cells with `0xDB`, and abort when a cell is reused if something wrote to it since.
   - ASan builds poison free cells and 16 bytes after each small object, so touching either is a `use-after-poison` report.
   - A freed cell isn't reused for `GC_QUARANTINE` collections (256 under stress, 2 under ASan), because a stale pointer to a reused cell would find a valid object.
