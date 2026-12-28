@@ -47,7 +47,7 @@ The message parts are converted as in [`panic`](#panic). An invalid status is it
 
 End the process with exit status `code` (default 0), after flushing output.
 
-Remaining forms are not evaluated and no final value is printed. In the REPL it ends the session. A non-int code panics.
+Remaining forms are not evaluated and no final value is printed. In the REPL it ends the session. A code that isn't an int, or doesn't fit in 32 bits, panics.
 
 <a id="command-line-args"></a>
 

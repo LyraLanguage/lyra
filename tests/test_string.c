@@ -53,7 +53,7 @@ static bool run_true(Interp *in, const char *src) {
     return v->data.as_boolean;
 }
 
-static int run_int(Interp *in, const char *src) {
+static int64_t run_int(Interp *in, const char *src) {
     Value *v = run(in, src);
     ck_assert_msg(v->type == TYPE_INT, "expected an int from %s", src);
     return v->data.as_int;
@@ -260,6 +260,60 @@ START_TEST(test_starts_ends_with)
 }
 END_TEST
 
+// ---- Indexes past 32 bits (#398) --------------------------------------------
+
+// An offset or byte whose low 32 bits are in range is still out of range: it
+// must not be cut to an int (or a 32-bit size_t) before the check. 2^32 cuts
+// to 0, 2^32 + 1 to 1, -2^32 to 0, and 2^63 - 1 to -1.
+START_TEST(test_byte_index_not_truncated)
+{
+    Interp in; interp_init(&in);
+    ck_assert(run_missing(&in, "(byte \"abc\" 4294967296)"));
+    ck_assert(run_missing(&in, "(byte \"abc\" 4294967298)"));
+    ck_assert(run_missing(&in, "(byte \"abc\" -4294967296)"));
+    ck_assert(run_missing(&in, "(byte \"abc\" -4294967295)"));
+    ck_assert(run_missing(&in, "(byte \"abc\" 9223372036854775807)"));
+    ck_assert(run_missing(&in, "(byte \"abc\" -9223372036854775808)"));
+    interp_free(&in);
+}
+END_TEST
+
+START_TEST(test_slice_offsets_not_truncated)
+{
+    Interp in; interp_init(&in);
+    // start alone, end alone, and both
+    ck_assert(run_missing(&in, "(slice \"abc\" -4294967296 2)"));
+    ck_assert(run_missing(&in, "(slice \"abc\" 4294967296 2)"));
+    ck_assert(run_missing(&in, "(slice \"abc\" 0 4294967298)"));
+    ck_assert(run_missing(&in, "(slice \"abc\" 0 -4294967294)"));
+    ck_assert(run_missing(&in, "(slice \"abc\" 4294967296 4294967298)"));
+    ck_assert(run_missing(&in, "(slice \"abc\" -4294967296 -4294967294)"));
+    ck_assert(run_missing(&in, "(slice \"abc\" 0 9223372036854775807)"));
+    ck_assert(run_missing(&in, "(slice \"abc\" -9223372036854775808 9223372036854775807)"));
+    interp_free(&in);
+}
+END_TEST
+
+START_TEST(test_find_start_not_truncated)
+{
+    Interp in; interp_init(&in);
+    ck_assert(run_missing(&in, "(find \"abc\" \"a\" 4294967296)"));
+    ck_assert(run_missing(&in, "(find \"abc\" \"c\" -4294967296)"));
+    ck_assert(run_missing(&in, "(find \"abc\" \"\" 4294967297)"));
+    ck_assert(run_missing(&in, "(find \"abc\" \"\" 9223372036854775807)"));
+    interp_free(&in);
+}
+END_TEST
+
+START_TEST(test_from_bytes_values_not_truncated)
+{
+    Interp in; interp_init(&in);
+    ck_assert_panics(&in, "(from-bytes '(4294967361))", "from-bytes expects bytes in 0-255, but got 4294967361");
+    ck_assert_panics(&in, "(from-bytes '(-4294967231))", "from-bytes expects bytes in 0-255, but got -4294967231");
+    interp_free(&in);
+}
+END_TEST
+
 // ---- parse-int ---------------------------------------------------------------
 
 START_TEST(test_parse_int)
@@ -270,11 +324,12 @@ START_TEST(test_parse_int)
     ck_assert_int_eq(run_int(&in, "(parse-int \"-42\")"), -42);
     ck_assert_int_eq(run_int(&in, "(parse-int \"+7\")"), 7);
     ck_assert_int_eq(run_int(&in, "(parse-int \"007\")"), 7);
-    // Range: INT_MIN..INT_MAX, same as integer literals
-    ck_assert_int_eq(run_int(&in, "(parse-int \"2147483647\")"), 2147483647);
-    ck_assert_int_eq(run_int(&in, "(parse-int \"-2147483648\")"), -2147483647 - 1);
-    ck_assert(run_missing(&in, "(parse-int \"2147483648\")"));
-    ck_assert(run_missing(&in, "(parse-int \"-2147483649\")"));
+    // Range: 64-bit, same as integer literals
+    ck_assert_int_eq(run_int(&in, "(parse-int \"9223372036854775807\")"), INT64_MAX);
+    ck_assert_int_eq(run_int(&in, "(parse-int \"-9223372036854775808\")"), INT64_MIN);
+    ck_assert(run_missing(&in, "(parse-int \"9223372036854775808\")"));
+    ck_assert_int_eq(run_int(&in, "(parse-int \"4294967296\")"), 4294967296);
+    ck_assert(run_missing(&in, "(parse-int \"-9223372036854775809\")"));
     ck_assert(run_missing(&in, "(parse-int \"99999999999999999999999\")"));
     // Not a number
     ck_assert(run_missing(&in, "(parse-int \"\")"));
@@ -943,6 +998,10 @@ static Suite *string_suite(void) {
     tcase_add_test(tc, test_slice_utf8_boundaries);
     tcase_add_test(tc, test_find);
     tcase_add_test(tc, test_starts_ends_with);
+    tcase_add_test(tc, test_byte_index_not_truncated);
+    tcase_add_test(tc, test_slice_offsets_not_truncated);
+    tcase_add_test(tc, test_find_start_not_truncated);
+    tcase_add_test(tc, test_from_bytes_values_not_truncated);
     tcase_add_test(tc, test_parse_int);
     tcase_add_test(tc, test_bytes_roundtrip);
     tcase_add_test(tc, test_from_bytes_errors);

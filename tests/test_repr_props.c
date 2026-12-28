@@ -24,7 +24,6 @@
 
 #include <check.h>
 #include <float.h>
-#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -161,10 +160,11 @@ static double gen_float_value(void) {
 
 static Value *gen_int(GC *gc) {
     switch (rng_below(6)) {
-        case 0: return make_int(gc, INT_MIN);
-        case 1: return make_int(gc, INT_MAX);
+        case 0: return make_int(gc, INT64_MIN);
+        case 1: return make_int(gc, INT64_MAX);
         case 2: return make_int(gc, (int)rng_below(21) - 10);
-        default: return make_int(gc, (int)rng_next());
+        case 3: return make_int(gc, (int32_t)rng_next());
+        default: return make_int(gc, (int64_t)rng_next64());
     }
 }
 
@@ -296,7 +296,7 @@ static void check_round_trip(Interp *in, uint64_t seed, int it, Value *v, bool e
 static void expected_string_form(Value *v, UT_string *out, UT_string *scratch) {
     if (v->type == TYPE_STRING) utstring_concat(out, v->data.as_string);
     else if (v->type == TYPE_SYMBOL) utstring_printf(out, "%s", utstring_body(v->data.as_symbol));
-    else if (v->type == TYPE_INT) utstring_printf(out, "%d", v->data.as_int);
+    else if (v->type == TYPE_INT) utstring_printf(out, "%" PRId64, v->data.as_int);
     else { (void)scratch; repr_append(v, out); }
 }
 
