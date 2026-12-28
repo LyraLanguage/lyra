@@ -50,15 +50,16 @@ Where things are tested:
 
 | File | Covers |
 |---|---|
-| `test_eval.c` | evaluation, special forms, macros and their memoized expansions, quasiquote, recursion, tail calls, frames, `match`, print, panics, the stack guard, GC under deep and long data |
-| `test_eager_expansion.c` | eager macro expansion (#167): the #120 example, code that never runs is expanded, define before use, splitting a top-level `begin`, `define-macro` only at a top level, what the walker treats as code (quote, quasiquote depth, `match` patterns, `dict`, `doc`, spread arguments), local shadowing, `%eval` and module files, and that the walker knows every special form |
+| `test_eval.c` | evaluation, special forms, macros, quasiquote, recursion, tail calls, frames, `match`, print, panics, the stack guard, GC under deep and long data |
+| `test_eager_expansion.c` | eager macro expansion (#167): the #120 example, code that never runs is expanded, define before use, splitting a top-level `begin`, `define-macro` only at a top level, what the walker treats as code (quote, quasiquote depth, `match` patterns, `dict`, `doc`, spread arguments), local shadowing, `%eval` and module files, that the walker knows every special form, endless expansion (#342), and code shared between contexts (#355), with a seeded generated test (`LYRA_EXPANSION_FUZZ_ITERS`, `_SEED`) |
+| `test_expander.c` | what `expand_expression` returns: new code that shares what didn't change, the source untouched, positions kept (#355) |
 | `test_define_scope.c` | static block scope for `define` (#121): the research's cases 1-9 (case 9: a program's definitions shadow prelude names, #286), letrec* bodies and uninitialized locals, repeated names in a body and in a file, `define` outside a body or top level, macro calls at body level, REPL redefinition |
 | `test_module.c` | file modules: `import`/`export`, module scope, re-export, cycles, paths and libraries, loading once, the definitions-only rule, the Q9 gap, one prelude shared by every module and context and never written to (#346) |
 | `test_module_fuzz.c` | seeded fuzz of the loader against a reference model: random module graphs (load order, loaded once, cycles, hoisting, faults, values bound), malformed `import`/`export` forms, path normalization; `LYRA_MODULE_FUZZ_ITERS`, `_SEED`, `_MODS` and `_TRACE` run more or show the scenarios |
 | `test_eval_env.c` | `%make-eval-env`/`%eval`: isolation, persistence, shadowing prelude names without breaking the prelude, tail position, GC, `import` in a context |
 | `test_parser.c` | lexing and parsing: literals and bounds, `true`/`nil`/`inf` and the `nan` error, `@"..."` escaped symbols, `#` comments, the `;` and `<letter` errors, NUL bytes, positions across forms, line endings, unbalanced-paren diagnostics, nesting depth, a decimal-comma locale |
 | `test_reader_fuzz.c` | seeded fuzz of the reader against a small reference model |
-| `test_number_fuzz.c` | seeded fuzz of number literals, floats checked against exact arithmetic (`exact_float.h`) |
+| `test_number_fuzz.c` | seeded fuzz of number literals, floats checked against exact arithmetic (`exact_float.h`), and of int arithmetic (`div` and `mod` included) against a model |
 | `test_decimal.c` | decimal to double: published hard cases, ties at every binary exponent, limits; the ASCII character classes |
 | `test_read.c` | `read`/`read-many`: round trips with `repr`, failures as `missing`, NUL bytes, nesting depth |
 | `test_srcpos.c` | source positions (#66): what the reader stamps, quasiquote and macro expansion keeping them, `%source-position`, panic locations and expansion chains, state after a panic, the expansion table staying bounded, loop macros and capped chains (#288; heavy tier: 300,000 iterations) |

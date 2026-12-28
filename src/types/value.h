@@ -1,7 +1,7 @@
 #pragma once
 
 #include <stdbool.h>
-#include <stdint.h>
+#include <inttypes.h>  // stdint.h, and PRId64 to print an as_int
 #include <utstring.h>
 #include <uthash.h>
 #include <utarray.h>
@@ -101,14 +101,6 @@ struct Cons {
     Value *car;
     /// @brief Pointer to tail of list
     Value *cdr;
-    /// @brief Hidden: when this cons has been evaluated as a call to a derived
-    /// macro, the macro's expansion, memoized so the call site is expanded
-    /// only once (#120); NULL otherwise. Not part of the list's value:
-    /// nothing but the evaluator reads it (not `car`, `=`, `repr`, hashing or
-    /// `expand-macro`), so a quoted list that looks like a macro call, or
-    /// shares structure with code, reads exactly as before. The GC traces it,
-    /// so the expansion lives exactly as long as its call site.
-    Value *expansion;
 };
 
 /// @struct Variable
@@ -208,7 +200,7 @@ struct Callable {
 /// @brief Union accessors for Value.
 typedef union ValueData {
     Cons *as_cons;
-    int as_int;
+    int64_t as_int;  // wraps on overflow: compute in uint64_t (src/types/README.md)
     double as_float;
     bool as_boolean;
     UT_string *as_string;

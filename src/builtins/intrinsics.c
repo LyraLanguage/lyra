@@ -518,10 +518,10 @@ static void check_float_result(GC *gc, const char *name, double result, double l
 }
 
 // Two's-complement negation computed in unsigned arithmetic (no signed-overflow
-// UB). Converting unsigned back to int is implementation-defined before C23, but
-// wraps (as we need) on gcc, clang and MSVC.
-static int wrapping_negate(int n) {
-    return (int)(0u - (unsigned int)n);
+// UB). Converting unsigned back to signed is implementation-defined before C23,
+// but wraps (as we need) on gcc, clang and MSVC.
+static int64_t wrapping_negate(int64_t n) {
+    return (int64_t)(0 - (uint64_t)n);
 }
 
 // Shared by + - * : folds `args` left to right. All operands must be the same
@@ -533,11 +533,11 @@ static int wrapping_negate(int n) {
 // A float step whose result would be NaN (inf - inf, 0.0 * inf) panics.
 // With a single argument, - negates it.
 // Int arithmetic wraps around in two's complement. It is computed in unsigned
-// arithmetic (well-defined modulo 2^N) so signed-overflow UB never happens.
+// arithmetic (well-defined modulo 2^64) so signed-overflow UB never happens.
 typedef enum { ARITH_ADD, ARITH_SUB, ARITH_MUL } ArithOp;
 
 static Value *arith_fold(GC *gc, const char *name, ArithOp op, Value *args) {
-    unsigned int int_result = (op == ARITH_MUL) ? 1u : 0u;
+    uint64_t int_result = (op == ARITH_MUL) ? 1 : 0;
     double float_result = 1.0;  // used by * only: + and - start from the first operand
     Value *first_arg = NULL;  // determines the type of the whole fold
     Value *all_args = args;
@@ -550,7 +550,7 @@ static Value *arith_fold(GC *gc, const char *name, ArithOp op, Value *args) {
             first_arg = arg;
             if (op != ARITH_MUL) {
                 if (arg->type == TYPE_FLOAT) float_result = arg->data.as_float;
-                else int_result = (unsigned int)arg->data.as_int;
+                else int_result = (uint64_t)arg->data.as_int;
                 continue;
             }
         } else if (arg->type != first_arg->type) {
@@ -567,7 +567,7 @@ static Value *arith_fold(GC *gc, const char *name, ArithOp op, Value *args) {
             }
             check_float_result(gc, name, float_result, before, arg);
         } else {
-            unsigned int operand = (unsigned int)arg->data.as_int;
+            uint64_t operand = (uint64_t)arg->data.as_int;
             switch (op) {
                 case ARITH_ADD: int_result += operand; break;
                 case ARITH_SUB: int_result -= operand; break;
@@ -582,11 +582,11 @@ static Value *arith_fold(GC *gc, const char *name, ArithOp op, Value *args) {
     if (op == ARITH_SUB && is_nil(list_tail(all_args))) {
         // (- x) negates
         if (first_arg->type == TYPE_FLOAT) return make_float(gc, -float_result);
-        return make_int(gc, wrapping_negate((int)int_result));
+        return make_int(gc, wrapping_negate((int64_t)int_result));
     }
 
     if (first_arg && first_arg->type == TYPE_FLOAT) return make_float(gc, float_result);
-    return make_int(gc, (int)int_result);
+    return make_int(gc, (int64_t)int_result);
 }
 
 Value *intrinsic_add(GC *gc, Closure *closure, Value *args) {
@@ -610,7 +610,8 @@ Value *intrinsic_mul(GC *gc, Closure *closure, Value *args) {
 Value *intrinsic_div(GC *gc, Closure *closure, Value *args) {
     (void)closure;
     // (/ x) is 1/x; (/ arg1 arg2 ...) -- true division, always produces a float. int/int
-    // converts to float (as in Python 3); mixed int/float panics.
+    // converts each to float first, rounding one past 2^53 to the nearest; mixed
+    // int/float panics.
     if (is_nil(args)) {
         lyra_panic("/ expects at least 1 argument, but got 0");
     }
@@ -645,46 +646,59 @@ Value *intrinsic_div(GC *gc, Closure *closure, Value *args) {
     return make_float(gc, float_result);
 }
 
+// Shared by divmod, div and mod, so they always agree: check that `args` is
+// two ints with a nonzero divisor, and divide, rounding toward negative
+// infinity (Python style), so the remainder takes the divisor's sign.
+typedef struct { int64_t quot, rem; } FloorDivision;
+
+static FloorDivision floor_divide(GC *gc, const char *name, Value *args) {
+    expect_arity(name, args, 2);
+    Value *dividend = list_index(args, 0);
+    Value *divisor = list_index(args, 1);
+    if (dividend->type != TYPE_INT || divisor->type != TYPE_INT) {
+        panic_with_reprs(gc, "%s expects integers, but got %s and %s", name, dividend, divisor);
+    }
+    int64_t a = dividend->data.as_int, b = divisor->data.as_int;
+    if (b == 0) {
+        lyra_panic("division by zero");
+    }
+    if (b == -1) {
+        // INT64_MIN / -1 and INT64_MIN % -1 are UB in C (and trap on x86). Like
+        // + - *, the quotient wraps (to INT64_MIN); the remainder is 0.
+        return (FloorDivision){wrapping_negate(a), 0};
+    }
+    // C truncates toward zero; adjust to floor. This cannot overflow: b != -1,
+    // so quot is far from INT64_MIN, and rem and b have opposite signs here.
+    FloorDivision d = {a / b, a % b};
+    if (d.rem != 0 && ((d.rem < 0) != (b < 0))) {
+        d.quot -= 1;
+        d.rem += b;
+    }
+    return d;
+}
+
+// `div` and `mod`; `intrinsic_div` is `/`, which gives a float.
+Value *intrinsic_floor_div(GC *gc, Closure *closure, Value *args) {
+    (void)closure;
+    // (div dividend divisor) => quotient
+    return make_int(gc, floor_divide(gc, "div", args).quot);
+}
+
+Value *intrinsic_floor_mod(GC *gc, Closure *closure, Value *args) {
+    (void)closure;
+    // (mod dividend divisor) => remainder
+    return make_int(gc, floor_divide(gc, "mod", args).rem);
+}
+
 Value *intrinsic_divmod(GC *gc, Closure *closure, Value *args) {
     (void)closure;
     // (divmod dividend divisor) => (quotient remainder)
-    expect_arity("divmod", args, 2);
+    FloorDivision d = floor_divide(gc, "divmod", args);
 
-    Value *dividend = list_index(args, 0);
-    Value *divisor = list_index(args, 1);
-
-    // Only works with integers
-    if (dividend->type != TYPE_INT || divisor->type != TYPE_INT) {
-        panic_with_reprs(gc, "%s expects integers, but got %s and %s", "divmod", dividend, divisor);
-    }
-    if (divisor->data.as_int == 0) {
-        lyra_panic("division by zero");
-    }
-
-    int quot;
-    int rem;
-    if (divisor->data.as_int == -1) {
-        // INT_MIN / -1 and INT_MIN % -1 are UB in C (and trap on x86). Like
-        // + - *, the quotient wraps (INT_MIN / -1 is INT_MIN); remainder is 0.
-        quot = wrapping_negate(dividend->data.as_int);
-        rem = 0;
-    } else {
-        quot = dividend->data.as_int / divisor->data.as_int;
-        rem = dividend->data.as_int % divisor->data.as_int;
-    }
-    // The floor adjustment below cannot overflow: divisor != -1 here, so quot
-    // is far from INT_MIN, and rem and divisor have opposite signs when it runs.
-    // C truncates toward zero; adjust to floor (Python style): the remainder
-    // takes the divisor's sign.
-    if (rem != 0 && ((rem < 0) != (divisor->data.as_int < 0))) {
-        quot -= 1;
-        rem += divisor->data.as_int;
-    }
-
-    Value *result = list_append(gc, make_int(gc, rem), NIL);
+    Value *result = list_append(gc, make_int(gc, d.rem), NIL);
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, result);
-    Value *quot_val = make_int(gc, quot);
+    Value *quot_val = make_int(gc, d.quot);
     result = list_append(gc, quot_val, result);
     gc_root_restore(gc, roots);
 
@@ -725,7 +739,7 @@ static Value *compare_numbers(GC *gc, const char *name, CmpOp op, Value *args) {
 
     bool result;
     if (a->type == TYPE_INT) {
-        int x = a->data.as_int, y = b->data.as_int;
+        int64_t x = a->data.as_int, y = b->data.as_int;
         result = op == CMP_LT ? x < y : op == CMP_LE ? x <= y : op == CMP_GT ? x > y : x >= y;
     } else {
         double x = a->data.as_float, y = b->data.as_float;
@@ -1128,7 +1142,7 @@ Value *intrinsic_eval_string(GC *gc, Closure *closure, Value *args) {
         if (top_level) {
             result = eval_top_level(gc, closure, ast);
         } else {
-            expand_expression(gc, closure, ast);
+            ast = expand_expression(gc, closure, ast);
             result = eval_s_expr(gc, closure, ast);
         }
         if (result == NULL) {
@@ -1142,7 +1156,7 @@ Value *intrinsic_eval_string(GC *gc, Closure *closure, Value *args) {
 }
 
 // Appends the string form of one `string` argument to `out` (#173): a string
-// as is, a symbol's name, an int with %d, and everything else (floats, booleans,
+// as is, a symbol's name, an int in decimal, and everything else (floats, booleans,
 // nil, lists, dicts, sets, functions, ...) with the same text `repr` gives it.
 // Nothing here allocates on the GC heap, so `out` needs no root, and no value
 // is refused: `string` and `print` accept every type.
@@ -1155,7 +1169,7 @@ static void append_string_form(UT_string *out, Value *arg) {
             utstring_printf(out, "%s", utstring_body(arg->data.as_symbol));
             break;
         case TYPE_INT:
-            utstring_printf(out, "%d", arg->data.as_int);
+            utstring_printf(out, "%" PRId64, arg->data.as_int);
             break;
         default:
             repr_append(arg, out);
@@ -1250,11 +1264,11 @@ Value *intrinsic_panic_with_status(GC *gc, Closure *closure, Value *args) {
         panic_expected(gc, "panic-with-status", "an int exit status", status);
     }
     if (status->data.as_int < 1 || status->data.as_int > 255) {
-        lyra_panic("panic-with-status exit status must be between 1 and 255, got %d",
+        lyra_panic("panic-with-status exit status must be between 1 and 255, got %" PRId64,
                    status->data.as_int);
     }
     UT_string *message = panic_message_from_args(gc, list_tail(args));
-    lyra_panic_bytes(status->data.as_int, utstring_body(message), utstring_len(message));
+    lyra_panic_bytes((int)status->data.as_int, utstring_body(message), utstring_len(message));
 }
 
 // (command-line-args) - a fresh list of strings: the script path ("-c" for
@@ -1289,7 +1303,13 @@ Value *intrinsic_exit(GC *gc, Closure *closure, Value *args) {
         if (code->type != TYPE_INT) {
             lyra_panic("exit expects an int exit code, but got %s", utstring_body(repr(gc, code)));
         }
-        status = code->data.as_int;
+        // The C exit status is an int: cutting a wider one down to it could
+        // turn a failure into a 0. #396 may narrow this to 0-255.
+        if (code->data.as_int < INT_MIN || code->data.as_int > INT_MAX) {
+            lyra_panic("exit status must be between %d and %d, got %" PRId64,
+                       INT_MIN, INT_MAX, code->data.as_int);
+        }
+        status = (int)code->data.as_int;
     }
     lyra_exit(status);
 }
@@ -1318,12 +1338,12 @@ static Value *float_to_int(GC *gc, const char *name, RoundMode mode, Value *args
         case ROUND_CEIL:  f = ceil(f); break;
         case ROUND_AWAY:  f = round(f); break;  // ties away from zero
     }
-    // [-2^31, 2^31) are exactly representable bounds in double; the negated
-    // comparison also rejects NaN.
-    if (!(f >= -2147483648.0 && f < 2147483648.0)) {
+    // The bounds of [-2^63, 2^63) are exactly representable in double (INT64_MAX
+    // is not: it would round up to 2^63); the negated comparison also rejects NaN.
+    if (!(f >= -9223372036854775808.0 && f < 9223372036854775808.0)) {
         lyra_panic("%s cannot convert %s: out of range", name, utstring_body(repr(gc, v)));
     }
-    return make_int(gc, (int)f);
+    return make_int(gc, (int64_t)f);
 }
 
 Value *intrinsic_int(GC *gc, Closure *closure, Value *args) {
@@ -1356,8 +1376,8 @@ Value *intrinsic_round(GC *gc, Closure *closure, Value *args) {
 
 Value *intrinsic_float(GC *gc, Closure *closure, Value *args) {
     (void)closure;
-    // (float x) => float. Floats pass through; ints convert exactly, since a
-    // double holds every 32-bit int.
+    // (float x) => float. Floats pass through; ints convert to the
+    // nearest double (ties to even), which is exact up to 2^53.
     expect_arity("float", args, 1);
     Value *v = list_head(args);
     if (v->type == TYPE_FLOAT) return v;

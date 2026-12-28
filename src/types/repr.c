@@ -206,7 +206,7 @@ static UT_string *repr_internal(Value *val, UT_string *out) {
             repr_list(val, out);
             break;
         case TYPE_INT:
-            utstring_printf(out, "%d", val->data.as_int);
+            utstring_printf(out, "%" PRId64, val->data.as_int);
             break;
         case TYPE_FLOAT:
             repr_float(val->data.as_float, out);

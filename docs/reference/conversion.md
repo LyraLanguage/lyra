@@ -86,7 +86,7 @@ Convert a number to the nearest int, ties away from zero.
 
 Convert a number to a float.
 
-Floats pass through. Every int converts exactly, since floats are 64-bit: `(float 16777217)` is `16777217.0`. A non-number panics.
+Floats pass through. An int converts exactly up to 2^53 (9007199254740992) either side of zero. Past that it may fall between two floats and becomes the nearest, or the even one if they are equally near: `(float 9007199254740993)` is `9007199254740992.0`. A non-number panics.
 
 <a id="string"></a>
 

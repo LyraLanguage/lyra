@@ -5,7 +5,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <limits.h>
 #include "reader/parser.h"
 #include "types/value.h"
 #include "types/list.h"
@@ -238,12 +237,15 @@ START_TEST(test_parse_int_bounds)
 {
     GC gc;
     gc_init(&gc);
-    Value *v = parse(&gc, "2147483647");
+    Value *v = parse(&gc, "9223372036854775807");
     ck_assert_ptr_nonnull(v);
-    ck_assert_int_eq(v->data.as_int, INT_MAX);
-    v = parse(&gc, "-2147483648");
+    ck_assert_int_eq(v->data.as_int, INT64_MAX);
+    v = parse(&gc, "-9223372036854775808");
     ck_assert_ptr_nonnull(v);
-    ck_assert_int_eq(v->data.as_int, INT_MIN);
+    ck_assert_int_eq(v->data.as_int, INT64_MIN);
+    v = parse(&gc, "4294967296");
+    ck_assert_ptr_nonnull(v);
+    ck_assert_int_eq(v->data.as_int, 4294967296);
     gc_free_all(&gc);
 }
 END_TEST
@@ -252,12 +254,12 @@ START_TEST(test_parse_int_out_of_range)
 {
     GC gc;
     gc_init(&gc);
-    ck_assert_ptr_null(parse(&gc, "2147483648"));
-    ck_assert_ptr_null(parse(&gc, "-2147483649"));
+    ck_assert_ptr_null(parse(&gc, "9223372036854775808"));
+    ck_assert_ptr_null(parse(&gc, "-9223372036854775809"));
     ck_assert_ptr_null(parse(&gc, "99999999999999999999999999"));
     ck_assert_ptr_null(parse(&gc, "-99999999999999999999999999"));
-    ck_assert_ptr_null(parse(&gc, "(+ 1 2147483648)"));
-    ck_assert_ptr_null(parse(&gc, "'2147483648"));
+    ck_assert_ptr_null(parse(&gc, "(+ 1 9223372036854775808)"));
+    ck_assert_ptr_null(parse(&gc, "'9223372036854775808"));
     gc_free_all(&gc);
 }
 END_TEST
@@ -266,12 +268,12 @@ START_TEST(test_parse_radix_integers)
 {
     GC gc;
     gc_init(&gc);
-    struct { const char *src; int want; } ok[] = {
+    struct { const char *src; int64_t want; } ok[] = {
         {"0xFF", 255}, {"0xff", 255}, {"0xFf", 255}, {"0o17", 15}, {"0b1010", 10},
         {"0x0", 0}, {"0b0", 0}, {"0o0", 0}, {"-0xFF", -255}, {"-0b1", -1}, {"-0o17", -15},
-        {"0x7FFFFFFF", INT_MAX}, {"-0x80000000", INT_MIN}, {"0x000000000000FF", 255},
-        {"0b1111111111111111111111111111111", INT_MAX},
-        {"0o17777777777", INT_MAX},
+        {"0x7FFFFFFFFFFFFFFF", INT64_MAX}, {"-0x8000000000000000", INT64_MIN}, {"0xFFFFFFFF", 4294967295}, {"0x000000000000FF", 255},
+        {"0b111111111111111111111111111111111111111111111111111111111111111", INT64_MAX},
+        {"0o777777777777777777777", INT64_MAX},
     };
     for (size_t i = 0; i < sizeof ok / sizeof ok[0]; i++) {
         Value *v = parse(&gc, ok[i].src);
@@ -287,8 +289,9 @@ START_TEST(test_parse_radix_out_of_range)
 {
     GC gc;
     gc_init(&gc);
-    const char *bad[] = {"0x80000000", "0xFFFFFFFF", "-0x80000001", "0x10000000000000000",
-                         "0xFFFFFFFFFFFFFFFFFFFF", "0o20000000000", "0b10000000000000000000000000000000"};
+    const char *bad[] = {"0x8000000000000000", "0xFFFFFFFFFFFFFFFF", "-0x8000000000000001", "0x10000000000000000",
+                         "0xFFFFFFFFFFFFFFFFFFFF", "0o1000000000000000000000",
+                         "0b1000000000000000000000000000000000000000000000000000000000000000"};
     for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++)
         ck_assert_msg(parse(&gc, bad[i]) == NULL, "%s", bad[i]);
     gc_free_all(&gc);
@@ -349,9 +352,9 @@ START_TEST(test_parse_digit_separators)
 {
     GC gc;
     gc_init(&gc);
-    struct { const char *src; int want; } ints[] = {
+    struct { const char *src; int64_t want; } ints[] = {
         {"1_000", 1000}, {"1_0_0", 100}, {"-1_000", -1000}, {"0xFF_FF", 65535},
-        {"0b1010_1010", 170}, {"0o7_7", 63}, {"0x1_0", 16}, {"2_147_483_647", INT_MAX},
+        {"0b1010_1010", 170}, {"0o7_7", 63}, {"0x1_0", 16}, {"9_223_372_036_854_775_807", INT64_MAX},
     };
     for (size_t i = 0; i < sizeof ints / sizeof ints[0]; i++) {
         Value *v = parse(&gc, ints[i].src);
@@ -377,7 +380,7 @@ START_TEST(test_parse_digit_separators)
     // A leading underscore is a symbol, as before; only digit-led tokens are numbers.
     ck_assert_ptr_nonnull(parse(&gc, "(_1 a_1 x_ _)"));
     // Out of range still applies after the separators are dropped.
-    ck_assert_ptr_null(parse(&gc, "2_147_483_648"));
+    ck_assert_ptr_null(parse(&gc, "9_223_372_036_854_775_808"));
     gc_free_all(&gc);
 }
 END_TEST
@@ -905,7 +908,7 @@ START_TEST(test_parse_incomplete_vs_error)
         parse_source_init(&src, incomplete[i], strlen(incomplete[i]));
         ck_assert_int_eq(next_status(&gc, &src), PARSE_INCOMPLETE);
     }
-    const char *errors[] = {")", "(a))", "(a \"\\q\")", "(a \"str", "\"abc\\", "\"a\nb\"", "\"a\rb\"", "\"a\r\nb\"", "(a ')", "99999999999"};
+    const char *errors[] = {")", "(a))", "(a \"\\q\")", "(a \"str", "\"abc\\", "\"a\nb\"", "\"a\rb\"", "\"a\r\nb\"", "(a ')", "99999999999999999999"};
     for (size_t i = 0; i < sizeof errors / sizeof *errors; i++) {
         parse_source_init(&src, errors[i], strlen(errors[i]));
         ParseStatus st;

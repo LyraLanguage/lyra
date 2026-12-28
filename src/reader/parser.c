@@ -14,7 +14,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include <errno.h>
-#include <limits.h>
 #include <math.h>
 #include <stdbool.h>
 #include <stdarg.h>
@@ -758,21 +757,22 @@ static Value* parse_atom(GC *gc, Lexer *lex, Token* tok) {
             } else {
                 // strtoull, not strtoul: long is 32-bit on Windows. The sign
                 // is applied after, so the most negative int is writable.
-                // Out of the int type's range is a parse error (NULL), never
+                // Out of the int type's range (64-bit) is a parse error (NULL), never
                 // a silent wrap.
                 if (radix) digits += 2;
                 errno = 0;
                 unsigned long long m = strtoull(digits, NULL, radix ? radix : 10);
-                unsigned long long max = neg ? (unsigned long long)INT_MAX + 1 : (unsigned long long)INT_MAX;
+                unsigned long long max = (unsigned long long)INT64_MAX + neg;
                 if (errno == ERANGE || m > max) {
                     char excerpt[NUMBER_ECHO_SIZE];
                     number_excerpt(src, excerpt);
-                    parse_diag("Syntax error: integer literal %s is out of range for int, which holds %d to %d (line %zu, column %zu)\n",
-                               excerpt, INT_MIN, INT_MAX, tok->line, tok->column);
+                    parse_diag("Syntax error: integer literal %s is out of range for int, which holds %" PRId64 " to %" PRId64 " (line %zu, column %zu)\n",
+                               excerpt, INT64_MIN, INT64_MAX, tok->line, tok->column);
                     free(text);
                     return NULL;
                 }
-                val = make_int(gc, neg ? (int)(-(long long)m) : (int)m);
+                // Negated while unsigned: -INT64_MIN doesn't fit in an int64_t
+                val = make_int(gc, (int64_t)(neg ? 0 - m : m));
             }
             free(text);
             break;
