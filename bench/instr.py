@@ -113,9 +113,13 @@ def measure(cmd, tool, cwd):
 
 
 def measure_with(cmd, tool, cwd):
+    # Find the tool with the caller's PATH (it may be in /usr/local/bin), since
+    # ENV's is what the run itself gets.
+    name = "perf" if tool == "perf" else "valgrind"
+    exe = shutil.which(name) or name
     if tool == "perf":
         with tempfile.NamedTemporaryFile("r", suffix=".perf") as t:
-            p = subprocess.run(["perf", "stat", "-x,", "-e", "instructions:u", "-o", t.name, "--"] + cmd,
+            p = subprocess.run([exe, "stat", "-x,", "-e", "instructions:u", "-o", t.name, "--"] + cmd,
                                cwd=cwd, env=ENV, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
             if p.returncode != 0:
                 sys.exit(f"instr: {' '.join(cmd)} exited {p.returncode}:\n{p.stderr[-2000:]}")
@@ -126,7 +130,7 @@ def measure_with(cmd, tool, cwd):
                         sys.exit(f"instr: perf has no instruction counter here ({f[0]}); use --tool callgrind")
                     return int(f[0])
         sys.exit("instr: no instructions line in perf output")
-    p = subprocess.run(["valgrind", "--tool=callgrind", "--callgrind-out-file=/dev/null"] + cmd,
+    p = subprocess.run([exe, "--tool=callgrind", "--callgrind-out-file=/dev/null"] + cmd,
                        cwd=cwd, env=ENV, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
     m = re.search(r"Collected : (\d+)", p.stderr)
     if p.returncode != 0 or not m:
@@ -135,8 +139,9 @@ def measure_with(cmd, tool, cwd):
 
 
 def run_all(tree, jobs, tool, repeat, only, side):
-    """Counts for every benchmark in `tree`. `side` is "a" or "b": the two
-    sides run from /tmp/instr-PID/a and /tmp/instr-PID/b, paths of one length."""
+    """Counts for every benchmark in `tree`. `side` is "a" or "b": each side's
+    copies go in a fresh temporary directory, instr-XXXXXXXX/a or /b, so the
+    two sides' paths are of one length."""
     build_dir = build(tree, jobs)
     with tempfile.TemporaryDirectory(prefix="instr-") as top:
         scratch = os.path.join(top, side)
