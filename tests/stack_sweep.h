@@ -1,6 +1,5 @@
-// Running C code with the stack nearly used up, for tests that every point
-// where it can run out gives the stack-overflow panic. Header-only, like
-// test_support.h.
+// Running C code with the stack nearly used up, for tests that running out
+// gives the stack-overflow panic. Header-only, like test_support.h.
 #pragma once
 
 #include <check.h>
@@ -38,8 +37,9 @@ static bool overflows_stack_budget(GC *gc, int budget, void (*body)(void *), voi
     return panicked;
 }
 
-// Budgets grow by this much: less than the frames between two guard checks,
-// so that each check deeper than all before it is the one some budget trips.
+// Budgets grow by this much. Two guard checks can be closer together than this
+// (16 bytes apart in a Release build), and then the deeper one may not be the
+// one any budget trips.
 #define STACK_SWEEP_STEP 64
 // A few budgets past the first that suffices, which must suffice too.
 #define STACK_SWEEP_EXTRA 8
@@ -50,8 +50,8 @@ static bool overflows_stack_budget(GC *gc, int budget, void (*body)(void *), voi
 // (overflows_stack_budget), with budgets growing from 0 until one is enough.
 // How much stack the code needs depends on the compiler, build type and
 // sanitizers, so the sweep finds it rather than assuming a range (#371): with
-// a budget of 0 the first guard check always trips, and the sweep goes on
-// through every point where the stack can run out to the first success.
+// a budget of 0 the first guard check always trips, and the sweep steps deeper
+// from there to the first success (not stopping at every check, see above).
 // Returns that first sufficient budget.
 static int sweep_stack_budgets(bool (*attempt)(void *arg, int budget), void *arg) {
     int budget = 0;
