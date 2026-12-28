@@ -137,37 +137,79 @@ class UnderReview(unittest.TestCase):
         g.assert_not_called()
 
 
-class UpdateOthers(unittest.TestCase):
-    def update(self, *others, fail=()):
-        """Run update_others with `fail` {number: error message}; return the printed lines."""
-        def gh(*args, **kw):
-            n = int(args[2])
-            if n in dict(fail):
-                raise GhError(f"gh pr update-branch {n}: {dict(fail)[n]}")
-            return "updated"
+def listed(number, fork=False, *names):
+    return {"number": number, "headRefOid": f"head{number}", "isCrossRepository": fork, "labels": labels(*names)}
 
-        listed = [{"number": n, "title": "t", "mergeStateStatus": "BEHIND", "isCrossRepository": fork}
-                  for n, fork in others]
-        with mock.patch.object(merge, "gh_json", return_value=listed), \
-                mock.patch.object(merge, "gh", side_effect=gh), mock.patch("builtins.print") as pr_:
-            merge.update_others(1, False)
-        return [c.args[0] for c in pr_.call_args_list]
 
-    def test_conflicting_prs_are_named_for_an_integrator(self):
-        lines = self.update((3, False), (2, False), (4, False),
-                            fail={2: "X Cannot update PR branch due to conflicts",
-                                  3: "GraphQL: merge conflict between base and head"})
-        self.assertEqual(lines[-1], "conflicts in #2, #3: start an integrator for each "
-                                    "(or message its implementer, if still running)")
+class Others(unittest.TestCase):
+    """What --after-merge and the pre-queue check say about the other open PRs."""
 
-    def test_no_hint_without_a_conflict(self):
-        lines = self.update((2, False), (3, False), fail={3: "HTTP 500"})
-        self.assertFalse([line for line in lines if "integrator" in line])
+    def said(self, call, prs, files, conflicts=()):
+        """Run `call` with `prs` open and `files` {PR: paths}; return what it printed."""
+        def tree(main_ref, head, root=None):
+            return None if head in conflicts else "tree"
 
-    def test_fork_pr_is_not_named(self):
-        lines = self.update((2, True), fail={2: "X Cannot update PR branch due to conflicts"})
-        self.assertIn("#2 NOT updated", lines[0])
-        self.assertFalse([line for line in lines if "integrator" in line])
+        def api_list(path):
+            n = int(path.split("/")[-2])
+            return [f if isinstance(f, dict) else {"filename": f} for f in files[n]]
+
+        with mock.patch.object(merge, "gh_json", return_value=prs), \
+                mock.patch.object(merge, "gh") as gh, \
+                mock.patch.object(merge, "auto_merge_tree", side_effect=tree), \
+                mock.patch.object(merge, "api_list", side_effect=api_list), \
+                mock.patch("builtins.print") as printed:
+            call(1)
+        gh.assert_not_called()  # it changes no PR
+        return "\n".join(c.args[0] for c in printed.call_args_list)
+
+    def test_conflicts_and_overlaps_are_named_once(self):
+        out = self.said(merge.report_after_merge, [listed(4), listed(3), listed(2)],
+                        {1: ["a.c", "b.c"], 2: ["a.c"], 3: ["b.c", "a.c"], 4: ["z.c"]}, conflicts=["head2"])
+        self.assertIn("conflicts with main in #2: start an integrator", out)
+        self.assertIn("  #3: a.c, b.c", out)
+        self.assertNotIn("  #2", out)
+        self.assertNotIn("#4", out)
+
+    def test_a_rename_overlaps_with_an_edit_of_the_old_path(self):
+        out = self.said(merge.report_after_merge, [listed(2)],
+                        {1: [{"filename": "new.c", "previous_filename": "old.c"}], 2: ["old.c"]})
+        self.assertIn("  #2: old.c", out)
+
+    def test_fork_pr_is_only_listed_as_skipped(self):
+        out = self.said(merge.report_after_merge, [listed(2, True)], {1: ["a.c"], 2: ["a.c"]}, conflicts=["head2"])
+        self.assertEqual(out, "#2 skipped (fork PR: Ysanne's)\n"
+                              "no other open PR conflicts with main or shares files with this one")
+
+    def test_long_overlap_is_shortened(self):
+        paths = [f"{i}.c" for i in range(8)]
+        out = self.said(merge.report_after_merge, [listed(2)], {1: paths, 2: paths})
+        self.assertIn("4.c and 3 more", out)
+        self.assertNotIn("5.c", out)
+
+    def test_before_queueing_a_ready_overlap_is_marked(self):
+        out = self.said(merge.report_open_overlaps, [listed(1), listed(2, False, "ready-to-merge"), listed(3)],
+                        {1: ["a.c"], 2: ["a.c"], 3: ["b.c"]})
+        self.assertIn("  #2 [ready-to-merge]: a.c", out)
+        self.assertNotIn("#3", out)
+
+    def test_before_queueing_no_overlap_says_nothing(self):
+        self.assertEqual(self.said(merge.report_open_overlaps, [listed(2)], {1: ["a.c"], 2: ["b.c"]}), "")
+
+
+class Queue(unittest.TestCase):
+    def test_states(self):
+        def problems(enabled, queued):
+            return merge.queue_problems({"isMergeQueueEnabled": enabled, "isInMergeQueue": queued})
+        self.assertEqual(problems(True, False), [])
+        self.assertIn("already in the merge queue", problems(True, True)[0])
+        self.assertIn("no merge queue", problems(False, False)[0])
+
+    def test_enqueue_is_pinned_to_the_checked_head(self):
+        answer = {"enqueuePullRequest": {"mergeQueueEntry": {"position": 2}}}
+        with mock.patch.object(merge, "graphql", return_value=answer) as g:
+            self.assertEqual(merge.enqueue({"id": "PR_x", "headRefOid": "abc"}), 2)
+        self.assertIn("expectedHeadOid: $head", g.call_args.args[0])
+        self.assertEqual(g.call_args.kwargs, {"id": "PR_x", "head": "abc"})
 
 
 class Gate(unittest.TestCase):
@@ -187,11 +229,13 @@ class Gate(unittest.TestCase):
         self.assertEqual(p, ["PR is against number-literals-175, not main"])
 
     def test_non_clean_merge_states_refused(self):
-        for state in ("BEHIND", "BLOCKED", "DIRTY", "UNKNOWN", "UNSTABLE", "HAS_HOOKS", "DRAFT"):
+        for state in ("BLOCKED", "DIRTY", "UNKNOWN", "UNSTABLE", "HAS_HOOKS", "DRAFT"):
             p = gate_problems(pr(mergeStateStatus=state), [])
             self.assertEqual(len(p), 1, state)
-            self.assertIn(state, p[0])
-        self.assertIn("update-branch", gate_problems(pr(mergeStateStatus="BEHIND"), [])[0])
+            self.assertIn("conflicts with main" if state == "DIRTY" else state, p[0])
+
+    def test_behind_main_passes(self):
+        self.assertEqual(gate_problems(pr(mergeStateStatus="BEHIND"), []), [])
 
     def test_reasons_are_all_listed(self):
         p = gate_problems(pr(isDraft=True, mergeStateStatus="BLOCKED", statusCheckRollup=[],

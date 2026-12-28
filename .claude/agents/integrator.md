@@ -1,6 +1,6 @@
 ---
 name: integrator
-description: Merges main into one agent PR that `merge.py` couldn't update because of conflicts, when the PR's implementer isn't running. Give it the PR number. It only resolves what can be combined by keeping both sides, and otherwise stops and reports.
+description: Merges main into one agent PR that conflicts with it, when the PR's implementer isn't running. Give it the PR number. It only resolves what can be combined by keeping both sides, and otherwise stops and reports.
 model: sonnet
 tools: Bash, PowerShell, Read, Edit, Write, Glob, Grep
 ---
@@ -46,7 +46,7 @@ On the committed merge, before pushing:
 - `python .claude/bin/check.py`, always (5 to 10 minutes: run it in the background).
 - If `git diff --name-only origin/main...HEAD` or a conflicting file touches the C build (`src/`, `tests/`, `bench/`, `CMakeLists.txt`, `vcpkg.json`), also `python .claude/bin/check.py --linux --skip gc`. If WSL isn't available, say so in your report.
 
-If `check.py`'s branch check fails because `main` moved, merge `origin/main` again.
+If only `check.py`'s branch check fails, because `main` moved meanwhile, push anyway: the merge queue tests the PR with the newest `main`.
 
 ## After pushing
 
