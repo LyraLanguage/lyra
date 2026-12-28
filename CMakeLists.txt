@@ -164,6 +164,12 @@ file(GLOB TEST_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/*.c"
 foreach(TEST_SRC ${TEST_SOURCES})
     get_filename_component(TEST_NAME ${TEST_SRC} NAME_WE)
     add_executable(${TEST_NAME} ${TEST_SRC})
+    # A runner of its own would pass a filter that matches nothing.
+    file(READ ${TEST_SRC} TEST_TEXT)
+    if(TEST_TEXT MATCHES "srunner_run")
+        message(FATAL_ERROR "${TEST_SRC}: run the suite with run_test_tier "
+            "(tests/test_support.h), not Check's srunner_run*")
+    endif()
     target_link_libraries(${TEST_NAME} PRIVATE lyra_core ${CHECK_LIBRARY})
     if(LYRA_SANITIZE)
         # Instrumented frames are bigger: tests scale their stack budgets
@@ -186,7 +192,6 @@ foreach(TEST_SRC ${TEST_SOURCES})
     # TCases, labelled `heavy`. Off by default so plain `ctest` stays fast;
     # CI turns it on and runs both tiers.
     if(LYRA_HEAVY_TESTS)
-        file(READ ${TEST_SRC} TEST_TEXT)
         string(FIND "${TEST_TEXT}" "TEST_TIER_HEAVY" HEAVY_POS)
         if(NOT HEAVY_POS EQUAL -1)
             add_test(NAME ${TEST_NAME}_heavy COMMAND ${TEST_NAME} --heavy)
