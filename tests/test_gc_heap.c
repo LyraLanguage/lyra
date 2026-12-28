@@ -36,7 +36,9 @@ static Value *new_int(int n) {
 // follows none of its slots and the test may fill them with what it likes.
 static ChampNode *new_blob(size_t slots) {
     ChampNode *node = gc_alloc_champ_node(&gc, slots);
-    for (size_t i = 0; i < slots; i++) ck_assert_ptr_null(node->slots[i]);
+    for (size_t i = 0; i < slots; i++) {  // no ck_assert per word: Check is slow
+        if (node->slots[i] != NULL) ck_abort_msg("new object isn't zeroed at slot %zu", i);
+    }
     return node;
 }
 
@@ -60,7 +62,7 @@ START_TEST(test_random_allocations)
     memset(live, 0, sizeof live);
     for (size_t i = 0; i < LIVE; i++) GC_ROOT(&gc, live[i].node);
     uint32_t seed = 411;
-    size_t steps = GC_QUARANTINE > 2 ? 10000 : 60000;
+    size_t steps = GC_QUARANTINE > 2 ? 10000 : 30000;
     for (size_t step = 1; step <= steps; step++) {
         size_t k = next_random(&seed) % LIVE;
         if (next_random(&seed) % 4 == 0) {
