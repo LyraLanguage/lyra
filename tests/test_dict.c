@@ -59,7 +59,7 @@ static bool run_true(Interp *in, const char *src) {
     return v->data.as_boolean;
 }
 
-static int run_int(Interp *in, const char *src) {
+static int64_t run_int(Interp *in, const char *src) {
     Value *v = run(in, src);
     ck_assert_msg(v->type == TYPE_INT, "expected an int from %s", src);
     return v->data.as_int;

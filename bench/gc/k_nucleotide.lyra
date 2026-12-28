@@ -8,7 +8,7 @@
 
 # fasta's generator: seed = (seed * 3877 + 29573) mod 139968. Cumulative
 # frequencies of a, c, g, t scaled to 139968.
-(fn next-seed (s) (car (cdr (divmod (+ (* s 3877) 29573) 139968))))
+(fn next-seed (s) (mod (+ (* s 3877) 29573) 139968))
 (fn nucleotide (r)
   (if (< r 42396) 65 (if (< r 70110) 67 (if (< r 97754) 71 84))))   # A C G T
 

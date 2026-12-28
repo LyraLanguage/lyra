@@ -98,8 +98,8 @@ Value *intrinsic_source_position(GC *gc, Closure *closure, Value *args) {
     size_t roots = gc_root_depth(gc);
     Value *result = NIL;
     GC_ROOT(gc, result);
-    result = list_append(gc, make_int(gc, (int)srcpos_column(loc.pos)), result);
-    result = list_append(gc, make_int(gc, (int)srcpos_line(loc.pos)), result);
+    result = list_append(gc, make_int(gc, (int64_t)srcpos_column(loc.pos)), result);
+    result = list_append(gc, make_int(gc, (int64_t)srcpos_line(loc.pos)), result);
     gc_root_restore(gc, roots);
     return result;
 }

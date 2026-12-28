@@ -243,6 +243,14 @@ START_TEST(test_exit_and_args_bad_arguments) {
     ck_assert_str_eq(panic_message(), "exit expects an int exit code, but got 1.5");
     ck_assert(panics(&gc, closure, "(exit 1 2)"));
     ck_assert_str_eq(panic_message(), "exit expects at most 1 argument, but got 2");
+    // Cut to a C int, 2^32 would be 0: success (#398). 2^32 + 1 goes first: if
+    // it is cut, this process exits with 1, which ctest sees without a fork.
+    ck_assert(panics(&gc, closure, "(exit 4294967297)"));
+    ck_assert_str_eq(panic_message(), "exit status must be between -2147483648 and 2147483647, got 4294967297");
+    ck_assert(panics(&gc, closure, "(exit 4294967296)"));
+    ck_assert_str_eq(panic_message(), "exit status must be between -2147483648 and 2147483647, got 4294967296");
+    ck_assert(panics(&gc, closure, "(exit -4294967296)"));
+    ck_assert_str_eq(panic_message(), "exit status must be between -2147483648 and 2147483647, got -4294967296");
     ck_assert(panics(&gc, closure, "(command-line-args 1)"));
     ck_assert_str_eq(panic_message(), "command-line-args expects exactly 0 arguments, but got 1");
 
