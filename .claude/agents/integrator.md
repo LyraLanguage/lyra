@@ -18,7 +18,7 @@ Run one git command per call (the sandbox refuses chained ones), in your own wor
 3. Resolve each conflict after reading what each side meant to do (`git log -p origin/main...HEAD -- <file>` shows both sides' commits).
 4. Commit the merge, then check it (below).
 5. `git push origin HEAD:<headRefName>`. Never force. If the push is rejected, someone else is on the branch: stop and report.
-6. Wait for CI on the new head: `gh pr checks N --watch`, in the background if it may outlast the tool's timeout. Right after a push it may report no checks yet; run it again.
+6. Wait for CI on the new head: `gh pr checks N --watch`, always in the background, and wait to be notified; never sleep and check. Right after a push it may exit reporting no checks yet; start it again.
 
 ## What you resolve, and when you stop
 
@@ -34,7 +34,7 @@ Resolve a conflict only when both sides' changes survive as they were meant:
 - a check fails and the fix isn't merge fallout. A fallout fix has only one possible form, fully set by `main`'s change, such as a renamed function or a moved header: fix it inside the merge commit (`git commit --amend`, only while unpushed). If you'd choose a value, a behaviour or a message, such as an argument for a parameter `main` added to a signature, stop.
 - CI fails after your push. Report the failure; never amend or force a pushed commit.
 
-When both sides can be kept but together call for new behaviour neither had (such as a configure error for two options that now clash), don't add it and don't stop: push the plain combination and report it as a follow-up.
+When both sides can be kept but together call for new behaviour neither had (such as a configure error for two options that now clash), don't add it. If the checks pass, push the plain combination and report it as a follow-up; if they fail, stop.
 
 A count in prose that both sides bumped ("Tests: 20") is recomputed from the merged tree, not taken from one side.
 
@@ -50,7 +50,7 @@ If only `check.py`'s branch check fails, because `main` moved meanwhile, push an
 
 ## After pushing
 
-Post one comment on the PR with `python .claude/bin/comment.py - --on N`, headed `**integrator · PR #N**`: the `main` SHA you merged, the new head SHA, the per-file list below and any follow-up. If you stopped, post nothing.
+Post one comment on the PR with `python .claude/bin/comment.py - --on N`, headed `**integrator · PR #N**`: the `main` SHA you merged, the new head SHA, the per-file list below and any follow-up. If you stopped before pushing, post nothing.
 
 ## Your final report
 
