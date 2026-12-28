@@ -15,6 +15,7 @@
 #include "cli/program_args.h"
 #include "types/repr.h"
 #include "types/value.h"
+#include "test_support.h"
 
 #define PARSE(opts, ...)                                                       \
     char *argv_[] = {"lyra", __VA_ARGS__};                                     \
@@ -250,7 +251,7 @@ START_TEST(test_exit_and_args_bad_arguments) {
 }
 END_TEST
 
-int main(void) {
+int main(int argc, char **argv) {
     Suite *s = suite_create("Cli");
     TCase *tc = tcase_create("Cli");
     tcase_add_test(tc, test_no_args_is_repl);
@@ -267,8 +268,7 @@ int main(void) {
     tcase_add_test(tc, test_exit_and_args_bad_arguments);
     suite_add_tcase(s, tc);
     SRunner *sr = srunner_create(s);
-    srunner_run_all(sr, CK_NORMAL);
-    int failed = srunner_ntests_failed(sr);
+    int failed = run_test_tier(sr, argc, argv);
     srunner_free(sr);
     return failed == 0 ? 0 : 1;
 }

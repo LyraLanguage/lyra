@@ -250,7 +250,7 @@ static bool overflows_budget(Interp *in, const char *src) {
     ck_assert_msg(parsed != NULL, "parse failed: %s", src);
     uintptr_t saved = exec_context_current()->stack_guard_limit;
     char probe;
-    exec_context_current()->stack_guard_limit = (uintptr_t)&probe - TEST_STACK_BUDGET;
+    exec_context_current()->stack_guard_limit = STACK_POSITION(probe) - TEST_STACK_BUDGET;
     volatile bool panicked = false;
     PanicHandler handler;
     panic_push(&handler, &in->gc);

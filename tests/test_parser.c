@@ -662,7 +662,7 @@ START_TEST(test_parse_out_of_stack_is_too_deep)
     for (size_t i = 0; i < sizeof texts / sizeof texts[0]; i++) {
         uintptr_t saved = exec_context_current()->stack_guard_limit;
         char probe;
-        exec_context_current()->stack_guard_limit = (uintptr_t)&probe + 4096;
+        exec_context_current()->stack_guard_limit = STACK_POSITION(probe) + 4096;
         parse_source_init(&src, texts[i], strlen(texts[i]));
         ParseStatus status = next_status(&gc, &src);
         exec_context_current()->stack_guard_limit = saved;
@@ -1265,7 +1265,7 @@ Suite *parser_suite(void)
     return s;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
     int number_failed;
     Suite *s;
@@ -1274,8 +1274,7 @@ int main(void)
     s = parser_suite();
     sr = srunner_create(s);
 
-    srunner_run_all(sr, CK_NORMAL);
-    number_failed = srunner_ntests_failed(sr);
+    number_failed = run_test_tier(sr, argc, argv);
     srunner_free(sr);
 
     return (number_failed == 0) ? EXIT_SUCCESS : EXIT_FAILURE;

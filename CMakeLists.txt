@@ -80,7 +80,7 @@ if(LYRA_SANITIZE)
     endif()
     if("address" IN_LIST LYRA_SANITIZE_LIST)
         list(APPEND LYRA_TEST_ENV
-            "ASAN_OPTIONS=detect_leaks=1:detect_stack_use_after_return=0:strict_string_checks=1:exitcode=${LYRA_SANITIZER_EXIT}"
+            "ASAN_OPTIONS=detect_leaks=1:detect_stack_use_after_return=1:strict_string_checks=1:exitcode=${LYRA_SANITIZER_EXIT}"
             "LSAN_OPTIONS=suppressions=${SAN_DIR}/lsan.supp:print_suppressions=0:exitcode=${LYRA_SANITIZER_EXIT}")
     endif()
 endif()
@@ -196,6 +196,15 @@ foreach(TEST_SRC ${TEST_SOURCES})
         endif()
     endif()
 endforeach()
+
+# A test filter that matches nothing fails, in the runner the test binaries
+# share (run_test_tier, tests/test_support.h); test_list stands for them all.
+add_test(NAME test_filter_test
+    COMMAND ${CMAKE_COMMAND} -DTEST_BINARY=$<TARGET_FILE:test_list>
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_test.cmake)
+if(LYRA_TEST_ENV)
+    set_tests_properties(test_filter_test PROPERTIES ENVIRONMENT "${LYRA_TEST_ENV}")
+endif()
 
 # Process-level CLI tests: run the real lyra executable (see the script).
 add_test(NAME cli_process_test

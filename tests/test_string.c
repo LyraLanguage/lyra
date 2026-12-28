@@ -23,6 +23,7 @@
 #include "types/list.h"
 #include "types/int.h"
 #include "types/string.h"
+#include "test_support.h"
 
 typedef struct Interp {
     GC gc;
@@ -973,10 +974,9 @@ static Suite *string_suite(void) {
     return s;
 }
 
-int main(void) {
+int main(int argc, char **argv) {
     SRunner *sr = srunner_create(string_suite());
-    srunner_run_all(sr, CK_NORMAL);
-    int number_failed = srunner_ntests_failed(sr);
+    int number_failed = run_test_tier(sr, argc, argv);
     srunner_free(sr);
     return number_failed == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
