@@ -137,15 +137,16 @@ class UnderReview(unittest.TestCase):
         g.assert_not_called()
 
 
-def listed(number, fork=False, *names):
-    return {"number": number, "headRefOid": f"head{number}", "isCrossRepository": fork, "labels": labels(*names)}
+def listed(number, fork=False, *names, queued=False):
+    return {"number": number, "headRefOid": f"head{number}", "isCrossRepository": fork,
+            "isInMergeQueue": queued, "labels": {"nodes": labels(*names)}}
 
 
 class Others(unittest.TestCase):
-    """What --after-merge and the pre-queue check say about the other open PRs."""
+    """What --after-merge and the check before queueing say about other PRs."""
 
-    def said(self, call, prs, files, conflicts=()):
-        """Run `call` with `prs` open and `files` {PR: paths}; return what it printed."""
+    def said(self, call, prs, files, conflicts=(), merged=()):
+        """Run `call` with `prs` open and `files` {PR: paths}; return (what it printed, its result)."""
         def tree(main_ref, head, root=None):
             return None if head in conflicts else "tree"
 
@@ -153,17 +154,26 @@ class Others(unittest.TestCase):
             n = int(path.split("/")[-2])
             return [f if isinstance(f, dict) else {"filename": f} for f in files[n]]
 
-        with mock.patch.object(merge, "gh_json", return_value=prs), \
+        answer = {"repository": {"pullRequests": {"nodes": prs}}}
+        with mock.patch.object(merge, "graphql", return_value=answer), \
                 mock.patch.object(merge, "gh") as gh, \
+                mock.patch.object(merge, "git", return_value="base"), \
+                mock.patch.object(merge, "merged_since", return_value=list(merged)), \
                 mock.patch.object(merge, "auto_merge_tree", side_effect=tree), \
                 mock.patch.object(merge, "api_list", side_effect=api_list), \
                 mock.patch("builtins.print") as printed:
-            call(1)
+            result = call(1)
         gh.assert_not_called()  # it changes no PR
-        return "\n".join(c.args[0] for c in printed.call_args_list)
+        return "\n".join(c.args[0] for c in printed.call_args_list), result
+
+    def after(self, *args, **kw):
+        return self.said(merge.report_after_merge, *args, **kw)[0]
+
+    def before(self, *args, ok=(), **kw):
+        return self.said(lambda n: merge.overlap_problems(n, "reviewed", ok), *args, **kw)
 
     def test_conflicts_and_overlaps_are_named_once(self):
-        out = self.said(merge.report_after_merge, [listed(4), listed(3), listed(2)],
+        out = self.after([listed(4), listed(3), listed(2)],
                         {1: ["a.c", "b.c"], 2: ["a.c"], 3: ["b.c", "a.c"], 4: ["z.c"]}, conflicts=["head2"])
         self.assertIn("conflicts with main in #2: start an integrator", out)
         self.assertIn("  #3: a.c, b.c", out)
@@ -171,29 +181,40 @@ class Others(unittest.TestCase):
         self.assertNotIn("#4", out)
 
     def test_a_rename_overlaps_with_an_edit_of_the_old_path(self):
-        out = self.said(merge.report_after_merge, [listed(2)],
+        out = self.after([listed(2)],
                         {1: [{"filename": "new.c", "previous_filename": "old.c"}], 2: ["old.c"]})
         self.assertIn("  #2: old.c", out)
 
     def test_fork_pr_is_only_listed_as_skipped(self):
-        out = self.said(merge.report_after_merge, [listed(2, True)], {1: ["a.c"], 2: ["a.c"]}, conflicts=["head2"])
+        out = self.after([listed(2, True)], {1: ["a.c"], 2: ["a.c"]}, conflicts=["head2"])
         self.assertEqual(out, "#2 skipped (fork PR: Ysanne's)\n"
                               "no other open PR conflicts with main or shares files with this one")
 
     def test_long_overlap_is_shortened(self):
         paths = [f"{i}.c" for i in range(8)]
-        out = self.said(merge.report_after_merge, [listed(2)], {1: paths, 2: paths})
+        out = self.after([listed(2)], {1: paths, 2: paths})
         self.assertIn("4.c and 3 more", out)
         self.assertNotIn("5.c", out)
 
-    def test_before_queueing_a_ready_overlap_is_marked(self):
-        out = self.said(merge.report_open_overlaps, [listed(1), listed(2, False, "ready-to-merge"), listed(3)],
-                        {1: ["a.c"], 2: ["a.c"], 3: ["b.c"]})
-        self.assertIn("  #2 [ready-to-merge]: a.c", out)
-        self.assertNotIn("#3", out)
+    def test_queueing_is_refused_for_a_ready_queued_or_just_merged_overlap(self):
+        files = {n: ["a.c"] for n in range(1, 5)}
+        prs = [listed(1), listed(2, False, "ready-to-merge"), listed(3, queued=True), listed(4)]
+        out, problems = self.before(prs, files, merged=[("9", ["a.c"])])
+        self.assertEqual([p.split(" changes")[0] for p in problems],
+                         ["#9 (merged since the review)", "#2 (ready-to-merge)", "#3 (in the queue)"])
+        self.assertIn("--overlap-ok 2", problems[1])
+        self.assertEqual(out, "note: open PR #4 changes the same files: a.c")  # can't merge yet
 
-    def test_before_queueing_no_overlap_says_nothing(self):
-        self.assertEqual(self.said(merge.report_open_overlaps, [listed(2)], {1: ["a.c"], 2: ["b.c"]}), "")
+        _, problems = self.before(prs, files, merged=[("9", ["a.c"])], ok=["9", "3"])
+        self.assertEqual(len(problems), 1)
+        self.assertIn("#2", problems[0])
+
+    def test_a_queued_fork_pr_counts_before_queueing(self):
+        _, problems = self.before([listed(2, True, queued=True)], {1: ["a.c"], 2: ["a.c"]})
+        self.assertIn("#2 (in the queue)", problems[0])
+
+    def test_queueing_is_silent_without_an_overlap(self):
+        self.assertEqual(self.before([listed(2, queued=True)], {1: ["a.c"], 2: ["b.c"]}), ("", []))
 
 
 class Queue(unittest.TestCase):
@@ -362,6 +383,24 @@ class History(unittest.TestCase):
 
     def test_nothing_since_review(self):
         self.assertEqual(self.check(), [])
+
+    def test_merged_since_names_the_prs_that_share_files(self):
+        self.g("checkout", "-q", "main")
+        base = self.g("rev-parse", "HEAD")
+        self.g("checkout", "-q", "-b", "other")
+        self.commit("é.txt", "x\n", "one")
+        self.g("mv", "a.txt", "renamed.txt")
+        self.g("commit", "-q", "-m", "two")
+        self.g("checkout", "-q", "main")
+        self.g("merge", "-q", "--no-ff", "-m", "Merge pull request #7 from LyraLanguage/other-12", "other")
+        direct = self.commit("c.txt", "more\n", "no PR named")
+
+        def since(*paths):
+            return merge.merged_since(base, "main", set(paths), root=self.root)
+        self.assertEqual(since("a.txt", "é.txt", "z.txt"), [("7", ["a.txt", "é.txt"])])  # a.txt: the old name
+        self.assertEqual([p for _, p in since("c.txt")], [["c.txt"]])
+        self.assertTrue(direct.startswith(since("c.txt")[0][0]))
+        self.assertEqual(since("z.txt"), [])
 
     def test_clean_merge_of_main_passes(self):
         self.merge_main()

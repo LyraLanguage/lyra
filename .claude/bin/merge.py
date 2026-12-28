@@ -1,7 +1,7 @@
 """Put an agent PR in the merge queue as .claude/README.md ("Review tiers and merging") says, and tidy up after merges.
 
   merge.py N --sha REVIEWED [--allow-tier specified|design]
-             [--no-check-merge-trees] [--ignore-under-review] [--dry-run]
+             [--overlap-ok PR] [--no-check-merge-trees] [--ignore-under-review] [--dry-run]
   merge.py N --after-merge [--dry-run]
 
 It refuses, listing every reason at once, unless:
@@ -24,11 +24,13 @@ It refuses, listing every reason at once, unless:
     merges automatically: a conflict resolution or an extra edit fails,
     whoever committed it (#198 Q3). This needs git 2.38 or later; an older
     git is a refusal, never a silent pass. --no-check-merge-trees skips it,
-    with a warning: only for a merge someone has reviewed by other means.
+    with a warning: only for a merge someone has reviewed by other means;
+  - no PR that changes the same files has merged since REVIEWED, is
+    `ready-to-merge` or is in the queue. Those need an interaction re-check
+    (.claude/README.md, "The merge queue"), which is a judgment: do it, or
+    decide it isn't needed, then name the PR with --overlap-ok (repeatable).
 It warns, without refusing, when no reviewer review on the PR is on REVIEWED
-or names it, and names the open PRs that change the same files. The
-interaction re-check (.claude/README.md, "The merge queue") is a judgment, so
-it is not done here: do it, or decide to skip it, first.
+or names it, and notes the other open PRs that change the same files.
 
 Then it queues the PR, pinned to the head it checked (the enqueuePullRequest
 mutation with expectedHeadOid, so GitHub refuses if the head moved meanwhile).
@@ -69,6 +71,9 @@ PR_FIELDS = ("id,number,title,url,state,isDraft,baseRefName,headRefOid,mergeStat
              "labels,statusCheckRollup,closingIssuesReferences")
 QUEUE_STATE = """query($id: ID!) { node(id: $id) { ... on PullRequest {
   isInMergeQueue isMergeQueueEnabled } } }"""
+OPEN_PRS = """query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {
+  pullRequests(states: OPEN, first: 100) { nodes {
+    number headRefOid isCrossRepository isInMergeQueue labels(first: 50) { nodes { name } } } } } }"""
 ENQUEUE = """mutation($id: ID!, $head: GitObjectID!) {
   enqueuePullRequest(input: {pullRequestId: $id, expectedHeadOid: $head}) {
     mergeQueueEntry { position } } }"""
@@ -262,48 +267,81 @@ def changed_files(n):
 
 
 def other_prs(n):
-    """The agents' open PRs except n. Fork PRs are Ysanne's: named, then left out."""
-    prs = gh_json("pr", "list", "-R", REPO, "--state", "open", "--limit", "100",
-                  "--json", "number,headRefOid,isCrossRepository,labels")
-    prs = sorted((p for p in prs if p["number"] != n), key=lambda p: p["number"])
-    for p in prs:
-        if p["isCrossRepository"]:
-            print(f"#{p['number']} skipped (fork PR: Ysanne's)")
-    return [p for p in prs if not p["isCrossRepository"]]
+    """The open PRs except n, by number, forks included."""
+    org, name = REPO.split("/", 1)
+    nodes = graphql(OPEN_PRS, owner=org, name=name)["repository"]["pullRequests"]["nodes"]
+    return sorted((p for p in nodes if p["number"] != n), key=lambda p: p["number"])
 
 
-def overlaps(n, others):
-    """Lines naming the PRs in `others` that change files PR n changes."""
-    mine = changed_files(n)
-    lines = []
-    for p in others:
-        shared = sorted(mine & changed_files(p["number"]))
+def overlaps(mine, others):
+    """[(pr, shared paths)] for the PRs in `others` that change any path in `mine`."""
+    found = ((p, sorted(mine & changed_files(p["number"]))) for p in others)
+    return [(p, shared) for p, shared in found if shared]
+
+
+def standing(pr):
+    """Why `pr` may merge at any moment, or "" if it can't yet."""
+    if pr["isInMergeQueue"]:
+        return "in the queue"
+    return "ready-to-merge" if any(lab["name"] == "ready-to-merge" for lab in pr["labels"]["nodes"]) else ""
+
+
+def path_list(paths):
+    return ", ".join(paths[:5]) + (f" and {len(paths) - 5} more" if len(paths) > 5 else "")
+
+
+def merged_since(base, main_ref, paths, root=None):
+    """[(PR number, shared paths)] for what `main_ref` gained since `base` that changes `paths`.
+
+    A commit on main that names no PR is listed by its short SHA.
+    """
+    found = []
+    for line in git("log", "--first-parent", "--format=%h %s", f"{base}..{main_ref}", root=root).splitlines():
+        short, subject = line.split(" ", 1)
+        # --no-renames lists both names of a renamed file.
+        changed = git("-c", "core.quotepath=off", "diff", "--name-only", "--no-renames", f"{short}^1", short, root=root).splitlines()
+        shared = sorted(paths & set(changed))
         if shared:
-            ready = " [ready-to-merge]" if any(lab["name"] == "ready-to-merge" for lab in p["labels"]) else ""
-            more = f" and {len(shared) - 5} more" if len(shared) > 5 else ""
-            lines.append(f"  #{p['number']}{ready}: {', '.join(shared[:5])}{more}")
-    return lines
+            number = re.search(r"#(\d+)", subject)
+            found.append((number.group(1) if number else short, shared))
+    return found
 
 
-def report_open_overlaps(n):
-    lines = overlaps(n, other_prs(n))
-    if lines:
-        print(f"open PRs that change the same files as #{n} (whichever merges second needs an "
-              "interaction re-check first):\n" + "\n".join(lines))
+def overlap_problems(n, reviewed, allowed, main_ref="origin/main", root=None):
+    """Refuse while a PR that shares files with n has merged since the review, or may merge at any
+    moment, and nobody has said the interaction re-check is settled (--overlap-ok). Fork PRs count:
+    this is about n, not about them. Other open PRs that share files are only printed."""
+    mine = changed_files(n)
+    base = git("merge-base", reviewed, main_ref, root=root)
+    settle = [(num, "merged since the review", shared) for num, shared in merged_since(base, main_ref, mine, root=root)]
+    for p, shared in overlaps(mine, other_prs(n)):
+        if standing(p):
+            settle.append((str(p["number"]), standing(p), shared))
+        else:
+            print(f"note: open PR #{p['number']} changes the same files: {path_list(shared)}")
+    return [f"#{num} ({why}) changes the same files: {path_list(shared)}. Get an interaction re-check, or decide "
+            f"it isn't needed, then pass --overlap-ok {num}"
+            for num, why, shared in settle if num not in allowed]
 
 
 def report_after_merge(n, main_ref="origin/main", root=None):
     """Name the open PRs that n's merge affects. The conflict check is git's own, on the
     fetched commits, because GitHub recomputes `mergeable` only some time after a merge."""
     others = other_prs(n)
+    for p in others:
+        if p["isCrossRepository"]:
+            print(f"#{p['number']} skipped (fork PR: Ysanne's)")
+    others = [p for p in others if not p["isCrossRepository"]]
     conflicted = [p for p in others if auto_merge_tree(main_ref, p["headRefOid"], root=root) is None]
     if conflicted:
         print(f"conflicts with main in {', '.join('#%d' % p['number'] for p in conflicted)}: start an "
               "integrator for each (or message its implementer, if still running), then an interaction re-check")
-    lines = overlaps(n, [p for p in others if p not in conflicted])
-    if lines:
-        print(f"PRs that change the same files as #{n}, for an interaction re-check:\n" + "\n".join(lines))
-    if not (conflicted or lines):
+    shared = overlaps(changed_files(n), [p for p in others if p not in conflicted])
+    if shared:
+        print(f"PRs that change the same files as #{n}, for an interaction re-check:")
+        for p, paths in shared:
+            print(f"  #{p['number']}{f' [{standing(p)}]' if standing(p) else ''}: {path_list(paths)}")
+    if not (conflicted or shared):
         print("no other open PR conflicts with main or shares files with this one")
 
 
@@ -360,6 +398,9 @@ def main():
     ap.add_argument("--ignore-under-review", action="store_true",
                     help="queue it even though the PR carries the `under-review` label (a review that died "
                          "without clearing it)")
+    ap.add_argument("--overlap-ok", action="append", default=[], metavar="PR", type=lambda v: v.lstrip("#"),
+                    help="the interaction re-check against PR, which changes the same files, is done or "
+                         "isn't needed; repeatable")
     ap.add_argument("--after-merge", action="store_true",
                     help="the PR has merged: name the PRs it affects, clear its labels, update the board")
     ap.add_argument("--dry-run", action="store_true", help="check and print the plan; change nothing")
@@ -376,9 +417,9 @@ def main():
         if pr["state"] != "MERGED":
             sys.exit(f"merge.py: #{n} is {pr['state'].lower()}, not merged; --after-merge is for merged PRs")
         git("fetch", "--quiet", "origin")
+        report_after_merge(n)
         drop_review_labels(pr, args.dry_run)
         move_to_done(pr, args.dry_run)
-        report_after_merge(n)
     else:
         if not args.check_merge_trees:
             print("WARNING: --no-check-merge-trees: merge commits since the reviewed SHA are NOT checked. "
@@ -394,6 +435,7 @@ def main():
                                                  check_trees=args.check_merge_trees)
             problems += history
         if reviewed:
+            problems += overlap_problems(n, reviewed, args.overlap_ok)
             warning = review_warning(api_list(f"repos/{REPO}/pulls/{n}/reviews"), reviewed)
             if warning:
                 print(warning, file=sys.stderr)
@@ -402,7 +444,6 @@ def main():
             for p in problems:
                 print(f"- {p}", file=sys.stderr)
             sys.exit(1)
-        report_open_overlaps(n)
         if args.dry_run:
             print(f"checks pass; would queue #{n} pinned to head {pr['headRefOid']}")
         else:
