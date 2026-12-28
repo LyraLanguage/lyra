@@ -18,6 +18,7 @@ The main session acts as a **coordinator** ([.claude/agents/coordinator.md](.cla
 - **implementer**: code changes, delivered as PRs against `main`.
 - **reviewer**: reviews every agent PR before Ysanne sees it, and confirms its tier. Never edits code.
 - **researcher**: evidence for a decision (spikes, surveys, measurements), posted on the issue. No code.
+- **integrator**: merges `main` into an agent PR that conflicts with it, starting with little context, and stops where that needs judgment.
 - **custodian**: doc drift, cruft, stale branches/worktrees/issues, labels. Run it after a batch of merges or when things are quiet.
 - **qa**: fuzzing, property and stress tests, benchmarks. Delivers test PRs and bug issues.
 
