@@ -260,6 +260,120 @@ Value *intrinsic_lambda(GC *gc, Closure *closure, Value *args) {
     return result;
 }
 
+// ---- let ----
+
+// Report what follows at `form`, if it has a position.
+static void note_position(Value *form) {
+    if (form->pos != 0) srcpos_current = srcpos_of(form);
+}
+
+// Panic with "let expects <what>, but got <form>", at `form`.
+LYRA_NORETURN static void panic_let_expects(GC *gc, const char *what, Value *form) {
+    note_position(form);
+    bool spread = reader_is_spread(form) && list_length(form) == 2;
+    lyra_panic("let expects %s, but got %s%s", what, spread ? "*" : "",
+               utstring_body(repr(gc, spread ? spread_operand(form) : form)));
+}
+
+void check_let_args(GC *gc, Value *args) {
+    if (is_nil(args)) {
+        lyra_panic("let expects a list of bindings");
+    }
+    Value *bindings = list_head(args);
+    if (bindings->type != TYPE_CONS || reader_is_spread(bindings)) {
+        panic_let_expects(gc, "a list of bindings", bindings);
+    }
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, args);
+    for (Value *b = bindings; !is_nil(b); b = list_tail(b)) {
+        Value *binding = list_head(b);
+        if (binding->type != TYPE_CONS || reader_is_spread(binding) || list_length(binding) != 2) {
+            panic_let_expects(gc, "each binding to be (name value)", binding);
+        }
+        SrcLoc saved = srcpos_current;
+        note_position(binding);
+        Value *name = list_head(binding);
+        reject_literal_binding(name);
+        reject_spread_name(gc, "let", name);
+        if (name->type == TYPE_CONS) {
+            // A destructuring pattern, as in a parameter list
+            walk_param_names(process_params(gc, name), reject_reserved_key, NULL);
+        } else if (name->type != TYPE_SYMBOL) {
+            panic_let_expects(gc, "each binding to be (name value)", binding);
+        }
+        srcpos_current = saved;
+    }
+    gc_root_restore(gc, roots);
+}
+
+static size_t pattern_symbol_count(Value *pattern);
+
+// (let ((name value) ...) body...): the expander has checked the form
+// (walk_let in eval/body.c). The values are evaluated in order, in the scope
+// around the `let` (walk_let says how that would change), then the body in a
+// frame with the names, its last form in tail position.
+Value *intrinsic_let(GC *gc, Closure *closure, Value *args) {
+    Value *bindings = list_head(args);
+    Value *body = list_tail(args);
+    size_t local_count = 0;
+    Value *locals = scan_let_body(gc, closure, bindings, body, &local_count);
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, locals);
+    size_t slots = local_count;
+    for (Value *b = bindings; !is_nil(b); b = list_tail(b)) {
+        slots += pattern_symbol_count(list_head(list_head(b)));
+    }
+    Closure *frame = make_frame(gc, closure, slots);
+    GC_ROOT(gc, frame);
+    for (Value *b = bindings; !is_nil(b); b = list_tail(b)) {
+        Value *binding = list_head(b);
+        Value *name = list_head(binding);
+        Value *value = eval_s_expr(gc, closure, list_index(binding, 1));
+        if (name->type == TYPE_SYMBOL) {
+            if (!is_throwaway_param(name)) set_local(gc, frame, name->data.as_symbol, value);
+            continue;
+        }
+        // Destructuring: bound as a function's one parameter would be
+        size_t binding_roots = gc_root_depth(gc);
+        GC_ROOT(gc, value);
+        Value *params = list_append(gc, name, NIL);
+        GC_ROOT(gc, params);
+        params = process_params(gc, params);
+        assign_args(gc, frame, params, list_append(gc, value, NIL));
+        gc_root_restore(gc, binding_roots);
+    }
+    gc_root_restore(gc, roots);
+    return eval_scoped_body(gc, frame, body, locals, true);
+}
+
+// ---- Quoting ----
+
+Value *intrinsic_quote(GC *gc, Closure *closure, Value *args) {
+    (void)gc;
+    (void)closure;
+    expect_arity("quote", args, 1);
+    return list_head(args);
+}
+
+Value *intrinsic_quasiquote(GC *gc, Closure *closure, Value *args) {
+    expect_arity("quasiquote", args, 1);
+    return eval_quasiquote(gc, closure, list_head(args));
+}
+
+Value *intrinsic_unquote(GC *gc, Closure *closure, Value *args) {
+    (void)gc;
+    (void)closure;
+    (void)args;
+    lyra_panic("unquote (,) used outside a quasiquote template");
+}
+
+Value *intrinsic_unquote_splicing(GC *gc, Closure *closure, Value *args) {
+    (void)gc;
+    (void)closure;
+    (void)args;
+    lyra_panic("unquote-splicing (,@) used outside a quasiquote template");
+}
+
 Value *intrinsic_if(GC *gc, Closure *closure, Value *args) {
     // (if condition then-expr else-expr)
     // args->car = condition
@@ -305,6 +419,7 @@ Value *check_define_args(GC *gc, Value *args) {
     // (define name value)
     expect_arity("define", args, 2);
     reject_literal_binding(list_head(args));
+    reject_special_form_binding(list_head(args));
     reject_spread_name(gc, "define", list_head(args));
     if (list_head(args)->type != TYPE_SYMBOL) {
         Value *name = list_head(args);
@@ -322,6 +437,7 @@ Value *check_define_args(GC *gc, Value *args) {
 Value *check_define_macro_args(GC *gc, Value *args) {
     expect_arity("define-macro", args, 2);
     reject_literal_binding(list_head(args));
+    reject_special_form_binding(list_head(args));
     reject_spread_name(gc, "define-macro", list_head(args));
     if (list_head(args)->type != TYPE_SYMBOL) {
         lyra_panic("define-macro expects a symbol as its name, but got %s",

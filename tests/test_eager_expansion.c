@@ -41,6 +41,7 @@
 #include "gc/gc.h"
 #include "types/repr.h"
 #include "types/list.h"
+#include "types/symbol.h"
 #include "panic/panic.h"
 #include "types/value.h"
 #include "test_support.h"
@@ -178,9 +179,9 @@ START_TEST(test_expansion_errors_are_positioned)
     ASSERT_PANICS(&in, "(fn f (x)\n  (if x 1 (bad)))", BAD);
     // (line 1 is the `panic` call in bad's transformer, defined in interp_init)
     ck_assert_str_eq(panic_location(), "  at line 1, column 32\n  while expanding `bad` at line 2, column 11");
-    // A malformed `let` (a prelude macro) inside a function
-    ASSERT_PANICS(&in, "(fn g ()\n  (let (5) 1))", "car expects a list, but got 5");
-    ck_assert_str_eq(panic_location(), "  at line 2, column 3\n  while expanding `let` at line 2, column 3");
+    // A malformed call of a prelude macro inside a function
+    ASSERT_PANICS(&in, "(fn g ()\n  (fn))", "wrong number of arguments: expected at least 2, but got 0");
+    ck_assert_str_eq(panic_location(), "  at line 2, column 3\n  while expanding `fn` at line 2, column 3");
     interp_free(&in);
 }
 END_TEST
@@ -231,7 +232,7 @@ START_TEST(test_macro_in_body_local)
     ck_assert_str_eq(panic_location(), "  at line 5, column 3");
     // Under another name, and a special form
     ASSERT_PANICS(&in, "(fn h () (define m (k)) (m 3)) (h)", THROUGH_LOCAL("f", "macro"));
-    ASSERT_PANICS(&in, "(fn ki () if) (fn j () (define if (ki)) (if true 1 2)) (j)",
+    ASSERT_PANICS(&in, "(fn ki () if) (fn j () (define i (ki)) (i true 1 2)) (j)",
                   THROUGH_LOCAL("if", "special form"));
     // A `define` in a `let` body and in a `match` clause body, and the
     // binders themselves: a `let` binding and a pattern variable
@@ -502,8 +503,8 @@ START_TEST(test_expression_positions)
 }
 END_TEST
 
-// A local binding shadows a macro or special form of that name, in its whole
-// scope (letrec* for a body's definitions, #121).
+// A local binding shadows a macro of that name, in its whole scope (letrec*
+// for a body's definitions, #121).
 START_TEST(test_local_bindings_shadow)
 {
     // Parameters: plain, destructured, rest; a `let` binding; nested scopes
@@ -527,12 +528,6 @@ START_TEST(test_local_bindings_shadow)
                   "so the outer binding isn't visible here");
     ASSERT_REPR(&in, "(fn g () (define bad (lambda () 1)) (bad)) (g)", "1");
     interp_free(&in);
-    // Special forms too
-    assert_fresh_repr("(fn f (if) (if 1 2 3)) (f list)", "(1 2 3)");
-    assert_fresh_repr("(fn f (define-macro) (define-macro 1)) (f list)", "(1)");
-    assert_fresh_repr("(fn f (lambda) (lambda (list 1))) (f (lambda (x) x))", "(1)");
-    // ...but `quote` and `quasiquote` are read by name, as the evaluator does
-    assert_fresh_repr("(fn f (quote) (quote (bad))) (f list)", "(bad)");
     // The shadowing ends with its scope
     assert_fresh_panics("(fn f (bad) 1) (fn g () (bad))", BAD);
 }
@@ -628,12 +623,12 @@ START_TEST(test_program_frame)
                      "(8 6)");
     // A program's function named like a prelude macro is a function to code
     // expanded after it
-    ASSERT_REPR(&in, "(define let (lambda (x) (list 'called x)))\n"
-                     "(fn h () (let 5))\n"
+    ASSERT_REPR(&in, "(define fn (lambda (x) (list 'called x)))\n"
+                     "(define h (lambda () (fn 5)))\n"
                      "(h)",
                      "(called 5)");
     // ...and a macro defined after use still panics when reached
-    run_repr(&in, "(fn k () (later 1))");
+    run_repr(&in, "(define k (lambda () (later 1)))");
     run_repr(&in, "(define-macro later (lambda (x) x))");
     ASSERT_PANICS(&in, "(k)", LATER("later"));
     interp_free(&in);
@@ -673,10 +668,6 @@ START_TEST(test_shared_code_in_two_scopes)
     assert_fresh_repr(DEFINE_B "(define inner '(b 1))\n(define-macro a (lambda () `(list 0 ,inner)))\n"
                                "(define first (a))\n(fn f (b) (a))\n(list first (f " FN ") (a) inner)",
                       "((0 (macro 1)) (0 (fn 1)) (0 (macro 1)) (b 1))");
-    // A shadowed special form
-    assert_fresh_repr("(define-macro a (lambda () '(if true 1 2)))\n"
-                      "(define first (a))\n(fn f (if) (a))\n(list first (f list) (a))",
-                      "(1 (true 1 2) 1)");
 }
 END_TEST
 
@@ -705,14 +696,14 @@ START_TEST(test_shared_code_after_redefinition)
 }
 END_TEST
 
-// Module A's macro returns a constant that uses `let`. Module B shadows
-// `let`, module C doesn't: each gets its own, whichever is loaded first.
+// Module A's macro returns a constant that uses `fn`. Module B shadows
+// `fn`, module C doesn't: each gets its own, whichever is loaded first.
 START_TEST(test_shared_code_across_modules)
 {
     make_dir(DIR);
-    write_file(DIR "/a.lyra", "(export m)\n(define-macro m (lambda () '(let ((x 1)) x)))\n");
+    write_file(DIR "/a.lyra", "(export m)\n(define-macro m (lambda () '((lambda () (fn n () 1) (n)))))\n");
     write_file(DIR "/b.lyra", "(import \"a.lyra\" (m))\n(export b-result)\n"
-                              "(define-macro let (lambda (*xs) ''b-let))\n(define b-result (list (m) (m)))\n");
+                              "(define-macro fn (lambda (*xs) '(define n (lambda () 'b-fn))))\n(define b-result (list (m) (m)))\n");
     write_file(DIR "/c.lyra", "(import \"a.lyra\" (m))\n(export c-result)\n(define c-result (list (m) (m)))\n");
     const char *import_b = "(import \"" DIR "/b.lyra\" (b-result))\n";
     const char *import_c = "(import \"" DIR "/c.lyra\" (c-result))\n";
@@ -720,7 +711,7 @@ START_TEST(test_shared_code_across_modules)
         char src[512];
         snprintf(src, sizeof src, "%s%s(list b-result c-result)", b_first ? import_b : import_c,
                  b_first ? import_c : import_b);
-        assert_fresh_repr(src, "((b-let b-let) (1 1))");
+        assert_fresh_repr(src, "((b-fn b-fn) (1 1))");
     }
     remove(DIR "/a.lyra");
     remove(DIR "/b.lyra");
@@ -915,7 +906,7 @@ END_TEST
 // Every special form must be known to the walker, or the macro calls inside
 // one would never be expanded (and would panic as defined too late). This
 // fails when a special form is added without teaching the walker its syntax
-// (body.c, known_syntax).
+// (body.c, known_syntax), whose names are also the ones nothing can bind.
 START_TEST(test_walker_knows_every_special_form)
 {
     Interp in;
@@ -929,6 +920,7 @@ START_TEST(test_walker_knows_every_special_form)
         if (v->type == TYPE_MACRO && v->data.as_macro->type == INTRINSIC_MACRO) {
             ck_assert_msg(expand_knows_special_form(v), "the expander doesn't know `%s`",
                           utstring_body(root->slots[i].key));
+            ck_assert(is_special_form_name(make_symbol(&in.gc, root->slots[i].key)));
             seen++;
         }
     }
@@ -936,27 +928,169 @@ START_TEST(test_walker_knows_every_special_form)
         Value *v = var->value;
         if (v->type == TYPE_MACRO && v->data.as_macro->type == INTRINSIC_MACRO) {
             ck_assert_msg(expand_knows_special_form(v), "the expander doesn't know `%s`", utstring_body(var->key));
+            ck_assert_msg(is_special_form_name(make_symbol(&in.gc, var->key)), "`%s` can be bound",
+                          utstring_body(var->key));
             seen++;
         }
     }
-    ck_assert_uint_ge(seen, 12);
-    // The special forms that aren't bindings (the evaluator reads them by name)
+    ck_assert_uint_ge(seen, 17);
+    // Every documented special form is one of them
     for (size_t i = 0; i < builtin_doc_count; i++) {
         if (builtin_docs[i].kind != DOC_SPECIAL_FORM) continue;
         UT_string *key = gc_alloc_string(&in.gc);
         utstring_printf(key, "%s", builtin_docs[i].name);
         Value *bound = get_var(in.global, key);
-        if (bound != NULL) {
-            ck_assert_msg(expand_knows_special_form(bound), "the expander doesn't know `%s`", builtin_docs[i].name);
-        } else {
-            ck_assert_msg(expand_knows_syntax_name(builtin_docs[i].name), "the expander doesn't know `%s`",
-                          builtin_docs[i].name);
-        }
+        ck_assert_msg(bound != NULL && expand_knows_special_form(bound), "the expander doesn't know `%s`",
+                      builtin_docs[i].name);
     }
     // An ordinary function or macro isn't a special form it knows
     UT_string *key = gc_alloc_string(&in.gc);
     utstring_printf(key, "map");
     ck_assert(!expand_knows_special_form(get_var(in.global, key)));
+    interp_free(&in);
+}
+END_TEST
+
+// ---- `let` is a special form, and special forms can't be bound (#399) ----------
+
+#define RESERVED(name) "`" name "` is a special form and can't be bound"
+
+START_TEST(test_let_checks_its_syntax_when_expanded)
+{
+    static const struct { const char *let, *message, *location; } cases[] = {
+        {"(let)", "let expects a list of bindings", "  at line 2, column 3"},
+        {"(let 5 1)", "let expects a list of bindings, but got 5", "  at line 2, column 8"},
+        {"(let x 1)", "let expects a list of bindings, but got x", "  at line 2, column 8"},
+        {"(let *x 1)", "let expects a list of bindings, but got *x", "  at line 2, column 8"},
+        {"(let (x 1) x)", "let expects each binding to be (name value), but got x", "  at line 2, column 9"},
+        {"(let ((a 1) 5) a)", "let expects each binding to be (name value), but got 5", "  at line 2, column 15"},
+        {"(let ((a 1) ()) a)", "let expects each binding to be (name value), but got ()", "  at line 2, column 3"},
+        {"(let ((a 1) (x)) x)", "let expects each binding to be (name value), but got (x)", "  at line 2, column 15"},
+        {"(let ((x 1 2)) x)", "let expects each binding to be (name value), but got (x 1 2)",
+         "  at line 2, column 9"},
+        {"(let ((5 1)) 1)", "let expects each binding to be (name value), but got (5 1)", "  at line 2, column 9"},
+        {"(let (*xs) 1)", "let expects each binding to be (name value), but got *xs", "  at line 2, column 9"},
+        {"(let ((*xs '(1 2))) xs)",
+         "let can't bind *xs: a spread can only be a function call's argument, or a rest parameter or pattern",
+         "  at line 2, column 9"},
+        {"(let ((true 1)) 1)", "`true` is a literal and can't be bound", "  at line 2, column 9"},
+        {"(let ((@\"nan\" 1)) 1)", "`nan` is reserved and can't be bound: Lyra has no NaN", "  at line 2, column 9"},
+        // In a destructuring pattern
+        {"(let (((a 5) '(1 2))) a)", "invalid parameter: 5", "  at line 2, column 9"},
+        {"(let (((a *r b) '(1 2))) a)", "variadic parameter *r must be the last parameter", "  at line 2, column 9"},
+        {"(let (((a @\"nil\") '(1 2))) a)", "`nil` is a literal and can't be bound", "  at line 2, column 9"},
+        // Repeated names are reported at the second
+        {"(let ((x 1) (x 2)) x)", "let binds `x` more than once", "  at line 2, column 16"},
+        {"(let ((x 1) ((a *x) '(1 2))) x)", "let binds `x` more than once", "  at line 2, column 20"},
+        {"(let (((x x) '(1 2))) x)", "let binds `x` more than once", "  at line 2, column 13"},
+        // The body and the values are expanded too
+        {"(let ((x (bad))) x)", BAD, NULL},
+        {"(let () (let ((x 1 2)) x))", "let expects each binding to be (name value), but got (x 1 2)",
+         "  at line 2, column 17"},
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        // In a function that never runs
+        char src[256];
+        snprintf(src, sizeof src, "(fn f ()\n  %s)", cases[i].let);
+        Interp in;
+        interp_init(&in);
+        ASSERT_PANICS(&in, src, cases[i].message);
+        if (cases[i].location != NULL) {
+            ck_assert_msg(strcmp(panic_location(), cases[i].location) == 0, "%s: %s", src, panic_location());
+        }
+        interp_free(&in);
+    }
+    // A `let` a macro builds, from code without positions
+    assert_fresh_panics("(define-macro m (lambda () (list 'let (list (list 'x)) 'x))) (fn f () (m))",
+                        "let expects each binding to be (name value), but got (x)");
+}
+END_TEST
+
+START_TEST(test_let_evaluation)
+{
+    assert_fresh_repr("(let ((x 1) (y 2)) (define z (+ x y)) (list x y z))", "(1 2 3)");
+    assert_fresh_repr("(let () 5)", "5");
+    assert_fresh_repr("(let ((x 1)))", "()");
+    // The values are evaluated in the scope around the `let`, in order
+    assert_fresh_repr("(define x 5) (let ((x 1) (y x)) (list x y))", "(1 5)");
+    assert_fresh_repr("(let ((x 1) (y 2)) (let ((x y) (y x)) (list x y)))", "(2 1)");
+    assert_fresh_panics("(let ((a (panic \"first\")) (b (panic \"second\"))) 1)", "first");
+    // ...and so is a macro call in one: `bad` is no local there
+    assert_fresh_panics("(let ((bad list) (x (bad))) x)", BAD);
+    // Destructuring and throwaways, as in a parameter list
+    assert_fresh_repr("(let (((a (b *c)) '(1 (2 3 4))) (_ 5) (_ 6) (d 7)) (list a b c d))", "(1 2 (3 4) 7)");
+    assert_fresh_repr("(let (((a *_) '(1 2 3))) a)", "1");
+    assert_fresh_panics("(let ((_ (panic \"evaluated\"))) 1)", "evaluated");
+    assert_fresh_panics("(let ((_ 1)) _)", "`_` is a throwaway and cannot be read");
+    assert_fresh_panics("(let (((a b) '(1))) a)", "wrong number of arguments: expected 2, but got 1");
+    assert_fresh_panics("(let (((a b) 5)) a)", "cannot destructure 5: expected a list");
+    // Each evaluation has its own variables
+    assert_fresh_repr("(map (lambda (f) (f)) (map (lambda (n) (let ((x n)) (lambda () x))) '(1 2 3)))", "(1 2 3)");
+    // An uninterned name is a variable of its own
+    assert_fresh_repr("(define-macro m (lambda (e) (define g (gensym)) `(let ((,g 1)) (+ ,g ,e))))\n"
+                      "(let ((G__0 10)) (m G__0))",
+                      "11");
+    // A `define` in the body, by an outer alias of `define` that the `let`
+    // rebinds: it is a call
+    assert_fresh_repr("(define def define) (let ((def list) (x 1)) (def x 2))", "(1 2)");
+}
+END_TEST
+
+// Every special form's name, in every position that binds one.
+START_TEST(test_special_forms_cannot_be_bound)
+{
+    static const char *binders[] = {
+        "(define %s 3)",
+        "(define-macro %s (lambda () 1))",
+        "(fn %s () 1)",
+        "(fn f () (define %s 3) 1)",
+        "(if true (define %s 3))",
+        "(fn f (%s) 1)",
+        "(lambda (a *%s) 1)",
+        "(lambda (*%s) 1)",
+        "(lambda ((a (%s)) b) 1)",
+        "(fn f () (let ((%s 1)) 1))",
+        "(fn f () (let (((a *%s) '(1))) 1))",
+        "(fn f (x) (match x (%s 1)))",
+        "(fn f (x) (match x ((a %s 1) 1)))",
+        "(fn f (x) (match x ((a (b *%s)) 1)))",
+        "(import \"no-such-file.lyra\" (%s))",
+        "(export %s)",
+    };
+    size_t names = 0;
+    for (size_t i = 0; i < builtin_doc_count; i++) {
+        const char *name = builtin_docs[i].name;
+        if (builtin_docs[i].kind != DOC_SPECIAL_FORM) continue;
+        names++;
+        char message[96];
+        snprintf(message, sizeof message, "`%s` is a special form and can't be bound", name);
+        Interp in;
+        interp_init(&in);
+        for (size_t b = 0; b < sizeof binders / sizeof binders[0]; b++) {
+            char src[128];
+            snprintf(src, sizeof src, binders[b], name);
+            ASSERT_PANICS(&in, src, message);
+        }
+        interp_free(&in);
+    }
+    ck_assert_uint_eq(names, 17);
+
+    // Reported at the name, also when a macro puts it there
+    Interp in;
+    interp_init(&in);
+    ASSERT_PANICS(&in, "(fn f (x\n   if) 1)", RESERVED("if"));
+    ck_assert_str_eq(panic_location(), "  at line 2, column 4");
+    ASSERT_PANICS(&in, "(define\n  let 3)", RESERVED("let"));
+    ck_assert_str_eq(panic_location(), "  at line 2, column 3");
+    run_repr(&in, "(define-macro bind (lambda (n) `(let ((,n 1)) 2)))");
+    ASSERT_REPR(&in, "(bind ok)", "2");
+    ASSERT_PANICS(&in, "(bind\n if)", RESERVED("if"));
+    ck_assert_str_eq(panic_location(), "  at line 2, column 2");
+    // An uninterned symbol that prints the same is another name, a macro may
+    // be rebound, and the names are ordinary as data
+    ASSERT_REPR(&in, "(define-macro m (lambda () (define g (unique 'if)) `(let ((,g 5)) (if true ,g 1)))) (m)", "5");
+    ASSERT_REPR(&in, "(match '(if a b) (('if x y) (list x y)))", "(a b)");
+    ASSERT_REPR(&in, "(define fn 3) fn", "3");
     interp_free(&in);
 }
 END_TEST
@@ -999,6 +1133,9 @@ static Suite *eager_suite(void) {
     tcase_add_test(walker, test_module_files);
     tcase_add_test(walker, test_program_frame);
     tcase_add_test(walker, test_walker_knows_every_special_form);
+    tcase_add_test(walker, test_let_checks_its_syntax_when_expanded);
+    tcase_add_test(walker, test_let_evaluation);
+    tcase_add_test(walker, test_special_forms_cannot_be_bound);
     suite_add_tcase(s, walker);
     return s;
 }

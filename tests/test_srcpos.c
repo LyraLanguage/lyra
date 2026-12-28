@@ -324,12 +324,13 @@ START_TEST(test_panic_location_in_macro_expansions)
                        "  at line 2, column 3");
     ck_assert_panic_at(&in, NULL, "(also-wrap\n  (car 5))", "car expects a list, but got 5",
                        "  at line 2, column 3");
-    // A prelude macro (no positions) falls back to the user's call
+    // `let` is a special form: no expansion between the user and the error
     ck_assert_panic_at(&in, NULL, "(let ((x 1))\n  (car x))", "car expects a list, but got 1",
                        "  at line 2, column 3");
-    ck_assert_panic_at(&in, NULL, "(let (5)\n  x)", "car expects a list, but got 5",
-                       "  at line 1, column 1\n"
-                       "  while expanding `let` at line 1, column 1");
+    // A prelude macro (no positions) falls back to the user's call
+    ck_assert_panic_at(&in, NULL, "\n (fn)", "wrong number of arguments: expected at least 2, but got 0",
+                       "  at line 2, column 2\n"
+                       "  while expanding `fn` at line 2, column 2");
     // The expanded code reports the same location the second time
     run(&in, "(fn call-it () (add-one 1))");
     ck_assert_panic_at(&in, NULL, "(call-it)", "undefined variable: `one`",
@@ -359,15 +360,15 @@ START_TEST(test_fallback_does_not_stamp_shared_values)
                        "  in expansion of `from-global` at line 3, column 3");
     ck_assert_str_eq(run_repr(&in, "(%source-position code)"), "()");
 
-    // `let`'s template symbols (the prelude has no positions) are shared by
+    // `fn`'s template symbols (the prelude has no positions) are shared by
     // every expansion: each expansion's `lambda` has its own call's position
-    run(&in, "(define e1 (expand-macro '(let ((x 1)) x)))");
-    run(&in, "\n\n(define e2 (expand-macro '(let ((y 2)) y)))");
-    ck_assert_str_eq(run_repr(&in, "(%source-position (car (car e1)))"), "(1 27)");
-    ck_assert_str_eq(run_repr(&in, "(%source-position (car (car e2)))"), "(3 27)");
-    ck_assert_str_eq(run_repr(&in, "(car (car e2))"), "lambda");
+    run(&in, "(define e1 (expand-macro '(fn x () 1)))");
+    run(&in, "\n\n(define e2 (expand-macro '(fn y () 2)))");
+    ck_assert_str_eq(run_repr(&in, "(%source-position (car (car (car (cdr (cdr e1))))))"), "(1 27)");
+    ck_assert_str_eq(run_repr(&in, "(%source-position (car (car (car (cdr (cdr e2))))))"), "(3 27)");
+    ck_assert_str_eq(run_repr(&in, "(car (car (car (cdr (cdr e2)))))"), "lambda");
     // The user's own parts keep theirs
-    ck_assert_str_eq(run_repr(&in, "(%source-position (car (cdr (cdr (car e2)))))"), "(3 40)");
+    ck_assert_str_eq(run_repr(&in, "(%source-position (car (cdr e2)))"), "(3 31)");
     interp_free(&in);
 }
 END_TEST

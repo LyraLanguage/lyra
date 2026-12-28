@@ -28,7 +28,7 @@ static bool is_special_form(Value *value, Intrinsic intrinsic) {
 // One body's scope, for the names that shadow a macro: a body-level form
 // whose head is a parameter or a name the body defines earlier is a call of
 // that, never a macro call, so it mustn't be expanded. The expander (below)
-// chains them through `outer`, one per enclosing `lambda` or `match` clause, since
+// chains them through `outer`, one per enclosing `lambda`, `let` or `match` clause, since
 // it walks code before any of its frames exist; scan_body, at run time, has
 // the real frames in its closure instead.
 typedef struct Scan {
@@ -36,6 +36,7 @@ typedef struct Scan {
     bool expand;      // expand body-level macro calls (the expander), or only read expanded code (scan_body)
     Value *params;    // the processed parameter list (or a flat list of the names bound), or nil
     Closure *frame;   // or a frame whose own bindings are the body's parameters (a `match` clause's), or NULL
+    Value *bindings;  // or the bindings of the `let` whose body it is, as written, or nil
     const char *bound_as;  // what those are, for messages
     Value *locals;    // the names defined so far, latest first
     size_t count;
@@ -67,6 +68,15 @@ static Value *find_local(Value *locals, UT_string *key) {
 
 // Whether `key` is one of the body's parameters.
 static bool is_bound_param(const Scan *scan, UT_string *key) {
+    for (Value *b = scan->bindings; !is_nil(b); b = list_tail(b)) {
+        // As written, a rest name is the list `(%spread name)`, which
+        // find_param reads as a nested pattern: it finds `name` all the same
+        Value *name = list_head(list_head(b));
+        if (name->type == TYPE_CONS ? find_param(name, key) != NULL
+                                    : !is_throwaway_param(name) && key_eq(name->data.as_symbol, key)) {
+            return true;
+        }
+    }
     return find_param(scan->params, key) != NULL ||
            (scan->frame != NULL && get_own_var(scan->frame, key) != NULL);
 }
@@ -366,11 +376,15 @@ static Value *scan_form(GC *gc, Closure *closure, Scan *scan, Value *form) {
     return resolved;
 }
 
+// What a `let`'s names are to its body, for messages (Scan.bound_as).
+#define LET_BOUND_AS "a variable of the `let`"
+
 static Value *scan(GC *gc, Closure *closure, Scan scan, Value *body, size_t *count) {
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, closure);
     GC_ROOT(gc, body);
     GC_ROOT(gc, scan.params);
+    GC_ROOT(gc, scan.bindings);
     GC_ROOT(gc, scan.locals);
     GC_ROOT(gc, scan.expanded);
     SrcLoc saved = srcpos_current;
@@ -383,12 +397,17 @@ static Value *scan(GC *gc, Closure *closure, Scan scan, Value *body, size_t *cou
 }
 
 Value *scan_body(GC *gc, Closure *closure, Value *params, Value *body, size_t *count) {
-    Scan state = {NULL, false, params, NULL, "a parameter", NIL, 0, NIL};
+    Scan state = {NULL, false, params, NULL, NIL, "a parameter", NIL, 0, NIL};
+    return scan(gc, closure, state, body, count);
+}
+
+Value *scan_let_body(GC *gc, Closure *closure, Value *bindings, Value *body, size_t *count) {
+    Scan state = {NULL, false, NIL, NULL, bindings, LET_BOUND_AS, NIL, 0, NIL};
     return scan(gc, closure, state, body, count);
 }
 
 Value *scan_clause_body(GC *gc, Closure *frame, Value *body, size_t *count) {
-    Scan state = {NULL, false, NIL, frame, "a variable of the clause's pattern", NIL, 0, NIL};
+    Scan state = {NULL, false, NIL, frame, NIL, "a variable of the clause's pattern", NIL, 0, NIL};
     return scan(gc, frame, state, body, count);
 }
 
@@ -399,9 +418,11 @@ Value *scan_clause_body(GC *gc, Closure *frame, Value *body, size_t *count) {
 // knowing each special form's syntax, and returns the code with each call
 // replaced by its expansion, sharing whatever has no macro call in it. It
 // tracks lexical scope as it goes (a chain of Scans): a name bound by an
-// enclosing `lambda`'s parameters, a `match` pattern or a body's `define`
-// (letrec*, #121) shadows a macro or special form of that name. `quote` and
-// `quasiquote` are recognized by name, before scope, as `run` does.
+// enclosing `lambda`'s parameters, a `let`, a `match` pattern or a body's
+// `define` (letrec*, #121) shadows a macro of that name. Nothing shadows a
+// special form: the walker refuses every binding of one's name (#399), before
+// it reads any code in that binding's scope. `quote` and `quasiquote` are
+// recognized by name, without a lookup, as `run` does.
 
 static Value *walk(GC *gc, Closure *closure, Scan *scope, Value *form);
 
@@ -457,13 +478,16 @@ static Value *walk_template(GC *gc, Closure *closure, Scan *scope, Value *tmpl, 
 
 // Push the name `name` binds onto `*names`, if it is a symbol. A rest
 // parameter or pattern `*x` reads as the spread form `(%spread x)` (#295)
-// and binds `x`; a symbol spelled `@"*x"` is an ordinary name.
+// and binds `x`; a symbol spelled `@"*x"` is an ordinary name. Panics if it is
+// a special form's name.
 static void add_binder(GC *gc, Value *name, Value **names) {
     if (reader_is_spread(name)) {
         if (list_length(name) != 2) return;  // malformed: reported when it is evaluated
         name = list_index(name, 1);
     }
-    if (name->type == TYPE_SYMBOL) *names = gc_alloc_cons_value(gc, name, *names);
+    if (name->type != TYPE_SYMBOL) return;
+    reject_special_form_binding(name);
+    *names = gc_alloc_cons_value(gc, name, *names);
 }
 
 // Push onto `*names` (rooted by the caller) the names the parameter list
@@ -555,13 +579,13 @@ static Value *walk_body_forms(GC *gc, Closure *closure, Scan *scope, Value *list
     return rebuild_done(&rb);
 }
 
-// Walk the body `body` of a `lambda` or `match` clause inside `outer`,
-// with `names` (a flat list) bound by its parameters or pattern. First its
+// Walk the body `body` of a `lambda`, `let` or `match` clause inside `outer`,
+// with `names` (a flat list) bound by its parameters, bindings or pattern. First its
 // body-level forms are expanded at the head and its definitions collected
 // and checked, in order (scan_form, as scan_body does); then each form is
 // walked with all of them in scope.
 static Value *walk_body(GC *gc, Closure *closure, Scan *outer, Value *names, const char *bound_as, Value *body) {
-    Scan scope = {outer, true, names, NULL, bound_as, NIL, 0, NIL};
+    Scan scope = {outer, true, names, NULL, NIL, bound_as, NIL, 0, NIL};
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, scope.params);
     GC_ROOT(gc, scope.locals);
@@ -572,33 +596,47 @@ static Value *walk_body(GC *gc, Closure *closure, Scan *outer, Value *names, con
     return body;
 }
 
-// The special forms the walker knows, with how each is walked.
+// The special forms, with how the walker reads each. Their names are reserved:
+// nothing can bind one (reject_special_form_binding).
 typedef enum SyntaxKind {
     SYNTAX_LAMBDA,       // (lambda params body...): a body, in a scope with the parameters
+    SYNTAX_LET,          // (let ((name value) ...) body...): the values, then a body in a scope with the names
     SYNTAX_MATCH,        // (match expr (pattern body...) ...): value patterns, then each clause's body
     SYNTAX_DICT,         // (dict (key value) ...): both halves of each pair
     SYNTAX_DEFINE,       // not at a body's or file's top level: left alone, it panics when it runs
     SYNTAX_DEFINE_MACRO, // not at a top level: an error now (Q2)
     SYNTAX_EXPRESSIONS,  // (if ...), (and ...), (or ...), (begin ...): every argument
-    SYNTAX_NAMES         // (doc name), (import ...), (export ...): no expressions
+    SYNTAX_INERT         // no expressions: (doc name), (import ...), (export ...), or read elsewhere (`quote`'s kin)
 } SyntaxKind;
 
+#define SPECIAL_FORM(name, intrinsic, kind) {name, sizeof name - 1, &intrinsic, kind}
+
 static const struct {
+    const char *name;
+    size_t len;
     Intrinsic intrinsic;
     SyntaxKind kind;
 } known_syntax[] = {
-    {&intrinsic_lambda, SYNTAX_LAMBDA},
-    {&intrinsic_match, SYNTAX_MATCH},
-    {&intrinsic_dict, SYNTAX_DICT},
-    {&intrinsic_define, SYNTAX_DEFINE},
-    {&intrinsic_define_macro, SYNTAX_DEFINE_MACRO},
-    {&intrinsic_if, SYNTAX_EXPRESSIONS},
-    {&intrinsic_and, SYNTAX_EXPRESSIONS},
-    {&intrinsic_or, SYNTAX_EXPRESSIONS},
-    {&intrinsic_begin, SYNTAX_EXPRESSIONS},
-    {&intrinsic_doc, SYNTAX_NAMES},
-    {&intrinsic_import, SYNTAX_NAMES},
-    {&intrinsic_export, SYNTAX_NAMES},
+    SPECIAL_FORM("lambda", intrinsic_lambda, SYNTAX_LAMBDA),
+    SPECIAL_FORM("let", intrinsic_let, SYNTAX_LET),
+    SPECIAL_FORM("match", intrinsic_match, SYNTAX_MATCH),
+    SPECIAL_FORM("dict", intrinsic_dict, SYNTAX_DICT),
+    SPECIAL_FORM("define", intrinsic_define, SYNTAX_DEFINE),
+    SPECIAL_FORM("define-macro", intrinsic_define_macro, SYNTAX_DEFINE_MACRO),
+    SPECIAL_FORM("if", intrinsic_if, SYNTAX_EXPRESSIONS),
+    SPECIAL_FORM("and", intrinsic_and, SYNTAX_EXPRESSIONS),
+    SPECIAL_FORM("or", intrinsic_or, SYNTAX_EXPRESSIONS),
+    SPECIAL_FORM("begin", intrinsic_begin, SYNTAX_EXPRESSIONS),
+    SPECIAL_FORM("doc", intrinsic_doc, SYNTAX_INERT),
+    SPECIAL_FORM("import", intrinsic_import, SYNTAX_INERT),
+    SPECIAL_FORM("export", intrinsic_export, SYNTAX_INERT),
+    // expand_head recognizes these two itself...
+    SPECIAL_FORM("quote", intrinsic_quote, SYNTAX_INERT),
+    SPECIAL_FORM("quasiquote", intrinsic_quasiquote, SYNTAX_INERT),
+    // ...and these belong in a template (walk_template) or, `unquote`, in a
+    // `match` pattern (walk_pattern): a call of one anywhere else panics
+    SPECIAL_FORM("unquote", intrinsic_unquote, SYNTAX_INERT),
+    SPECIAL_FORM("unquote-splicing", intrinsic_unquote_splicing, SYNTAX_INERT),
 };
 
 static bool syntax_kind(Intrinsic intrinsic, SyntaxKind *kind) {
@@ -617,12 +655,23 @@ bool expand_knows_special_form(Value *value) {
     return syntax_kind(value->data.as_macro->data.as_intrinsic, &kind);
 }
 
-bool expand_knows_syntax_name(const char *name) {
-    // `unquote` and `unquote-splicing` are read inside quasiquote templates
-    // (walk_template) and `match` patterns (walk_pattern); anywhere else
-    // they are calls of an unbound name, which `run` reports
-    return strcmp(name, "quote") == 0 || strcmp(name, "quasiquote") == 0 || strcmp(name, "unquote") == 0 ||
-           strcmp(name, "unquote-splicing") == 0;
+bool is_special_form_name(Value *symbol) {
+    // Compared by key, length included, so an uninterned symbol that prints
+    // as `if` is an ordinary name
+    UT_string *key = symbol->data.as_symbol;
+    for (size_t i = 0; i < sizeof known_syntax / sizeof known_syntax[0]; i++) {
+        if (known_syntax[i].len == utstring_len(key) &&
+            memcmp(known_syntax[i].name, utstring_body(key), known_syntax[i].len) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void reject_special_form_binding(Value *name) {
+    if (name->type != TYPE_SYMBOL || !is_special_form_name(name)) return;
+    note_name_position(name);
+    lyra_panic("`%s` is a special form and can't be bound", utstring_body(name->data.as_symbol));
 }
 
 // `(lambda params body...)`, the arguments from the cell `args` on.
@@ -637,6 +686,54 @@ static Value *walk_lambda(GC *gc, Closure *closure, Scan *scope, Value *form, Va
     Value *body = walk_body(gc, closure, scope, names, "a parameter", list_tail(args));
     gc_root_restore(gc, roots);
     return with_tail(gc, form, args, body);
+}
+
+// `(let ((name value) ...) body...)`. Everything that can be wrong with the
+// form itself is an error here, when it is expanded, even in a function that
+// never runs; intrinsic_let relies on that and checks nothing.
+//
+// **The scope of the values is decided here, and only here** (#302 Q1): each
+// is walked in `scope`, outside the `let`, as intrinsic_let evaluates it, so a
+// value doesn't see the names bound before it. To let it, return one nested
+// `let` per binding, `(let ((a 1)) (let ((b a)) body...))`, after the checks
+// below, walking each value in the scope of the names before it: a `let` of
+// one binding means the same either way, so intrinsic_let needn't change.
+LYRA_NOINLINE static Value *walk_let(GC *gc, Closure *closure, Scan *scope, Value *form) {
+    check_let_args(gc, list_tail(form));
+    Value *cell = list_tail(form);  // whose head is the list of bindings
+    Value *names = NIL;
+    Rebuild rb = rebuild_start(list_head(cell));
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, form);
+    GC_ROOT(gc, names);
+    rebuild_root(gc, &rb);
+    for (Value *b = rb.list; !is_nil(b); b = list_tail(b)) {
+        Value *binding = list_head(b);
+        Value *name = list_head(binding);
+        if (name->type == TYPE_CONS) {
+            add_param_names(gc, name, &names);  // destructuring
+        } else {
+            add_binder(gc, name, &names);
+        }
+    }
+    for (Value *n = names; !is_nil(n); n = list_tail(n)) {
+        // Latest first, so this is reported at the second of the two
+        Value *name = list_head(n);
+        if (!is_throwaway_param(name) && find_local(list_tail(n), name->data.as_symbol) != NULL) {
+            note_name_position(name);
+            lyra_panic("let binds `%s` more than once", utstring_body(name->data.as_symbol));
+        }
+    }
+    for (Value *b = rb.list; !is_nil(b); b = list_tail(b)) {
+        Value *binding = list_head(b);
+        Value *value = walk(gc, closure, scope, list_index(binding, 1));
+        rebuild_set(gc, &rb, b, with_item(gc, binding, list_tail(binding), value));
+    }
+    form = with_item(gc, form, cell, rebuild_done(&rb));
+    cell = list_tail(form);
+    Value *body = walk_body(gc, closure, scope, names, LET_BOUND_AS, list_tail(cell));
+    gc_root_restore(gc, roots);
+    return with_tail(gc, form, cell, body);
 }
 
 // One `(pattern body...)` clause of a `match`.
@@ -691,6 +788,8 @@ static Value *walk_special_form(GC *gc, Closure *closure, Scan *scope, Callable 
     switch (kind) {
         case SYNTAX_LAMBDA:
             return args != NULL ? walk_lambda(gc, closure, scope, form, args) : form;
+        case SYNTAX_LET:
+            return walk_let(gc, closure, scope, form);
         case SYNTAX_MATCH:
             return args != NULL ? walk_match(gc, closure, scope, form, args) : form;
         case SYNTAX_DICT:
@@ -700,7 +799,7 @@ static Value *walk_special_form(GC *gc, Closure *closure, Scan *scope, Callable 
         case SYNTAX_DEFINE_MACRO:
             panic_define_macro_not_top_level(form);
         case SYNTAX_DEFINE:
-        case SYNTAX_NAMES:
+        case SYNTAX_INERT:
             break;
     }
     return form;

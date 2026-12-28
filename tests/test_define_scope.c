@@ -259,12 +259,15 @@ START_TEST(test_defining_a_parameter_is_an_error)
     assert_fresh_panics("(fn add-one (d) (define d (assoc d 'a 1)) d)",
                         "`d` is defined in a body where it is already a parameter: "
                         "give the definition another name");
-    // Destructured and rest parameters count, and so do `let` bindings
+    // Destructured and rest parameters count, and so do a `let`'s variables
     assert_fresh_panics("(lambda ((a b) *rest) (define rest 1))",
                         "`rest` is defined in a body where it is already a parameter: "
                         "give the definition another name");
     assert_fresh_panics("(let ((x 1)) (define x 2) x)",
-                        "`x` is defined in a body where it is already a parameter: "
+                        "`x` is defined in a body where it is already a variable of the `let`: "
+                        "give the definition another name");
+    assert_fresh_panics("(let (((a *rest) '(1 2))) (define rest 2) a)",
+                        "`rest` is defined in a body where it is already a variable of the `let`: "
                         "give the definition another name");
     // ...and a `match` clause's pattern variables, when the clause runs
     assert_fresh_panics("(match '(1 2) ((a b) (define a 3) a))",

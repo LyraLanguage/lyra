@@ -1,5 +1,5 @@
-// The documentation of every name the prelude defines, plus the special forms
-// the evaluator handles itself. See doc.h for the text format: a one-line
+// The documentation of every name the prelude defines, plus the reader's
+// literals. See doc.h for the text format: a one-line
 // summary, a blank line, then detail.
 //
 // When you add or change a built-in, update its entry here (test_doc fails if
@@ -109,13 +109,15 @@ const BuiltinDoc builtin_docs[] = {
      "- **In a body**, a definition's scope is the whole body, as in Scheme's `letrec*`: the forms run in "
      "order, functions defined in one body can call each other, and reading a local before its "
      "`define` has run panics rather than reading an outer binding of the same name. Defining a name "
-     "twice in one body, or defining one of the function's parameters, is an error when the body is "
+     "twice in one body, or one of the function's parameters or the `let`'s variables, is an error when the body is "
      "expanded (with the top-level form it is in), even if it never runs.\n"
      "- **At the top level** of a file (or `-c` code) a name can be defined only once; a second "
      "`define`, `define-macro` or `import` of it panics. Top-level forms run in order, and a top-level "
      "function may call one defined later in the file. Only the REPL allows redefining a name.\n"
      "\n"
-     "Defining `_` panics. Use `fn` to define a recursive function."},
+     "Defining `_` panics, and so does defining a literal such as `true` or a special form such as "
+     "`if`: those names can't be bound by anything (a `define`, a parameter, a `let`, a `match` "
+     "pattern or an `import`). Use `fn` to define a recursive function."},
     {"define-macro", "definitions", DOC_SPECIAL_FORM, "(define-macro name transformer)",
      "Define a macro: a function from a call's unevaluated arguments to the code that runs instead.\n"
      "\n"
@@ -147,12 +149,19 @@ const BuiltinDoc builtin_docs[] = {
      "parameter, a `let` binding or a `match` variable, whatever its name (`(map twice xs)` panics), "
      "or through a `define` under another name (an alias). An imported macro is called by its own "
      "name and works like any other."},
-    {"let", "definitions", DOC_MACRO, NULL,
+    {"let", "definitions", DOC_SPECIAL_FORM, "(let (*bindings) *body)",
      "Bind local names, then evaluate a body: `(let ((x 1) (y 2)) (+ x y))` is `3`.\n"
      "\n"
-     "Expands to `((lambda (x y) body...) 1 2)`, so every value is evaluated in the outer scope (a "
-     "value can't refer to an earlier binding in the same `let`). The body may hold several forms; the "
-     "last one's value is the result, and it is in tail position."},
+     "Each binding is `(name value)`. The values are evaluated in order, all in the outer scope: a "
+     "value can't refer to an earlier binding in the same `let`. As in a `lambda`'s parameters, the "
+     "name may be a list pattern, which destructures the value, `(let (((a *rest) xs)) ...)`, or `_`, "
+     "which binds nothing.\n"
+     "\n"
+     "The body may hold several forms, `define`s included. The last one's value is the result (`nil` "
+     "for an empty body), and it is in tail position.\n"
+     "\n"
+     "A malformed binding, such as `(x)` or `(x 1 2)`, and a name bound twice are errors when the "
+     "`let` is expanded (with the top-level form it is in), even if it never runs."},
     {"if", "definitions", DOC_SPECIAL_FORM, "(if test then)\n(if test then else)",
      "Evaluate `then` if `test` is truthy, otherwise `else`.\n"
      "\n"
@@ -187,8 +196,7 @@ const BuiltinDoc builtin_docs[] = {
     {"quote", "quoting", DOC_SPECIAL_FORM, "(quote form)",
      "Return `form` itself, unevaluated. `'form` is shorthand.\n"
      "\n"
-     "`'(1 2 3)` is a list of three ints and `'x` is the symbol `x`. Handled by the evaluator itself, so "
-     "`quote` is not a bound name."},
+     "`'(1 2 3)` is a list of three ints and `'x` is the symbol `x`."},
     {"quasiquote", "quoting", DOC_SPECIAL_FORM, "(quasiquote template)",
      "Build a structure from a template, filling in holes. A backquote before a form is shorthand.\n"
      "\n"
@@ -200,13 +208,11 @@ const BuiltinDoc builtin_docs[] = {
      "Templates nest. An inner backquote opens a template one level deeper, and each `,` or `,@` "
      "steps one level back out. Only holes at the outermost level are filled; the inner template is "
      "kept as written, to be filled when it is evaluated in turn, which lets a macro write a macro. "
-     "Example: if `x` is 5, `` `(a `(b ,(c ,x))) `` gives `(a (quasiquote (b (unquote (c 5)))))`.\n"
-     "\n"
-     "Handled by the evaluator itself, so `quasiquote` is not a bound name."},
+     "Example: if `x` is 5, `` `(a `(b ,(c ,x))) `` gives `(a (quasiquote (b (unquote (c 5)))))`."},
     {"unquote", "quoting", DOC_SPECIAL_FORM, "(unquote expr)",
      "In a `quasiquote` template, a hole filled with the value of `expr`. `,expr` is shorthand.\n"
      "\n"
-     "In a `match` pattern, `,expr` is a value pattern instead. Anywhere else it is not defined, and "
+     "In a `match` pattern, `,expr` is a value pattern instead. Anywhere else, "
      "evaluating it panics with `unquote (,) used outside a quasiquote template`."},
     {"unquote-splicing", "quoting", DOC_SPECIAL_FORM, "(unquote-splicing expr)",
      "In a `quasiquote` template, splice the elements of the list `expr` into the surrounding list. "
@@ -382,7 +388,7 @@ const BuiltinDoc builtin_docs[] = {
      "`true` if `x` is a function, written in Lyra or built in. Macros and special forms are not "
      "functions."},
     {"is-macro", "predicates", DOC_FUNCTION, "(is-macro x)",
-     "`true` if `x` is a macro defined in Lyra, such as `let`. Special forms like `if` are not macros: "
+     "`true` if `x` is a macro defined in Lyra, such as `fn`. Special forms like `if` are not macros: "
      "see `is-special-form`."},
     {"is-special-form", "predicates", DOC_FUNCTION, "(is-special-form x)",
      "`true` if `x` is a built-in special form such as `if`. Macros written in Lyra are not: see "
@@ -552,8 +558,8 @@ const BuiltinDoc builtin_docs[] = {
     {"expand-macro-once", "meta", DOC_FUNCTION, "(expand-macro-once form)",
      "Expand the macro call `form` one step, without evaluating it.\n"
      "\n"
-     "`(expand-macro-once '(let ((x 1)) x))` is `((lambda (x) x) 1)`. Only macros written in Lyra "
-     "expand: special forms, function calls and atoms come back unchanged. `form` is an ordinary "
+     "After `(define-macro twice (lambda (x) (list '+ x x)))`, `(expand-macro-once '(twice 3))` is "
+     "`(+ 3 3)`. Only macros written in Lyra expand: special forms, function calls and atoms come back unchanged. `form` is an ordinary "
      "argument, so quote it. It always expands afresh with the macro's current definition, and never "
      "changes how `form` itself would evaluate."},
     {"expand-macro", "meta", DOC_FUNCTION, "(expand-macro form)",
