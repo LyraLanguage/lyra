@@ -40,7 +40,7 @@ typedef enum CallableType{
 // Object types for GC (so we know how to free them properly)
 typedef enum GCObjectType {
     GC_VALUE,
-    GC_CONS,
+    GC_CONS,  // a list cell: a TYPE_CONS Value and its Cons
     GC_CLOSURE,
     GC_CALLABLE,
     GC_VARIABLE,

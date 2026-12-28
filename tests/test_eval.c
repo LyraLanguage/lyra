@@ -4140,7 +4140,7 @@ START_TEST(test_gc_long_list)
     set_var(&gc, closure, key, list);
 
     gc_collect(&gc, closure);
-    ck_assert_uint_gt(gc.num_objects, 3 * (size_t)n);  // everything survived
+    ck_assert_uint_gt(gc.num_objects, 2 * (size_t)n);  // everything survived: n cells, n ints
     ck_assert_int_eq(list_length(list), n);
     ck_assert_int_eq(list_head(list)->data.as_int, n - 1);
 
@@ -4148,6 +4148,37 @@ START_TEST(test_gc_long_list)
     del_var(closure, key);
     gc_collect(&gc, closure);
     ck_assert_uint_lt(gc.num_objects, 100);
+    gc_free_all(&gc);
+}
+END_TEST
+
+// A list cell is one GC object (its Value and Cons together), and a root on it
+// keeps what its car and cdr reach.
+START_TEST(test_gc_cons_cell_is_one_object)
+{
+    GC gc;
+    gc_init(&gc);
+    Value *list = NULL;
+    size_t roots = gc_root_depth(&gc);
+    GC_ROOT(&gc, list);
+    list = list_append(&gc, make_int(&gc, 2), NIL);
+    list = list_append(&gc, make_int(&gc, 1), list);
+    ck_assert_uint_eq(gc.num_objects, 4);  // two cells, two ints
+
+    gc_collect(&gc, NULL);
+    ck_assert_uint_eq(gc.num_objects, 4);
+    ck_assert_int_eq(list_head(list)->data.as_int, 1);
+    ck_assert_int_eq(list_head(list_tail(list))->data.as_int, 2);
+
+    // A tail outlives the cell in front of it
+    list = list_tail(list);
+    gc_collect(&gc, NULL);
+    ck_assert_uint_eq(gc.num_objects, 2);
+    ck_assert_int_eq(list_head(list)->data.as_int, 2);
+
+    gc_root_restore(&gc, roots);
+    gc_collect(&gc, NULL);
+    ck_assert_uint_eq(gc.num_objects, 0);
     gc_free_all(&gc);
 }
 END_TEST
@@ -5707,6 +5738,7 @@ Suite *eval_suite(void)
     tcase_add_test(tc_core, test_file_io_failures_and_errors);
     tcase_add_test(tc_core, test_panic_session_survives);
     tcase_add_test(tc_core, test_gc_long_list);
+    tcase_add_test(tc_core, test_gc_cons_cell_is_one_object);
     tcase_add_test(tc_core, test_gc_deeply_nested_list);
     tcase_add_test(tc_core, test_stack_overflow_deep_recursion_panics);
     tcase_add_test(tc_core, test_stack_overflow_in_c_recursion_panics);

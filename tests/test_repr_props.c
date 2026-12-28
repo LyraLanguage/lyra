@@ -41,7 +41,6 @@
 #include "types/repr.h"
 #include "types/value.h"
 #include "types/list.h"
-#include "types/cons.h"
 #include "types/int.h"
 #include "types/float.h"
 #include "types/string.h"

@@ -13,14 +13,13 @@
 void gc_init(GC *gc);
 
 // Allocate a new Value through the GC. If `type` carries a pointer in `data`
-// (a cons, string, symbol, callable or trie), that object is kept alive
-// across the allocation, so wrapping a fresh, unrooted object is safe.
+// (a string, symbol, callable or trie), that object is kept alive across the
+// allocation, so wrapping a fresh, unrooted object is safe. Not for TYPE_CONS.
 Value *gc_alloc_value(GC *gc, ValueType type, ValueData data);
-// A list cell: a TYPE_CONS Value and its Cons, holding `car` and `cdr`
-// (both kept alive across the allocation). Collects at most once, before
-// allocating either block, so the pair is never half-built.
+// A list cell: a TYPE_CONS Value and its Cons, in one GC object, holding
+// `car` and `cdr` (both kept alive across the allocation). The only way to
+// make one.
 Value *gc_alloc_cons_value(GC *gc, Value *car, Value *cdr);
-Cons *gc_alloc_cons(GC *gc);
 // A closure with room for `capacity` inline bindings (see Closure in value.h).
 Closure *gc_alloc_closure(GC *gc, size_t capacity);
 Callable *gc_alloc_callable(GC *gc);
