@@ -72,7 +72,7 @@
 #define KEY_TRACKED "%\0module-tracked"
 // Followed by a name's key: where a tracked top level first defined it
 #define KEY_DEFINED "%\0module-defined:"
-// The prelude's names the file's code mentions so far, latest first
+// The prelude's names the file's code mentions so far (module_mentions)
 #define KEY_MENTIONED "%\0module-mentioned"
 #define HIDDEN(key) key, sizeof(key) - 1
 
@@ -886,13 +886,10 @@ Closure *module_new_context(GC *gc, Closure *closure) {
 // Panic if code above the macro call that defines `name` in `defs`, a marked
 // top level, mentions the prelude's `name`.
 static void reject_mentioned(GC *gc, Closure *defs, Value *name) {
-    Value *mentions = get_hidden(gc, defs, HIDDEN(KEY_MENTIONED));
-    if (mentions == NULL) return;
-    Value *first = NULL;
-    for (; !is_nil(mentions); mentions = list_tail(mentions)) {
-        if (symbol_eq(list_head(mentions), name)) first = list_head(mentions);
-    }
-    if (first == NULL) return;
+    Value *mentions = module_mentions(gc, defs);
+    while (!is_nil(mentions) && !symbol_eq(list_head(mentions), name)) mentions = list_tail(mentions);
+    if (is_nil(mentions)) return;
+    Value *first = list_head(mentions);
     char where[300];
     srcpos_format_first(where, sizeof where, first);
     if (name->pos != 0) srcpos_current = srcpos_of(name);
@@ -901,21 +898,12 @@ static void reject_mentioned(GC *gc, Closure *defs, Value *name) {
                utstring_body(name->data.as_symbol), where);
 }
 
-void module_note_mentions(GC *gc, Closure *defs, Value *names) {
-    if (names == NULL || is_nil(names)) return;
-    size_t roots = gc_root_depth(gc);
-    GC_ROOT(gc, defs);
-    GC_ROOT(gc, names);
-    if (get_hidden(gc, defs, HIDDEN(KEY_TRACKED)) != NULL) {
-        Value *earlier = get_hidden(gc, defs, HIDDEN(KEY_MENTIONED));
-        if (earlier != NULL) {
-            Value *end = names;
-            while (!is_nil(list_tail(end))) end = list_tail(end);
-            end->data.as_cons->cdr = earlier;
-        }
-        set_hidden(gc, defs, HIDDEN(KEY_MENTIONED), names);
-    }
-    gc_root_restore(gc, roots);
+Value *module_mentions(GC *gc, Closure *defs) {
+    return get_hidden(gc, defs, HIDDEN(KEY_MENTIONED));
+}
+
+void module_set_mentions(GC *gc, Closure *defs, Value *names) {
+    set_hidden(gc, defs, HIDDEN(KEY_MENTIONED), names);
 }
 
 // Declare `name`, which a form of `defs`' file defines. A name that nothing
@@ -985,6 +973,7 @@ void module_declare_file(GC *gc, Closure *defs, Value *forms) {
 
 void module_track_definitions(GC *gc, Closure *defs) {
     set_hidden(gc, defs, HIDDEN(KEY_TRACKED), TRUE);
+    set_hidden(gc, defs, HIDDEN(KEY_MENTIONED), NIL);
 }
 
 void module_note_definition(GC *gc, Closure *defs, Value *name) {

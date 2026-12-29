@@ -42,16 +42,22 @@ typedef struct Scan {
     Value *locals;    // the names defined so far, latest first
     size_t count;
     Value *expanded;  // the macro names body-level calls were expanded through
-    Value *mentions;  // in a file_scan: the prelude's names the code uses, latest first; else NULL
+    bool is_file;     // the outermost scope of a top-level form (file_scan)...
+    Value *mentions;  // ...with the prelude's names its file has used, or NULL: not looked up, or not a file
+    Value *noted;     // ...and the ones the file knows of already
 } Scan;
 
-// The outermost scope of a top-level form in `closure`. It binds nothing,
-// but collects the prelude's names the form uses, which a macro call further
-// down the file then can't define (#400). The user roots `mentions`. The
-// prelude's own code needs none, so there it collects nothing.
-static Scan file_scan(Closure *closure) {
-    Scan scan = {NULL, true, NIL, NULL, NIL, "", NIL, 0, NIL, closure->parent != NULL ? NIL : NULL};
+// The outermost scope of a top-level form. It binds nothing, but collects the
+// prelude's names the form uses, which a macro call further down the file
+// then can't define (#400). The user roots `mentions` and `expanded`, and
+// calls keep_mentions when the form has been expanded.
+static Scan file_scan(void) {
+    Scan scan = {NULL, true, NIL, NULL, NIL, "", NIL, 0, NIL, true, NULL, NULL};
     return scan;
+}
+
+static void keep_mentions(GC *gc, Closure *closure, Scan *file) {
+    if (file->mentions != file->noted) module_set_mentions(gc, closure, file->mentions);
 }
 
 // The binding of `key` among `params` (a processed parameter list,
@@ -107,9 +113,20 @@ static void note_mention(GC *gc, Closure *closure, Scan *scope, Value *symbol) {
     UT_string *key = symbol->data.as_symbol;
     for (; scope != NULL; scope = scope->outer) {
         if (is_bound_param(scope, key) || find_local(scope->locals, key) != NULL) return;
-        if (scope->mentions != NULL) break;
+        if (scope->is_file) break;
     }
     if (scope == NULL) return;
+    if (scope->mentions == NULL) {
+        size_t roots = gc_root_depth(gc);
+        GC_ROOT(gc, symbol);
+        scope->mentions = scope->noted = module_mentions(gc, closure);
+        gc_root_restore(gc, roots);
+        if (scope->mentions == NULL) {  // the REPL, a context or the prelude
+            scope->is_file = false;
+            return;
+        }
+    }
+    if (find_local(scope->mentions, key) != NULL) return;
     Closure *binding = find_binding_closure(closure, key);
     if (binding == NULL || binding->parent != NULL) return;
     scope->mentions = gc_alloc_cons_value(gc, symbol, scope->mentions);
@@ -228,14 +245,14 @@ static FormKind resolve(GC *gc, Closure *closure, Value *form, bool expand, Scan
 }
 
 FormKind resolve_form(GC *gc, Closure *closure, Value *form, bool expand, Value **resolved) {
-    Scan file = file_scan(closure);
+    Scan file = file_scan();
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, closure);
     GC_ROOT(gc, file.expanded);
     GC_ROOT(gc, file.mentions);
     FormKind kind = resolve(gc, closure, form, expand, &file, resolved);
     GC_ROOT(gc, *resolved);
-    module_note_mentions(gc, closure, file.mentions);
+    keep_mentions(gc, closure, &file);
     gc_root_restore(gc, roots);
     return kind;
 }
@@ -424,17 +441,17 @@ static Value *scan(GC *gc, Closure *closure, Scan scan, Value *body, size_t *cou
 }
 
 Value *scan_body(GC *gc, Closure *closure, Value *params, Value *body, size_t *count) {
-    Scan state = {NULL, false, params, NULL, NIL, "a parameter", NIL, 0, NIL, NULL};
+    Scan state = {NULL, false, params, NULL, NIL, "a parameter", NIL, 0, NIL, false, NULL, NULL};
     return scan(gc, closure, state, body, count);
 }
 
 Value *scan_let_body(GC *gc, Closure *closure, Value *bindings, Value *body, size_t *count) {
-    Scan state = {NULL, false, NIL, NULL, bindings, LET_BOUND_AS, NIL, 0, NIL, NULL};
+    Scan state = {NULL, false, NIL, NULL, bindings, LET_BOUND_AS, NIL, 0, NIL, false, NULL, NULL};
     return scan(gc, closure, state, body, count);
 }
 
 Value *scan_clause_body(GC *gc, Closure *frame, Value *body, size_t *count) {
-    Scan state = {NULL, false, NIL, frame, NIL, "a variable of the clause's pattern", NIL, 0, NIL, NULL};
+    Scan state = {NULL, false, NIL, frame, NIL, "a variable of the clause's pattern", NIL, 0, NIL, false, NULL, NULL};
     return scan(gc, frame, state, body, count);
 }
 
@@ -612,7 +629,7 @@ static Value *walk_body_forms(GC *gc, Closure *closure, Scan *scope, Value *list
 // and checked, in order (scan_form, as scan_body does); then each form is
 // walked with all of them in scope.
 static Value *walk_body(GC *gc, Closure *closure, Scan *outer, Value *names, const char *bound_as, Value *body) {
-    Scan scope = {outer, true, names, NULL, NIL, bound_as, NIL, 0, NIL, NULL};
+    Scan scope = {outer, true, names, NULL, NIL, bound_as, NIL, 0, NIL, false, NULL, NULL};
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, scope.params);
     GC_ROOT(gc, scope.locals);
@@ -784,7 +801,7 @@ LYRA_NOINLINE static Value *walk_let(GC *gc, Closure *closure, Scan *scope, Valu
             lyra_panic("let binds `%s` more than once", utstring_body(name->data.as_symbol));
         }
     }
-    Scan before = {scope, true, NIL, NULL, NIL, LET_BOUND_AS, NIL, 0, NIL, NULL};  // the names bound so far
+    Scan before = {scope, true, NIL, NULL, NIL, LET_BOUND_AS, NIL, 0, NIL, false, NULL, NULL};  // the names bound so far
     GC_ROOT(gc, before.params);
     for (Value *b = rb.list; !is_nil(b); b = list_tail(b)) {
         Value *binding = list_head(b);
@@ -985,13 +1002,13 @@ Value *expand_expression(GC *gc, Closure *closure, Value *form) {
 // expand_expression for the code of a top-level form, whose mentions of the
 // prelude's names are noted for its file.
 static Value *expand_top_level(GC *gc, Closure *closure, Value *form) {
-    Scan file = file_scan(closure);
+    Scan file = file_scan();
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, closure);
     GC_ROOT(gc, file.mentions);
     form = walk(gc, closure, &file, form);
     GC_ROOT(gc, form);
-    module_note_mentions(gc, closure, file.mentions);
+    keep_mentions(gc, closure, &file);
     gc_root_restore(gc, roots);
     return form;
 }

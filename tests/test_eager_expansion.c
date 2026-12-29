@@ -621,16 +621,20 @@ START_TEST(test_program_frame)
                      "(begin (define-macro thrice (lambda (x) `(* 3 ,x))) (fn g () (thrice 2)))\n"
                      "(list (f) (g))",
                      "(8 6)");
-    // A program's function named like a prelude macro is a function to code
-    // expanded after it
-    ASSERT_REPR(&in, "(define fn (lambda (x) (list 'called x)))\n"
-                     "(define h (lambda () (fn 5)))\n"
-                     "(h)",
-                     "(called 5)");
     // ...and a macro defined after use still panics when reached
     run_repr(&in, "(define k (lambda () (later 1)))");
     run_repr(&in, "(define-macro later (lambda (x) x))");
     ASSERT_PANICS(&in, "(k)", LATER("later"));
+    interp_free(&in);
+    // A program's function named like a prelude macro is a function to code
+    // expanded after it. (Another program: a file that defines `fn` can't
+    // use the prelude's above it, #400.)
+    interp_init(&in);
+    module_track_definitions(&in.gc, in.global);
+    ASSERT_REPR(&in, "(define fn (lambda (x) (list 'called x)))\n"
+                     "(define h (lambda () (fn 5)))\n"
+                     "(h)",
+                     "(called 5)");
     interp_free(&in);
 }
 END_TEST
