@@ -1,5 +1,6 @@
 // GC measurement instrumentation; see gc_stats.h. Empty unless LYRA_GC_STATS.
 #include "gc/gc_stats.h"
+#include "gc/heap.h"
 
 #ifdef LYRA_GC_STATS
 
@@ -142,6 +143,23 @@ void gc_stats_value_type(ValueType type) {
     if ((unsigned)type < VALUE_TYPES) st.values_by_type[type]++;
 }
 
+// What one collection found, counted between mark and sweep
+typedef struct {
+    Tally live, heap;
+    Tally alive[MAX_AGE];
+} Survivors;
+
+static void count_survivor(GCObject *o, void *arg) {
+    Survivors *s = arg;
+    uint64_t bytes = sizeof(GCObject) + o->size;
+    tally_add(&s->heap, bytes);
+    if (!o->marked) return;
+    tally_add(&s->live, bytes);
+    unsigned age = st.epoch - o->epoch + 1;
+    if (age < MAX_AGE) tally_add(&s->alive[age], bytes);
+    if (age == 1 && (unsigned)o->type < GC_TYPES) tally_add(&st.young_survivors_by_type[o->type], bytes);
+}
+
 void gc_stats_after_mark(GC *gc, double mark_seconds) {
     init();
     st.mark_seconds += mark_seconds;
@@ -149,29 +167,20 @@ void gc_stats_after_mark(GC *gc, double mark_seconds) {
     if (!st.survival) return;
     double t0 = gc_stats_now();
     unsigned now = st.epoch;
-    Tally live = {0, 0}, heap = {0, 0};
-    Tally alive[MAX_AGE];
-    memset(alive, 0, sizeof alive);
-    for (GCObject *o = gc->head; o; o = o->next) {
-        uint64_t bytes = sizeof(GCObject) + o->size;
-        tally_add(&heap, bytes);
-        if (!o->marked) continue;
-        tally_add(&live, bytes);
-        unsigned age = now - o->epoch + 1;
-        if (age < MAX_AGE) tally_add(&alive[age], bytes);
-        if (age == 1 && (unsigned)o->type < GC_TYPES) tally_add(&st.young_survivors_by_type[o->type], bytes);
-    }
+    Survivors s;
+    memset(&s, 0, sizeof s);
+    gc_heap_each(gc->heap, count_survivor, &s);
     for (unsigned age = 1; age < MAX_AGE && age <= now + 1; age++) {
         unsigned e = now + 1 - age;
         if (e >= st.allocated_cap) continue;
-        st.alive_at_age[age].count += alive[age].count;
-        st.alive_at_age[age].bytes += alive[age].bytes;
+        st.alive_at_age[age].count += s.alive[age].count;
+        st.alive_at_age[age].bytes += s.alive[age].bytes;
         st.cohort_at_age[age].count += st.allocated_in[e].count;
         st.cohort_at_age[age].bytes += st.allocated_in[e].bytes;
     }
-    st.live_last = live;
-    if (live.bytes > st.live_max.bytes) st.live_max = live;
-    if (heap.bytes > st.heap_max.bytes) st.heap_max = heap;
+    st.live_last = s.live;
+    if (s.live.bytes > st.live_max.bytes) st.live_max = s.live;
+    if (s.heap.bytes > st.heap_max.bytes) st.heap_max = s.heap;
     st.walk_seconds += gc_stats_now() - t0;
 }
 

@@ -6,7 +6,7 @@ A map of the C interpreter. The rules for changing each part live next to it, in
 Every project `#include` is written relative to `src/` (`#include "gc/gc.h"`), in `src/`, `tests/` and `bench/` alike: `src/` is the one include directory.
 
 - **[src/types/](src/types/README.md):** `Value` and every type, equality (`values_equal`), the dict/set trie (CHAMP), hashing (SipHash and what each type feeds it), and printing (`repr`). Read it before adding a type or changing equality, hashing or printing.
-- **[src/gc/](src/gc/README.md):** the mark-and-sweep collector, its shadow-stack roots and stress mode, and the optional GC statistics. Its rooting rule applies to all C code that allocates.
+- **[src/gc/](src/gc/README.md):** the mark-and-sweep collector, the heap its objects live in, its shadow-stack roots and stress mode, and the optional GC statistics. Its rooting rule applies to all C code that allocates.
 - **[src/panic/](src/panic/README.md):** panics (`setjmp`/`longjmp` to a C handler), the stack guard that turns C stack exhaustion into a panic, and running out of memory.
 - **[src/reader/](src/reader/README.md):** the lexer and parser: byte input with positions, parse statuses, diagnostics, and the syntax the reader accepts.
 - **[src/eval/](src/eval/README.md):** the evaluator (`run`, a trampoline for proper tail calls), argument binding, eager macro expansion (each top-level form expanded completely before it runs), quasiquote, closure frames, and bodies and top-level forms (static block scope for `define`).
@@ -27,7 +27,7 @@ Every project `#include` is written relative to `src/` (`#include "gc/gc.h"`), i
 ## Build
 CMake is the only build system. `CMakeLists.txt` globs every `.c` under `src/` (`GLOB_RECURSE ... CONFIGURE_DEPENDS`) into the `lyra_core` library, which the `lyra` executable (`src/cli/main.c`), the tests and `lyra_bench` link against, so a new source file needs no list edit. Tests under `tests/` are discovered the same way. Every file that builds against `lyra_core` is compiled with `src/panic/oom.h` force-included ([panic](src/panic/README.md#out-of-memory)). Configure out of source (`cmake -S . -B build`); a guard rejects an in-source configure, but CMake leaves a stray `CMakeCache.txt`/`CMakeFiles/` before it fails, so delete those if it happens.
 
-Options, each best in its own build directory: `-DLYRA_HEAVY_TESTS=ON` (register the heavy test tier), `-DLYRA_GC_STRESS=ON` (collect on every allocation; see [gc](src/gc/README.md#checking-your-work)), `-DLYRA_GC_STATS=ON` (GC measurement), `-DLYRA_SANITIZE=undefined,address` (sanitizers, GCC/Clang only; see Testing), `-DLYRA_FUZZ=ON` (the libFuzzer targets in `fuzz/`, clang only, already ASan and UBSan, so not with `LYRA_SANITIZE`; see [fuzz](fuzz/README.md)), `-DCMAKE_BUILD_TYPE=Release`, and the `DEBUG_*` trace flags listed in [eval](src/eval/README.md#debug-output).
+Options, each best in its own build directory: `-DLYRA_HEAVY_TESTS=ON` (register the heavy test tier), `-DLYRA_GC_STRESS=ON` (collect on every allocation; see [gc](src/gc/README.md#checking-your-work)), `-DLYRA_GC_STATS=ON` (GC measurement), `-DLYRA_GC_MALLOC=ON` (one `malloc` per GC object, for valgrind; see [gc](src/gc/README.md#the-heap)), `-DLYRA_SANITIZE=undefined,address` (sanitizers, GCC/Clang only; see Testing), `-DLYRA_FUZZ=ON` (the libFuzzer targets in `fuzz/`, clang only, already ASan and UBSan, so not with `LYRA_SANITIZE`; see [fuzz](fuzz/README.md)), `-DCMAKE_BUILD_TYPE=Release`, and the `DEBUG_*` trace flags listed in [eval](src/eval/README.md#debug-output).
 
 - **vcpkg** is a submodule at `external/vcpkg/` and supplies uthash, Check and replxx; the first configure bootstraps it. `./external/vcpkg/vcpkg search <name>` finds a package.
 - **In a git worktree** the submodule is empty, so point CMake at the main checkout's copy: `cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE="$(git rev-parse --path-format=absolute --git-common-dir)/../external/vcpkg/scripts/buildsystems/vcpkg.cmake"`. `.claude/bin/check.py` does this itself.
@@ -67,6 +67,8 @@ Where things are tested:
 | `test_string.c` | the string intrinsics, and NUL bytes through equality, hashing, printing, symbols, paths and panics |
 | `test_dict.c` | SipHash vectors, value hashing, CHAMP persistence, collisions and `champ_validate`, dict and set intrinsics |
 | `test_list.c` | list operations from C |
+| `test_gc_heap.c` | the GC's heap: random allocations of every size, memory after a peak, closures' tables, and that freed objects are poisoned, quarantined and reported when marked or written |
+| `gc/` | a GC bug the collector detects ends the process at once, on Windows too |
 | `test_doc.c` | the doc table against the bindings, lookup, `(doc ...)`, wrapping, `--all`, Markdown |
 | `test_cli.c` | `cli_parse`, `(command-line-args)`, `exit` |
 | `test_platform_console.c` | the Windows console code page |

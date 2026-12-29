@@ -32,6 +32,10 @@ ChampNode *gc_alloc_champ_node(GC *gc, size_t nslots);
 // have no GCObject header and are shared by everything.
 bool gc_is_static_value(const Value *v);
 
+// Tell the GC that `closure` is about to get its first entry in `defs`: the
+// table is uthash's own memory, which the GC must release with the closure.
+void gc_note_table(GC *gc, Closure *closure);
+
 // Sweep phase: free all unmarked objects
 void gc_sweep(GC *gc);
 

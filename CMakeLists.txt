@@ -97,6 +97,13 @@ if(LYRA_GC_STATS)
     add_compile_definitions(LYRA_GC_STATS)
 endif()
 
+# One malloc per GC object instead of cells in blocks (src/gc/heap.h), for tools
+# that watch malloc: valgrind, or ASan's "allocated here, freed here" stacks.
+option(LYRA_GC_MALLOC "Give every GC object its own malloc (slow; for memory checkers)" OFF)
+if(LYRA_GC_MALLOC)
+    add_compile_definitions(LYRA_GC_MALLOC)
+endif()
+
 # libFuzzer targets (fuzz/README.md): clang only, in a build directory of
 # their own. Instruments every target, lyra_core included, with ASan, UBSan
 # and coverage, so this must precede add_library(lyra_core).
@@ -166,6 +173,21 @@ if(WIN32)
 endif()
 
 enable_testing()
+
+# GC bugs the collector detects (gc_abort in src/gc/heap.h) must end the
+# process at once. Not a Check binary, since each case ends the process. Not
+# for ASan, which reports first, or LYRA_GC_MALLOC, which can't detect them.
+if(NOT LYRA_GC_MALLOC AND NOT LYRA_SANITIZE MATCHES "address")
+    add_executable(gc_bug_probe tests/gc/gc_bug_probe.c)
+    target_link_libraries(gc_bug_probe PRIVATE lyra_core)
+    add_test(NAME gc_bug_test
+        COMMAND ${CMAKE_COMMAND} -DPROBE=$<TARGET_FILE:gc_bug_probe>
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/gc/gc_bug_test.cmake)
+    if(LYRA_TEST_ENV)
+        set_tests_properties(gc_bug_test PROPERTIES ENVIRONMENT "${LYRA_TEST_ENV}")
+    endif()
+endif()
+
 # Register the heavy test tier too (ctest -L heavy). See README.md "Tests".
 option(LYRA_HEAVY_TESTS "Also register the heavy (slow stress) test tier, label 'heavy'" OFF)
 file(GLOB TEST_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/*.c")
