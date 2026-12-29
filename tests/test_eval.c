@@ -4901,9 +4901,9 @@ static void assert_tail_loop(const char *definition, const char *call_fmt, int n
 }
 
 // A long tail loop runs in bounded memory: the GC collects during the loop,
-// and the heap never grows much past four times what is live (GC_GROWTH). Without collection
-// during evaluation, each iteration's closure, variables and argument list
-// accumulate (millions of objects for these loops).
+// and the heap never grows much past four times what is live (GC_GROWTH).
+// Without collection during evaluation, each iteration's closure, variables and
+// argument list accumulate (millions of objects for these loops).
 static void assert_loop_memory_bounded(const char *definition, const char *call_fmt, int n) {
     TailInterp in;
     tail_interp_init(&in);

@@ -64,8 +64,8 @@ time and peak memory from a plain build, or turn the walk off with
 `LYRA_GC_GROWTH=F` and `LYRA_GC_MIN_OBJECTS=M` replace the threshold policy.
 The next collection runs when the heap reaches max(F x live objects, M); gc.c's
 own policy is F = 4, M = 1,000. They exist only in the instrumented build, to
-measure the time/memory tradeoff. They are not a user-facing knob, and whether
-there should be one is an open question on #62.
+measure the time/memory tradeoff. They are not a user-facing knob: one is to
+be added only if a low-memory program ever needs a factor of 2 (#411).
 
 ## Running
 
