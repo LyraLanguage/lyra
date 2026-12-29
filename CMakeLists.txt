@@ -69,10 +69,11 @@ if(LYRA_SANITIZE)
     set(SAN_DIR "${CMAKE_CURRENT_SOURCE_DIR}/tests/sanitizers")
     add_compile_options(-fsanitize=${LYRA_SANITIZE_FLAGS} -fno-omit-frame-pointer)
     add_link_options(-fsanitize=${LYRA_SANITIZE_FLAGS})
-    # Instrumented code runs a few times slower; scale Check's timeouts as
+    # Instrumented code runs a few times slower, and more so under ASan's
+    # use-after-return detection in deep recursion; scale Check's timeouts as
     # for GC stress (which sets its own, larger multiplier above).
     if(NOT LYRA_GC_STRESS)
-        list(APPEND LYRA_TEST_ENV CK_TIMEOUT_MULTIPLIER=5)
+        list(APPEND LYRA_TEST_ENV CK_TIMEOUT_MULTIPLIER=10)
     endif()
     if("undefined" IN_LIST LYRA_SANITIZE_LIST)
         list(APPEND LYRA_TEST_ENV
@@ -80,7 +81,7 @@ if(LYRA_SANITIZE)
     endif()
     if("address" IN_LIST LYRA_SANITIZE_LIST)
         list(APPEND LYRA_TEST_ENV
-            "ASAN_OPTIONS=detect_leaks=1:detect_stack_use_after_return=0:strict_string_checks=1:exitcode=${LYRA_SANITIZER_EXIT}"
+            "ASAN_OPTIONS=detect_leaks=1:detect_stack_use_after_return=1:strict_string_checks=1:exitcode=${LYRA_SANITIZER_EXIT}"
             "LSAN_OPTIONS=suppressions=${SAN_DIR}/lsan.supp:print_suppressions=0:exitcode=${LYRA_SANITIZER_EXIT}")
     endif()
 endif()
@@ -194,6 +195,12 @@ file(GLOB TEST_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/*.c"
 foreach(TEST_SRC ${TEST_SOURCES})
     get_filename_component(TEST_NAME ${TEST_SRC} NAME_WE)
     add_executable(${TEST_NAME} ${TEST_SRC})
+    # A runner of its own would pass a filter that matches nothing.
+    file(READ ${TEST_SRC} TEST_TEXT)
+    if(TEST_TEXT MATCHES "srunner_run")
+        message(FATAL_ERROR "${TEST_SRC}: run the suite with run_test_tier "
+            "(tests/test_support.h), not Check's srunner_run*")
+    endif()
     target_link_libraries(${TEST_NAME} PRIVATE lyra_core ${CHECK_LIBRARY})
     if(LYRA_SANITIZE)
         # Instrumented frames are bigger: tests scale their stack budgets
@@ -216,7 +223,6 @@ foreach(TEST_SRC ${TEST_SOURCES})
     # TCases, labelled `heavy`. Off by default so plain `ctest` stays fast;
     # CI turns it on and runs both tiers.
     if(LYRA_HEAVY_TESTS)
-        file(READ ${TEST_SRC} TEST_TEXT)
         string(FIND "${TEST_TEXT}" "TEST_TIER_HEAVY" HEAVY_POS)
         if(NOT HEAVY_POS EQUAL -1)
             add_test(NAME ${TEST_NAME}_heavy COMMAND ${TEST_NAME} --heavy)
@@ -227,6 +233,15 @@ foreach(TEST_SRC ${TEST_SOURCES})
         endif()
     endif()
 endforeach()
+
+# A test filter that matches nothing fails, in the runner the test binaries
+# share (run_test_tier, tests/test_support.h); test_list stands for them all.
+add_test(NAME test_filter_test
+    COMMAND ${CMAKE_COMMAND} -DTEST_BINARY=$<TARGET_FILE:test_list>
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_test.cmake)
+if(LYRA_TEST_ENV)
+    set_tests_properties(test_filter_test PROPERTIES ENVIRONMENT "${LYRA_TEST_ENV}")
+endif()
 
 # Process-level CLI tests: run the real lyra executable (see the script).
 add_test(NAME cli_process_test

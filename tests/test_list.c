@@ -3,6 +3,7 @@
 #include "types/list.h"
 #include "types/value.h"
 #include "gc/gc.h"
+#include "test_support.h"
 
 // These tests drive the list primitives directly and hold their results in
 // unrooted C locals, so each one turns off collection during allocation.
@@ -364,7 +365,7 @@ Suite *list_suite(void)
     return s;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
     int number_failed;
     Suite *s;
@@ -373,8 +374,7 @@ int main(void)
     s = list_suite();
     sr = srunner_create(s);
 
-    srunner_run_all(sr, CK_NORMAL);
-    number_failed = srunner_ntests_failed(sr);
+    number_failed = run_test_tier(sr, argc, argv);
     srunner_free(sr);
 
     return (number_failed == 0) ? EXIT_SUCCESS : EXIT_FAILURE;

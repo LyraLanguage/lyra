@@ -538,7 +538,7 @@ START_TEST(test_runtime_loop_macro_never_stops_expanding)
     // frame shrinks the stack it allows.)
     uintptr_t saved_limit = exec_context_current()->stack_guard_limit;
     char probe;
-    exec_context_current()->stack_guard_limit = (uintptr_t)&probe - 64 * 1024;
+    exec_context_current()->stack_guard_limit = STACK_POSITION(probe) - 64 * 1024;
     bool panicked = source_panics(&in, NULL, "(fn f () (run-loop 0 3))");
     exec_context_current()->stack_guard_limit = saved_limit;
     ck_assert(panicked);

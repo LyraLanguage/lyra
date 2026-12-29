@@ -5,6 +5,7 @@
 #include <check.h>
 #include <stdio.h>
 #include "platform/platform_console.h"
+#include "test_support.h"
 #ifdef _WIN32
 #include <windows.h>
 #endif
@@ -29,14 +30,13 @@ START_TEST(test_use_utf8_then_restore) {
 }
 END_TEST
 
-int main(void) {
+int main(int argc, char **argv) {
     Suite *s = suite_create("PlatformConsole");
     TCase *tc = tcase_create("utf8");
     tcase_add_test(tc, test_use_utf8_then_restore);
     suite_add_tcase(s, tc);
     SRunner *sr = srunner_create(s);
-    srunner_run_all(sr, CK_NORMAL);
-    int failed = srunner_ntests_failed(sr);
+    int failed = run_test_tier(sr, argc, argv);
     srunner_free(sr);
     return failed == 0 ? 0 : 1;
 }
