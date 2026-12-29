@@ -44,7 +44,8 @@ cmake --build build-stats --config Release --target lyra
 
 An instrumented `lyra` prints one `LYRA_GC_STATS {json}` line to stderr at exit:
 allocations by GC object type and by Value type, bytes (including each
-object's `GCObject` header, the same definition as `gc->total_bytes`), a
+object's `GCObject` header, the same definition as `gc->total_bytes`; the
+header is 16 bytes in this build and 8 in an ordinary one), a
 sampled estimate of time spent in `malloc`, every collection's mark and sweep
 time, the largest pause, the live set, and survival by age.
 

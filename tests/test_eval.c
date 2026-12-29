@@ -4349,7 +4349,7 @@ START_TEST(test_stack_overflow_deep_recursion_panics)
     // to just under this frame shrinks the stack it allows.)
     uintptr_t saved_limit = exec_context_current()->stack_guard_limit;
     char probe;
-    exec_context_current()->stack_guard_limit = (uintptr_t)&probe - 64 * 1024;
+    exec_context_current()->stack_guard_limit = STACK_POSITION(probe) - 64 * 1024;
 #endif
     bool overflowed = eval_panics(&gc, closure, "(deep 1000000)", NULL);
 #ifdef LYRA_GC_STRESS
@@ -4863,7 +4863,7 @@ static void tail_fixture_setup(bool heavy) {
         // The guard trips below stack_guard_limit, so raising the limit to
         // just under this frame shrinks the stack it allows.
         char probe;
-        exec_context_current()->stack_guard_limit = (uintptr_t)&probe - TEST_STACK_BUDGET;
+        exec_context_current()->stack_guard_limit = STACK_POSITION(probe) - TEST_STACK_BUDGET;
     }
 #endif
 }

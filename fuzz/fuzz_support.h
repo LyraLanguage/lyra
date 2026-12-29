@@ -20,20 +20,13 @@ typedef __typeof__(((Value *)0)->data.as_float) LyraFloat;
 // ASan's defaults for every target, so running a binary by hand behaves as
 // run.sh does. ASAN_OPTIONS still overrides them.
 //
-// detect_stack_use_after_return=0: with it on (clang's default on Linux),
-// locals live on ASan's heap-allocated "fake stack", and the stack guard
-// (panic/stack_guard.h), which compares a local's address with the real
-// stack's bounds, would see an address outside the stack and switch itself
-// off. Deep nesting would then overflow the real stack instead of failing
-// with "nesting too deep".
-//
 // quarantine_size_mb=16: freed memory waits in ASan's quarantine before
 // reuse, so a use after free is caught. One input allocates far less than
 // 16 MB, so this still covers its whole lifetime; the 256 MB default made
 // fuzzing about a quarter slower and grew the process past 1 GB.
 const char *__asan_default_options(void);
 const char *__asan_default_options(void) {
-    return "detect_stack_use_after_return=0:quarantine_size_mb=16";
+    return "quarantine_size_mb=16";
 }
 
 // A property failed: print what and where, show the input (abort() makes

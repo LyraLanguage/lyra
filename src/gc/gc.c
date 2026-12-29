@@ -1,6 +1,7 @@
 #include "gc/gc.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include "gc/heap.h"
 #include <string.h>
 #include "types/list.h"
 #include "types/champ.h"
@@ -8,42 +9,27 @@
 #include "builtins/intrinsics.h"
 #include "eval/closure.h"
 #include "gc/gc_stats.h"
-#include <assert.h>
 
-// Source positions live in padding (types/srcpos.h, #66): Value.pos between
-// `type` and `data`, and GCObject.expansion/.source after the header's
-// `type`. On 64-bit targets that costs nothing, and these checks keep it so:
-// a layout change that grows either struct fails to compile instead of
-// silently adding bytes to every object. (A 32-bit target has no such
-// padding and pays 4 bytes per Value and 4 per header.)
+// A Value's source position (types/srcpos.h, #66) lives in padding on 64-bit
+// targets: Value.pos sits between `type` and `data`. This check keeps it so: a
+// layout change that grows Value fails to compile instead of silently adding
+// bytes to every one. (A 32-bit target has no such padding and pays 4 bytes.)
 #if UINTPTR_MAX == UINT64_MAX
-_Static_assert(sizeof(Value) == 16, "Value must stay 16 bytes on 64-bit targets (gc/README.md, Object layout)");
-_Static_assert(sizeof(GCObject) == 32, "GCObject must stay 32 bytes on 64-bit targets (gc/README.md, Object layout)");
+_Static_assert(sizeof(Value) == 16, "Value must stay 16 bytes on 64-bit targets (gc/README.md)");
 #endif
 
 // utarray's only use here is the mark stack, so say so when it can't grow
 // (the hook is expanded at each use; panic/oom.h has the generic one).
 #undef utarray_oom
-#define utarray_oom() lyra_out_of_memory("growing the GC mark stack")
+#define utarray_oom() gc_abort("lyra: out of memory growing the GC mark stack")
 
 #define GC_INITIAL_THRESHOLD 1000
 #define GC_INITIAL_ROOTS 64
-
-// Stress mode (configure with -DLYRA_GC_STRESS=ON, or compile with
-// -DLYRA_GC_STRESS): collect before every allocation, so a GC object that a C
-// frame forgot to root is freed at the first opportunity instead of rarely.
-// Freed blocks are also overwritten with a poison byte, so a use after free
-// tends to fail loudly instead of reading stale but plausible data.
-#ifdef LYRA_GC_STRESS
-#define GC_STRESS 1
-#else
-#define GC_STRESS 0
-#endif
-#define GC_POISON_BYTE 0xDB
+#define GC_INITIAL_TABLES 64
 
 // Initialize the garbage collector
 void gc_init(GC *gc) {
-    gc->head = NULL;
+    gc->heap = gc_heap_new();
     gc->num_objects = 0;
     gc->max_objects = GC_INITIAL_THRESHOLD;
 #ifdef LYRA_GC_STATS
@@ -56,6 +42,9 @@ void gc_init(GC *gc) {
     gc->collections = 0;
     static const UT_icd ptr_icd = {sizeof(void *), NULL, NULL, NULL};
     utarray_new(gc->mark_stack, &ptr_icd);
+    gc->tables = NULL;
+    gc->table_count = 0;
+    gc->table_capacity = 0;
     gc->roots = NULL;
     gc->root_count = 0;
     gc->root_capacity = 0;
@@ -71,15 +60,14 @@ void gc_root_grow(GC *gc) {
     size_t capacity = gc->root_capacity ? gc->root_capacity * 2 : GC_INITIAL_ROOTS;
     void ***grown = realloc(gc->roots, capacity * sizeof *grown);
     if (!grown) {
-        fputs("lyra: out of memory growing the GC shadow stack\n", stderr);
-        abort();
+        gc_abort("lyra: out of memory growing the GC shadow stack");
     }
     gc->roots = grown;
     gc->root_capacity = capacity;
 }
 
-// Every GC object is one malloc block: a GCObject header immediately followed
-// by the object itself, so the header of object `p` is `(GCObject *)p - 1`.
+// A GCObject header is immediately followed by the object itself, so the
+// header of object `p` is `(GCObject *)p - 1`.
 static GCObject *header_of(void *p) {
     return (GCObject *)p - 1;
 }
@@ -108,44 +96,34 @@ static void gc_maybe_collect(GC *gc) {
     }
 }
 
-// Allocate `size` bytes of GC object, registered under `type`, without
-// collecting. The object is zeroed, so a collection that reaches it before
-// its creator has filled it in sees NULL pointers and empty bitmaps, never
-// garbage. Returns the object, which starts right after its header.
-static void *gc_alloc_block_nocollect(GC *gc, size_t size, GCObjectType type) {
+// Allocate `size` bytes of GC object of `type`, collecting first if one is
+// due: anything the caller still needs afterwards must be rooted. The object
+// is zeroed, so a collection that reaches it before its creator has filled it
+// in sees NULL pointers and empty bitmaps, never garbage. Returns the object,
+// which starts right after its header. Inline, since `size` is a constant in
+// most callers.
+static inline void *gc_alloc_block(GC *gc, size_t size, GCObjectType type) {
+    gc_maybe_collect(gc);
 #ifdef LYRA_GC_STATS
     bool timed = gc_stats_on_alloc(size, type);
     double t0 = timed ? gc_stats_now() : 0;
-    GCObject *obj = malloc(sizeof(GCObject) + size);
+    GCObject *obj = gc_heap_alloc(gc->heap, size);
     if (timed) gc_stats_note_malloc(gc_stats_now() - t0);
-    if (obj) obj->epoch = gc_stats_epoch();
+    obj->epoch = gc_stats_epoch();
+    obj->size = (uint32_t)size;
 #else
-    GCObject *obj = malloc(sizeof(GCObject) + size);
+    GCObject *obj = gc_heap_alloc(gc->heap, size);
 #endif
-    if (!obj) {
-        fputs("lyra: out of memory\n", stderr);
-        abort();
-    }
-    obj->next = gc->head;
+    obj->type = (uint8_t)type;
     obj->marked = false;
-    obj->size = size;
-    obj->type = type;
-    obj->expansion = 0;  // no source position yet (srcpos.h)
-    obj->source = 0;
+    obj->source = 0;  // no source position yet (srcpos.h)
+    obj->expansion = 0;
     memset(obj + 1, 0, size);
-    gc->head = obj;
     gc->num_objects++;
     gc->total_allocs++;
     gc->total_bytes += sizeof(GCObject) + size;
     if (gc->num_objects > gc->peak_objects) gc->peak_objects = gc->num_objects;
     return obj + 1;
-}
-
-// Allocate `size` bytes of GC object, collecting first if one is due.
-// Anything the caller still needs afterwards must be rooted.
-static void *gc_alloc_block(GC *gc, size_t size, GCObjectType type) {
-    gc_maybe_collect(gc);
-    return gc_alloc_block_nocollect(gc, size, type);
 }
 
 // Whether a Value of `type` holds a GC object pointer in its data.
@@ -167,7 +145,7 @@ static bool value_type_has_pointer(ValueType type) {
 
 // Allocate a new Value through the GC
 Value *gc_alloc_value(GC *gc, ValueType type, ValueData data) {
-    assert(type != TYPE_CONS);  // a cell owns its Cons: gc_alloc_cons_value
+    if (type == TYPE_CONS) gc_abort("lyra: GC bug: a list cell owns its Cons, so use gc_alloc_cons_value");
     // Every pointer member of ValueData is an object pointer at offset 0, so
     // rooting the union through one of them protects whichever it holds.
     size_t roots = gc_root_depth(gc);
@@ -347,6 +325,11 @@ static void gc_trace(GC *gc, void *obj, GCObjectType type) {
         }
         case GC_UTSTRING:
             break;  // a leaf
+        case GC_FREE:
+            // Something reachable points to an object that was already freed:
+            // it was unreachable at an earlier collection, so a root or a
+            // case above is missing.
+            gc_abort("lyra: GC bug: freed object %p is still in use", obj);
     }
 }
 
@@ -365,12 +348,17 @@ static void gc_mark(GC *gc, Closure *root) {
     utarray_clear(gc->mark_stack);  // already empty; keeps the buffer for the next collection
 }
 
-// Release an object and its header. Only UT_string owns anything beyond its
-// own block (its character buffer, released by utstring_done).
-static void gc_free_object(GCObject *obj) {
-    if (obj->type == GC_UTSTRING) utstring_done((UT_string *)(obj + 1));
-    if (GC_STRESS) memset(obj, GC_POISON_BYTE, sizeof(GCObject) + obj->size);
-    free(obj);
+void gc_note_table(GC *gc, Closure *closure) {
+    if (gc->table_count == gc->table_capacity) {
+        size_t capacity = gc->table_capacity ? gc->table_capacity * 2 : GC_INITIAL_TABLES;
+        Closure **grown = realloc(gc->tables, capacity * sizeof *grown);
+        if (!grown) {
+            gc_abort("lyra: out of memory growing the GC's list of tables");
+        }
+        gc->tables = grown;
+        gc->table_capacity = capacity;
+    }
+    gc->tables[gc->table_count++] = closure;
 }
 
 // Release the uthash table (buckets, not entries) of every closure that is
@@ -378,30 +366,22 @@ static void gc_free_object(GCObject *obj) {
 // to find the table, and Variables are separate GC objects that can be swept
 // before their closure, so this must run while every object is still alive.
 static void release_closure_tables(GC *gc, bool all) {
-    for (GCObject *obj = gc->head; obj; obj = obj->next) {
-        if (obj->type == GC_CLOSURE && (all || !obj->marked)) {
-            Closure *closure = (Closure *)(obj + 1);
+    size_t kept = 0;
+    for (size_t i = 0; i < gc->table_count; i++) {
+        Closure *closure = gc->tables[i];
+        if (all || !header_of(closure)->marked) {
             HASH_CLEAR(hh, closure->defs);
+        } else if (closure->defs != NULL) {  // NULL: del_var emptied it
+            gc->tables[kept++] = closure;
         }
     }
+    gc->table_count = kept;
 }
 
 // Sweep phase: free all unmarked objects
 void gc_sweep(GC *gc) {
     release_closure_tables(gc, false);
-    GCObject **obj_ptr = &gc->head;
-    while (*obj_ptr) {
-        GCObject *obj = *obj_ptr;
-        if (!obj->marked) {
-            *obj_ptr = obj->next;
-            gc_free_object(obj);
-            gc->num_objects--;
-        } else {
-            // Unmark for next GC cycle
-            obj->marked = false;
-            obj_ptr = &obj->next;
-        }
-    }
+    gc->num_objects -= gc_heap_sweep(gc->heap);
 }
 
 // Run a full mark-and-sweep cycle
@@ -432,23 +412,20 @@ void gc_collect(GC *gc, Closure *root_closure) {
 #ifdef LYRA_GC_STATS
     gc->max_objects = gc_stats_threshold(gc->num_objects, gc->max_objects);
 #endif
+    gc_heap_trim(gc->heap, gc->max_objects);
 }
 
 // Clean up all GC-managed memory
 void gc_free_all(GC *gc) {
     GC_STATS_REPORT(gc);
-    // First pass: release every closure's hash table while all Variables are alive
+    // The tables first, while all Variables are alive
     release_closure_tables(gc, true);
-
-    // Second pass: free all objects
-    GCObject *obj = gc->head;
-    while (obj) {
-        GCObject *next = obj->next;
-        gc_free_object(obj);
-        obj = next;
-    }
-    gc->head = NULL;
+    gc_heap_free(gc->heap);
+    gc->heap = NULL;
     gc->num_objects = 0;
+    free(gc->tables);
+    gc->tables = NULL;
+    gc->table_capacity = 0;
     utarray_free(gc->mark_stack);
     gc->mark_stack = NULL;
     free(gc->roots);

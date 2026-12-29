@@ -84,6 +84,7 @@ static void bind_var(GC *gc, Closure *closure, UT_string *key, Value *value, boo
     def->key = key;
     def->value = value;
     def->is_local = is_local;
+    if (closure->defs == NULL) gc_note_table(gc, closure);
     HASH_ADD_KEYPTR(hh, closure->defs, utstring_body(key), utstring_len(key), def);
 }
 

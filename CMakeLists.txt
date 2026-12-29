@@ -69,10 +69,11 @@ if(LYRA_SANITIZE)
     set(SAN_DIR "${CMAKE_CURRENT_SOURCE_DIR}/tests/sanitizers")
     add_compile_options(-fsanitize=${LYRA_SANITIZE_FLAGS} -fno-omit-frame-pointer)
     add_link_options(-fsanitize=${LYRA_SANITIZE_FLAGS})
-    # Instrumented code runs a few times slower; scale Check's timeouts as
+    # Instrumented code runs a few times slower, and more so under ASan's
+    # use-after-return detection in deep recursion; scale Check's timeouts as
     # for GC stress (which sets its own, larger multiplier above).
     if(NOT LYRA_GC_STRESS)
-        list(APPEND LYRA_TEST_ENV CK_TIMEOUT_MULTIPLIER=5)
+        list(APPEND LYRA_TEST_ENV CK_TIMEOUT_MULTIPLIER=10)
     endif()
     if("undefined" IN_LIST LYRA_SANITIZE_LIST)
         list(APPEND LYRA_TEST_ENV
@@ -80,7 +81,7 @@ if(LYRA_SANITIZE)
     endif()
     if("address" IN_LIST LYRA_SANITIZE_LIST)
         list(APPEND LYRA_TEST_ENV
-            "ASAN_OPTIONS=detect_leaks=1:detect_stack_use_after_return=0:strict_string_checks=1:exitcode=${LYRA_SANITIZER_EXIT}"
+            "ASAN_OPTIONS=detect_leaks=1:detect_stack_use_after_return=1:strict_string_checks=1:exitcode=${LYRA_SANITIZER_EXIT}"
             "LSAN_OPTIONS=suppressions=${SAN_DIR}/lsan.supp:print_suppressions=0:exitcode=${LYRA_SANITIZER_EXIT}")
     endif()
 endif()
@@ -95,6 +96,13 @@ set(CHECK_LIBRARY $<IF:$<TARGET_EXISTS:Check::check>,Check::check,Check::checkSh
 option(LYRA_GC_STATS "Build with GC measurement instrumentation" OFF)
 if(LYRA_GC_STATS)
     add_compile_definitions(LYRA_GC_STATS)
+endif()
+
+# One malloc per GC object instead of cells in blocks (src/gc/heap.h), for tools
+# that watch malloc: valgrind, or ASan's "allocated here, freed here" stacks.
+option(LYRA_GC_MALLOC "Give every GC object its own malloc (slow; for memory checkers)" OFF)
+if(LYRA_GC_MALLOC)
+    add_compile_definitions(LYRA_GC_MALLOC)
 endif()
 
 # libFuzzer targets (fuzz/README.md): clang only, in a build directory of
@@ -166,12 +174,33 @@ if(WIN32)
 endif()
 
 enable_testing()
+
+# GC bugs the collector detects (gc_abort in src/gc/heap.h) must end the
+# process at once. Not a Check binary, since each case ends the process. Not
+# for ASan, which reports first, or LYRA_GC_MALLOC, which can't detect them.
+if(NOT LYRA_GC_MALLOC AND NOT LYRA_SANITIZE MATCHES "address")
+    add_executable(gc_bug_probe tests/gc/gc_bug_probe.c)
+    target_link_libraries(gc_bug_probe PRIVATE lyra_core)
+    add_test(NAME gc_bug_test
+        COMMAND ${CMAKE_COMMAND} -DPROBE=$<TARGET_FILE:gc_bug_probe>
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/gc/gc_bug_test.cmake)
+    if(LYRA_TEST_ENV)
+        set_tests_properties(gc_bug_test PROPERTIES ENVIRONMENT "${LYRA_TEST_ENV}")
+    endif()
+endif()
+
 # Register the heavy test tier too (ctest -L heavy). See README.md "Tests".
 option(LYRA_HEAVY_TESTS "Also register the heavy (slow stress) test tier, label 'heavy'" OFF)
 file(GLOB TEST_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/*.c")
 foreach(TEST_SRC ${TEST_SOURCES})
     get_filename_component(TEST_NAME ${TEST_SRC} NAME_WE)
     add_executable(${TEST_NAME} ${TEST_SRC})
+    # A runner of its own would pass a filter that matches nothing.
+    file(READ ${TEST_SRC} TEST_TEXT)
+    if(TEST_TEXT MATCHES "srunner_run")
+        message(FATAL_ERROR "${TEST_SRC}: run the suite with run_test_tier "
+            "(tests/test_support.h), not Check's srunner_run*")
+    endif()
     target_link_libraries(${TEST_NAME} PRIVATE lyra_core ${CHECK_LIBRARY})
     if(LYRA_SANITIZE)
         # Instrumented frames are bigger: tests scale their stack budgets
@@ -194,7 +223,6 @@ foreach(TEST_SRC ${TEST_SOURCES})
     # TCases, labelled `heavy`. Off by default so plain `ctest` stays fast;
     # CI turns it on and runs both tiers.
     if(LYRA_HEAVY_TESTS)
-        file(READ ${TEST_SRC} TEST_TEXT)
         string(FIND "${TEST_TEXT}" "TEST_TIER_HEAVY" HEAVY_POS)
         if(NOT HEAVY_POS EQUAL -1)
             add_test(NAME ${TEST_NAME}_heavy COMMAND ${TEST_NAME} --heavy)
@@ -205,6 +233,15 @@ foreach(TEST_SRC ${TEST_SOURCES})
         endif()
     endif()
 endforeach()
+
+# A test filter that matches nothing fails, in the runner the test binaries
+# share (run_test_tier, tests/test_support.h); test_list stands for them all.
+add_test(NAME test_filter_test
+    COMMAND ${CMAKE_COMMAND} -DTEST_BINARY=$<TARGET_FILE:test_list>
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_test.cmake)
+if(LYRA_TEST_ENV)
+    set_tests_properties(test_filter_test PROPERTIES ENVIRONMENT "${LYRA_TEST_ENV}")
+endif()
 
 # Process-level CLI tests: run the real lyra executable (see the script).
 add_test(NAME cli_process_test

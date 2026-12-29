@@ -25,7 +25,7 @@ static bool overflows_stack_budget(GC *gc, int budget, void (*body)(void *), voi
     PanicHandler handler;
     panic_push(&handler, gc);
     if (setjmp(handler.env) == 0) {
-        ctx->stack_guard_limit = (uintptr_t)&probe - (uintptr_t)budget;
+        ctx->stack_guard_limit = STACK_POSITION(probe) - (uintptr_t)budget;
         body(arg);
         panic_pop(&handler);
     } else {

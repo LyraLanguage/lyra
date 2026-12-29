@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "exact_float.h"
+#include "test_support.h"
 #include "types/ascii.h"
 #include "types/decimal.h"
 
@@ -206,11 +207,10 @@ static Suite *decimal_suite(void)
     return s;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
     SRunner *sr = srunner_create(decimal_suite());
-    srunner_run_all(sr, CK_NORMAL);
-    int failed = srunner_ntests_failed(sr);
+    int failed = run_test_tier(sr, argc, argv);
     srunner_free(sr);
     return failed == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
