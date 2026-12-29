@@ -2,5 +2,26 @@
   "agent": "coordinator",
   "permissions": {
     "deny": ["Agent(coordinator)"]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell|Monitor",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python",
+            "args": [
+              "-I",
+              "-S",
+              "-c",
+              "import sys\ntry: exec(compile(open(sys.argv[1], 'rb').read(), sys.argv[1], 'exec'))\nexcept Exception: pass",
+              "${CLAUDE_PROJECT_DIR}/.claude/bin/shell_guard.py"
+            ],
+            "timeout": 10
+          }
+        ]
+      }
+    ]
   }
 }

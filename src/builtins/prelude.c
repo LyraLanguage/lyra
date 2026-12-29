@@ -40,7 +40,7 @@ void define_intrinsic_function(GC *gc, Closure *closure, char *key, Intrinsic in
 // Evaluate one form of the prelude's Lyra source. It is read without source
 // positions (types/srcpos.h, #66): a position inside the prelude's text
 // means nothing to a user, and code without positions leaves an error
-// reported at the user's own call (into `map`, or of a macro such as `let`).
+// reported at the user's own call (into `map`, or of a macro such as `fn`).
 //
 // The parse is quiet. The prelude runs once, when the interpreter's program
 // is made (module_new_program; modules and contexts share it, #346), so on
@@ -75,6 +75,11 @@ void prelude(GC *gc, Closure *closure) {
     // `true`, `false`, `nil`, `inf` and `-inf` are reader literals (#93), not bindings.
 
     define_intrinsic_macro(gc, closure, "lambda", &intrinsic_lambda);
+    define_intrinsic_macro(gc, closure, "let", &intrinsic_let);
+    define_intrinsic_macro(gc, closure, "quote", &intrinsic_quote);
+    define_intrinsic_macro(gc, closure, "quasiquote", &intrinsic_quasiquote);
+    define_intrinsic_macro(gc, closure, "unquote", &intrinsic_unquote);
+    define_intrinsic_macro(gc, closure, "unquote-splicing", &intrinsic_unquote_splicing);
     define_intrinsic_macro(gc, closure, "if", &intrinsic_if);
     define_intrinsic_macro(gc, closure, "define", &intrinsic_define);
     define_intrinsic_macro(gc, closure, "define-macro", &intrinsic_define_macro);
@@ -236,16 +241,6 @@ void prelude(GC *gc, Closure *closure) {
     prelude_eval(gc, closure,
         "(fn filter (f lst)"
         "  (reverse (foldl (lambda (acc item) (if (f item) (cons item acc) acc)) nil lst)))"
-    );
-
-    // Define let macro: (let ((x 1) (y 2)) body...) => ((lambda (x y) body...) 1 2)
-    // NOTE: Hygienic - vars/vals only used during expansion, not in generated code
-    // Supports implicit progn: multiple body expressions
-    prelude_eval(gc, closure,
-        "(define-macro let (lambda (bindings *body) "
-        "  (define vars (map car bindings)) "
-        "  (define vals (map (lambda (b) (car (cdr b))) bindings)) "
-        "  `((lambda ,vars ,@body) ,@vals)))"
     );
 
     // Last: copy the builtin docs (doc_builtins.c) onto everything above.

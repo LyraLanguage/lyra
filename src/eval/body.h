@@ -3,8 +3,8 @@
 // Static block scope for `define` (#121): bodies and top-level forms.
 //
 // A `define` (or `define-macro`) is allowed only where it defines a name for
-// a whole scope: at the top level of a body (a `lambda`'s, so `fn`'s and
-// `let`'s too, or a `match` clause's) or of a file, the REPL or an
+// a whole scope: at the top level of a body (a `lambda`'s, so `fn`'s too, a
+// `let`'s or a `match` clause's) or of a file, the REPL or an
 // evaluation context. A form counts as being there if it is written there,
 // sits in a `begin` that is (`begin` makes no scope), or is a macro call
 // that expands to such a form. Anywhere else (an `if` branch, an argument)
@@ -20,8 +20,8 @@
 //
 // A body's definitions are found when it is expanded, with its body-level
 // macro calls expanded first, and again (in the expanded code) when its
-// `lambda` is evaluated (scan_body), or a `match` clause's when the clause
-// is chosen. Every call frame binds all of them to UNINITIALIZED
+// `lambda` is evaluated (scan_body), a `let`'s when it is, or a `match`
+// clause's when the clause is chosen. Every such frame binds all of them to UNINITIALIZED
 // (closure.h) before the body's first form runs, so each covers the whole
 // body, letrec*-style: reading one before its `define` has run is an error,
 // not a read of an outer binding.
@@ -57,11 +57,15 @@ FormKind resolve_form(GC *gc, Closure *closure, Value *form, bool expand, Value 
 // expander has already checked the same).
 Value *scan_body(GC *gc, Closure *closure, Value *params, Value *body, size_t *count);
 
+// scan_body for the body of a `let` with the bindings `bindings` (as
+// written, and checked by check_let_args): their names count as its parameters.
+Value *scan_let_body(GC *gc, Closure *closure, Value *bindings, Value *body, size_t *count);
+
 // scan_body for the body of a `match` clause, whose pattern variables are
 // bound in `frame`: they count as its parameters.
 Value *scan_clause_body(GC *gc, Closure *frame, Value *body, size_t *count);
 
-// Run the body `body`, whose definitions scan_body found to be `locals`, in
+// Run the body `body`, whose definitions scan_body (or its kin) found to be `locals`, in
 // `frame`: binds `locals` to UNINITIALIZED, then runs the forms in order, a
 // body-level definition binding its name. With `tail`, the last form is
 // requested with eval_tail; without, its value is returned.
@@ -94,7 +98,11 @@ Value *expand_expression(GC *gc, Closure *closure, Value *form);
 // that keeps it in step with the special forms.
 bool expand_knows_special_form(Value *value);
 
-// Whether the expander recognizes the syntax `name` by name, before
-// looking it up, as the evaluator does (`quote`, `quasiquote`, and the
-// `unquote` forms inside a template or a `match` pattern).
-bool expand_knows_syntax_name(const char *name);
+// Whether `symbol` is a special form's name, which is reserved: nothing can
+// bind it (#399).
+bool is_special_form_name(Value *symbol);
+
+// Panic, at `name`'s position, if it is a special form's name. Every binding
+// form calls it before binding `name`: the expander for parameters, `let` and
+// `match` patterns, and `define`, `define-macro`, `import` and `export`.
+void reject_special_form_binding(Value *name);

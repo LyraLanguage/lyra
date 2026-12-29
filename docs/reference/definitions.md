@@ -57,10 +57,10 @@ Bind `name` to the value of `value` in the current scope, and return that value.
 
 A `define` must stand at the top level of a body (a [`lambda`](#lambda), [`fn`](#fn) or [`let`](#let) body) or of a file: written there, inside a [`begin`](#begin) that is, or as the expansion of a macro call that is. Anywhere else, such as an [`if`](#if) branch or an argument, it panics; use [`let`](#let) there.
 
-- **In a body**, a definition's scope is the whole body, as in Scheme's `letrec*`: the forms run in order, functions defined in one body can call each other, and reading a local before its `define` has run panics rather than reading an outer binding of the same name. Defining a name twice in one body, or defining one of the function's parameters, is an error when the body is expanded (with the top-level form it is in), even if it never runs.
+- **In a body**, a definition's scope is the whole body, as in Scheme's `letrec*`: the forms run in order, functions defined in one body can call each other, and reading a local before its `define` has run panics rather than reading an outer binding of the same name. Defining a name twice in one body, or one of the function's parameters or the [`let`](#let)'s variables, is an error when the body is expanded (with the top-level form it is in), even if it never runs.
 - **At the top level** of a file (or `-c` code) a name can be defined only once; a second `define`, [`define-macro`](#define-macro) or [`import`](modules.md#import) of it panics. Top-level forms run in order, and a top-level function may call one defined later in the file. Only the REPL allows redefining a name.
 
-Defining `_` panics. Use [`fn`](#fn) to define a recursive function.
+Defining `_` panics, and so does defining a literal such as [`true`](logic.md#true) or a special form such as [`if`](#if): those names can't be bound by anything (a `define`, a parameter, a [`let`](#let), a [`match`](#match) pattern or an [`import`](modules.md#import)). Use [`fn`](#fn) to define a recursive function.
 
 <a id="define-macro"></a>
 
@@ -84,15 +84,19 @@ Macros are compile-time only. Each top-level form is expanded completely before 
 
 ## `let`
 
-*macro*
+*special form*
 
 ```lisp
-(let bindings *body)
+(let (*bindings) *body)
 ```
 
 Bind local names, then evaluate a body: `(let ((x 1) (y 2)) (+ x y))` is `3`.
 
-Expands to `((lambda (x y) body...) 1 2)`, so every value is evaluated in the outer scope (a value can't refer to an earlier binding in the same `let`). The body may hold several forms; the last one's value is the result, and it is in tail position.
+Each binding is `(name value)`, and its value can use the names bound before it: `(let ((x 1) (y (+ x 1))) y)` is `2`. It can't use its own name or a later one, which mean outer variables there: `(let ((x (+ x 1))) x)` adds 1 to an outer `x`. As in a [`lambda`](#lambda)'s parameters, the name may be a list pattern, which destructures the value, `(let (((a *rest) xs)) ...)`, or `_`, which binds nothing.
+
+The body may hold several forms, [`define`](#define)s included. The last one's value is the result ([`nil`](lists.md#nil) for an empty body), and it is in tail position.
+
+A malformed binding, such as `(x)` or `(x 1 2)`, and a name bound twice are errors when the `let` is expanded (with the top-level form it is in), even if it never runs.
 
 <a id="if"></a>
 
