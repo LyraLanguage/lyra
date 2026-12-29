@@ -145,5 +145,9 @@ size_t srcpos_format_location(char *buf, size_t cap);
 // a named source, "line LINE, column COLUMN" otherwise. For tests.
 size_t srcpos_format_where(char *buf, size_t cap, SrcLoc loc);
 
+// " (first at WHERE)" for the position of `first`, the earlier of two uses of
+// a name, or "" if it has none. For messages.
+void srcpos_format_first(char *buf, size_t cap, Value *first);
+
 // How many expansion records exist (for tests of the table's growth).
 size_t srcpos_expansion_count(void);

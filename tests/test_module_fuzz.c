@@ -7,7 +7,9 @@
 //     (`./`, `sub/../`, `../dir/`, absolute, `\` on Windows). Imports come in
 //     three kinds: literal top-level forms, which are hoisted (#122 Q25 (b)),
 //     and `begin`-wrapped and macro-generated ones, which take effect where
-//     they are (Q27 (a)). Modules re-export what they import, use imported
+//     they are (Q27 (a)), so a name used above such an import isn't bound yet:
+//     a `begin`'s names are known to cover the file (#400), a macro's aren't.
+//     Modules re-export what they import, use imported
 //     names in a definition, and sometimes carry a fault: a non-definition,
 //     a panicking initializer, an exported name never defined, a syntax
 //     error, or an import of a name the target doesn't export.
@@ -705,6 +707,19 @@ static bool model_import(const Form *f, const char *file, ChainEntry *chain, int
     return true;
 }
 
+// Whether module `j` visibly defines `name` somewhere, so that it covers the
+// whole file (#400). What a macro call imports isn't visible before the call
+// is reached.
+static bool model_declares(int j, const char *name) {
+    const Mod *m = &mods[j];
+    for (int k = 0; k < m->nforms; k++) {
+        const Form *f = &m->forms[k];
+        if ((f->kind == FK_DEF || f->kind == FK_USE) && strcmp(f->names[0], name) == 0) return true;
+        if (f->kind == FK_IMPORT && f->ikind != IK_MACRO && has_name(f->names, f->nnames, name)) return true;
+    }
+    return false;
+}
+
 static bool model_run_form(int j, const Form *f, int index, const char *display, ChainEntry *chain, int depth,
                            char (*bound)[NAME_CAP], int *nbound, char (*exports)[NAME_CAP], int *nexports) {
     char name[NAME_CAP];
@@ -719,7 +734,9 @@ static bool model_run_form(int j, const Form *f, int index, const char *display,
         return true;
     case FK_USE:
         for (int k = 1; k < f->nnames; k++) {
-            if (!has_name(bound, *nbound, f->names[k])) FAIL("undefined variable: `%s`", f->names[k]);
+            if (has_name(bound, *nbound, f->names[k])) continue;
+            if (model_declares(j, f->names[k])) FAIL("`%s` is used before its definition", f->names[k]);
+            FAIL("undefined variable: `%s`", f->names[k]);
         }
         snprintf(bound[(*nbound)++], NAME_CAP, "%s", f->names[0]);
         return true;

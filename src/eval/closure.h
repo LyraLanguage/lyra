@@ -24,11 +24,13 @@ void set_var(GC *gc, Closure *closure, UT_string *key, Value *value);
 // the like) clears the flag again.
 void set_local(GC *gc, Closure *closure, UT_string *key, Value *value);
 
-// The value of a body local whose `define` hasn't run yet (#121). A call
-// frame binds every name its body defines to it before the body starts
-// (declare_local), so the local covers the whole body (letrec*): reading it
-// early is an error, never a fallback to an outer binding. A static, like
-// nil; only get_var_binding ever returns it, and no Lyra value can be it.
+// The value of a name whose `define` hasn't run yet. A call frame binds every
+// name its body defines to it before the body starts (declare_local, #121),
+// and a file's frame every name the file is known to define
+// (module_declare_file, #400), so a definition covers the whole body or file
+// (letrec*): reading it early is an error, never a fallback to an outer
+// binding. A static, like nil; only get_var_binding ever returns it, and no
+// Lyra value can be it.
 extern Value *const UNINITIALIZED;
 
 // Bind `key` in `closure` to UNINITIALIZED. `key` must not be bound there
@@ -37,11 +39,11 @@ extern Value *const UNINITIALIZED;
 void declare_local(GC *gc, Closure *closure, UT_string *key);
 
 // Look `key` up in `closure`, then its parents. NULL if unbound, and NULL
-// for a local that is still UNINITIALIZED: it shadows any outer binding but
+// for a name that is still UNINITIALIZED: it shadows any outer binding but
 // has no value yet.
 Value *get_var(Closure *closure, UT_string *key);
 
-// The raw lookup: like get_var, but returns UNINITIALIZED for a local whose
+// The raw lookup: like get_var, but returns UNINITIALIZED for a name whose
 // `define` hasn't run, and reports in `*is_local` whether the binding found
 // is a local (set_local or declare_local; false if unbound). Only the evaluator uses it, to
 // tell "used before its definition" from "undefined".

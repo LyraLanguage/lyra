@@ -5,6 +5,7 @@
 #include "eval/call.h"
 #include "eval/closure.h"
 #include "builtins/intrinsics.h"
+#include "builtins/module.h"
 #include "panic/panic.h"
 #include "panic/stack_guard.h"
 #include "types/list.h"
@@ -41,7 +42,23 @@ typedef struct Scan {
     Value *locals;    // the names defined so far, latest first
     size_t count;
     Value *expanded;  // the macro names body-level calls were expanded through
+    bool is_file;     // the outermost scope of a top-level form (file_scan)...
+    Value *mentions;  // ...with the prelude's names its file has used, or NULL: not looked up, or not a file
+    Value *noted;     // ...and the ones the file knows of already
 } Scan;
+
+// The outermost scope of a top-level form. It binds nothing, but collects the
+// prelude's names the form uses, which a macro call further down the file
+// then can't define (#400). The user roots `mentions` and `expanded`, and
+// calls keep_mentions when the form has been expanded.
+static Scan file_scan(void) {
+    Scan scan = {NULL, true, NIL, NULL, NIL, "", NIL, 0, NIL, true, NULL, NULL};
+    return scan;
+}
+
+static void keep_mentions(GC *gc, Closure *closure, Scan *file) {
+    if (file->mentions != file->noted) module_set_mentions(gc, closure, file->mentions);
+}
 
 // The binding of `key` among `params` (a processed parameter list,
 // destructuring included), as the parameter value, or NULL.
@@ -88,6 +105,31 @@ static bool shadowed(const Scan *scan, UT_string *key) {
         if (is_bound_param(scan, key) || find_local(scan->locals, key) != NULL) return true;
     }
     return false;
+}
+
+// The code being expanded in `scope` uses the variable or macro `symbol`:
+// collect it if it is one of the prelude's, not a local or the file's own.
+static void note_mention(GC *gc, Closure *closure, Scan *scope, Value *symbol) {
+    UT_string *key = symbol->data.as_symbol;
+    for (; scope != NULL; scope = scope->outer) {
+        if (is_bound_param(scope, key) || find_local(scope->locals, key) != NULL) return;
+        if (scope->is_file) break;
+    }
+    if (scope == NULL) return;
+    if (scope->mentions == NULL) {
+        size_t roots = gc_root_depth(gc);
+        GC_ROOT(gc, symbol);
+        scope->mentions = scope->noted = module_mentions(gc, closure);
+        gc_root_restore(gc, roots);
+        if (scope->mentions == NULL) {  // the REPL, a context or the prelude
+            scope->is_file = false;
+            return;
+        }
+    }
+    if (find_local(scope->mentions, key) != NULL) return;
+    Closure *binding = find_binding_closure(closure, key);
+    if (binding == NULL || binding->parent != NULL) return;
+    scope->mentions = gc_alloc_cons_value(gc, symbol, scope->mentions);
 }
 
 // Whether `symbol` is the name `macro` was defined under (eval.c has the
@@ -185,6 +227,9 @@ static FormKind resolve(GC *gc, Closure *closure, Value *form, bool expand, Scan
             !is_macro_own_name(value->data.as_macro, head)) {
             break;
         }
+        // Any other head is noted when the form is walked, once all of the
+        // body's definitions are known
+        note_mention(gc, closure, scan, head);
         if (scan != NULL) {
             scan->expanded = gc_alloc_cons_value(gc, head, scan->expanded);
         }
@@ -200,7 +245,16 @@ static FormKind resolve(GC *gc, Closure *closure, Value *form, bool expand, Scan
 }
 
 FormKind resolve_form(GC *gc, Closure *closure, Value *form, bool expand, Value **resolved) {
-    return resolve(gc, closure, form, expand, NULL, resolved);
+    Scan file = file_scan();
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, closure);
+    GC_ROOT(gc, file.expanded);
+    GC_ROOT(gc, file.mentions);
+    FormKind kind = resolve(gc, closure, form, expand, &file, resolved);
+    GC_ROOT(gc, *resolved);
+    keep_mentions(gc, closure, &file);
+    gc_root_restore(gc, roots);
+    return kind;
 }
 
 // ---- Rebuilding code ----------------------------------------------------------
@@ -294,16 +348,6 @@ LYRA_NOINLINE static Value *with_tail(GC *gc, Value *list, Value *cell, Value *t
 
 // ---- Finding a body's definitions -------------------------------------------
 
-// " (first at WHERE)" for `first`'s position, or "" if it has none.
-static void format_first(char *buf, size_t cap, Value *first) {
-    buf[0] = '\0';
-    SrcLoc loc = srcpos_of(first);
-    if (loc.pos == 0) return;
-    char where[256];
-    srcpos_format_where(where, sizeof where, loc);
-    snprintf(buf, cap, " (first at %s)", where);
-}
-
 // Report a panic about `name` at the name itself, if it has a position.
 static void note_name_position(Value *name) {
     if (name->pos != 0) srcpos_current = srcpos_of(name);
@@ -365,7 +409,7 @@ static Value *scan_form(GC *gc, Closure *closure, Scan *scan, Value *form) {
     Value *first = find_local(scan->locals, key);
     if (first != NULL) {
         char where[300];
-        format_first(where, sizeof where, first);
+        srcpos_format_first(where, sizeof where, first);
         note_name_position(name);
         lyra_panic("`%s` is defined twice in one body%s: a body can define a name only once", utstring_body(key),
                    where);
@@ -397,17 +441,17 @@ static Value *scan(GC *gc, Closure *closure, Scan scan, Value *body, size_t *cou
 }
 
 Value *scan_body(GC *gc, Closure *closure, Value *params, Value *body, size_t *count) {
-    Scan state = {NULL, false, params, NULL, NIL, "a parameter", NIL, 0, NIL};
+    Scan state = {NULL, false, params, NULL, NIL, "a parameter", NIL, 0, NIL, false, NULL, NULL};
     return scan(gc, closure, state, body, count);
 }
 
 Value *scan_let_body(GC *gc, Closure *closure, Value *bindings, Value *body, size_t *count) {
-    Scan state = {NULL, false, NIL, NULL, bindings, LET_BOUND_AS, NIL, 0, NIL};
+    Scan state = {NULL, false, NIL, NULL, bindings, LET_BOUND_AS, NIL, 0, NIL, false, NULL, NULL};
     return scan(gc, closure, state, body, count);
 }
 
 Value *scan_clause_body(GC *gc, Closure *frame, Value *body, size_t *count) {
-    Scan state = {NULL, false, NIL, frame, NIL, "a variable of the clause's pattern", NIL, 0, NIL};
+    Scan state = {NULL, false, NIL, frame, NIL, "a variable of the clause's pattern", NIL, 0, NIL, false, NULL, NULL};
     return scan(gc, frame, state, body, count);
 }
 
@@ -585,7 +629,7 @@ static Value *walk_body_forms(GC *gc, Closure *closure, Scan *scope, Value *list
 // and checked, in order (scan_form, as scan_body does); then each form is
 // walked with all of them in scope.
 static Value *walk_body(GC *gc, Closure *closure, Scan *outer, Value *names, const char *bound_as, Value *body) {
-    Scan scope = {outer, true, names, NULL, NIL, bound_as, NIL, 0, NIL};
+    Scan scope = {outer, true, names, NULL, NIL, bound_as, NIL, 0, NIL, false, NULL, NULL};
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, scope.params);
     GC_ROOT(gc, scope.locals);
@@ -757,7 +801,7 @@ LYRA_NOINLINE static Value *walk_let(GC *gc, Closure *closure, Scan *scope, Valu
             lyra_panic("let binds `%s` more than once", utstring_body(name->data.as_symbol));
         }
     }
-    Scan before = {scope, true, NIL, NULL, NIL, LET_BOUND_AS, NIL, 0, NIL};  // the names bound so far
+    Scan before = {scope, true, NIL, NULL, NIL, LET_BOUND_AS, NIL, 0, NIL, false, NULL, NULL};  // the names bound so far
     GC_ROOT(gc, before.params);
     for (Value *b = rb.list; !is_nil(b); b = list_tail(b)) {
         Value *binding = list_head(b);
@@ -835,8 +879,15 @@ static Value *walk_special_form(GC *gc, Closure *closure, Scan *scope, Callable 
             return args != NULL ? walk_from(gc, closure, scope, form, args) : form;
         case SYNTAX_DEFINE_MACRO:
             panic_define_macro_not_top_level(form);
-        case SYNTAX_DEFINE:
         case SYNTAX_INERT:
+            // `(doc name)` or `(doc 'name)` uses the name; `export` doesn't
+            if (args != NULL && special->data.as_intrinsic == &intrinsic_doc) {
+                Value *name = list_head(args);
+                if (form_is(name, "quote", 1)) name = list_index(name, 1);
+                if (name->type == TYPE_SYMBOL) note_mention(gc, closure, scope, name);
+            }
+            break;
+        case SYNTAX_DEFINE:
             break;
     }
     return form;
@@ -880,6 +931,7 @@ LYRA_NOINLINE static HeadKind expand_head(GC *gc, Closure *closure, Scan *scope,
                                ? NULL
                                : get_var_binding(closure, head->data.as_symbol, &is_local);
         if (value == NULL || value == UNINITIALIZED || value->type != TYPE_MACRO) {
+            note_mention(gc, closure, scope, head);
             kind = HEAD_CALL;
             break;
         }
@@ -892,6 +944,7 @@ LYRA_NOINLINE static HeadKind expand_head(GC *gc, Closure *closure, Scan *scope,
             *special = macro;
             break;
         }
+        note_mention(gc, closure, scope, head);
         // The expansion takes the call's place; a panic in the transformer
         // is reported at the call
         *form = chain_expand(gc, &chain, macro, *form);
@@ -906,6 +959,7 @@ LYRA_NOINLINE static HeadKind expand_head(GC *gc, Closure *closure, Scan *scope,
 // misplaced `define-macro`) is reported there, with the expansions it came
 // from.
 static Value *walk(GC *gc, Closure *closure, Scan *scope, Value *form) {
+    if (form->type == TYPE_SYMBOL) note_mention(gc, closure, scope, form);
     if (form->type != TYPE_CONS || is_nil(form)) return form;
     stack_guard_check();  // recursion follows the code's nesting
     SrcLoc saved = srcpos_current;
@@ -945,6 +999,20 @@ Value *expand_expression(GC *gc, Closure *closure, Value *form) {
     return form;
 }
 
+// expand_expression for the code of a top-level form, whose mentions of the
+// prelude's names are noted for its file.
+static Value *expand_top_level(GC *gc, Closure *closure, Value *form) {
+    Scan file = file_scan();
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, closure);
+    GC_ROOT(gc, file.mentions);
+    form = walk(gc, closure, &file, form);
+    GC_ROOT(gc, form);
+    keep_mentions(gc, closure, &file);
+    gc_root_restore(gc, roots);
+    return form;
+}
+
 // ---- Running a body or a top-level form --------------------------------------
 
 // Perform the definition `resolved` (of kind `kind`) in `closure`, reported
@@ -975,13 +1043,16 @@ static Value *run_forms(GC *gc, Closure *closure, Value *forms, bool tail, bool 
     GC_ROOT(gc, resolved);
     for (; forms->type == TYPE_CONS && !is_nil(forms); forms = list_tail(forms)) {
         bool last = is_nil(list_tail(forms));
-        FormKind kind = resolve(gc, closure, list_head(forms), top_level, NULL, &resolved);
+        FormKind kind = top_level ? resolve_form(gc, closure, list_head(forms), true, &resolved)
+                                  : resolve(gc, closure, list_head(forms), false, NULL, &resolved);
+        // A macro call's definitions are only known now (#400)
+        if (top_level) module_declare_form(gc, closure, resolved);
         if (kind == FORM_DEFINE || kind == FORM_DEFINE_MACRO) {
             // At a top level, the value is expanded before it runs; a
             // body's forms were expanded with the top-level form it is in
             if (top_level && list_length(resolved) == 3) {
                 Value *cell = list_tail(list_tail(resolved));
-                resolved = with_item(gc, resolved, cell, expand_expression(gc, closure, list_head(cell)));
+                resolved = with_item(gc, resolved, cell, expand_top_level(gc, closure, list_head(cell)));
             }
             result = eval_definition(gc, closure, resolved, kind, top_level);
         } else if (kind == FORM_BEGIN) {
@@ -989,7 +1060,7 @@ static Value *run_forms(GC *gc, Closure *closure, Value *forms, bool tail, bool 
             // before the next is expanded (#167, Q1)
             result = run_forms(gc, closure, list_tail(resolved), tail && last, top_level);
         } else {
-            if (top_level) resolved = expand_expression(gc, closure, resolved);
+            if (top_level) resolved = expand_top_level(gc, closure, resolved);
             if (tail && last) {
                 result = eval_tail(closure, resolved);  // nothing may run after this
             } else {
