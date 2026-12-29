@@ -5,6 +5,7 @@
 
 // Core intrinsic functions
 Value *intrinsic_lambda(GC *gc, Closure *closure, Value *args);
+Value *intrinsic_let(GC *gc, Closure *closure, Value *args);
 Value *intrinsic_if(GC *gc, Closure *closure, Value *args);
 Value *intrinsic_define(GC *gc, Closure *closure, Value *args);
 Value *intrinsic_define_macro(GC *gc, Closure *closure, Value *args);
@@ -24,6 +25,19 @@ Value *perform_define_macro(GC *gc, Closure *closure, Value *args, bool top_leve
 // return the name symbol.
 Value *check_define_args(GC *gc, Value *args);
 Value *check_define_macro_args(GC *gc, Value *args);
+
+// Check the tail `args` of a `let` form: a list of bindings, each a list of a
+// name (or a destructuring pattern) and a value. Panics with `let`'s own
+// message, at the binding, if it isn't. The expander calls it, and checks for
+// special forms' names and repeated ones itself; intrinsic_let checks nothing.
+void check_let_args(GC *gc, Value *args);
+
+// Quoting. The evaluator calls the first two itself, without looking the name
+// up; the last two are reached only outside a template, and panic.
+Value *intrinsic_quote(GC *gc, Closure *closure, Value *args);
+Value *intrinsic_quasiquote(GC *gc, Closure *closure, Value *args);
+Value *intrinsic_unquote(GC *gc, Closure *closure, Value *args);
+Value *intrinsic_unquote_splicing(GC *gc, Closure *closure, Value *args);
 
 // Boolean operators
 Value *intrinsic_and(GC *gc, Closure *closure, Value *args);
@@ -161,5 +175,6 @@ Value *intrinsic_repr(GC *gc, Closure *closure, Value *args);
 
 // Panic if `target`, about to be bound, is a reader literal (`true`, `nil`,
 // `inf`, ...) or an interned symbol spelled like a reserved word (#93). Every
-// binding form calls it (intrinsics.c, intrinsics_module.c).
+// binding form calls it (intrinsics.c, intrinsics_module.c), and also
+// reject_special_form_binding (eval/body.h).
 void reject_literal_binding(Value *target);

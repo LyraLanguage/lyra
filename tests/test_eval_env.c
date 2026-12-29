@@ -152,9 +152,9 @@ START_TEST(test_eval_shadows_prelude)
     ASSERT_TRUE(&in, "(= (car '(1 2)) 1)");
     ASSERT_TRUE(&in, "(= (%eval '(car '(1 2)) f) 1)");
     // A macro the prelude defines can be shadowed too
-    run(&in, "(%eval '(define-macro let (lambda (*xs) ''shadowed)) e)");
-    ASSERT_TRUE(&in, "(= (%eval '(let ((a 1)) a) e) 'shadowed)");
-    ASSERT_TRUE(&in, "(= (let ((a 1)) a) 1)");
+    run(&in, "(%eval '(define-macro fn (lambda (*xs) ''shadowed)) e)");
+    ASSERT_TRUE(&in, "(= (%eval '(fn a () 1) e) 'shadowed)");
+    ASSERT_TRUE(&in, "(= ((lambda () (fn a () 1) (a))) 1)");
     // And the caller's redefinitions don't reach a context
     run(&in, "(define cdr car)");
     ASSERT_TRUE(&in, "(= (%eval '(cdr '(1 2)) f) '(2))");

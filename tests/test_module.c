@@ -320,7 +320,7 @@ START_TEST(test_module_top_level_only_definitions)
     ASSERT_PANICS(&in, "(import \"modt_top/atom.lyra\" (a))", expected);
     snprintf(expected, sizeof expected, "%s(+ a 1)", msg);
     ASSERT_PANICS(&in, "(import \"modt_top/begin.lyra\" (a))", expected);
-    snprintf(expected, sizeof expected, "%s((lambda (x) x) 1)", msg);
+    snprintf(expected, sizeof expected, "%s(let ((x 1)) x)", msg);
     ASSERT_PANICS(&in, "(import \"modt_top/macro.lyra\" (a))", expected);
     interp_free(&in);
     cleanup();
@@ -489,17 +489,17 @@ START_TEST(test_one_prelude_shared)
     run(&in, "(import \"modt_shared/n.lyra\" (n-map))");
     ASSERT_REPR(&in, "(= map (%eval 'map (%make-eval-env)))", "true");
     ASSERT_REPR(&in, "(list (= m-map map) (= m-ctx-map map) (= n-map map))", "(true true true)");
-    ASSERT_REPR(&in, "(= let (%eval 'let (%make-eval-env)))", "true");
+    ASSERT_REPR(&in, "(= fn (%eval 'fn (%make-eval-env)))", "true");
     // A module's definition shadows the prelude for the module only
     ASSERT_REPR(&in, "(list (rev '(1 2)) (reverse '(1 2)) (twice 21))", "(mine (2 1) 42)");
     // So does a context's, and the program's: neither reaches another
     run(&in, "(define e (%make-eval-env))");
     run(&in, "(define f (%make-eval-env))");
     run(&in, "(%eval '(define map 5) e)");
-    run(&in, "(%eval '(define-macro let (lambda (*xs) ''shadowed)) e)");
+    run(&in, "(%eval '(define-macro fn (lambda (*xs) ''shadowed)) e)");
     run(&in, "(%eval '(%eval-string \"(define filter 6)\") e)");
-    ASSERT_REPR(&in, "(list (%eval 'map e) (%eval '(let ((a 1)) a) e) (%eval 'filter e))", "(5 shadowed 6)");
-    ASSERT_REPR(&in, "(list (= (%eval 'map f) map) (%eval '(let ((a 1)) a) f))", "(true 1)");
+    ASSERT_REPR(&in, "(list (%eval 'map e) (%eval '(fn a () 1) e) (%eval 'filter e))", "(5 shadowed 6)");
+    ASSERT_REPR(&in, "(list (= (%eval 'map f) map) (%eval '((lambda () (fn a () 1) (a))) f))", "(true 1)");
     run(&in, "(define map 7)");
     ASSERT_REPR(&in, "(list map (= (%eval 'map f) m-map) (= (%eval 'map (%make-eval-env)) m-map))",
                 "(7 true true)");
@@ -534,10 +534,9 @@ START_TEST(test_shadowed_prelude_macros_stay_in_module)
                "(export a-result)\n"
                "(define map (lambda (f l) 'a-map))\n"
                "(define car (lambda (l) 'a-car))\n"
-               "(define-macro let (lambda (*xs) ''a-let))\n"
                "(define-macro fn (lambda (*xs) '(define a-fn 'a-fn)))\n"
                "(fn ignored (x) x)\n"
-               "(define a-result (list (let ((x 1)) x) a-fn (map car '((1)))\n"
+               "(define a-result (list a-fn (map car '((1)))\n"
                "                       (filter (lambda (x) (> x 1)) '(1 2 3)) (foldr cons nil '(1 2))))\n");
     write_file("modt_shadow/b.lyra",
                "(export b-result)\n"
@@ -546,7 +545,7 @@ START_TEST(test_shadowed_prelude_macros_stay_in_module)
                "                       (filter (lambda (x) (> x 1)) '(1 2 3))))\n");
     Interp in; interp_init(&in);
     run(&in, "(import \"modt_shadow/a.lyra\" (a-result))");
-    ASSERT_REPR(&in, "a-result", "(a-let a-fn a-map (2 3) (1 2))");
+    ASSERT_REPR(&in, "a-result", "(a-fn a-map (2 3) (1 2))");
     run(&in, "(import \"modt_shadow/b.lyra\" (b-result))");
     ASSERT_REPR(&in, "b-result", "((1 4 9) 3 (2 3))");
     ASSERT_REPR(&in, "(let ((x 5)) (map (lambda (y) (let ((z (+ y x))) z)) '(1 2)))", "(6 7)");
@@ -554,10 +553,10 @@ START_TEST(test_shadowed_prelude_macros_stay_in_module)
     ASSERT_REPR(&in, "(twice 4)", "8");
     // A context that shadows them, then a fresh one
     run(&in, "(define e (%make-eval-env))");
-    run(&in, "(%eval '(define-macro let (lambda (*xs) ''e-let)) e)");
+    run(&in, "(%eval '(define-macro fn (lambda (*xs) ''e-fn)) e)");
     run(&in, "(%eval '(define map (lambda (f l) 'e-map)) e)");
-    ASSERT_REPR(&in, "(%eval '(list (let ((x 1)) x) (map car '((1))) (foldr cons nil '(1 2))) e)",
-                "(e-let e-map (1 2))");
+    ASSERT_REPR(&in, "(%eval '(list (fn x () 1) (map car '((1))) (foldr cons nil '(1 2))) e)",
+                "(e-fn e-map (1 2))");
     ASSERT_REPR(&in, "(%eval '(let ((x 1)) (map (lambda (y) (+ x y)) '(1 2))) (%make-eval-env))", "(2 3)");
     interp_free(&in);
     cleanup();
@@ -607,7 +606,7 @@ START_TEST(test_macro_panics_leave_shared_prelude_usable)
     ASSERT_REPR(&in, prelude_works, "(3 4)");
     ASSERT_REPR(&in, in_context, "(3 4)");
 
-    // The cycle, inside an expansion of the prelude's `let`
+    // The cycle, in a `let`'s body
     ASSERT_PANICS(&in, "(import \"modt_mpanic/cyclic.lyra\" (g))", NEVER_ENDS("a"));
     ASSERT_PANICS(&in, "(fn h () (let ((x 1)) (b)))", NEVER_ENDS("b"));
     ASSERT_PANICS(&in, "(%eval '(let ((x 1)) (a)) e)", NEVER_ENDS("a"));
