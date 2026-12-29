@@ -882,10 +882,13 @@ Closure *module_new_context(GC *gc, Closure *closure) {
 }
 
 // Declare `name`, which a form of `defs`' file defines. A name that nothing
-// can define is left for that form to report when it is reached.
-static void declare_name(GC *gc, Closure *defs, Value *name) {
+// can define is left for that form to report when it is reached. `marked`:
+// `defs` is known to be marked (module_track_definitions). If not, that is
+// looked up last, since usually the name is bound already.
+static void declare_name(GC *gc, Closure *defs, Value *name, bool marked) {
     if (name->type != TYPE_SYMBOL || is_throwaway_param(name) || is_special_form_name(name)) return;
     if (find_binding_closure(defs, name->data.as_symbol) == defs) return;
+    if (!marked && get_hidden(gc, defs, HIDDEN(KEY_TRACKED)) == NULL) return;
     set_var(gc, defs, name->data.as_symbol, UNINITIALIZED);
 }
 
@@ -895,10 +898,10 @@ static bool is_prelude_fn(Closure *defs, Value *head) {
     return symbol_is(head, "fn") && find_binding_closure(defs, head->data.as_symbol)->parent == NULL;
 }
 
-// module_declare_form in a marked top level. Expands nothing: a transformer
-// is user code, which must not run ahead of the forms before it, and even
+// Declare what `form` visibly defines. Expands nothing: a transformer is
+// user code, which must not run ahead of the forms before it, and even
 // `fn`'s would report a malformed call too early.
-static void declare_form(GC *gc, Closure *defs, Value *form) {
+static void declare_form(GC *gc, Closure *defs, Value *form, bool marked) {
     stack_guard_check();  // recursion follows `begin` nesting
     if (form->type != TYPE_CONS || is_nil(form)) return;
     Value *args = list_tail(form);
@@ -907,35 +910,35 @@ static void declare_form(GC *gc, Closure *defs, Value *form) {
     if (bound == NULL || bound->type != TYPE_MACRO) return;
     if (is_special_form(bound, &intrinsic_begin)) {
         for (; args->type == TYPE_CONS && !is_nil(args); args = list_tail(args)) {
-            declare_form(gc, defs, list_head(args));
+            declare_form(gc, defs, list_head(args), marked);
         }
     } else if (is_special_form(bound, &intrinsic_import)) {
         Value *names = list_tail(args);
         if (names->type != TYPE_CONS || is_nil(names)) return;
         for (names = list_head(names); names->type == TYPE_CONS && !is_nil(names); names = list_tail(names)) {
-            declare_name(gc, defs, list_head(names));
+            declare_name(gc, defs, list_head(names), marked);
         }
     } else if (is_special_form(bound, &intrinsic_define) || is_special_form(bound, &intrinsic_define_macro) ||
                is_prelude_fn(defs, list_head(form))) {
-        declare_name(gc, defs, list_head(args));
+        declare_name(gc, defs, list_head(args), marked);
     }
 }
 
 void module_declare_form(GC *gc, Closure *defs, Value *form) {
-    if (get_hidden(gc, defs, HIDDEN(KEY_TRACKED)) == NULL) return;
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, defs);
     GC_ROOT(gc, form);
-    declare_form(gc, defs, form);
+    declare_form(gc, defs, form, false);
     gc_root_restore(gc, roots);
 }
 
 void module_declare_file(GC *gc, Closure *defs, Value *forms) {
+    if (get_hidden(gc, defs, HIDDEN(KEY_TRACKED)) == NULL) return;
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, defs);
     GC_ROOT(gc, forms);
     for (; !is_nil(forms); forms = list_tail(forms)) {
-        module_declare_form(gc, defs, list_head(forms));
+        declare_form(gc, defs, list_head(forms), true);
     }
     gc_root_restore(gc, roots);
 }
