@@ -2,6 +2,10 @@
 // (src/builtins/intrinsics_module.c, #122). The t-numbers are the cases of
 // the #122 research, which today's loader got wrong.
 //
+// Covers module scope, re-export, cycles, paths and libraries, loading once,
+// the definitions-only rule, the Q9 gap, and the one prelude that every module
+// and context shares and never writes to (#346).
+//
 // Each test writes its module files under a directory of its own (Check
 // forks a test per process on Linux, but not on Windows), and removes them.
 #include <check.h>

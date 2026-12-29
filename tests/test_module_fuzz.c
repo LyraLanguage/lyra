@@ -23,7 +23,8 @@
 // Seeded. A failure prints the seed and the scenario (every module's
 // source) so it can be replayed. The default tier runs a few small graphs;
 // LYRA_MODULE_FUZZ_ITERS=<n> (and LYRA_MODULE_FUZZ_SEED=<s>) run more, and
-// the heavy tier runs many bigger ones.
+// the heavy tier runs many bigger ones. LYRA_MODULE_FUZZ_MODS=<n> sets how
+// many modules a graph has, and LYRA_MODULE_FUZZ_TRACE shows the scenarios.
 //
 // The model is independent of the loader's code: where it encodes a rule,
 // the rule is the decided one (builtins/README.md, "Modules"), not a copy

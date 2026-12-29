@@ -1,4 +1,5 @@
-// Tests for `read` and `read-many` (src/builtins/intrinsics_read.c).
+// Tests for `read` and `read-many` (src/builtins/intrinsics_read.c): round
+// trips with `repr`, failures as `missing`, NUL bytes and nesting depth.
 #include <check.h>
 #include <stdlib.h>
 #include <stdio.h>

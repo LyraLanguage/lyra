@@ -7,6 +7,9 @@
 //
 // Module files are written under a directory of this test's own and removed
 // afterwards (Check forks per test on Linux, not on Windows).
+//
+// Also covered: macro calls at body level, and a program's definitions
+// shadowing prelude names (case 9, #286).
 #include <check.h>
 #include <stdlib.h>
 #include <stdio.h>

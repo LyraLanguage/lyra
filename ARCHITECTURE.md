@@ -46,34 +46,7 @@ Options, each best in its own build directory: `-DLYRA_HEAVY_TESTS=ON` (register
 - **Testing panics:** see [panic](src/panic/README.md) for `ck_assert_panics` and why assertions stay outside the protected region.
 - **Finding slow tests:** a checked fixture that prints `tcase_name()` and the elapsed `clock()` works under Check's no-fork mode; Check's XML log doesn't record durations on Windows.
 
-Where things are tested:
-
-| File | Covers |
-|---|---|
-| `test_eval.c` | evaluation, special forms, macros, quasiquote, recursion, tail calls, frames, `match`, print, panics, the stack guard, GC under deep and long data |
-| `test_eager_expansion.c` | eager macro expansion (#167): the #120 example, code that never runs is expanded, define before use, splitting a top-level `begin`, `define-macro` only at a top level, what the walker treats as code (quote, quasiquote depth, `match` patterns, `dict`, `doc`, spread arguments), local shadowing, `%eval` and module files, that the walker knows every special form, `let`'s syntax and evaluation and the names nothing can bind (#399), endless expansion (#342), and code shared between contexts (#355), with a seeded generated test (`LYRA_EXPANSION_FUZZ_ITERS`, `_SEED`) |
-| `test_expander.c` | what `expand_expression` returns: new code that shares what didn't change, the source untouched, positions kept (#355) |
-| `test_define_scope.c` | static block scope for `define` (#121): the research's cases 1-9 (case 9: a program's definitions shadow prelude names, #286), letrec* bodies and uninitialized locals, repeated names in a body and in a file, `define` outside a body or top level, macro calls at body level, REPL redefinition |
-| `test_module.c` | file modules: `import`/`export`, module scope, re-export, cycles, paths and libraries, loading once, the definitions-only rule, the Q9 gap, one prelude shared by every module and context and never written to (#346) |
-| `test_module_fuzz.c` | seeded fuzz of the loader against a reference model: random module graphs (load order, loaded once, cycles, hoisting, faults, values bound), malformed `import`/`export` forms, path normalization; `LYRA_MODULE_FUZZ_ITERS`, `_SEED`, `_MODS` and `_TRACE` run more or show the scenarios |
-| `test_eval_env.c` | `%make-eval-env`/`%eval`: isolation, persistence, shadowing prelude names without breaking the prelude, tail position, GC, `import` in a context |
-| `test_parser.c` | lexing and parsing: literals and bounds, `true`/`nil`/`inf` and the `nan` error, `@"..."` escaped symbols, `#` comments, the `;` and `<letter` errors, NUL bytes, positions across forms, line endings, unbalanced-paren diagnostics, nesting depth, a decimal-comma locale |
-| `test_reader_fuzz.c` | seeded fuzz of the reader against a small reference model |
-| `test_number_fuzz.c` | seeded fuzz of number literals, floats checked against exact arithmetic (`exact_float.h`), and of int arithmetic (`div` and `mod` included) against a model |
-| `test_decimal.c` | decimal to double: published hard cases, ties at every binary exponent, limits; the ASCII character classes |
-| `test_read.c` | `read`/`read-many`: round trips with `repr`, failures as `missing`, NUL bytes, nesting depth |
-| `test_srcpos.c` | source positions (#66): what the reader stamps, quasiquote and macro expansion keeping them, `%source-position`, panic locations and expansion chains, state after a panic, the expansion table staying bounded, loop macros and capped chains (#288; heavy tier: 300,000 iterations) |
-| `test_repr_props.c` | property tests of printing: `repr`/`read` round trip (symbols with any name included), unreadable values staying unreadable, `string` vs `repr`, `print`/`write` |
-| `test_string.c` | the string intrinsics, and NUL bytes through equality, hashing, printing, symbols, paths and panics |
-| `test_dict.c` | SipHash vectors, value hashing, CHAMP persistence, collisions and `champ_validate`, dict and set intrinsics |
-| `test_list.c` | list operations from C |
-| `test_gc_heap.c` | the GC's heap: random allocations of every size, memory after a peak, closures' tables, and that freed objects are poisoned, quarantined and reported when marked or written |
-| `gc/` | a GC bug the collector detects ends the process at once, on Windows too |
-| `test_doc.c` | the doc table against the bindings, lookup, `(doc ...)`, wrapping, `--all`, Markdown |
-| `test_cli.c` | `cli_parse`, `(command-line-args)`, `exit` |
-| `test_platform_console.c` | the Windows console code page |
-| `test_windows_headers.c` | `windows.h` and `types/value.h` in one translation unit |
-| `cli_process_test.cmake` | the real executable: output, exit statuses, REPL via stdin, UTF-8 arguments, diagnostics, stack overflow, `lyra doc`, `docs/reference/` up to date, module paths relative to the importing file, libraries in `lib/` beside the entry file, positions in module files |
+**Where things are tested** is said in the comment at the top of each test file (the `.c` and `.cmake` files under `tests/`), not here. A new test file starts with that comment, and a change to what a file covers updates it.
 
 ## Continuous integration
 `.github/workflows/ci.yml` runs on every pull request, on every merge queue entry (`merge_group`), on pushes to `main`, and on manual dispatch, with one job per build path and `fail-fast: false`:

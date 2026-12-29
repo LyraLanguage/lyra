@@ -68,7 +68,7 @@ from lyra_github import GhError, REPO, api_list, gh, gh_json, graphql, refresh_t
 
 GREEN = {"SUCCESS", "NEUTRAL", "SKIPPED"}
 UNDER_REVIEW = "under-review"
-ROUTINE_OVERLAP = ["ARCHITECTURE.md"]  # most PRs edit a line of it, rarely the same one
+ROUTINE_OVERLAP = ["ARCHITECTURE.md"]  # a shared map: two PRs rarely edit the same lines
 STALE_AFTER_MERGE = ("under-review", "ready-to-merge")
 TIERS = ("mechanical", "specified", "design")
 PR_FIELDS = ("id,number,title,url,state,isDraft,baseRefName,headRefOid,mergeStateStatus,"

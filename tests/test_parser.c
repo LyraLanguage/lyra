@@ -1,3 +1,7 @@
+// Lexing and parsing (src/reader/): literals and their bounds, `true`, `nil`,
+// `inf` and the `nan` error, `@"..."` escaped symbols, `#` comments, the `;`
+// and `<letter` errors, NUL bytes, positions across forms, line endings,
+// unbalanced-paren diagnostics, nesting depth and a decimal-comma locale.
 #include <check.h>
 #include <float.h>
 #include <locale.h>

@@ -1,3 +1,7 @@
+// Evaluation of Lyra source (src/eval/, the intrinsics and the prelude):
+// special forms, macros, quasiquote, recursion, tail calls, frames, `match`,
+// spreads, print, file I/O, panics, the stack guard, and the GC under deep and
+// long data.
 #include <check.h>
 #include <stdlib.h>
 #include "eval/eval.h"
