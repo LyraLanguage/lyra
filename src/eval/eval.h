@@ -3,6 +3,7 @@
 #include "types/value.h"
 #include "eval/closure.h"
 #include "gc/gc.h"
+#include "panic/panic.h"
 
 Value *eval_s_expr(GC *gc, Closure *closure, Value *expr);
 
@@ -22,5 +23,9 @@ Value *eval_body_tail(GC *gc, Closure *closure, Value *body);
 
 // Fill in the template of a `(quasiquote template)` form.
 Value *eval_quasiquote(GC *gc, Closure *closure, Value *expr);
+
+// Panic because `symbol`, which `closure` sees as UNINITIALIZED (closure.h),
+// is used before its `define` has run, at the symbol's position.
+LYRA_NORETURN void panic_used_before_definition(Closure *closure, Value *symbol);
 
 Value *eval(GC *gc, Closure *closure, char *lyra);

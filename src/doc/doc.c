@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "eval/closure.h"
+#include "eval/eval.h"
 #include "builtins/intrinsics.h"
 #include "panic/panic.h"
 #include "platform/platform_file.h"
@@ -744,6 +745,10 @@ Value *intrinsic_doc(GC *gc, Closure *closure, Value *args) {
     if (name->type != TYPE_SYMBOL || !symbol_is_interned(name)) {
         lyra_panic("doc expects a name, as in (doc foldl), but got %s",
                    utstring_body(repr(gc, name)));
+    }
+    bool is_local;
+    if (get_var_binding(closure, name->data.as_symbol, &is_local) == UNINITIALIZED) {
+        panic_used_before_definition(closure, name);
     }
     const char *key = utstring_body(name->data.as_symbol);
     if (!doc_print(out, closure, key)) {

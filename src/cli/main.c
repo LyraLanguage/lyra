@@ -245,6 +245,7 @@ static void eval_source(GC *gc, Closure *global, const char *source, size_t leng
     // A file or `-c` code defines each name once; only the REPL may
     // redefine (#121)
     module_track_definitions(gc, global);
+    module_declare_file(gc, global, forms);  // each definition covers the whole file (#400)
     bool is_module = true;  // until a top-level form isn't a definition
     for (; !is_nil(forms); forms = list_tail(forms)) {
         Value *ast = list_head(forms);

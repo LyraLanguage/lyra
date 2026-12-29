@@ -473,17 +473,24 @@ static bool is_macro_own_name(Callable *macro, Value *symbol) {
            memcmp(utstring_body(name), utstring_body(key), utstring_len(key)) == 0;
 }
 
-// A body local (#121) read before its `define` has run: the local covers
-// the whole body, so the read doesn't fall back to an outer binding, which
-// the message mentions if there is one (the likely surprise).
-LYRA_NORETURN static void panic_used_before_definition(Closure *closure, Value *symbol) {
+// A definition covers its whole body (#121) or file (#400), so a use before
+// its `define` has run doesn't fall back to an outer binding, which the
+// message mentions if there is one (the likely surprise). A file's outer
+// bindings are always the prelude's.
+void panic_used_before_definition(Closure *closure, Value *symbol) {
     UT_string *key = symbol->data.as_symbol;
     Closure *frame = find_binding_closure(closure, key);
     bool outer = frame != NULL && frame->parent != NULL && get_var(frame->parent, key) != NULL;
     note_symbol_position(symbol);
-    lyra_panic("`%s` is used before its definition%s", utstring_body(key),
-               outer ? ": a `define` in a body covers the whole body, so the outer binding isn't visible here"
-                     : "");
+    bool is_local;  // a body's; a file's names are never locals
+    get_var_binding(closure, key, &is_local);
+    const char *why = "";
+    if (outer && is_local) {
+        why = ": a `define` in a body covers the whole body, so the outer binding isn't visible here";
+    } else if (outer) {
+        why = ": a definition in a file covers the whole file, so the built-in one isn't visible here";
+    }
+    lyra_panic("`%s` is used before its definition%s", utstring_body(key), why);
 }
 
 static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Value *args) {

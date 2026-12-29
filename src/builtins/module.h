@@ -64,5 +64,18 @@ bool module_is_top_level(GC *gc, Closure *closure);
 void module_track_definitions(GC *gc, Closure *defs);
 void module_note_definition(GC *gc, Closure *defs, Value *name);
 
+// A definition covers its whole file (#400). module_declare_file binds each
+// name that `forms`, the file's top-level forms, visibly define to
+// UNINITIALIZED (eval/closure.h) in `defs`, its top level, unless `defs`
+// binds it already. So using one before its definition has run is an error,
+// not a read of the prelude's binding. Visibly: by a `define`,
+// `define-macro`, `fn` or `import`, or one in a top-level `begin`. What
+// another macro call defines isn't known until the call is expanded, so
+// whoever expands a top-level form declares it too (module_declare_form),
+// before running it. Both do nothing for a top level that isn't marked: the
+// REPL and contexts are exempt.
+void module_declare_file(GC *gc, Closure *defs, Value *forms);
+void module_declare_form(GC *gc, Closure *defs, Value *form);
+
 // How many modules the program root `program` has loaded (for tests).
 size_t module_loaded_count(GC *gc, Closure *program);

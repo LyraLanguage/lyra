@@ -549,6 +549,13 @@ Value *module_hoist_imports(GC *gc, Closure *closure, Value *forms) {
     return others;
 }
 
+// Whether `form` is a call of a name whose definition hasn't run yet.
+static bool is_undefined_yet(Closure *closure, Value *form) {
+    if (form->type != TYPE_CONS || is_nil(form) || list_head(form)->type != TYPE_SYMBOL) return false;
+    bool is_local;
+    return get_var_binding(closure, list_head(form)->data.as_symbol, &is_local) == UNINITIALIZED;
+}
+
 // What a file is decides how it runs (#122, Q20 (d)): a file whose top
 // level is only definitions is a module, anything else makes it a script.
 // A definition is `define`, `define-macro`, `export` or `import`, a macro
@@ -567,6 +574,7 @@ static bool eval_top_level_form(GC *gc, Closure *defs, Value *form, bool module_
     GC_ROOT(gc, form);
     GC_ROOT(gc, resolved);
     FormKind kind = resolve_form(gc, defs, form, true, &resolved);
+    module_declare_form(gc, defs, resolved);  // a macro call's are only known now
     Value *bound = head_binding(defs, resolved);
     if (kind == FORM_DEFINE || kind == FORM_DEFINE_MACRO || is_special_form(bound, &intrinsic_export) ||
         is_special_form(bound, &intrinsic_import)) {
@@ -582,6 +590,10 @@ static bool eval_top_level_form(GC *gc, Closure *defs, Value *form, bool module_
     } else {
         SrcLoc at = srcpos_of(resolved);
         if (at.pos != 0) srcpos_current = at;
+        if (is_undefined_yet(defs, resolved)) {
+            // Likely a macro that expands to definitions, defined below
+            panic_used_before_definition(defs, list_head(resolved));
+        }
         lyra_panic("a module may contain only definitions (define, define-macro, fn, export, import) at its "
                    "top level, but got %s",
                    utstring_body(repr(gc, resolved)));
@@ -640,6 +652,7 @@ static Value *load_module(GC *gc, Closure *program, Value *chain, Value *path, V
     // Literal top-level imports first (module_hoist_imports), so every
     // definition sees them; then the other forms, in order.
     forms = module_hoist_imports(gc, defs, forms);
+    module_declare_file(gc, defs, forms);  // each covers the whole file (#400)
     for (Value *rest = forms; !is_nil(rest); rest = list_tail(rest)) {
         eval_top_level_form(gc, defs, list_head(rest), true);
     }
@@ -866,6 +879,65 @@ Closure *module_new_program(GC *gc) {
 
 Closure *module_new_context(GC *gc, Closure *closure) {
     return make_definitions_frame(gc, root_of(closure));
+}
+
+// Declare `name`, which a form of `defs`' file defines. A name that nothing
+// can define is left for that form to report when it is reached.
+static void declare_name(GC *gc, Closure *defs, Value *name) {
+    if (name->type != TYPE_SYMBOL || is_throwaway_param(name) || is_special_form_name(name)) return;
+    if (find_binding_closure(defs, name->data.as_symbol) == defs) return;
+    set_var(gc, defs, name->data.as_symbol, UNINITIALIZED);
+}
+
+// Whether the symbol `head` means the prelude's `fn` in `defs`, the one
+// prelude macro that defines a name. Another one must be added here.
+static bool is_prelude_fn(Closure *defs, Value *head) {
+    return symbol_is(head, "fn") && find_binding_closure(defs, head->data.as_symbol)->parent == NULL;
+}
+
+// module_declare_form in a marked top level. Expands nothing: a transformer
+// is user code, which must not run ahead of the forms before it, and even
+// `fn`'s would report a malformed call too early.
+static void declare_form(GC *gc, Closure *defs, Value *form) {
+    stack_guard_check();  // recursion follows `begin` nesting
+    if (form->type != TYPE_CONS || is_nil(form)) return;
+    Value *args = list_tail(form);
+    if (args->type != TYPE_CONS || is_nil(args)) return;
+    Value *bound = head_binding(defs, form);  // NULL if the file defines the head itself
+    if (bound == NULL || bound->type != TYPE_MACRO) return;
+    if (is_special_form(bound, &intrinsic_begin)) {
+        for (; args->type == TYPE_CONS && !is_nil(args); args = list_tail(args)) {
+            declare_form(gc, defs, list_head(args));
+        }
+    } else if (is_special_form(bound, &intrinsic_import)) {
+        Value *names = list_tail(args);
+        if (names->type != TYPE_CONS || is_nil(names)) return;
+        for (names = list_head(names); names->type == TYPE_CONS && !is_nil(names); names = list_tail(names)) {
+            declare_name(gc, defs, list_head(names));
+        }
+    } else if (is_special_form(bound, &intrinsic_define) || is_special_form(bound, &intrinsic_define_macro) ||
+               is_prelude_fn(defs, list_head(form))) {
+        declare_name(gc, defs, list_head(args));
+    }
+}
+
+void module_declare_form(GC *gc, Closure *defs, Value *form) {
+    if (get_hidden(gc, defs, HIDDEN(KEY_TRACKED)) == NULL) return;
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, defs);
+    GC_ROOT(gc, form);
+    declare_form(gc, defs, form);
+    gc_root_restore(gc, roots);
+}
+
+void module_declare_file(GC *gc, Closure *defs, Value *forms) {
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, defs);
+    GC_ROOT(gc, forms);
+    for (; !is_nil(forms); forms = list_tail(forms)) {
+        module_declare_form(gc, defs, list_head(forms));
+    }
+    gc_root_restore(gc, roots);
 }
 
 void module_track_definitions(GC *gc, Closure *defs) {

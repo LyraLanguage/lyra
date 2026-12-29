@@ -5,6 +5,7 @@
 #include "eval/call.h"
 #include "eval/closure.h"
 #include "builtins/intrinsics.h"
+#include "builtins/module.h"
 #include "panic/panic.h"
 #include "panic/stack_guard.h"
 #include "types/list.h"
@@ -976,6 +977,8 @@ static Value *run_forms(GC *gc, Closure *closure, Value *forms, bool tail, bool 
     for (; forms->type == TYPE_CONS && !is_nil(forms); forms = list_tail(forms)) {
         bool last = is_nil(list_tail(forms));
         FormKind kind = resolve(gc, closure, list_head(forms), top_level, NULL, &resolved);
+        // A macro call's definitions are only known now (#400)
+        if (top_level) module_declare_form(gc, closure, resolved);
         if (kind == FORM_DEFINE || kind == FORM_DEFINE_MACRO) {
             // At a top level, the value is expanded before it runs; a
             // body's forms were expanded with the top-level form it is in
