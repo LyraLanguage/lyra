@@ -1,5 +1,9 @@
 # Process-level tests of the lyra executable: argument splitting, real argv
-# contents, (exit) statuses, and panic statuses. Run by ctest as
+# contents, (exit) statuses, and panic statuses; also output, the REPL via
+# stdin, UTF-8 arguments, diagnostics, stack overflow, `lyra doc`,
+# docs/reference/ being up to date, module paths relative to the importing
+# file, libraries in lib/ beside the entry file, and positions in module files.
+# Run by ctest as
 #   cmake -DLYRA=<path to lyra> -DWORK=<scratch dir> [-DGC_STRESS=ON] -P cli_process_test.cmake
 # GC_STRESS says lyra was built in GC stress mode (LYRA_GC_STRESS), where the
 # deep-recursion cases below would take many minutes, so they are skipped.

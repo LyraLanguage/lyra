@@ -41,7 +41,7 @@ When you finish, in this order: post the formal review (see "The review"); then 
 ```
 base=$(git merge-base origin/main HEAD)
 git diff "$base" HEAD -- . ':!tests' | git apply -R   # the fix undone, the tests kept
-# build; run the test (ctest --test-dir build -C Debug -R test_eval, narrowed with CK_RUN_CASE=<TCase>): it must fail
+# build; run the test (ctest --test-dir build -C Debug -R '^test_eval$', narrowed with CK_RUN_CASE=<TCase>): it must fail
 git diff "$base" HEAD -- . ':!tests' | git apply      # the fix back
 # build; run it again: it must pass
 ```

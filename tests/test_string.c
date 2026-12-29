@@ -1,5 +1,6 @@
 // Tests for the string intrinsics (src/builtins/intrinsics_string.c), plus the string
-// parts of `count`, `<`/`>` ordering, `=` and hashing.
+// parts of `count`, `<`/`>` ordering, `=` and hashing, and NUL bytes through
+// printing, symbols, paths and panics.
 //
 // Multi-byte text is written as C hex escapes, split into separate literals so
 // a following hex digit isn't swallowed: "\xc3\xa9" is U+00E9 (2 bytes) and

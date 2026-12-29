@@ -1,5 +1,8 @@
 // Tests for evaluation contexts, `%make-eval-env` and `%eval`
-// (src/builtins/intrinsics_eval.c, #46), and for the `%eval-string` rename.
+// (src/builtins/intrinsics_eval.c, #46), and for the `%eval-string` rename:
+// isolation, persistence, shadowing prelude names without breaking the
+// prelude, tail position, GC, `import` in a context, and building or using one
+// near the end of the stack (#316).
 #include <check.h>
 #include <stdlib.h>
 #include <stdio.h>

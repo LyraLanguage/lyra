@@ -14,6 +14,10 @@
 // code" below, with a seeded generated test. LYRA_EXPANSION_FUZZ_ITERS=<n>
 // runs more programs and LYRA_EXPANSION_FUZZ_SEED=<s> starts at another seed.
 //
+// Also covered: that the walker knows every special form, `let`'s syntax and
+// evaluation and the names nothing can bind (#399), endless expansion (#342),
+// `%eval` and module files.
+//
 // Module files are written under a directory of this test's own and removed
 // afterwards (Check forks per test on Linux, not on Windows).
 #include <check.h>

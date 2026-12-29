@@ -2,6 +2,10 @@
 // stamps, what quasiquote and macro expansion keep, the expansion table, and
 // the location lines panics report. The CLI-level format (file names, -c,
 // the REPL, imported modules) is in tests/cli_process_test.cmake.
+//
+// Also covered: `%source-position`, the state after a panic, the expansion
+// table staying bounded, and loop macros and capped chains (#288; the heavy
+// tier runs 300,000 iterations).
 
 #include <check.h>
 #include <stdlib.h>
