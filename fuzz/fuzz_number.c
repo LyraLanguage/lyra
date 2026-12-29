@@ -6,9 +6,10 @@
 // follow the decided grammar (src/reader/README.md, "Numbers"; #175, #186):
 //   ['-'] ( 0x hex+ | 0o oct+ | 0b bin+ | dec+ ['.' dec*] [(e|E) ['+'|'-'] dec+] )
 // with '_' only between two digits of one run, no leading zero on a decimal
-// int, an int in int64 range (never wrapped), and a float read by strtof or
-// strtod, whichever matches Lyra's float type (bit for bit). The model below is written from that text, not from the
-// parser, so the two can disagree. Any other input is only read (no crash).
+// int, an int in int64 range (never wrapped), and a float bit for bit what
+// strtof or strtod reads, whichever matches Lyra's float type (glibc's round
+// correctly; this only runs on Linux). The model below is written from that
+// text, not from the parser, so the two can disagree. Any other input is only read (no crash).
 // tests/test_number_fuzz.c has a fuller hand-rolled model; this one lets
 // coverage guidance choose the tokens. Run it with fuzz/run.sh number SECONDS.
 
