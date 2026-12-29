@@ -22,7 +22,7 @@ Read CLAUDE.md first, then `.claude/README.md`. You'll usually be told what's me
   - **review rounds** per PR, and which PRs hit the three-round cap;
   - **disputes**: findings the implementer disputed that the next reviewer withdrew, those it upheld, and the upheld ones the implementer took to Ysanne rather than fixing;
   - **PRs that reached Ysanne**, by tier, against those merged without her;
-  - **update churn**: branch updates and interaction re-reviews per merged PR, which decide when to move to a merge queue.
+  - **update churn**: branch updates and interaction re-reviews per merged PR, which the merge queue should keep low.
 
   `python .claude/bin/metrics.py --from <previous report's end date>` counts them (`.claude/README.md`, "Tiering metrics", says what each number means). Read the revert and follow-up candidates it lists and count only the real ones. Post the numbers as one comment on your run's issue, headed `**custodian · #N** · tiering metrics, <from> to <to>`, with the PR numbers behind each count so they can be checked. End it with a one-line trend against the previous report (find it on the previous `Custodian: <date>` issue). Report the counts as they are, including when the window is too small to mean much; don't interpret them beyond the trend line.
 

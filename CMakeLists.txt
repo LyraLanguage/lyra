@@ -69,10 +69,11 @@ if(LYRA_SANITIZE)
     set(SAN_DIR "${CMAKE_CURRENT_SOURCE_DIR}/tests/sanitizers")
     add_compile_options(-fsanitize=${LYRA_SANITIZE_FLAGS} -fno-omit-frame-pointer)
     add_link_options(-fsanitize=${LYRA_SANITIZE_FLAGS})
-    # Instrumented code runs a few times slower; scale Check's timeouts as
+    # Instrumented code runs a few times slower, and more so under ASan's
+    # use-after-return detection in deep recursion; scale Check's timeouts as
     # for GC stress (which sets its own, larger multiplier above).
     if(NOT LYRA_GC_STRESS)
-        list(APPEND LYRA_TEST_ENV CK_TIMEOUT_MULTIPLIER=5)
+        list(APPEND LYRA_TEST_ENV CK_TIMEOUT_MULTIPLIER=10)
     endif()
     if("undefined" IN_LIST LYRA_SANITIZE_LIST)
         list(APPEND LYRA_TEST_ENV
@@ -80,7 +81,7 @@ if(LYRA_SANITIZE)
     endif()
     if("address" IN_LIST LYRA_SANITIZE_LIST)
         list(APPEND LYRA_TEST_ENV
-            "ASAN_OPTIONS=detect_leaks=1:detect_stack_use_after_return=0:strict_string_checks=1:exitcode=${LYRA_SANITIZER_EXIT}"
+            "ASAN_OPTIONS=detect_leaks=1:detect_stack_use_after_return=1:strict_string_checks=1:exitcode=${LYRA_SANITIZER_EXIT}"
             "LSAN_OPTIONS=suppressions=${SAN_DIR}/lsan.supp:print_suppressions=0:exitcode=${LYRA_SANITIZER_EXIT}")
     endif()
 endif()
@@ -131,6 +132,15 @@ list(REMOVE_ITEM LYRA_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/src/cli/main.c")
 # Core interpreter, shared by the CLI executable and the test binaries.
 add_library(lyra_core STATIC ${LYRA_SOURCES})
 target_include_directories(lyra_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src" ${UTHASH_INCLUDE_DIR})
+# panic/oom.h goes in front of every file that builds against the core, so
+# utstring, utarray and uthash can't be included without its out-of-memory
+# hooks (#394).
+set(LYRA_OOM_HEADER "${CMAKE_CURRENT_SOURCE_DIR}/src/panic/oom.h")
+if(MSVC)
+    target_compile_options(lyra_core PUBLIC "/FI${LYRA_OOM_HEADER}")
+else()
+    target_compile_options(lyra_core PUBLIC "SHELL:-include \"${LYRA_OOM_HEADER}\"")
+endif()
 
 add_executable(lyra src/cli/main.c)
 target_link_libraries(lyra PRIVATE lyra_core replxx::replxx)
@@ -185,6 +195,12 @@ file(GLOB TEST_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/*.c"
 foreach(TEST_SRC ${TEST_SOURCES})
     get_filename_component(TEST_NAME ${TEST_SRC} NAME_WE)
     add_executable(${TEST_NAME} ${TEST_SRC})
+    # A runner of its own would pass a filter that matches nothing.
+    file(READ ${TEST_SRC} TEST_TEXT)
+    if(TEST_TEXT MATCHES "srunner_run")
+        message(FATAL_ERROR "${TEST_SRC}: run the suite with run_test_tier "
+            "(tests/test_support.h), not Check's srunner_run*")
+    endif()
     target_link_libraries(${TEST_NAME} PRIVATE lyra_core ${CHECK_LIBRARY})
     if(LYRA_SANITIZE)
         # Instrumented frames are bigger: tests scale their stack budgets
@@ -207,7 +223,6 @@ foreach(TEST_SRC ${TEST_SOURCES})
     # TCases, labelled `heavy`. Off by default so plain `ctest` stays fast;
     # CI turns it on and runs both tiers.
     if(LYRA_HEAVY_TESTS)
-        file(READ ${TEST_SRC} TEST_TEXT)
         string(FIND "${TEST_TEXT}" "TEST_TIER_HEAVY" HEAVY_POS)
         if(NOT HEAVY_POS EQUAL -1)
             add_test(NAME ${TEST_NAME}_heavy COMMAND ${TEST_NAME} --heavy)
@@ -219,6 +234,15 @@ foreach(TEST_SRC ${TEST_SOURCES})
     endif()
 endforeach()
 
+# A test filter that matches nothing fails, in the runner the test binaries
+# share (run_test_tier, tests/test_support.h); test_list stands for them all.
+add_test(NAME test_filter_test
+    COMMAND ${CMAKE_COMMAND} -DTEST_BINARY=$<TARGET_FILE:test_list>
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_filter_test.cmake)
+if(LYRA_TEST_ENV)
+    set_tests_properties(test_filter_test PROPERTIES ENVIRONMENT "${LYRA_TEST_ENV}")
+endif()
+
 # Process-level CLI tests: run the real lyra executable (see the script).
 add_test(NAME cli_process_test
     COMMAND ${CMAKE_COMMAND} -DLYRA=$<TARGET_FILE:lyra> -DWORK=${CMAKE_BINARY_DIR}/cli_process_test
@@ -226,6 +250,18 @@ add_test(NAME cli_process_test
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_process_test.cmake)
 if(LYRA_TEST_ENV)
     set_tests_properties(cli_process_test PROPERTIES ENVIRONMENT "${LYRA_TEST_ENV}")
+endif()
+
+# Running out of memory inside utstring, utarray and uthash (#394): a probe
+# that makes each one's allocation fail (see the script). Not a Check binary,
+# since each case ends the process.
+add_executable(oom_probe tests/oom/oom_probe.c)
+target_link_libraries(oom_probe PRIVATE lyra_core)
+add_test(NAME oom_test
+    COMMAND ${CMAKE_COMMAND} -DPROBE=$<TARGET_FILE:oom_probe>
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/oom/oom_test.cmake)
+if(LYRA_TEST_ENV)
+    set_tests_properties(oom_test PROPERTIES ENVIRONMENT "${LYRA_TEST_ENV}")
 endif()
 
 if(LYRA_FUZZ)

@@ -18,7 +18,7 @@ Code as data: [`quote`](#quote), and [`quasiquote`](#quasiquote) templates with 
 
 Return `form` itself, unevaluated. `'form` is shorthand.
 
-`'(1 2 3)` is a list of three ints and `'x` is the symbol `x`. Handled by the evaluator itself, so `quote` is not a bound name.
+`'(1 2 3)` is a list of three ints and `'x` is the symbol `x`.
 
 <a id="quasiquote"></a>
 
@@ -36,8 +36,6 @@ Inside the template, `,expr` ([`unquote`](#unquote)) is replaced by the value of
 
 Templates nest. An inner backquote opens a template one level deeper, and each `,` or `,@` steps one level back out. Only holes at the outermost level are filled; the inner template is kept as written, to be filled when it is evaluated in turn, which lets a macro write a macro. Example: if `x` is 5, `` `(a `(b ,(c ,x))) `` gives `(a (quasiquote (b (unquote (c 5)))))`.
 
-Handled by the evaluator itself, so `quasiquote` is not a bound name.
-
 <a id="unquote"></a>
 
 ## `unquote`
@@ -50,7 +48,7 @@ Handled by the evaluator itself, so `quasiquote` is not a bound name.
 
 In a [`quasiquote`](#quasiquote) template, a hole filled with the value of `expr`. `,expr` is shorthand.
 
-In a [`match`](definitions.md#match) pattern, `,expr` is a value pattern instead. Anywhere else it is not defined, and evaluating it panics with `unquote (,) used outside a quasiquote template`.
+In a [`match`](definitions.md#match) pattern, `,expr` is a value pattern instead. Anywhere else, evaluating it panics with `unquote (,) used outside a quasiquote template`.
 
 <a id="unquote-splicing"></a>
 

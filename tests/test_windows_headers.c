@@ -8,6 +8,7 @@
 #include <windows.h>
 #endif
 #include "types/value.h"
+#include "test_support.h"
 
 START_TEST(test_value_h_coexists_with_windows_h) {
     ValueType t = TYPE_INT;
@@ -25,14 +26,13 @@ START_TEST(test_value_h_coexists_with_windows_h) {
 }
 END_TEST
 
-int main(void) {
+int main(int argc, char **argv) {
     Suite *s = suite_create("WindowsHeaders");
     TCase *tc = tcase_create("coexist");
     tcase_add_test(tc, test_value_h_coexists_with_windows_h);
     suite_add_tcase(s, tc);
     SRunner *sr = srunner_create(s);
-    srunner_run_all(sr, CK_NORMAL);
-    int failed = srunner_ntests_failed(sr);
+    int failed = run_test_tier(sr, argc, argv);
     srunner_free(sr);
     return failed == 0 ? 0 : 1;
 }

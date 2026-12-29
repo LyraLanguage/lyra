@@ -153,9 +153,8 @@ bool doc_lookup(Closure *closure, const char *name, DocEntry *entry) {
     Value *value = lookup_var(closure, name);
 
     if (value == NULL) {
-        // Only the evaluator's own special forms and the reader's literals
-        // are documented but unbound.
-        if (builtin == NULL || (builtin->kind != DOC_SPECIAL_FORM && builtin->kind != DOC_LITERAL)) return false;
+        // Only the reader's literals are documented but unbound.
+        if (builtin == NULL || builtin->kind != DOC_LITERAL) return false;
         entry->name = dup_str(name);
         entry->kind = builtin->kind;
         entry->signature = dup_str(builtin->signature);
@@ -249,8 +248,8 @@ static Closure *root_of(Closure *closure) {
 
 // Every documentable name `closure` can see: the bindings of each frame
 // from `closure` up to its root, except internal ones (so a program's own
-// names as well as the prelude's, #286), then the table's unbound special
-// forms and literals. Sorted. `--all` and `--markdown` pass the root, so
+// names as well as the prelude's, #286), then the table's literals, which
+// aren't bound. Sorted. `--all` and `--markdown` pass the root, so
 // they list only the prelude.
 static NameList all_names(Closure *closure) {
     NameList list = {0};
@@ -266,7 +265,7 @@ static NameList all_names(Closure *closure) {
         }
     }
     for (size_t i = 0; i < builtin_doc_count; i++) {
-        if (builtin_docs[i].kind == DOC_SPECIAL_FORM || builtin_docs[i].kind == DOC_LITERAL) {
+        if (builtin_docs[i].kind == DOC_LITERAL) {
             names_add(&list, builtin_docs[i].name, strlen(builtin_docs[i].name));
         }
     }

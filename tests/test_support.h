@@ -4,8 +4,10 @@
 
 #include <check.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "panic/stack_guard.h"
 #include "platform/platform_stack.h"
 
 // --- Sizing "deeper than the stack" tests from the real stack ---
@@ -26,11 +28,11 @@
 #define TEST_MAX_DEPTH 10000000
 
 // A nesting depth that exhausts the C stack from the caller's frame.
-static int depth_to_exhaust_stack(void) {
+static inline int depth_to_exhaust_stack(void) {
     char probe;
     uintptr_t low = platform_stack_low_limit();
     ck_assert_msg(low != 0, "stack bounds unknown on this platform; the stack guard is off");
-    uintptr_t depth = ((uintptr_t)&probe - low) / TEST_MIN_FRAME_BYTES + 1;
+    uintptr_t depth = (STACK_POSITION(probe) - low) / TEST_MIN_FRAME_BYTES + 1;
     return depth > TEST_MAX_DEPTH ? TEST_MAX_DEPTH : (int)depth;
 }
 
@@ -59,7 +61,7 @@ static int depth_to_exhaust_stack(void) {
 // included. A test that shouldn't depend on that count compares the text with
 // the serials dropped: `(<unique G__0 7> <unique x 8>)` becomes
 // `(<unique G__0> <unique x>)`. Returns `out`, truncated to `cap`.
-static const char *without_serials(const char *s, char *out, size_t cap) {
+static inline const char *without_serials(const char *s, char *out, size_t cap) {
     size_t o = 0;
     while (*s && o + 1 < cap) {
         if (strncmp(s, "<unique ", 8) == 0) {
@@ -88,12 +90,39 @@ static const char *without_serials(const char *s, char *out, size_t cap) {
 // for the string TEST_TIER_HEAVY in a test's source to decide whether it has a heavy tier.
 #define TEST_TIER_HEAVY "heavy"
 
+// Say why a run of no tests failed: the filters that left nothing.
+static inline void report_nothing_ran(const char *program, int heavy) {
+    static const char *const filters[] = {"CK_RUN_SUITE", "CK_RUN_CASE", "CK_INCLUDE_TAGS", "CK_EXCLUDE_TAGS"};
+    // Each tier sets one of the tag filters itself, so Check ignores that variable.
+    const char *ignored = heavy ? "CK_INCLUDE_TAGS" : "CK_EXCLUDE_TAGS";
+    const char *sep = ": nothing matches ";
+    fprintf(stderr, "%s: no tests ran", program);
+    if (heavy) {
+        fprintf(stderr, "%s--heavy", sep);
+        sep = " with ";
+    }
+    for (size_t i = 0; i < sizeof filters / sizeof filters[0]; i++) {
+        const char *value = getenv(filters[i]);
+        if (value && strcmp(filters[i], ignored) != 0) {
+            fprintf(stderr, "%s%s=%s", sep, filters[i], value);
+            sep = " with ";
+        }
+    }
+    fputc('\n', stderr);
+}
+
 // Run `sr` for the tier chosen by argv, and return the number of failures.
-static int run_test_tier(SRunner *sr, int argc, char **argv) {
+// Every test binary runs its suite through here: a run of no tests, as from a
+// misspelled CK_RUN_CASE, counts as a failure (#363).
+static inline int run_test_tier(SRunner *sr, int argc, char **argv) {
     int heavy = argc > 1 && strcmp(argv[1], "--heavy") == 0;
     srunner_run_tagged(sr, NULL, NULL,
                        heavy ? TEST_TIER_HEAVY : NULL,
                        heavy ? NULL : TEST_TIER_HEAVY,
                        CK_NORMAL);
+    if (srunner_ntests_run(sr) == 0) {
+        report_nothing_ran(argv[0], heavy);
+        return 1;
+    }
     return srunner_ntests_failed(sr);
 }

@@ -7,8 +7,7 @@
 // - Functions and macros carry it on their Callable (`doc`, plus `signature`
 //   for intrinsics; types/value.h). Docs travel with the value, so a function
 //   bound under a second name, or imported from a module, keeps them.
-// - Special forms the evaluator handles itself (`quote`, `quasiquote`, ...),
-//   the reader's literals (`true`, `nil`, `inf`, ...) and value bindings
+// - The reader's literals (`true`, `nil`, `inf`, ...) and value bindings
 //   (`missing`, ...) have no Callable; their docs are read from the builtin
 //   table by name.
 // - The builtin table (doc_builtins.c) holds the docs of everything the
@@ -49,7 +48,7 @@ typedef struct BuiltinDoc {
     const char *name;
     const char *group;      // a DocGroup id
     DocKind kind;
-    // Intrinsics and evaluator special forms: the parameter list(s) as
+    // Intrinsics: the parameter list(s) as
     // written, one form per line. NULL for values, and for Lyra definitions,
     // whose parameter list is read from the function itself.
     const char *signature;
@@ -89,7 +88,7 @@ typedef struct DocEntry {
 } DocEntry;
 
 // Look `name` up as seen from `closure` (bindings first, then the table's
-// unbound special forms). Returns false if the name is unknown. Allocates no
+// literals). Returns false if the name is unknown. Allocates no
 // GC objects.
 bool doc_lookup(Closure *closure, const char *name, DocEntry *entry);
 void doc_entry_free(DocEntry *entry);
@@ -102,8 +101,8 @@ bool doc_print(FILE *out, Closure *closure, const char *name);
 // substring) from the names visible in `closure`.
 void doc_print_not_found(FILE *out, Closure *closure, const char *name);
 
-// `lyra doc --all`: every global binding (plus the evaluator's special
-// forms) with kind, parameter list and summary, one line each, by group.
+// `lyra doc --all`: every global binding (plus the reader's
+// literals) with kind, parameter list and summary, one line each, by group.
 void doc_print_all(FILE *out, Closure *global);
 
 // `lyra doc --markdown DIR`: write the reference (index.md and one file per

@@ -40,6 +40,18 @@
 #define LYRA_NOINLINE
 #endif
 
+// Where the C stack has got to, to compare with its bounds or with
+// stack_guard_limit. `local` is any local of the calling function. GCC and
+// Clang read the frame address, not the local's: under AddressSanitizer's
+// use-after-return detection a local whose address is taken lives in a heap
+// "fake stack", which says nothing about the stack (#363). Set
+// stack_guard_limit from this too, never from a local's address.
+#if defined(__GNUC__) || defined(__clang__)
+#define STACK_POSITION(local) ((void)sizeof(local), (uintptr_t)__builtin_frame_address(0))
+#else
+#define STACK_POSITION(local) ((uintptr_t)&(local))
+#endif
+
 // Slow path, reached only when `sp` is below the current context's
 // stack_guard_limit: initializes
 // the limit on first use, then reports whether `sp` is still below it.
@@ -51,7 +63,7 @@ void stack_guard_overflow(void);
 // True if the caller's frame is within STACK_GUARD_RESERVE of the stack's end.
 static inline bool stack_guard_exhausted(void) {
     char probe;
-    uintptr_t sp = (uintptr_t)&probe;
+    uintptr_t sp = STACK_POSITION(probe);
     return sp < exec_context_current()->stack_guard_limit && stack_guard_below_limit(sp);
 }
 

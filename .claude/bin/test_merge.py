@@ -4,6 +4,8 @@ No network. The History tests run git in a throwaway repo (skipped without git).
 Run: python .claude/bin/test_merge.py
 """
 
+import contextlib
+import io
 import os
 import shutil
 import subprocess
@@ -137,37 +139,167 @@ class UnderReview(unittest.TestCase):
         g.assert_not_called()
 
 
-class UpdateOthers(unittest.TestCase):
-    def update(self, *others, fail=()):
-        """Run update_others with `fail` {number: error message}; return the printed lines."""
-        def gh(*args, **kw):
-            n = int(args[2])
-            if n in dict(fail):
-                raise GhError(f"gh pr update-branch {n}: {dict(fail)[n]}")
-            return "updated"
+def listed(number, fork=False, *names, queued=False):
+    return {"number": number, "headRefOid": f"head{number}", "isCrossRepository": fork,
+            "isInMergeQueue": queued, "labels": {"nodes": labels(*names)}}
 
-        listed = [{"number": n, "title": "t", "mergeStateStatus": "BEHIND", "isCrossRepository": fork}
-                  for n, fork in others]
-        with mock.patch.object(merge, "gh_json", return_value=listed), \
-                mock.patch.object(merge, "gh", side_effect=gh), mock.patch("builtins.print") as pr_:
-            merge.update_others(1, False)
-        return [c.args[0] for c in pr_.call_args_list]
 
-    def test_conflicting_prs_are_named_for_an_integrator(self):
-        lines = self.update((3, False), (2, False), (4, False),
-                            fail={2: "X Cannot update PR branch due to conflicts",
-                                  3: "GraphQL: merge conflict between base and head"})
-        self.assertEqual(lines[-1], "conflicts in #2, #3: start an integrator for each "
-                                    "(or message its implementer, if still running)")
+class Others(unittest.TestCase):
+    """What --after-merge and the check before queueing say about other PRs."""
 
-    def test_no_hint_without_a_conflict(self):
-        lines = self.update((2, False), (3, False), fail={3: "HTTP 500"})
-        self.assertFalse([line for line in lines if "integrator" in line])
+    def said(self, call, prs, files, conflicts=(), merged=()):
+        """Run `call` with `prs` open and `files` {PR: paths}; return (what it printed, its result)."""
+        def tree(main_ref, head, root=None):
+            return None if head in conflicts else "tree"
 
-    def test_fork_pr_is_not_named(self):
-        lines = self.update((2, True), fail={2: "X Cannot update PR branch due to conflicts"})
-        self.assertIn("#2 NOT updated", lines[0])
-        self.assertFalse([line for line in lines if "integrator" in line])
+        def api_list(path):
+            n = int(path.split("/")[-2])
+            return [f if isinstance(f, dict) else {"filename": f} for f in files[n]]
+
+        answer = {"repository": {"pullRequests": {"nodes": prs}}}
+        with mock.patch.object(merge, "graphql", return_value=answer), \
+                mock.patch.object(merge, "gh") as gh, \
+                mock.patch.object(merge, "git", return_value="base"), \
+                mock.patch.object(merge, "merged_since", return_value=list(merged)), \
+                mock.patch.object(merge, "auto_merge_tree", side_effect=tree), \
+                mock.patch.object(merge, "api_list", side_effect=api_list), \
+                mock.patch("builtins.print") as printed:
+            result = call(1)
+        gh.assert_not_called()  # it changes no PR
+        return "\n".join(c.args[0] for c in printed.call_args_list), result
+
+    def after(self, *args, **kw):
+        return self.said(merge.report_after_merge, *args, **kw)[0]
+
+    def before(self, *args, ok=(), **kw):
+        return self.said(lambda n: merge.overlap_problems(n, "reviewed", ok), *args, **kw)
+
+    def test_conflicts_and_overlaps_are_named_once(self):
+        out = self.after([listed(4), listed(3), listed(2)],
+                        {1: ["a.c", "b.c"], 2: ["a.c"], 3: ["b.c", "a.c"], 4: ["z.c"]}, conflicts=["head2"])
+        self.assertIn("conflicts with main in #2: start an integrator", out)
+        self.assertIn("  #3: a.c, b.c", out)
+        self.assertNotIn("  #2", out)
+        self.assertNotIn("#4", out)
+
+    def test_a_rename_overlaps_with_an_edit_of_the_old_path(self):
+        out = self.after([listed(2)],
+                        {1: [{"filename": "new.c", "previous_filename": "old.c"}], 2: ["old.c"]})
+        self.assertIn("  #2: old.c", out)
+
+    def test_fork_pr_is_only_listed_as_skipped(self):
+        out = self.after([listed(2, True)], {1: ["a.c"], 2: ["a.c"]}, conflicts=["head2"])
+        self.assertEqual(out, "#2 skipped (fork PR: Ysanne's)\n"
+                              "no other open PR conflicts with main or shares files with this one")
+
+    def test_long_overlap_is_shortened(self):
+        paths = [f"{i}.c" for i in range(8)]
+        out = self.after([listed(2)], {1: paths, 2: paths})
+        self.assertIn("4.c and 3 more", out)
+        self.assertNotIn("5.c", out)
+
+    def test_queueing_is_refused_for_a_ready_queued_or_just_merged_overlap(self):
+        files = {n: ["a.c"] for n in range(1, 5)}
+        prs = [listed(1), listed(2, False, "ready-to-merge"), listed(3, queued=True), listed(4)]
+        out, problems = self.before(prs, files, merged=[("9", ["a.c"])])
+        self.assertEqual([p.split(" changes")[0] for p in problems],
+                         ["#9 (merged since the review)", "#2 (ready-to-merge)", "#3 (in the queue)"])
+        self.assertIn("--overlap-ok 2", problems[1])
+        self.assertEqual(out, "note: #4 (open) changes the same files: a.c")  # can't merge yet
+
+        _, problems = self.before(prs, files, merged=[("9", ["a.c"])], ok=["9", "3"])
+        self.assertEqual(len(problems), 1)
+        self.assertIn("#2", problems[0])
+
+    def test_a_queued_fork_pr_counts_before_queueing(self):
+        _, problems = self.before([listed(2, True, queued=True)], {1: ["a.c"], 2: ["a.c"]})
+        self.assertIn("#2 (in the queue)", problems[0])
+
+    def test_queueing_is_silent_without_an_overlap(self):
+        self.assertEqual(self.before([listed(2, queued=True)], {1: ["a.c"], 2: ["b.c"]}), ("", []))
+
+
+    def test_architecture_alone_is_noted_and_not_refused(self):
+        prs, arch = [listed(2, queued=True), listed(3, queued=True)], "ARCHITECTURE.md"
+        files = {1: [arch, "a.c"], 2: [arch], 3: [arch, "a.c"]}
+        out, problems = self.before(prs, files, merged=[("9", [arch])])
+        self.assertEqual(out.count("note:"), 2)
+        self.assertEqual([p[:2] for p in problems], ["#3"])
+        self.assertNotIn("#2", self.after(prs, files))
+
+
+class Main(unittest.TestCase):
+    """The whole command, with git, GitHub and the board replaced."""
+
+    def run_main(self, *argv, tier="mechanical", state="OPEN", overlap=()):
+        info = pr(id="PR_1", number=1, title="T", url="u", headRefOid="abc", state=state,
+                  labels=labels(f"tier: {tier}"), closingIssuesReferences=[])
+        answers = {merge.QUEUE_STATE: {"node": {"isMergeQueueEnabled": True, "isInMergeQueue": False}},
+                   merge.OPEN_PRS: {"repository": {"pullRequests": {"nodes": [listed(n, queued=True) for n in overlap]}}}}
+        self.calls = []
+
+        def note(name, result=None):
+            return lambda *a, **kw: (self.calls.append(name), result)[1]
+
+        patches = dict(gh_json=lambda *a: info, graphql=lambda q, **kw: answers[q], enqueue=note("enqueue", 1),
+                       refresh_token=note("token"), setup_stdout=note("stdout"), check_origin=note("origin"),
+                       git=note("git", ""), fetch_problems=lambda *a: [], history_problems=lambda *a, **kw: ([], "abc"),
+                       merged_since=lambda *a, **kw: [], changed_files=lambda n: {"a.c"}, api_list=lambda path: [],
+                       auto_merge_tree=lambda *a, **kw: "tree", move_to_done=note("board"),
+                       report_after_merge=note("report"))
+        with mock.patch.multiple(merge, **patches), mock.patch.object(sys, "argv", ["merge.py", "1", *argv]), \
+                contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(out):
+            try:
+                merge.main()
+                status = 0
+            except SystemExit as e:
+                status = e.code
+        return status, out.getvalue()
+
+    def test_mechanical_pr_is_queued(self):
+        self.assertEqual(self.run_main("--sha", "abc")[0], 0)
+        self.assertIn("enqueue", self.calls)
+
+    def test_dry_run_passes_a_pr_that_waits_for_ysanne_and_a_real_run_refuses_it(self):
+        for tier in ("specified", "design"):
+            status, out = self.run_main("--sha", "abc", "--dry-run", tier=tier)
+            self.assertEqual(status, 0, out)
+            self.assertIn("waits only for Ysanne", out)
+            self.assertNotIn("enqueue", self.calls)
+            status, out = self.run_main("--sha", "abc", tier=tier)
+            self.assertEqual(status, 1)
+            self.assertIn("--allow-tier", out)
+            self.assertNotIn("enqueue", self.calls)
+
+    def test_overlap_refuses_until_settled(self):
+        for extra in ((), ("--dry-run",)):
+            status, out = self.run_main("--sha", "abc", *extra, overlap=[2])
+            self.assertEqual(status, 1)
+            self.assertIn("--overlap-ok 2", out)
+            self.assertNotIn("enqueue", self.calls)
+        self.assertEqual(self.run_main("--sha", "abc", "--overlap-ok", "#2", overlap=[2])[0], 0)
+        self.assertIn("enqueue", self.calls)
+
+    def test_after_merge_names_affected_prs_before_the_board(self):
+        self.assertEqual(self.run_main("--after-merge", state="MERGED")[0], 0)
+        self.assertEqual(self.calls[-2:], ["report", "board"])
+        self.assertNotIn("enqueue", self.calls)
+
+
+class Queue(unittest.TestCase):
+    def test_states(self):
+        def problems(enabled, queued):
+            return merge.queue_problems({"isMergeQueueEnabled": enabled, "isInMergeQueue": queued})
+        self.assertEqual(problems(True, False), [])
+        self.assertIn("already in the merge queue", problems(True, True)[0])
+        self.assertIn("no merge queue", problems(False, False)[0])
+
+    def test_enqueue_is_pinned_to_the_checked_head(self):
+        answer = {"enqueuePullRequest": {"mergeQueueEntry": {"position": 2}}}
+        with mock.patch.object(merge, "graphql", return_value=answer) as g:
+            self.assertEqual(merge.enqueue({"id": "PR_x", "headRefOid": "abc"}), 2)
+        self.assertIn("expectedHeadOid: $head", g.call_args.args[0])
+        self.assertEqual(g.call_args.kwargs, {"id": "PR_x", "head": "abc"})
 
 
 class Gate(unittest.TestCase):
@@ -187,11 +319,13 @@ class Gate(unittest.TestCase):
         self.assertEqual(p, ["PR is against number-literals-175, not main"])
 
     def test_non_clean_merge_states_refused(self):
-        for state in ("BEHIND", "BLOCKED", "DIRTY", "UNKNOWN", "UNSTABLE", "HAS_HOOKS", "DRAFT"):
+        for state in ("BLOCKED", "DIRTY", "UNKNOWN", "UNSTABLE", "HAS_HOOKS", "DRAFT"):
             p = gate_problems(pr(mergeStateStatus=state), [])
             self.assertEqual(len(p), 1, state)
-            self.assertIn(state, p[0])
-        self.assertIn("update-branch", gate_problems(pr(mergeStateStatus="BEHIND"), [])[0])
+            self.assertIn("conflicts with main" if state == "DIRTY" else state, p[0])
+
+    def test_behind_main_passes(self):
+        self.assertEqual(gate_problems(pr(mergeStateStatus="BEHIND"), []), [])
 
     def test_reasons_are_all_listed(self):
         p = gate_problems(pr(isDraft=True, mergeStateStatus="BLOCKED", statusCheckRollup=[],
@@ -318,6 +452,24 @@ class History(unittest.TestCase):
 
     def test_nothing_since_review(self):
         self.assertEqual(self.check(), [])
+
+    def test_merged_since_names_the_prs_that_share_files(self):
+        self.g("checkout", "-q", "main")
+        base = self.g("rev-parse", "HEAD")
+        self.g("checkout", "-q", "-b", "other")
+        self.commit("é.txt", "x\n", "one")
+        self.g("mv", "a.txt", "renamed.txt")
+        self.g("commit", "-q", "-m", "two")
+        self.g("checkout", "-q", "main")
+        self.g("merge", "-q", "--no-ff", "-m", "Merge pull request #7 from LyraLanguage/other-12", "other")
+        direct = self.commit("c.txt", "more\n", "no PR named")
+
+        def since(*paths):
+            return merge.merged_since(base, "main", set(paths), root=self.root)
+        self.assertEqual(since("a.txt", "é.txt", "z.txt"), [("7", ["a.txt", "é.txt"])])  # a.txt: the old name
+        self.assertEqual([p for _, p in since("c.txt")], [["c.txt"]])
+        self.assertTrue(direct.startswith(since("c.txt")[0][0]))
+        self.assertEqual(since("z.txt"), [])
 
     def test_clean_merge_of_main_passes(self):
         self.merge_main()

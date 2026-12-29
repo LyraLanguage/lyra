@@ -1,11 +1,18 @@
 # panic/: panics and the stack guard
 
-Lyra's error model is **panic** for programmer errors and, later, ok/err **result values** for recoverable ones (results don't exist yet). `panic.c` implements panics; `stack_guard.c` turns running out of C stack into one; `exec_context.c` holds the state both keep per thread of execution.
+Lyra's error model is **panic** for programmer errors and, later, ok/err **result values** for recoverable ones (results don't exist yet). `panic.c` implements panics; `stack_guard.c` turns running out of C stack into one; `oom.c` ends the process when memory runs out; `exec_context.c` holds the state both keep per thread of execution.
+
+## Out of memory
+- **It is not a panic:** it can't be caught. `lyra_out_of_memory(doing)` (oom.h) writes `lyra: out of memory <doing>` to stderr and calls `abort`, without allocating. Aborting skips `lyra_exit`'s flush and the `atexit` handlers, the one that restores the Windows console code page included. `print` and `write` flush on every call, so program output isn't lost.
+- **An executable that may run out of memory unattended calls `platform_no_abort_dialog`** ([platform](../platform/README.md)) at startup, as `lyra` does.
+- **utstring, utarray and uthash report through it,** by the hooks oom.h defines. Their macros don't return an error, and their default hooks exit silently. CMake force-includes oom.h ahead of every file that builds against `lyra_core`, so don't include it by hand, and don't include anything from it. A target that uses these libraries without linking `lyra_core` gets the silent defaults.
+- **A file may word one hook more precisely** by `#undef`ing it and calling `lyra_out_of_memory` (gc/gc.c does for its mark stack).
+- **Check your own `malloc`s.** Those hooks only cover the libraries.
 
 ## How a panic works
 - `lyra_panic(fmt, ...)` formats a message into the current execution context's fixed buffer (1024 bytes, truncated beyond), pops that context's innermost `PanicHandler` and `longjmp`s to it. With no handler, it prints the message and exits 1. `lyra_panic_with_status` sets the exit status; `lyra_panic_bytes` keeps a message containing NUL bytes (for `(panic ...)`), and `panic_report` writes every byte.
 - **Only C installs handlers.** Lyra code can't catch a panic, so it always unwinds to a top-level handler: the REPL's (`repl_eval`) or file/`-c` mode's (`run_source`), both in [../cli/main.c](../cli/main.c), and the test helpers.
-- Every deliberate process exit goes through `lyra_exit` (flush stdout and stderr, then `exit`).
+- Every deliberate process exit goes through `lyra_exit` (flush stdout and stderr, then `exit`), except running out of memory, which aborts ("Out of memory" below).
 
 ## The execution context
 - **Panic and stack-guard state is per context, not global** (#215). The handler chain, the last message (with its length), location lines and exit status, and the stack guard's limit live in an `ExecContext` ([exec_context.h](exec_context.h)). Under the concurrency design (#18) each task will have its own, so a panic only reaches handlers on its own stack and the guard measures the stack that is running.
@@ -29,7 +36,8 @@ Lyra's error model is **panic** for programmer errors and, later, ok/err **resul
 ## The stack guard
 - **Any C function that can recurse to a depth the Lyra program controls calls `stack_guard_check()` on entry.** Today: `run` (once per C frame, so tail calls never reach it again), the quasiquote walker `qq_template`, the macro expander's walkers in eval/body.c, `repr`, `values_equal` and the two walkers in `types/value_hash.c`. Add the check to any **new** recursion over Lyra data. Recursion bounded by the source text or a fixed structure (parameter patterns, `match` patterns, CHAMP trie walks, the scope chain) doesn't need it.
 - **Keep big locals out of functions that recurse with the program's nesting,** since every level pays for them. A helper marked `LYRA_NOINLINE` (stack_guard.h) keeps its own frame, gone before the recursion goes on; inlined, its locals would sit in each level's frame.
-- The check compares a local's address against a limit `STACK_GUARD_RESERVE` (128 KiB) above the bottom of the stack, read once per execution context from `platform_stack_low_limit()`. The reserve has to cover whatever unguarded code (an intrinsic, `printf`, the panic path) runs between two checks.
+- **Read the stack position with `STACK_POSITION`** (stack_guard.h): the frame address under GCC and Clang, a local's address under MSVC. Under AddressSanitizer's use-after-return detection a local whose address is taken is on the heap, so comparing that would switch the guard off. Code that sets `stack_guard_limit` (the tests) uses it too.
+- The check compares that position against a limit `STACK_GUARD_RESERVE` (128 KiB) above the bottom of the stack, read once per execution context from `platform_stack_low_limit()`. The reserve has to cover whatever unguarded code (an intrinsic, `printf`, the panic path) runs between two checks.
 - **It's an explicit check on purpose, not a SIGSEGV/SEH handler:** those fire at an arbitrary instruction, possibly inside `malloc` holding a lock, where `longjmp`ing out isn't safe.
 - **The parser** can't panic, so it asks `stack_guard_exhausted()` (same limit, no panic), reports `Parse error: nesting too deep (line L, column C)` and returns `PARSE_TOO_DEEP` (see [../reader/README.md](../reader/README.md) for what callers do with it).
 - **Stack sizes:** the `lyra` executable links with an 8 MiB stack on MSVC (`/STACK`, in CMakeLists.txt) to match Linux's default. Test binaries keep MSVC's 1 MiB; deep tests size their input from the real stack with `depth_to_exhaust_stack()` (tests/test_support.h), so they don't depend on it.

@@ -112,7 +112,7 @@ A finding the reviewer **upheld** after you disputed it (marked `(upheld round R
 - **Fixed in `<sha>`**, if the counterargument convinced you.
 - **For Ysanne as Q*n***, if it didn't. Post the question on the PR yourself, as its own comment headed `**implementer · #M / PR #N** · Q<n> for Ysanne`: what the finding is, both sides linked (the finding, your reply, the counterargument), the options, their trade-offs and your lean, with the next free Q-ID (`reviewer.md`, "Question IDs"). Link it from your reply line, add it to the open-questions list in the PR description (`reviewer.md`, "Open questions"), leave that code alone until she answers, and report **Questions** with the comment's link.
 
-Fix, run `check.py`, push with `open_pr.py --update`, then post the answers before you report back, so every `<sha>` is on GitHub. A finding made as an inline review comment gets its answer in that comment's thread (above); the rest go in one comment on the PR, posted with `comment.py`:
+If the PR is in the merge queue, don't push: ask the coordinator to have it taken out first. Fix, run `check.py`, push with `open_pr.py --update`, then post the answers before you report back, so every `<sha>` is on GitHub. A finding made as an inline review comment gets its answer in that comment's thread (above); the rest go in one comment on the PR, posted with `comment.py`:
 ```
 **implementer · #M / PR #N** · reply to the [round R review](<link>)
 

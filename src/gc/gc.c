@@ -1,12 +1,6 @@
-// utarray's out-of-memory hook (default: a silent exit(-1)). It is expanded at
-// each use, so it only has to be defined before the utarray macros are used.
+#include "gc/gc.h"
 #include <stdio.h>
 #include <stdlib.h>
-#ifndef utarray_oom
-#define utarray_oom() gc_abort("lyra: out of memory growing the GC mark stack")
-#endif
-
-#include "gc/gc.h"
 #include "gc/heap.h"
 #include <string.h>
 #include "types/list.h"
@@ -23,6 +17,11 @@
 #if UINTPTR_MAX == UINT64_MAX
 _Static_assert(sizeof(Value) == 16, "Value must stay 16 bytes on 64-bit targets (gc/README.md)");
 #endif
+
+// utarray's only use here is the mark stack, so say so when it can't grow
+// (the hook is expanded at each use; panic/oom.h has the generic one).
+#undef utarray_oom
+#define utarray_oom() gc_abort("lyra: out of memory growing the GC mark stack")
 
 #define GC_INITIAL_THRESHOLD 1000
 // Collect again when the heap reaches this many times the live objects: more

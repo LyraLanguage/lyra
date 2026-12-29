@@ -1,11 +1,12 @@
 #include "types/repr.h"
-#include <ctype.h>
 #include <math.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "types/value.h"
+#include "types/ascii.h"
+#include "types/decimal.h"
 #include "types/list.h"
 #include "types/symbol.h"
 #include "types/champ.h"
@@ -15,12 +16,10 @@
 
 static UT_string *repr_internal(Value *val, UT_string *out);
 
-// Does the decimal m * 10^e read back as exactly `f` (its magnitude)? The text
-// has no decimal point, so the C locale never matters.
+// Does the decimal m * 10^e read back as exactly `f` (its magnitude)? This is
+// the conversion the reader uses, so what prints is what reads back.
 static bool decimal_reads_as(unsigned long long m, int e, double f) {
-    char buf[48];
-    snprintf(buf, sizeof buf, "%llue%d", m, e);
-    return strtod(buf, NULL) == f;
+    return decimal_to_double(m, e) == f;
 }
 
 // Find the fewest significant digits that read back as `f` (positive, finite,
@@ -187,7 +186,7 @@ static void repr_uninterned(UT_string *key, UT_string *out) {
     // `(unique "")` has an empty name: no space for it, so `<unique 5>`
     utstring_printf(out, "<unique");
     if (name_len > 0) utstring_printf(out, " %s", name);
-    if (suffix_len > 0 && isdigit((unsigned char)suffix[0])) {
+    if (suffix_len > 0 && ascii_is_digit((unsigned char)suffix[0])) {
         utstring_printf(out, " ");
         utstring_bincpy(out, suffix, suffix_len);
     }

@@ -20,6 +20,7 @@
 #include "types/value.h"
 #include "types/list.h"
 #include "types/int.h"
+#include "test_support.h"
 #ifdef _WIN32
 #include <direct.h>
 #else
@@ -266,10 +267,9 @@ START_TEST(test_table_entries_are_consistent)
              (value->type == TYPE_MACRO && value->data.as_macro->type == INTRINSIC_MACRO));
         bool derived = value != NULL && (value->type == TYPE_FUNCTION || value->type == TYPE_MACRO) && !intrinsic;
         if (!bound) {
-            ck_assert_msg(e->kind == DOC_SPECIAL_FORM || e->kind == DOC_LITERAL,
-                          "unbound `%s` must be a special form or a literal", e->name);
+            ck_assert_msg(e->kind == DOC_LITERAL, "unbound `%s` must be a literal", e->name);
         }
-        if (intrinsic || (!bound && e->kind == DOC_SPECIAL_FORM)) {
+        if (intrinsic) {
             ck_assert_msg(e->signature != NULL, "`%s` needs a signature", e->name);
         } else {
             ck_assert_msg(e->signature == NULL, "`%s` is %s: its parameter list is read from it", e->name,
@@ -342,9 +342,9 @@ START_TEST(test_lookup_kinds_and_signatures)
     ck_assert_str_eq(e.signature, "(foldl f acc lst)");
     doc_entry_free(&e);
 
-    ck_assert(doc_lookup(in.global, "let", &e));  // Lyra macro, *rest as written
+    ck_assert(doc_lookup(in.global, "fn", &e));  // Lyra macro, *rest as written
     ck_assert_int_eq(e.kind, DOC_MACRO);
-    ck_assert_str_eq(e.signature, "(let bindings *body)");
+    ck_assert_str_eq(e.signature, "(fn name params *body)");
     doc_entry_free(&e);
 
     ck_assert(doc_lookup(in.global, "get", &e));  // intrinsic, two forms
@@ -356,7 +356,7 @@ START_TEST(test_lookup_kinds_and_signatures)
     ck_assert_int_eq(e.kind, DOC_SPECIAL_FORM);
     doc_entry_free(&e);
 
-    ck_assert(doc_lookup(in.global, "quote", &e));  // evaluator form, not bound
+    ck_assert(doc_lookup(in.global, "quote", &e));
     ck_assert_int_eq(e.kind, DOC_SPECIAL_FORM);
     ck_assert_str_eq(e.signature, "(quote form)");
     doc_entry_free(&e);
@@ -730,10 +730,9 @@ Suite *doc_suite(void) {
     return s;
 }
 
-int main(void) {
+int main(int argc, char **argv) {
     SRunner *sr = srunner_create(doc_suite());
-    srunner_run_all(sr, CK_NORMAL);
-    int number_failed = srunner_ntests_failed(sr);
+    int number_failed = run_test_tier(sr, argc, argv);
     srunner_free(sr);
     return number_failed == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

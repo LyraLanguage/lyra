@@ -85,7 +85,7 @@ Every built-in name: special forms, functions, macros, values and literals. From
 | [`is-function`](predicates.md#is-function) | function | [`true`](logic.md#true) if `x` is a function, written in Lyra or built in. Macros and special forms are not functions. |
 | [`is-int`](predicates.md#is-int) | function | [`true`](logic.md#true) if `x` is an int. |
 | [`is-list`](predicates.md#is-list) | function | [`true`](logic.md#true) if `x` is a list, including the empty list [`nil`](lists.md#nil). |
-| [`is-macro`](predicates.md#is-macro) | function | [`true`](logic.md#true) if `x` is a macro defined in Lyra, such as [`let`](definitions.md#let). Special forms like [`if`](definitions.md#if) are not macros: see [`is-special-form`](predicates.md#is-special-form). |
+| [`is-macro`](predicates.md#is-macro) | function | [`true`](logic.md#true) if `x` is a macro defined in Lyra, such as [`fn`](definitions.md#fn). Special forms like [`if`](definitions.md#if) are not macros: see [`is-special-form`](predicates.md#is-special-form). |
 | [`is-nil`](predicates.md#is-nil) | function | [`true`](logic.md#true) if `x` is the empty list [`nil`](lists.md#nil). |
 | [`is-set`](predicates.md#is-set) | function | [`true`](logic.md#true) if `x` is a set. |
 | [`is-special-form`](predicates.md#is-special-form) | function | [`true`](logic.md#true) if `x` is a built-in special form such as [`if`](definitions.md#if). Macros written in Lyra are not: see [`is-macro`](predicates.md#is-macro). |
@@ -94,7 +94,7 @@ Every built-in name: special forms, functions, macros, values and literals. From
 | [`join`](strings.md#join) | function | Concatenate a list of strings with `separator` between them. |
 | [`keys`](dicts.md#keys) | function | A list of the keys of dict `d`, in no particular order. |
 | [`lambda`](definitions.md#lambda) | special form | Make an anonymous function. |
-| [`let`](definitions.md#let) | macro | Bind local names, then evaluate a body: `(let ((x 1) (y 2)) (+ x y))` is `3`. |
+| [`let`](definitions.md#let) | special form | Bind local names, then evaluate a body: `(let ((x 1) (y 2)) (+ x y))` is `3`. |
 | [`list`](lists.md#list) | function | A new list of the evaluated arguments, in order. |
 | [`list-directory`](io.md#list-directory) | function | A list of the names of the entries in the directory `path`. |
 | [`load-file`](io.md#load-file) | function | The contents of the file at `path` as a string. |

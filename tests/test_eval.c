@@ -652,7 +652,7 @@ START_TEST(test_eval_quasiquote_nested_depth)
 END_TEST
 
 // A stray unquote has its own message (#197). It is only an error where
-// nothing is bound to the name: a user's own `unquote` still works.
+// it isn't in a template (nor a `match` pattern).
 START_TEST(test_eval_stray_unquote)
 {
     GC gc;
@@ -678,11 +678,9 @@ START_TEST(test_eval_stray_unquote)
     assert_eval_repr(&gc, closure, "`(a `(b ,x))", "(a (quasiquote (b (unquote x))))");
     // An unquote inside an unquote's argument is not in a template
     ck_assert_panics(&gc, closure, "`(a ,(list ,x))", uq);
-    // As a plain variable (not a call head) the name is just undefined
-    ck_assert_panics(&gc, closure, "(list unquote)", "undefined variable: `unquote`");
-    // A user definition of the name takes precedence
-    eval_string(&gc, closure, "(define unquote (lambda (v) (+ v 100)))");
-    assert_eval_result_repr(&gc, closure, "(unquote 1)", "101");
+    // Special forms' names are reserved (#399)
+    ck_assert_panics(&gc, closure, "(define unquote (lambda (v) (+ v 100)))",
+                     "`unquote` is a special form and can't be bound");
 
     gc_free_all(&gc);
 }
@@ -1152,8 +1150,17 @@ START_TEST(test_is_macro_and_is_special_form)
     // A user macro and a prelude macro: macros, not special forms.
     ck_assert_ptr_eq(eval_string(&gc, closure, "(is-macro twice)"), TRUE);
     ck_assert_ptr_eq(eval_string(&gc, closure, "(is-special-form twice)"), FALSE);
-    ck_assert_ptr_eq(eval_string(&gc, closure, "(is-macro let)"), TRUE);
-    ck_assert_ptr_eq(eval_string(&gc, closure, "(is-special-form let)"), FALSE);
+    ck_assert_ptr_eq(eval_string(&gc, closure, "(is-macro fn)"), TRUE);
+    ck_assert_ptr_eq(eval_string(&gc, closure, "(is-special-form fn)"), FALSE);
+    // `let` and the quoting forms too (#399, #182)
+    const char *special[] = {"let", "quote", "quasiquote", "unquote", "unquote-splicing"};
+    for (size_t i = 0; i < sizeof special / sizeof special[0]; i++) {
+        char src[64];
+        snprintf(src, sizeof src, "(is-special-form %s)", special[i]);
+        ck_assert_ptr_eq(eval_string(&gc, closure, src), TRUE);
+        snprintf(src, sizeof src, "(is-macro %s)", special[i]);
+        ck_assert_ptr_eq(eval_string(&gc, closure, src), FALSE);
+    }
     // Functions and plain values are neither.
     ck_assert_ptr_eq(eval_string(&gc, closure, "(is-macro car)"), FALSE);
     ck_assert_ptr_eq(eval_string(&gc, closure, "(is-special-form car)"), FALSE);
@@ -1273,7 +1280,7 @@ START_TEST(test_let_macro)
     GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
-    // Test let macro with multiple bindings
+    // Test let with multiple bindings
     Value *result = eval_string(&gc, closure,
         "(let ((x 10) (y 20)) (+ x y))");
     ck_assert_ptr_nonnull(result);
@@ -1368,7 +1375,7 @@ START_TEST(test_macroexpand_1_user_macro)
 }
 END_TEST
 
-START_TEST(test_macroexpand_1_let)
+START_TEST(test_macroexpand_leaves_let_alone)
 {
     GC gc;
     gc_init(&gc);
@@ -1378,11 +1385,8 @@ START_TEST(test_macroexpand_1_let)
 
     bool expanded = false;
     ck_assert_str_eq(expand_repr(&gc, closure, "(let ((x 1) (y 2)) (+ x y))", false, &expanded),
-                     "((lambda (x y) (+ x y)) 1 2)");
-    ck_assert(expanded);
-
-    // Expansion-time defines in let's body (vars, vals) must not leak into the caller
-    ck_assert_panics(&gc, closure, "vars", "undefined variable: `vars`");
+                     "(let ((x 1) (y 2)) (+ x y))");
+    ck_assert(!expanded);
 
     gc_free_all(&gc);
 }
@@ -1580,8 +1584,7 @@ START_TEST(test_expand_macro_1_name_removed)
 
     ck_assert_panics(&gc, closure, "(expand-macro-1 '(let ((x 1)) x))",
                      "undefined variable used as function/macro: `expand-macro-1`");
-    ck_assert_str_eq(eval_repr(&gc, closure, "(expand-macro-once '(let ((x 1)) x))"),
-                     "((lambda (x) x) 1)");
+    ck_assert_str_eq(eval_repr(&gc, closure, "(expand-macro-once '(let ((x 1)) x))"), "(let ((x 1)) x)");
 
     gc_free_all(&gc);
 }
@@ -1594,9 +1597,6 @@ START_TEST(test_expand_macro_once_intrinsic)
     Closure *closure = make_closure(&gc, NULL);
     GC_ROOT(&gc, closure);
     prelude(&gc, closure);
-
-    ck_assert_str_eq(eval_repr(&gc, closure, "(expand-macro-once '(let ((x 1) (y 2)) (+ x y)))"),
-                     "((lambda (x y) (+ x y)) 1 2)");
 
     eval_string(&gc, closure, "(define-macro inc (lambda (x) `(+ ,x 1)))");
     eval_string(&gc, closure, "(define-macro inc-via (lambda (x) `(inc ,x)))");
@@ -4349,7 +4349,7 @@ START_TEST(test_stack_overflow_deep_recursion_panics)
     // to just under this frame shrinks the stack it allows.)
     uintptr_t saved_limit = exec_context_current()->stack_guard_limit;
     char probe;
-    exec_context_current()->stack_guard_limit = (uintptr_t)&probe - 64 * 1024;
+    exec_context_current()->stack_guard_limit = STACK_POSITION(probe) - 64 * 1024;
 #endif
     bool overflowed = eval_panics(&gc, closure, "(deep 1000000)", NULL);
 #ifdef LYRA_GC_STRESS
@@ -4863,7 +4863,7 @@ static void tail_fixture_setup(bool heavy) {
         // The guard trips below stack_guard_limit, so raising the limit to
         // just under this frame shrinks the stack it allows.
         char probe;
-        exec_context_current()->stack_guard_limit = (uintptr_t)&probe - TEST_STACK_BUDGET;
+        exec_context_current()->stack_guard_limit = STACK_POSITION(probe) - TEST_STACK_BUDGET;
     }
 #endif
 }
@@ -5050,9 +5050,13 @@ START_TEST(test_tail_positions_in_special_forms)
     assert_tail_loop(
         "(define f (lambda (n) (match n (k (define m (- k 1)) (if (< m 0) 'done (f m))))))",
         "(f %d)", tail_loop_short, "done");
-    // let body (let is a prelude macro expanding to a lambda call)
+    // let body
     assert_tail_loop(
         "(define f (lambda (n) (if (= n 0) 'done (let ((m (- n 1))) (+ m 1) (f m)))))",
+        "(f %d)", tail_loop_short, "done");
+    // ...with several bindings, destructuring and a definition too
+    assert_tail_loop(
+        "(define f (lambda (n) (if (= n 0) 'done (let ((m (- n 1)) ((k) (list m)) (g f)) (define j k) (g j)))))",
         "(f %d)", tail_loop_short, "done");
     // match clause body
     assert_tail_loop(
@@ -5213,9 +5217,9 @@ START_TEST(test_duplicate_parameters_are_errors)
     // Through destructuring and variadics
     assert_frame_panics("(lambda ((a b) a) 1)", "parameter list binds `a` more than once");
     assert_frame_panics("(lambda (a *a) 1)", "parameter list binds `a` more than once");
-    // define-macro, let and fn all go through lambda
+    // define-macro and fn go through lambda; let has its own check
     assert_frame_panics("(define-macro m (lambda (x x) x))", "parameter list binds `x` more than once");
-    assert_frame_panics("(let ((x 1) (x 2)) x)", "parameter list binds `x` more than once");
+    assert_frame_panics("(let ((x 1) (x 2)) x)", "let binds `x` more than once");
     assert_frame_panics("(fn f (x x) x)", "parameter list binds `x` more than once");
     // Distinct names are fine, including shadowing across nested lambdas
     assert_frame_eval("((lambda (x) ((lambda (x) x) 2)) 1)", "2");
@@ -5253,7 +5257,7 @@ START_TEST(test_throwaway_parameters)
     assert_frame_eval("((lambda ((a *_)) a) '(1 2 3))", "1");
     // The general (non-direct) call path too
     assert_frame_eval("(apply (lambda (_ x _) x) '(1 2 3))", "2");
-    // let bindings and macros
+    // let bindings, and a macro's parameters
     assert_frame_eval("(let ((_ 1) (_ 2) (x 3)) x)", "3");
     assert_frame_eval("(begin (define-macro m (lambda (_ x) x)) (m (undefined-thing) 5))", "5");
 }
@@ -5551,13 +5555,13 @@ START_TEST(test_macro_apply_panics)
         "macros are expanded at compile time, not applied at run time");
     // The example from #120, and the other ways to get a macro as a value
     ck_assert_panics(&in.gc, in.global, "(apply let '(((a 1)) a))",
-        "apply: `let` is a macro, which can only be called by name: "
+        "apply: `let` is a special form, which can only be called by name: "
         "macros are expanded at compile time, not applied at run time");
     ck_assert_panics(&in.gc, in.global, "(apply if '(false 1 2))",
         "apply: `if` is a special form, which can only be called by name: "
         "macros are expanded at compile time, not applied at run time");
     ck_assert_panics(&in.gc, in.global, "((if true let let) ((a 1)) a)",
-        "`let` is a macro, which can only be called by name: "
+        "`let` is a special form, which can only be called by name: "
         "macros are expanded at compile time, not applied at run time");
     ck_assert_panics(&in.gc, in.global, "((if true twice twice) 3)",
         "`twice` is a macro, which can only be called by name: "
@@ -5933,7 +5937,7 @@ Suite *eval_suite(void)
     tcase_add_test(tc_core, test_match_value_patterns);
     tcase_add_test(tc_core, test_eq_structural_lists);
     tcase_add_test(tc_core, test_macroexpand_1_user_macro);
-    tcase_add_test(tc_core, test_macroexpand_1_let);
+    tcase_add_test(tc_core, test_macroexpand_leaves_let_alone);
     tcase_add_test(tc_core, test_macroexpand_does_not_evaluate);
     tcase_add_test(tc_core, test_macroexpand_1_leaves_non_macro_forms);
     tcase_add_test(tc_core, test_macroexpand_repeats_at_head);

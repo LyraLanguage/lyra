@@ -40,6 +40,6 @@ libFuzzer writes the smallest input that still fails to `minimized-from-*` in th
 - **Never hard-code a value's width**: use `LyraInt`, `LyraFloat`, `sizeof` and `lyra_strtofloat` (`fuzz_support.h`), which follow `Value`'s fields. A literal `4` would still compile after a width change and turn every float input into a false crash.
 - **Write each model from the decided rules, not from the parser**, as `fuzz_number.c` does, or the model can't disagree with the code it checks. When a reader rule changes, change the model in the same PR.
 - **Free everything per input** (`gc_free_all`): state carried between inputs makes failures unreproducible and shows up as leaks.
-- **`detect_stack_use_after_return` stays off** (`fuzz_support.h`): ASan's fake stack would put locals off the real stack, and the stack guard would switch itself off.
+- **`detect_stack_use_after_return` stays on** (clang's default on Linux), so a use of a returned function's local is caught. Locals then live on ASan's fake stack, so a local's address says nothing about the stack (`STACK_POSITION`, panic/stack_guard.h).
 - **Keep committed seeds small**: a few short files that each reach a different part of the grammar. libFuzzer grows the corpus itself. `fuzz/corpus/.gitattributes` keeps their bytes exact (CRLF, lone CR, NUL).
 - **Don't use libFuzzer's `-fork`** with clang 23: its parent process segfaults in `GlobalEnv::secondsSinceProcessStartUp` before fuzzing anything, which is why `run.sh` has its own restart loop.

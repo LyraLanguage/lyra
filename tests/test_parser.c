@@ -1,5 +1,6 @@
 #include <check.h>
 #include <float.h>
+#include <locale.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -665,7 +666,7 @@ START_TEST(test_parse_out_of_stack_is_too_deep)
     for (size_t i = 0; i < sizeof texts / sizeof texts[0]; i++) {
         uintptr_t saved = exec_context_current()->stack_guard_limit;
         char probe;
-        exec_context_current()->stack_guard_limit = (uintptr_t)&probe + 4096;
+        exec_context_current()->stack_guard_limit = STACK_POSITION(probe) + 4096;
         parse_source_init(&src, texts[i], strlen(texts[i]));
         ParseStatus status = next_status(&gc, &src);
         exec_context_current()->stack_guard_limit = saved;
@@ -1208,6 +1209,53 @@ START_TEST(test_symbol_name_is_bare)
 }
 END_TEST
 
+// ---- The C locale never matters (#386) ----
+
+// Set a locale that writes 3,14. The name differs by platform, and a Linux
+// machine may have none installed.
+static bool set_decimal_comma_locale(void) {
+    static const char *const NAMES[] = {
+        "German_Germany.1252", "de_DE.ISO-8859-1", "de_DE.UTF-8", "de_DE", "fr_FR.UTF-8",
+    };
+    for (size_t i = 0; i < sizeof NAMES / sizeof NAMES[0]; i++) {
+        if (setlocale(LC_ALL, NAMES[i]) && strcmp(localeconv()->decimal_point, ",") == 0) return true;
+    }
+    return false;
+}
+
+static void restore_locale(void) {
+    setlocale(LC_ALL, "C");
+}
+
+START_TEST(test_reader_and_repr_ignore_the_locale)
+{
+    if (!set_decimal_comma_locale()) {
+        printf("test_reader_and_repr_ignore_the_locale: skipped, no decimal-comma locale here\n");
+        return;
+    }
+    GC gc;
+    gc_init(&gc);
+    Value *v = parse(&gc, "3.14");
+    ck_assert(v != NULL && v->type == TYPE_FLOAT && v->data.as_float == 3.14);
+    ck_assert_str_eq(utstring_body(repr(&gc, v)), "3.14");
+    v = parse(&gc, "-2.5e-7");
+    ck_assert(v != NULL);
+    ck_assert_str_eq(utstring_body(repr(&gc, v)), "-2.5e-7");
+
+    // UTF-8 "xày": its last byte of "à", 0xA0, is a space in code page 1252.
+    v = parse(&gc, "x\xC3\xA0y");
+    ck_assert(v != NULL && v->type == TYPE_SYMBOL);
+    ck_assert_str_eq(utstring_body(v->data.as_symbol), "x\xC3\xA0y");
+    // Above ASCII, no byte ends a symbol, and none is a letter after `<`.
+    for (int c = 0x80; c < 0x100; c++) {
+        char inside[] = {'a', (char)c, 'b'}, angle[] = {'<', (char)c};
+        ck_assert_msg(reader_symbol_name_is_bare(inside, 3), "byte %02x ends a symbol", c);
+        ck_assert_msg(reader_symbol_name_is_bare(angle, 2), "byte %02x is a letter", c);
+    }
+    gc_free_all(&gc);
+}
+END_TEST
+
 Suite *parser_suite(void)
 {
     Suite *s;
@@ -1265,10 +1313,15 @@ Suite *parser_suite(void)
 
     suite_add_tcase(s, tc_core);
 
+    TCase *tc_locale = tcase_create("Locale");
+    tcase_add_checked_fixture(tc_locale, NULL, restore_locale);
+    tcase_add_test(tc_locale, test_reader_and_repr_ignore_the_locale);
+    suite_add_tcase(s, tc_locale);
+
     return s;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
     int number_failed;
     Suite *s;
@@ -1277,8 +1330,7 @@ int main(void)
     s = parser_suite();
     sr = srunner_create(s);
 
-    srunner_run_all(sr, CK_NORMAL);
-    number_failed = srunner_ntests_failed(sr);
+    number_failed = run_test_tier(sr, argc, argv);
     srunner_free(sr);
 
     return (number_failed == 0) ? EXIT_SUCCESS : EXIT_FAILURE;
