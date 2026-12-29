@@ -72,6 +72,8 @@
 #define KEY_TRACKED "%\0module-tracked"
 // Followed by a name's key: where a tracked top level first defined it
 #define KEY_DEFINED "%\0module-defined:"
+// The prelude's names the file's code mentions so far, latest first
+#define KEY_MENTIONED "%\0module-mentioned"
 #define HIDDEN(key) key, sizeof(key) - 1
 
 // The libraries a bare symbol names live in this directory, beside the
@@ -881,6 +883,41 @@ Closure *module_new_context(GC *gc, Closure *closure) {
     return make_definitions_frame(gc, root_of(closure));
 }
 
+// Panic if code above the macro call that defines `name` in `defs`, a marked
+// top level, mentions the prelude's `name`.
+static void reject_mentioned(GC *gc, Closure *defs, Value *name) {
+    Value *mentions = get_hidden(gc, defs, HIDDEN(KEY_MENTIONED));
+    if (mentions == NULL) return;
+    Value *first = NULL;
+    for (; !is_nil(mentions); mentions = list_tail(mentions)) {
+        if (symbol_eq(list_head(mentions), name)) first = list_head(mentions);
+    }
+    if (first == NULL) return;
+    char where[300];
+    srcpos_format_first(where, sizeof where, first);
+    if (name->pos != 0) srcpos_current = srcpos_of(name);
+    lyra_panic("`%s` is defined by a macro here, but code above already uses the built-in one%s: "
+               "move this definition above it",
+               utstring_body(name->data.as_symbol), where);
+}
+
+void module_note_mentions(GC *gc, Closure *defs, Value *names) {
+    if (names == NULL || is_nil(names)) return;
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, defs);
+    GC_ROOT(gc, names);
+    if (get_hidden(gc, defs, HIDDEN(KEY_TRACKED)) != NULL) {
+        Value *earlier = get_hidden(gc, defs, HIDDEN(KEY_MENTIONED));
+        if (earlier != NULL) {
+            Value *end = names;
+            while (!is_nil(list_tail(end))) end = list_tail(end);
+            end->data.as_cons->cdr = earlier;
+        }
+        set_hidden(gc, defs, HIDDEN(KEY_MENTIONED), names);
+    }
+    gc_root_restore(gc, roots);
+}
+
 // Declare `name`, which a form of `defs`' file defines. A name that nothing
 // can define is left for that form to report when it is reached. `marked`:
 // `defs` is known to be marked (module_track_definitions). If not, that is
@@ -888,7 +925,10 @@ Closure *module_new_context(GC *gc, Closure *closure) {
 static void declare_name(GC *gc, Closure *defs, Value *name, bool marked) {
     if (name->type != TYPE_SYMBOL || is_throwaway_param(name) || is_special_form_name(name)) return;
     if (find_binding_closure(defs, name->data.as_symbol) == defs) return;
-    if (!marked && get_hidden(gc, defs, HIDDEN(KEY_TRACKED)) == NULL) return;
+    if (!marked) {
+        if (get_hidden(gc, defs, HIDDEN(KEY_TRACKED)) == NULL) return;
+        reject_mentioned(gc, defs, name);  // not visible until now
+    }
     set_var(gc, defs, name->data.as_symbol, UNINITIALIZED);
 }
 
@@ -958,13 +998,8 @@ void module_note_definition(GC *gc, Closure *defs, Value *name) {
     utstring_bincpy(key, utstring_body(name_key), utstring_len(name_key));
     Value *first = get_own_var(defs, key);
     if (first != NULL) {
-        char where[300] = "";
-        SrcLoc first_at = srcpos_of(first);
-        if (first_at.pos != 0) {
-            char at[256];
-            srcpos_format_where(at, sizeof at, first_at);
-            snprintf(where, sizeof where, " (first at %s)", at);
-        }
+        char where[300];
+        srcpos_format_first(where, sizeof where, first);
         SrcLoc again_at = srcpos_of(name);
         if (again_at.pos != 0) srcpos_current = again_at;
         // utstring_body stops at an uninterned name's NUL: the print name

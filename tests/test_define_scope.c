@@ -633,6 +633,74 @@ START_TEST(test_file_macro_made_definitions)
 }
 END_TEST
 
+// A macro call can't define a built-in's name that code above it mentions:
+// that code was expanded, and perhaps ran, when the name meant the built-in.
+START_TEST(test_macro_defines_a_mentioned_name)
+{
+#define DEF "(define-macro def (lambda (n v) `(define ,n ,v)))\n"
+#define MENTIONED(name, where) \
+    "`" name "` is defined by a macro here, but code above already uses the built-in one (first at " where "): " \
+    "move this definition above it"
+    // Reported at the name in the call, with the first of the mentions
+    assert_file_panics(DEF "(define a (reverse '(1 2)))\n(reverse a)\n(def reverse 1)",
+                       MENTIONED("reverse", "line 2, column 12"), "  at line 4, column 6");
+    // Also in a function that only runs afterwards (the example on the issue)
+    assert_file_panics(DEF "(fn f () (reverse '(1 2)))\n(def reverse (lambda (l) 42))\n(f)",
+                       MENTIONED("reverse", "line 2, column 11"), NULL);
+    // Mentions that aren't a call's head
+    static const char *const mentions[] = {
+        "(map reverse nil)", "(define a (dict ('k reverse)))", "(if true 1 reverse)", "(let ((a reverse)) 1)",
+        "(define a `(x ,reverse))", "(match 1 (,reverse 1) (_ 2))", "(match 1 (_ reverse))", "(doc 'reverse)",
+        "(define a (lambda () (define b reverse) b))", "(begin 1 (begin reverse))", "reverse",
+        // After the scope of a local of that name
+        "(list (let ((reverse 1)) reverse) reverse)", "(let ((reverse reverse)) 1)"};
+    for (size_t i = 0; i < sizeof mentions / sizeof mentions[0]; i++) {
+        char src[400];
+        snprintf(src, sizeof src, DEF "%s\n(def reverse 1)", mentions[i]);
+        bool panicked;
+        char location[300];
+        const char *got = run_as_file(src, &panicked, location, sizeof location);
+        ck_assert_msg(panicked && strstr(got, "`reverse` is defined by a macro here") != NULL, "%s: %s", src, got);
+    }
+    // One that a macro's expansion makes, one in a transformer, and a macro
+    assert_file_panics(DEF "(define-macro rev (lambda (x) `(reverse ,x)))\n(rev nil)\n(def reverse 1)",
+                       MENTIONED("reverse", "line 2, column 33"), NULL);
+    assert_file_panics("(define-macro def (lambda (n v) (reverse (list v n 'define))))\n(def reverse 1)",
+                       MENTIONED("reverse", "line 1, column 34"), NULL);
+    assert_file_panics(DEF "(fn f () 1)\n(def fn 1)", MENTIONED("fn", "line 2, column 2"), NULL);
+    // Each kind of definition a macro can expand to
+    assert_file_panics("(define-macro def (lambda (n) `(begin nil (define-macro ,n (lambda () 1)))))\n(reverse nil)\n"
+                       "(def reverse)", MENTIONED("reverse", "line 2, column 2"), NULL);
+#undef MENTIONED
+}
+END_TEST
+
+// What isn't a mention of the built-in: a local of that name, quoted data, a
+// name the file defines itself, and any name in code below the call.
+START_TEST(test_macro_defines_a_name_not_mentioned)
+{
+    static const char *const unmentioned[] = {
+        "(fn f (reverse) (reverse 1))", "(let ((reverse 1)) reverse)", "(let (((reverse *r) '(1 2))) reverse)",
+        "(match '(1 2) ((reverse b) reverse))", "((lambda () (define reverse 1) reverse))",
+        // A body's local covers the whole body, also above its `define`
+        "(fn f () (reverse 1) (define reverse car) 1)",
+        "(list 'reverse '(reverse 1))", "(define a `(reverse x))", "(match 'x ('reverse 1) (_ 2))",
+        "(define a \"reverse\")", "(export reverse)"};
+    for (size_t i = 0; i < sizeof unmentioned / sizeof unmentioned[0]; i++) {
+        char src[400];
+        snprintf(src, sizeof src, DEF "%s\n(def reverse 7) (fn g () reverse) (g)", unmentioned[i]);
+        assert_file_repr(src, "7");
+    }
+    // Moving the definition up, as the message says, works
+    assert_file_repr(DEF "(def reverse (lambda (l) 42)) (fn f () (reverse '(1 2))) (f)", "42");
+    // A name the prelude doesn't have can be mentioned above
+    assert_file_repr(DEF "(fn f () later) (def later 3) (f)", "3");
+    // The REPL is exempt
+    assert_fresh_repr(DEF "(define a (reverse '(1 2))) (def reverse 1) (list a reverse)", "((2 1) 1)");
+#undef DEF
+}
+END_TEST
+
 // A definition nothing can make is reported when it is reached, not before.
 START_TEST(test_file_malformed_definitions)
 {
@@ -670,6 +738,19 @@ START_TEST(test_module_definitions_cover_the_module)
     // An import that takes effect where it is
     assert_file_panics("(reverse '(1 2)) (begin (import \"" DIR "/r.lyra\" (reverse)))",
                        "`reverse` is used before its definition" BUILT_IN_HIDDEN, NULL);
+    // An imported macro's definitions, and a macro call that imports
+    write_file(DIR "/d.lyra", "(export def)\n(define-macro def (lambda (n v) `(define ,n ,v)))\n");
+    assert_file_panics("(import \"" DIR "/d.lyra\" (def)) (reverse nil) (def reverse 1)",
+                       "`reverse` is defined by a macro here, but code above already uses the built-in one "
+                       "(first at line 1, column 40): move this definition above it", NULL);
+    assert_file_panics("(define-macro imp (lambda (n) `(import \"" DIR "/r.lyra\" (,n)))) (reverse nil) (imp reverse)",
+                       "`reverse` is defined by a macro here, but code above already uses the built-in one "
+                       "(first at line 1, column 72): move this definition above it", NULL);
+    // Mentions are the file's own: another module's don't count
+    write_file(DIR "/m2.lyra", "(import \"d.lyra\" (def))\n(export y)\n(def reverse 5)\n(define y reverse)\n");
+    assert_file_repr("(reverse nil) (import \"" DIR "/m2.lyra\" (y)) y", "5");
+    remove(DIR "/d.lyra");
+    remove(DIR "/m2.lyra");
     // The REPL itself stays exempt after an import
     Interp in;
     interp_init(&in);
@@ -721,6 +802,8 @@ static Suite *define_scope_suite(void) {
     tcase_add_test(file, test_file_defined_twice);
     tcase_add_test(file, test_file_macros);
     tcase_add_test(file, test_file_macro_made_definitions);
+    tcase_add_test(file, test_macro_defines_a_mentioned_name);
+    tcase_add_test(file, test_macro_defines_a_name_not_mentioned);
     tcase_add_test(file, test_file_malformed_definitions);
     tcase_add_test(file, test_repl_is_exempt);
     tcase_add_test(file, test_module_definitions_cover_the_module);

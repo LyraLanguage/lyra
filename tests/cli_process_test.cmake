@@ -598,6 +598,10 @@ file(WRITE "${WORK}/too-early.lyra" "(print \"start\")\n(print (reverse '(1 2)))
 run("file: a built-in name the file defines later is an error" EXPECT_STATUS 1 EXPECT_OUT "start"
     EXPECT_ERR_CONTAINS "panic: `reverse` is used before its definition: a definition in a file covers the whole file, so the built-in one isn't visible here
   at too-early.lyra:2:9" ARGS too-early.lyra)
+file(WRITE "${WORK}/macro-late.lyra" "(define-macro def (lambda (n v) `(define ,n ,v)))\n(fn f () (reverse '(1 2)))\n(def reverse (lambda (l) 42))\n(print (f))\n")
+run("file: a macro can't define a built-in name that code above uses" EXPECT_STATUS 1 EXPECT_OUT ""
+    EXPECT_ERR_CONTAINS "panic: `reverse` is defined by a macro here, but code above already uses the built-in one (first at macro-late.lyra:2:11): move this definition above it
+  at macro-late.lyra:3:6" ARGS macro-late.lyra)
 run("-c: a definition covers all of the code" EXPECT_STATUS 1 EXPECT_OUT ""
     EXPECT_ERR_CONTAINS "`reverse` is used before its definition" ARGS -c "(print (reverse '(1 2))) (define reverse 1)")
 run("REPL: a built-in name works until it is redefined, also within one entry" EXPECT_STATUS 0

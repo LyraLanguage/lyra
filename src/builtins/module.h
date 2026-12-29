@@ -77,5 +77,12 @@ void module_note_definition(GC *gc, Closure *defs, Value *name);
 void module_declare_file(GC *gc, Closure *defs, Value *forms);
 void module_declare_form(GC *gc, Closure *defs, Value *form);
 
+// The code of a form in `defs` mentions the prelude's names `names` (a fresh
+// list of symbols, latest first, which this takes over). If a macro call
+// further down the file defines one of them, module_declare_form panics:
+// the code above would have used the built-in, and what the call defines
+// couldn't be known (#400, Q1). Does nothing for a top level that isn't marked.
+void module_note_mentions(GC *gc, Closure *defs, Value *names);
+
 // How many modules the program root `program` has loaded (for tests).
 size_t module_loaded_count(GC *gc, Closure *program);

@@ -311,3 +311,12 @@ size_t srcpos_format_location(char *buf, size_t cap) {
     out_chain(&out, srcpos_expanding, "while expanding");
     return out.len;
 }
+
+void srcpos_format_first(char *buf, size_t cap, Value *first) {
+    buf[0] = '\0';
+    SrcLoc loc = srcpos_of(first);
+    if (loc.pos == 0) return;
+    char where[256];
+    srcpos_format_where(where, sizeof where, loc);
+    snprintf(buf, cap, " (first at %s)", where);
+}
