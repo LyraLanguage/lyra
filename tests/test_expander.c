@@ -1,6 +1,6 @@
 // What the macro expander returns, seen from C (expand_expression,
 // src/eval/body.h): it never changes the form it is given, and shares every
-// part it didn't have to change (#355). What programs see of expansion is in
+// part it didn't have to change (#355), and keeps positions. What programs see of expansion is in
 // test_eager_expansion.c.
 #include <check.h>
 #include <stdlib.h>

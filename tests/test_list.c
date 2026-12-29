@@ -1,3 +1,4 @@
+// The list operations of src/types/list.h, called from C.
 #include <check.h>
 #include <stdlib.h>
 #include "types/list.h"

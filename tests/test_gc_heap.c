@@ -1,5 +1,7 @@
-// The GC's heap (src/gc/heap.h): cells and blocks, what happens to memory
-// after a peak, and that a use after free is still caught.
+// The GC's heap (src/gc/heap.h): cells and blocks, closures' tables, what
+// happens to memory after a peak, and that a use after free is still caught
+// (freed objects are poisoned, quarantined, and reported when marked or
+// written).
 #include <check.h>
 #include <signal.h>
 #include <stdio.h>
