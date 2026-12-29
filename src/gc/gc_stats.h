@@ -13,7 +13,7 @@
 // Environment variables, read at startup:
 //   LYRA_GC_GROWTH=F        heap growth factor: after a collection, the next
 //                           one runs when the heap reaches F x the live set
-//                           (default 2, as in gc.c).
+//                           (default 4, as in gc.c).
 //   LYRA_GC_MIN_OBJECTS=M   ...but never below M objects (default 1000).
 //                           These two exist to measure the time/memory
 //                           tradeoff of the threshold policy; they are not a

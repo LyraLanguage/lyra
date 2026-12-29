@@ -6,7 +6,7 @@ Lyra's error model is **panic** for programmer errors and, later, ok/err **resul
 - **It is not a panic:** it can't be caught. `lyra_out_of_memory(doing)` (oom.h) writes `lyra: out of memory <doing>` to stderr and calls `abort`, without allocating. Aborting skips `lyra_exit`'s flush and the `atexit` handlers, the one that restores the Windows console code page included. `print` and `write` flush on every call, so program output isn't lost.
 - **An executable that may run out of memory unattended calls `platform_no_abort_dialog`** ([platform](../platform/README.md)) at startup, as `lyra` does.
 - **utstring, utarray and uthash report through it,** by the hooks oom.h defines. Their macros don't return an error, and their default hooks exit silently. CMake force-includes oom.h ahead of every file that builds against `lyra_core`, so don't include it by hand, and don't include anything from it. A target that uses these libraries without linking `lyra_core` gets the silent defaults.
-- **A file may word one hook more precisely** by `#undef`ing it and calling `lyra_out_of_memory` (gc/gc.c does for its mark stack).
+- **A file may word one hook more precisely** by `#undef`ing it and calling `lyra_out_of_memory`. Code in gc/ calls `gc_abort` instead ([../gc/README.md](../gc/README.md#changing-the-collector)).
 - **Check your own `malloc`s.** Those hooks only cover the libraries.
 
 ## How a panic works

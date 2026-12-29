@@ -99,7 +99,7 @@ static void tally_add(Tally *t, uint64_t bytes) {
 size_t gc_stats_threshold(size_t live, size_t ordinary) {
     init();
     if (!st.growth && !st.min_objects) return ordinary;
-    double growth = st.growth > 0 ? st.growth : 2.0;
+    double growth = st.growth > 0 ? st.growth : 4.0;
     size_t min_objects = st.min_objects ? (size_t)st.min_objects : 1000;
     size_t next = (size_t)((double)live * growth);
     return next < min_objects ? min_objects : next;
