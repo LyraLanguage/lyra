@@ -7,7 +7,7 @@ Every project `#include` is written relative to `src/` (`#include "gc/gc.h"`), i
 
 - **[src/types/](src/types/README.md):** `Value` and every type, equality (`values_equal`), the dict/set trie (CHAMP), hashing (SipHash and what each type feeds it), and printing (`repr`). Read it before adding a type or changing equality, hashing or printing.
 - **[src/gc/](src/gc/README.md):** the mark-and-sweep collector, its shadow-stack roots and stress mode, and the optional GC statistics. Its rooting rule applies to all C code that allocates.
-- **[src/panic/](src/panic/README.md):** panics (`setjmp`/`longjmp` to a C handler) and the stack guard that turns C stack exhaustion into a panic.
+- **[src/panic/](src/panic/README.md):** panics (`setjmp`/`longjmp` to a C handler), the stack guard that turns C stack exhaustion into a panic, and running out of memory.
 - **[src/reader/](src/reader/README.md):** the lexer and parser: byte input with positions, parse statuses, diagnostics, and the syntax the reader accepts.
 - **[src/eval/](src/eval/README.md):** the evaluator (`run`, a trampoline for proper tail calls), argument binding, eager macro expansion (each top-level form expanded completely before it runs), quasiquote, closure frames, and bodies and top-level forms (static block scope for `define`).
 - **[src/builtins/](src/builtins/README.md):** the intrinsics and the prelude, including the module system and evaluation contexts (`%eval`).
@@ -25,7 +25,7 @@ Every project `#include` is written relative to `src/` (`#include "gc/gc.h"`), i
 - **Global C names are prefixed**, because `windows.h` defines many short ones ([platform](src/platform/README.md#rules)).
 
 ## Build
-CMake is the only build system. `CMakeLists.txt` globs every `.c` under `src/` (`GLOB_RECURSE ... CONFIGURE_DEPENDS`) into the `lyra_core` library, which the `lyra` executable (`src/cli/main.c`), the tests and `lyra_bench` link against, so a new source file needs no list edit. Tests under `tests/` are discovered the same way. Configure out of source (`cmake -S . -B build`); a guard rejects an in-source configure, but CMake leaves a stray `CMakeCache.txt`/`CMakeFiles/` before it fails, so delete those if it happens.
+CMake is the only build system. `CMakeLists.txt` globs every `.c` under `src/` (`GLOB_RECURSE ... CONFIGURE_DEPENDS`) into the `lyra_core` library, which the `lyra` executable (`src/cli/main.c`), the tests and `lyra_bench` link against, so a new source file needs no list edit. Tests under `tests/` are discovered the same way. Every file that builds against `lyra_core` is compiled with `src/panic/oom.h` force-included ([panic](src/panic/README.md#out-of-memory)). Configure out of source (`cmake -S . -B build`); a guard rejects an in-source configure, but CMake leaves a stray `CMakeCache.txt`/`CMakeFiles/` before it fails, so delete those if it happens.
 
 Options, each best in its own build directory: `-DLYRA_HEAVY_TESTS=ON` (register the heavy test tier), `-DLYRA_GC_STRESS=ON` (collect on every allocation; see [gc](src/gc/README.md#checking-your-work)), `-DLYRA_GC_STATS=ON` (GC measurement), `-DLYRA_SANITIZE=undefined,address` (sanitizers, GCC/Clang only; see Testing), `-DLYRA_FUZZ=ON` (the libFuzzer targets in `fuzz/`, clang only, already ASan and UBSan, so not with `LYRA_SANITIZE`; see [fuzz](fuzz/README.md)), `-DCMAKE_BUILD_TYPE=Release`, and the `DEBUG_*` trace flags listed in [eval](src/eval/README.md#debug-output).
 
@@ -35,7 +35,7 @@ Options, each best in its own build directory: `-DLYRA_HEAVY_TESTS=ON` (register
 - **A stalled MSVC build:** when two worktrees build at once, a `cl.exe` has been seen to sit idle for ten minutes (perhaps contention over `mspdbsrv.exe`). Kill it and rebuild before debugging anything else.
 
 ## Testing
-`ctest --test-dir build -C Debug` runs the default tier. The unit tests use [Check](https://libcheck.github.io/check/), one binary per `tests/test_*.c`; `tests/cli_process_test.cmake` runs the real executable.
+`ctest --test-dir build -C Debug` runs the default tier. The unit tests use [Check](https://libcheck.github.io/check/), one binary per `tests/test_*.c`; `tests/cli_process_test.cmake` runs the real executable, and `tests/oom/` fails allocations inside utstring, utarray and uthash in a process of their own.
 
 - **Keep the default tier fast** (about 5 s in a Windows Debug build): every agent runs it several times per task. Put slow stress tests in the heavy tier: a TCase tagged `TEST_TIER_HEAVY`. Each binary with one calls `run_test_tier` from `main` ([tests/test_support.h](tests/test_support.h)): no arguments runs the untagged TCases, `--heavy` the tagged ones. CMake registers a `<name>_heavy` ctest entry, labelled `heavy`, for any test source mentioning `TEST_TIER_HEAVY`, but only with `-DLYRA_HEAVY_TESTS=ON`. Run one tier with `ctest -L heavy` or `ctest -LE heavy`.
 - **"Deeper than the stack" tests size themselves from the real stack** with `depth_to_exhaust_stack()` (the stack left divided by 16 bytes, the smallest possible frame) instead of fixed depths, so they stay fast on Linux's 8 MiB stack and still trip the guard on Windows' 1 MiB. Their assertions fail if the depth is too small to trip it.
