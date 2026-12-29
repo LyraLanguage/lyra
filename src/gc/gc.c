@@ -24,6 +24,9 @@ _Static_assert(sizeof(Value) == 16, "Value must stay 16 bytes on 64-bit targets 
 #define utarray_oom() gc_abort("lyra: out of memory growing the GC mark stack")
 
 #define GC_INITIAL_THRESHOLD 1000
+// Collect again when the heap reaches this many times the live objects: more
+// means fewer collections and a higher peak (measured in #411).
+#define GC_GROWTH 4
 #define GC_INITIAL_ROOTS 64
 #define GC_INITIAL_TABLES 64
 
@@ -405,7 +408,7 @@ void gc_collect(GC *gc, Closure *root_closure) {
 #endif
 
     // Adjust threshold for next collection
-    gc->max_objects = gc->num_objects * 2;
+    gc->max_objects = gc->num_objects * GC_GROWTH;
     if (gc->max_objects < GC_INITIAL_THRESHOLD) {
         gc->max_objects = GC_INITIAL_THRESHOLD;
     }

@@ -51,7 +51,7 @@ time, the largest pause, the live set, and survival by age.
 
 Collections are the real, precise ones (the shadow-stack roots from #60), run
 from `gc_maybe_collect` during evaluation. By default they happen at the
-ordinary threshold (2x the last live set). With `LYRA_GC_PROBE_EVERY=N` the
+ordinary threshold (4x the last live set). With `LYRA_GC_PROBE_EVERY=N` the
 instrumented build collects every N allocations instead, which simulates a
 nursery of N objects: what survives to the next collection is what a minor GC
 would copy.
@@ -63,9 +63,9 @@ time and peak memory from a plain build, or turn the walk off with
 
 `LYRA_GC_GROWTH=F` and `LYRA_GC_MIN_OBJECTS=M` replace the threshold policy.
 The next collection runs when the heap reaches max(F x live objects, M); gc.c's
-own policy is F = 2, M = 1,000. They exist only in the instrumented build, to
-measure the time/memory tradeoff. They are not a user-facing knob, and whether
-there should be one is an open question on #62.
+own policy is F = 4, M = 1,000. They exist only in the instrumented build, to
+measure the time/memory tradeoff. They are not a user-facing knob: one is to
+be added only if a low-memory program ever needs a factor of 2 (#411).
 
 ## Running
 

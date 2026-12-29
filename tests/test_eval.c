@@ -4905,9 +4905,9 @@ static void assert_tail_loop(const char *definition, const char *call_fmt, int n
 }
 
 // A long tail loop runs in bounded memory: the GC collects during the loop,
-// and the heap never grows much past twice what is live. Without collection
-// during evaluation, each iteration's closure, variables and argument list
-// accumulate (millions of objects for these loops).
+// and the heap never grows much past four times what is live (GC_GROWTH).
+// Without collection during evaluation, each iteration's closure, variables and
+// argument list accumulate (millions of objects for these loops).
 static void assert_loop_memory_bounded(const char *definition, const char *call_fmt, int n) {
     TailInterp in;
     tail_interp_init(&in);
@@ -4924,9 +4924,9 @@ static void assert_loop_memory_bounded(const char *definition, const char *call_
     ck_assert_int_eq(result->type, TYPE_INT);
     ck_assert_int_eq(result->data.as_int, n);
 
-    // The threshold is twice the live heap (at least 1000 objects), and a
+    // The threshold is four times the live heap (at least 1000 objects), and a
     // simple loop keeps only a handful of objects live beyond the baseline.
-    ck_assert_uint_lt(in.gc.peak_objects, 2 * baseline + 1000);
+    ck_assert_uint_lt(in.gc.peak_objects, 4 * baseline + 1000);
     ck_assert_uint_gt(in.gc.collections, collections_before);
     gc_free_all(&in.gc);
 }
