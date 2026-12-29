@@ -2,10 +2,18 @@ name: CI
 
 on:
   pull_request:
+  # The merge queue tests each entry on a temporary branch, main plus the PRs
+  # ahead of it plus this one. Without this trigger the required checks never
+  # report there and nothing can merge.
+  merge_group:
+    types: [checks_requested]
   push:
     branches: [main]
   workflow_dispatch:
 
+# A merge queue entry's ref names its PR and the commit it builds on
+# (refs/heads/gh-readonly-queue/main/pr-N-<sha>), so entries never share a
+# group and can't cancel each other.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -40,8 +48,8 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           CHANGED: ${{ github.event.pull_request.changed_files }}
         run: |
-          # Fail open: any doubt means "true". Pushes to main and manual runs
-          # always build.
+          # Fail open: any doubt means "true". Pushes to main, merge queue
+          # entries and manual runs always build.
           if [ "$EVENT" != "pull_request" ]; then
             echo "c=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
