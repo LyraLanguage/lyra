@@ -9,8 +9,12 @@ coordinator handles the events and starts it again. Events:
   - submitted reviews on open PRs
   - newly opened issues and PRs
   - merged PRs, PRs closed without merging, and closed issues
+  - open PRs that the merge queue dropped, with GitHub's reason
+    (failed_checks, for example)
 
-Anything authored by a bot account (including our own App) is ignored.
+Anything authored by a bot account (including our own App) is ignored, except
+merges and queue drops: a PR merges some time after it is queued, so the
+coordinator hears of its own merges here too, marked "[bot]".
 Events by the owner (Ysanne, LYRA_OWNER) print as they are. Events by anyone
 else, comments, reviews, new issues and closes or merges alike, start with
 that person's role on the repo, e.g. "[write]" or "[read]" (role_name from
@@ -54,11 +58,20 @@ import sys
 import time
 from datetime import datetime, timedelta, timezone
 
+sys.dont_write_bytecode = True  # no __pycache__ in .claude/bin
+from lyra_github import graphql  # noqa: E402
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 OVERLAP = timedelta(seconds=30)  # re-query a little history; `seen` dedupes it
 SEEN_LIMIT = 2000
 SNIPPET = 160
 FAILURE_LIMIT = 5
+# One request a poll: the latest time each open PR left the merge queue.
+QUEUE_DROPS = """query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {
+  pullRequests(states: OPEN, first: 100, orderBy: {field: UPDATED_AT, direction: DESC}) { nodes {
+    number title url
+    timelineItems(last: 1, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) { nodes {
+      ... on RemovedFromMergeQueueEvent { id createdAt reason } } } } } } }"""
 ROLES = {}  # login -> role_name, for the poller's lifetime
 
 
@@ -154,8 +167,22 @@ def number_from_url(url):
     return url.rstrip("/").rsplit("/", 1)[-1] if url else "?"
 
 
+def queue_drops(repo, since):
+    """Yield an event for each open PR that the merge queue dropped since `since`."""
+    org, name = repo.split("/", 1)
+    data = graphql(QUEUE_DROPS, owner=org, name=name)
+    for pr in data["repository"]["pullRequests"]["nodes"]:
+        for e in pr["timelineItems"]["nodes"]:
+            # A merge also removes the PR from the queue, moments before it shows as merged.
+            if e["reason"] == "merged" or parse_ts(e["createdAt"]) < since:
+                continue
+            yield (f"mq:{e['id']}", e["createdAt"],
+                   f"[#{pr['number']} PR dropped from the merge queue: {e['reason'] or 'no reason given'}] "
+                   f"{pr['title']} {pr['url']}")
+
+
 def collect(repo, owner, since):
-    """Yield (key, timestamp, line) for every event by a person updated since `since`."""
+    """Yield (key, timestamp, line) for every event since `since` that the coordinator should see."""
     s = fmt_ts(since)
 
     for c in gh_api(f"repos/{repo}/issues/comments?since={s}&sort=updated&per_page=100"):
@@ -186,15 +213,19 @@ def collect(repo, owner, since):
         if i.get("closed_at") and parse_ts(i["closed_at"]) >= since:
             # The list endpoint doesn't say who closed it; one extra call per closure.
             closer = gh_api(f"repos/{repo}/issues/{i['number']}").get("closed_by") or {}
-            if closer.get("type") == "Bot":
-                continue
             merged = (i.get("pull_request") or {}).get("merged_at")
+            by_bot = closer.get("type") == "Bot"
+            if by_bot and not merged:
+                continue
+            who = "[bot] " if by_bot else mark(repo, closer.get("login"), owner)
             what = "merged" if merged else ("closed unmerged" if kind == "PR" else "closed")
             reason = f" ({i['state_reason']})" if kind == "issue" and i.get("state_reason") else ""
             yield (f"closed:{i['id']}:{i['closed_at']}", i["closed_at"],
-                   f"{mark(repo, closer.get('login'), owner)}[#{i['number']} {kind} {what}{reason}] "
+                   f"{who}[#{i['number']} {kind} {what}{reason}] "
                    f"by {closer.get('login', '?')}: "
                    f"{i['title']} {i['html_url']}")
+
+    yield from queue_drops(repo, since)
 
     # Reviews have no repo-wide endpoint, so check each open PR.
     for pr in gh_api(f"repos/{repo}/pulls?state=open&per_page=100"):

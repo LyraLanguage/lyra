@@ -752,6 +752,7 @@ Value *intrinsic_import(GC *gc, Closure *closure, Value *args) {
         }
         Value *name = list_head(rest);
         reject_literal_binding(name);  // import binds each name (#93)
+        reject_special_form_binding(name);
         if (name->type != TYPE_SYMBOL) {
             lyra_panic("import expects symbols to import, but got %s", utstring_body(repr(gc, name)));
         }
@@ -810,6 +811,7 @@ Value *intrinsic_export(GC *gc, Closure *closure, Value *args) {
     for (Value *rest = args; !is_nil(rest); rest = list_tail(rest)) {
         Value *name = list_head(rest);
         reject_literal_binding(name);  // nothing can define it, so say why (#93)
+        reject_special_form_binding(name);
         if (name->type != TYPE_SYMBOL) {
             lyra_panic("export expects symbols, but got %s", utstring_body(repr(gc, name)));
         }

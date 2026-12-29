@@ -2,6 +2,7 @@
 #include "eval/call.h"
 #include "eval/closure.h"
 #include "eval/body.h"
+#include "builtins/intrinsics.h"
 #include "types/list.h"
 #include "types/symbol.h"
 #include <stdio.h>
@@ -18,9 +19,6 @@
 #else
 #define DEBUG_QQ_PRINT(...) ((void)0)
 #endif
-
-// Forward declaration
-Value *eval_quasiquote(GC *gc, Closure *closure, Value *expr);
 
 // Whether the argument expression `arg` is a spread, `*xs` (#295). The type
 // test comes first and inline: it is made for every argument of every call.
@@ -313,7 +311,7 @@ Value *eval_quasiquote(GC *gc, Closure *closure, Value *expr) {
 // Every tail position replaces the state and loops instead of recursing.
 // Applying a derived function evaluates all but the last body form and
 // continues with the last one in the new closure. A derived macro's expansion
-// is continued with in the caller's closure. Intrinsic special forms (`if`,
+// is continued with in the caller's closure. Intrinsic special forms (`let`, `if`,
 // `begin`, `and`, `or`, `match`, `apply`) hand their tail position back by returning
 // `eval_tail(...)` / `apply_tail(...)`, which park the next state in
 // `pending` and return the TAIL_CALL marker. Only `run` ever sees the marker:
@@ -538,23 +536,13 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
             Value *value;
             bool head_is_local = false;  // a symbol head bound by a local (set_local)
             if (head->type == TYPE_SYMBOL) {
-                // Special form: quote
+                // `quote` and `quasiquote` skip the lookup: nothing can
+                // rebind them (#399)
                 if (symbol_is(head, "quote")) {
-                    if (list_length(expr) != 2) {
-                        lyra_panic("quote expects exactly 1 argument, but got %d", list_length(expr) - 1);
-                    }
-                    // Just return the first argument unevaluated
-                    RUN_RETURN(list_index(expr, 1));
+                    RUN_RETURN(intrinsic_quote(gc, closure, list_tail(expr)));
                 }
-
-                // Special form: quasiquote
                 if (symbol_is(head, "quasiquote")) {
-                    if (list_length(expr) != 2) {
-                        lyra_panic("quasiquote expects exactly 1 argument, but got %d",
-                                   list_length(expr) - 1);
-                    }
-                    Value *template = list_index(expr, 1);
-                    RUN_RETURN(eval_quasiquote(gc, closure, template));
+                    RUN_RETURN(intrinsic_quasiquote(gc, closure, list_tail(expr)));
                 }
 
                 // Normal function/macro lookup
@@ -564,14 +552,6 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
                     panic_used_before_definition(closure, head);
                 }
                 if (value == NULL) {
-                    // Only reached when nothing is bound to the name, so a user
-                    // definition of `unquote` still works as a function
-                    if (symbol_is(head, "unquote")) {
-                        lyra_panic("unquote (,) used outside a quasiquote template");
-                    }
-                    if (symbol_is(head, "unquote-splicing")) {
-                        lyra_panic("unquote-splicing (,@) used outside a quasiquote template");
-                    }
                     if (reader_is_spread(expr)) {
                         // A spread evaluated as an expression: it is not a
                         // function call's argument (#295), e.g. `(define x *xs)`

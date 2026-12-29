@@ -112,7 +112,7 @@ Asking what type a value is. Each takes one value and returns [`true`](logic.md#
 (is-macro x)
 ```
 
-[`true`](logic.md#true) if `x` is a macro defined in Lyra, such as [`let`](definitions.md#let). Special forms like [`if`](definitions.md#if) are not macros: see [`is-special-form`](#is-special-form).
+[`true`](logic.md#true) if `x` is a macro defined in Lyra, such as [`fn`](definitions.md#fn). Special forms like [`if`](definitions.md#if) are not macros: see [`is-special-form`](#is-special-form).
 
 <a id="is-special-form"></a>
 

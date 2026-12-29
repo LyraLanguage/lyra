@@ -20,4 +20,7 @@ Value *apply_tail(Closure *closure, Callable *callable, Value *args);
 // and request the last one with eval_tail. An empty body is nil.
 Value *eval_body_tail(GC *gc, Closure *closure, Value *body);
 
+// Fill in the template of a `(quasiquote template)` form.
+Value *eval_quasiquote(GC *gc, Closure *closure, Value *expr);
+
 Value *eval(GC *gc, Closure *closure, char *lyra);

@@ -1,12 +1,15 @@
-"""Merge an agent PR the way .claude/README.md ("Review tiers and merging") says, then tidy up.
+"""Put an agent PR in the merge queue as .claude/README.md ("Review tiers and merging") says, and tidy up after merges.
 
   merge.py N --sha REVIEWED [--allow-tier specified|design]
-             [--no-check-merge-trees] [--ignore-under-review] [--dry-run]
+             [--overlap-ok PR] [--no-check-merge-trees] [--ignore-under-review] [--dry-run]
   merge.py N --after-merge [--dry-run]
 
 It refuses, listing every reason at once, unless:
   - the PR is open, against main, and not a draft;
-  - every CI check on the head has passed and mergeStateStatus is CLEAN;
+  - every CI check on the head has passed, and GitHub reports nothing else in
+    the way (mergeStateStatus CLEAN, or BEHIND: the queue tests the PR on top
+    of main, so its branch needn't contain main's tip);
+  - main has a merge queue and the PR isn't in it yet;
   - it is labelled `tier: mechanical` (or a tier named by --allow-tier, for a
     PR Ysanne has approved);
   - it does not carry the `under-review` label, which a reviewer sets while a
@@ -21,25 +24,34 @@ It refuses, listing every reason at once, unless:
     merges automatically: a conflict resolution or an extra edit fails,
     whoever committed it (#198 Q3). This needs git 2.38 or later; an older
     git is a refusal, never a silent pass. --no-check-merge-trees skips it,
-    with a warning: only for a merge someone has reviewed by other means.
+    with a warning: only for a merge someone has reviewed by other means;
+  - no PR that changes the same files has merged since REVIEWED, is
+    `ready-to-merge` or is in the queue. Those need an interaction re-check
+    (.claude/README.md, "The merge queue"), which is a judgment: do it, or
+    decide it isn't needed, then name the PR with --overlap-ok (repeatable,
+    for this run only). Sharing only ARCHITECTURE.md is noted, not refused.
 It warns, without refusing, when no reviewer review on the PR is on REVIEWED
-or names it. The interaction re-check (.claude/README.md, "Keeping PRs
-current") is a judgment, so it is not done here: do it, or decide to skip
-it, first.
+or names it, and notes the other open PRs that change the same files.
 
-Then it merges with a merge commit pinned to the head it checked
-(`gh pr merge N --merge --match-head-commit <head>`, so GitHub refuses if the
-head moved meanwhile), and does the after-merge steps:
-  - `gh pr update-branch` on every other open PR, reporting each result, then
-    naming the PRs with conflicts, which need an integrator (fork PRs aren't
-    named);
+Then it queues the PR, pinned to the head it checked (the enqueuePullRequest
+mutation with expectedHeadOid, so GitHub refuses if the head moved meanwhile).
+`gh pr merge` isn't used because it turns on auto-merge when the PR can't be
+queued yet, where the mutation fails and says why. The PR merges later, if CI
+passes on the queue's combination; poll_github.py reports the merge, or that
+the queue dropped the PR.
+
+--after-merge is for a PR that has merged, whoever queued it:
+  - names the open PRs that now conflict with main, which need an integrator,
+    and those that change the same files as this one, which need an
+    interaction re-check (it changes none of them; fork PRs are Ysanne's and
+    are only listed as skipped);
   - removes the `under-review` and `ready-to-merge` labels from the PR;
   - moves the PR's board item to Done (adding it if missing), and the items
     of the issues it closes, where they're on the board.
 
---after-merge does only those after-merge steps, for a PR already merged by
-someone else (Ysanne). --dry-run checks everything and prints the plan
-without changing anything.
+--dry-run checks everything and prints the plan without changing anything. It
+passes a specified or design PR that has everything but Ysanne's approval, so
+run it before marking a PR `ready-to-merge`.
 
 git runs in the clone this script lives in (whatever the cwd), whose
 `origin` must be LYRA_REPO on GitHub.
@@ -52,14 +64,23 @@ import sys
 
 sys.dont_write_bytecode = True  # no __pycache__ in .claude/bin
 from board import Board
-from lyra_github import GhError, REPO, api_list, gh, gh_json, refresh_token, repo_root, run, setup_stdout
+from lyra_github import GhError, REPO, api_list, gh, gh_json, graphql, refresh_token, repo_root, run, setup_stdout
 
 GREEN = {"SUCCESS", "NEUTRAL", "SKIPPED"}
 UNDER_REVIEW = "under-review"
+ROUTINE_OVERLAP = ["ARCHITECTURE.md"]  # most PRs edit a line of it, rarely the same one
 STALE_AFTER_MERGE = ("under-review", "ready-to-merge")
 TIERS = ("mechanical", "specified", "design")
-PR_FIELDS = ("number,title,url,state,isDraft,baseRefName,headRefOid,mergeStateStatus,"
+PR_FIELDS = ("id,number,title,url,state,isDraft,baseRefName,headRefOid,mergeStateStatus,"
              "labels,statusCheckRollup,closingIssuesReferences")
+QUEUE_STATE = """query($id: ID!) { node(id: $id) { ... on PullRequest {
+  isInMergeQueue isMergeQueueEnabled } } }"""
+OPEN_PRS = """query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {
+  pullRequests(states: OPEN, first: 100) { nodes {
+    number headRefOid isCrossRepository isInMergeQueue labels(first: 50) { nodes { name } } } } } }"""
+ENQUEUE = """mutation($id: ID!, $head: GitObjectID!) {
+  enqueuePullRequest(input: {pullRequestId: $id, expectedHeadOid: $head}) {
+    mergeQueueEntry { position } } }"""
 HEX = re.compile(r"\b[0-9a-f]{7,40}\b")
 
 
@@ -109,10 +130,21 @@ def gate_problems(pr, allow_tiers, ignore_under_review=False):
     if pr["baseRefName"] != "main":
         problems.append(f"PR is against {pr['baseRefName']}, not main")
     problems += ci_problems(pr["statusCheckRollup"])
-    if pr["mergeStateStatus"] != "CLEAN":
-        problems.append(f"mergeStateStatus is {pr['mergeStateStatus']}, not CLEAN"
-                        + (" (run `gh pr update-branch`, then wait for CI)" if pr["mergeStateStatus"] == "BEHIND" else ""))
+    state = pr["mergeStateStatus"]
+    if state == "DIRTY":
+        problems.append("PR conflicts with main: start an integrator (or message its implementer, if still running)")
+    elif state not in ("CLEAN", "BEHIND"):
+        problems.append(f"mergeStateStatus is {state}, not CLEAN"
+                        + (" (GitHub is still computing it; run again)" if state == "UNKNOWN" else ""))
     return problems + tier_problems(pr["labels"], allow_tiers)
+
+
+def queue_problems(state):
+    if not state["isMergeQueueEnabled"]:
+        return ["main has no merge queue (the ruleset's \"Require merge queue\" is off)"]
+    if state["isInMergeQueue"]:
+        return ["PR is already in the merge queue"]
+    return []
 
 
 def merge_tree_problems(merges):
@@ -226,29 +258,98 @@ def history_problems(head, sha, main_ref, check_trees=True, root=None):
     return problems, reviewed
 
 
-def update_others(n, dry_run):
-    others = gh_json("pr", "list", "-R", REPO, "--state", "open", "--limit", "100",
-                     "--json", "number,title,mergeStateStatus,isCrossRepository")
-    others = [p for p in others if p["number"] != n]
-    if not others:
-        print("no other open PRs to update")
-    conflicted = []
-    for p in sorted(others, key=lambda p: p["number"]):
-        if dry_run:
-            print(f"would update-branch #{p['number']} ({p['mergeStateStatus']}): {p['title']}")
-            continue
-        try:
-            out = gh("pr", "update-branch", str(p["number"]), "-R", REPO).strip()
-            print(f"#{p['number']} updated: {out.splitlines()[-1] if out else 'ok'}")
-        except GhError as e:
-            msg = str(e).split(": ", 1)[-1].replace("\n", " ")
-            print(f"#{p['number']} NOT updated: {msg}")
-            # A fork PR is Ysanne's, so no agent is named for it.
-            if "conflict" in msg.lower() and not p["isCrossRepository"]:
-                conflicted.append(f"#{p['number']}")
+def enqueue(pr):
+    """Queue the PR, pinned to the head that was checked; return its position."""
+    entry = graphql(ENQUEUE, id=pr["id"], head=pr["headRefOid"])["enqueuePullRequest"]["mergeQueueEntry"]
+    return entry["position"] if entry else "?"
+
+
+def changed_files(n):
+    """Every path PR n touches, both names of a renamed file."""
+    return {name for f in api_list(f"repos/{REPO}/pulls/{n}/files")
+            for name in (f["filename"], f.get("previous_filename")) if name}
+
+
+def other_prs(n):
+    """The open PRs except n, by number, forks included."""
+    org, name = REPO.split("/", 1)
+    nodes = graphql(OPEN_PRS, owner=org, name=name)["repository"]["pullRequests"]["nodes"]
+    return sorted((p for p in nodes if p["number"] != n), key=lambda p: p["number"])
+
+
+def overlaps(mine, others):
+    """[(pr, shared paths)] for the PRs in `others` that change any path in `mine`."""
+    found = ((p, sorted(mine & changed_files(p["number"]))) for p in others)
+    return [(p, shared) for p, shared in found if shared]
+
+
+def standing(pr):
+    """Why `pr` may merge at any moment, or "" if it can't yet."""
+    if pr["isInMergeQueue"]:
+        return "in the queue"
+    return "ready-to-merge" if any(lab["name"] == "ready-to-merge" for lab in pr["labels"]["nodes"]) else ""
+
+
+def path_list(paths):
+    return ", ".join(paths[:5]) + (f" and {len(paths) - 5} more" if len(paths) > 5 else "")
+
+
+def merged_since(base, main_ref, paths, root=None):
+    """[(PR number, shared paths)] for what `main_ref` gained since `base` that changes `paths`.
+
+    A commit on main that names no PR is listed by its short SHA.
+    """
+    found = []
+    for line in git("log", "--first-parent", "--format=%h %s", f"{base}..{main_ref}", root=root).splitlines():
+        short, subject = line.split(" ", 1)
+        # --no-renames lists both names of a renamed file.
+        changed = git("-c", "core.quotepath=off", "diff", "--name-only", "--no-renames", f"{short}^1", short, root=root).splitlines()
+        shared = sorted(paths & set(changed))
+        if shared:
+            number = re.search(r"#(\d+)", subject)
+            found.append((number.group(1) if number else short, shared))
+    return found
+
+
+def overlap_problems(n, reviewed, allowed, main_ref="origin/main", root=None):
+    """Refuse while a PR that shares files with n has merged since the review, or may merge at any
+    moment, and --overlap-ok doesn't name it. Fork PRs count: this is about n, not about them.
+    Other overlaps are only printed."""
+    mine = changed_files(n)
+    base = git("merge-base", reviewed, main_ref, root=root)
+    found = [(num, "merged since the review", shared) for num, shared in merged_since(base, main_ref, mine, root=root)]
+    found += [(str(p["number"]), standing(p), shared) for p, shared in overlaps(mine, other_prs(n))]
+    problems = []
+    for num, why, shared in found:
+        line = f"#{num} ({why or 'open'}) changes the same files: {path_list(shared)}"
+        if not why or shared == ROUTINE_OVERLAP:
+            print(f"note: {line}")
+        elif num not in allowed:
+            problems.append(f"{line}. Unless an interaction re-check is done or isn't needed, get one; "
+                            f"then pass --overlap-ok {num}")
+    return problems
+
+
+def report_after_merge(n, main_ref="origin/main", root=None):
+    """Name the open PRs that n's merge affects. The conflict check is git's own, on the
+    fetched commits, because GitHub recomputes `mergeable` only some time after a merge."""
+    others = other_prs(n)
+    for p in others:
+        if p["isCrossRepository"]:
+            print(f"#{p['number']} skipped (fork PR: Ysanne's)")
+    others = [p for p in others if not p["isCrossRepository"]]
+    conflicted = [p for p in others if auto_merge_tree(main_ref, p["headRefOid"], root=root) is None]
     if conflicted:
-        print(f"conflicts in {', '.join(conflicted)}: start an integrator for each "
-              "(or message its implementer, if still running)")
+        print(f"conflicts with main in {', '.join('#%d' % p['number'] for p in conflicted)}: start an "
+              "integrator for each (or message its implementer, if still running), then an interaction re-check")
+    shared = [(p, paths) for p, paths in overlaps(changed_files(n), others)
+              if p not in conflicted and paths != ROUTINE_OVERLAP]
+    if shared:
+        print(f"PRs that change the same files as #{n}, for an interaction re-check:")
+        for p, paths in shared:
+            print(f"  #{p['number']}{f' [{standing(p)}]' if standing(p) else ''}: {path_list(paths)}")
+    if not (conflicted or shared):
+        print("no other open PR conflicts with main or shares files with this one")
 
 
 def drop_review_labels(pr, dry_run):
@@ -297,33 +398,44 @@ def main():
     ap.add_argument("number", type=int, help="PR number")
     ap.add_argument("--sha", help="the head SHA the reviewer passed")
     ap.add_argument("--allow-tier", action="append", default=[], choices=TIERS[1:],
-                    help="also merge this tier (only once Ysanne has approved the PR); repeatable")
+                    help="also queue this tier (only once Ysanne has approved the PR); repeatable")
     ap.add_argument("--no-check-merge-trees", dest="check_merge_trees", action="store_false",
                     help="skip checking that every merge since --sha equals the automatic merge of its "
                          "parents (warns loudly; only when the merges were reviewed some other way)")
     ap.add_argument("--ignore-under-review", action="store_true",
-                    help="merge even though the PR carries the `under-review` label (a review that died "
+                    help="queue it even though the PR carries the `under-review` label (a review that died "
                          "without clearing it)")
+    ap.add_argument("--overlap-ok", action="append", default=[], metavar="PR", type=lambda v: v.lstrip("#"),
+                    help="the interaction re-check against PR, which changes the same files, is done or "
+                         "isn't needed; repeatable")
     ap.add_argument("--after-merge", action="store_true",
-                    help="the PR is already merged: only update other PRs and the board")
+                    help="the PR has merged: name the PRs it affects, clear its labels, update the board")
     ap.add_argument("--dry-run", action="store_true", help="check and print the plan; change nothing")
     args = ap.parse_args()
     setup_stdout()
     if args.after_merge == bool(args.sha):
-        ap.error("give --sha (to merge) or --after-merge (already merged), not both or neither")
+        ap.error("give --sha (to queue it) or --after-merge (already merged), not both or neither")
 
     refresh_token()
     pr = gh_json("pr", "view", str(args.number), "-R", REPO, "--json", PR_FIELDS)
     n = pr["number"]
+    check_origin()
     if args.after_merge:
         if pr["state"] != "MERGED":
             sys.exit(f"merge.py: #{n} is {pr['state'].lower()}, not merged; --after-merge is for merged PRs")
+        git("fetch", "--quiet", "origin")
+        report_after_merge(n)
+        drop_review_labels(pr, args.dry_run)
+        move_to_done(pr, args.dry_run)
     else:
-        check_origin()
         if not args.check_merge_trees:
             print("WARNING: --no-check-merge-trees: merge commits since the reviewed SHA are NOT checked. "
                   "A hand-resolved conflict or an edit inside a merge would go in unreviewed.", file=sys.stderr)
-        problems = gate_problems(pr, args.allow_tier, args.ignore_under_review)
+        # A dry run says whether a PR is ready for Ysanne, so waiting for her is no refusal there.
+        waits = tier_problems(pr["labels"], args.allow_tier)
+        problems = gate_problems(pr, TIERS if args.dry_run else args.allow_tier, args.ignore_under_review)
+        if pr["state"] == "OPEN":
+            problems += queue_problems(graphql(QUEUE_STATE, id=pr["id"])["node"])
         moved = fetch_problems(n, pr["headRefOid"])
         problems += moved
         reviewed = None
@@ -332,27 +444,27 @@ def main():
                                                  check_trees=args.check_merge_trees)
             problems += history
         if reviewed:
+            problems += overlap_problems(n, reviewed, args.overlap_ok)
             warning = review_warning(api_list(f"repos/{REPO}/pulls/{n}/reviews"), reviewed)
             if warning:
                 print(warning, file=sys.stderr)
         if problems:
-            print(f"merge.py: refusing to merge #{n} ({pr['title']}):", file=sys.stderr)
+            print(f"merge.py: refusing to queue #{n} ({pr['title']}):", file=sys.stderr)
             for p in problems:
                 print(f"- {p}", file=sys.stderr)
             sys.exit(1)
-        head = pr["headRefOid"]
-        if args.dry_run:
-            print(f"checks pass; would merge #{n} pinned to head {head}")
+        if args.dry_run and waits:
+            print(f"checks pass; #{n} at head {pr['headRefOid']} waits only for Ysanne")
+        elif args.dry_run:
+            print(f"checks pass; would queue #{n} pinned to head {pr['headRefOid']}")
         else:
-            gh("pr", "merge", str(n), "-R", REPO, "--merge", "--match-head-commit", head)
-            print(f"merged #{n} at head {head}: {pr['url']}")
-    update_others(n, args.dry_run)
-    drop_review_labels(pr, args.dry_run)
-    move_to_done(pr, args.dry_run)
+            position = enqueue(pr)
+            print(f"queued #{n} at head {pr['headRefOid']}, position {position}: {pr['url']}\n"
+                  f"after it merges (the poller says when), run merge.py {n} --after-merge")
 
 
 if __name__ == "__main__":
     try:
         main()
-    except GhError as e:
+    except (GhError, MergeTreeUnsupported) as e:
         sys.exit(f"merge.py: {e}")

@@ -16,7 +16,7 @@ Closure *make_frame(GC *gc, Closure *parent, size_t slots);
 // existing binding of `key` there.
 void set_var(GC *gc, Closure *closure, UT_string *key, Value *value);
 
-// set_var for a local: a lambda parameter (and so a `let` binding), a
+// set_var for a local: a lambda parameter, a `let` or
 // `match` pattern variable, or a name a body defines. The binding is
 // flagged, so the evaluator can refuse a macro reached through it: a local
 // is bound at run time, and a macro can only be called through its
