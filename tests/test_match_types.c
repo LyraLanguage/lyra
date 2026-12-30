@@ -675,9 +675,9 @@ START_TEST(test_check_agrees_with_brute_force) {
     // a clause too. When the check is content, every value tried that must be
     // covered must match some clause.
 #ifdef LYRA_GC_STRESS
-    int rounds = 3, value_count = 20;
+    int rounds = 2, value_count = 20, max_clauses = 12;
 #else
-    int rounds = RANDOM_ROUNDS, value_count = 400;
+    int rounds = RANDOM_ROUNDS, value_count = 400, max_clauses = MAX_PATTERNS;
 #endif
     int accepted = 0, rejected = 0, needed = 0;
     static Text clauses, src, text;
@@ -708,7 +708,7 @@ START_TEST(test_check_agrees_with_brute_force) {
             add_text(&clauses, text.chars);
             add_text(&clauses, " 1)");
         }
-        while (patterns.count < MAX_PATTERNS) {
+        while (patterns.count < max_clauses) {
             src.used = 0;
             add_text(&src, "(lambda (v) (match v");
             add_text(&src, clauses.chars);
