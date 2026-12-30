@@ -987,6 +987,18 @@ static UT_string *prefixed_key(GC *gc, const char *prefix, size_t length, Value 
 void module_note_pattern_name(GC *gc, Closure *defs, Value *name) {
     // What the file has defined already can't become a constructor
     if (find_binding_closure(defs, name->data.as_symbol) == defs && get_own_var(defs, name->data.as_symbol) != NULL) return;
+    // Most names are noted already: look with a key on the stack, since this
+    // runs for every pattern variable
+    char buffer[128];
+    UT_string *symbol = name->data.as_symbol;
+    size_t prefix = sizeof(KEY_PATTERN) - 1, length = prefix + utstring_len(symbol);
+    if (length < sizeof buffer) {
+        memcpy(buffer, KEY_PATTERN, prefix);
+        memcpy(buffer + prefix, utstring_body(symbol), utstring_len(symbol));
+        buffer[length] = '\0';
+        UT_string noted = {.d = buffer, .n = sizeof buffer, .i = length};
+        if (get_own_var(defs, &noted) != NULL) return;
+    }
     if (get_hidden(gc, defs, HIDDEN(KEY_TRACKED)) == NULL) return;
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, name);
