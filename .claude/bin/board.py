@@ -1,4 +1,4 @@
-"""Set or list items on the decision board (org project #1, see .claude/README.md).
+"""Set or list items on the decision board (org project #1, see .claude/agents/coordinator.md).
 
   board.py N [--status S] [--lean TEXT]   add issue/PR #N if it's missing, then set its fields
   board.py --list [--status S]            list the board's items, optionally one status only

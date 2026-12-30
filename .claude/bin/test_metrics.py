@@ -1,4 +1,4 @@
-"""Unit tests for metrics.py's counting rules (.claude/README.md, "Tiering metrics").
+"""Unit tests for metrics.py's counting rules (.claude/agents/custodian.md, "Tiering metrics").
 
 No network: gh is replaced by canned JSON.
 Run: python .claude/bin/test_metrics.py
