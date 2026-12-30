@@ -212,51 +212,82 @@ static void add_head(GC *gc, Value **heads, Value *head) {
     if (!heads_contain(*heads, head)) *heads = gc_alloc_cons_value(gc, head, *heads);
 }
 
+// Add to `*heads` the constructors of each type that has one in `named`, a list
+// of constructor patterns with different heads: those named there, and the first
+// of the others. No pattern tells the others apart, so the same rows match them
+// all, and trying each would take time exponential in their number.
+static void add_variant_heads(GC *gc, Value **heads, Value *named) {
+    Value *head = NIL;
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, named);
+    GC_ROOT(gc, head);
+    for (Value *n = named; !is_nil(n); n = list_tail(n)) {
+        if (heads_contain(*heads, list_head(n))) continue;  // its type is done
+        bool has_unnamed = false;
+        for (Value *c = constructor_variant(list_head(list_head(n)))->type->constructors; !is_nil(c); c = list_tail(c)) {
+            head = gc_alloc_cons_value(gc, list_head(c), NIL);
+            if (!heads_contain(named, head)) {
+                if (has_unnamed) continue;
+                has_unnamed = true;
+            }
+            *heads = gc_alloc_cons_value(gc, head, *heads);
+        }
+    }
+    gc_root_restore(gc, roots);
+}
+
 // The heads that the first column's patterns tell apart, for which `rows` is
 // searched one at a time (last first). `*rest` is set if values with any other
 // head must be covered too, and `*other` is then a pattern to show for them.
 static Value *heads_of(GC *gc, Value *rows, bool strict, Value *any, bool *rest, Value **other) {
-    Value *heads = NIL, *head = NIL;
-    bool has_any = false, has_list = false, has_cell = false, has_rest_pattern = false, has_variant = false;
+    Value *heads = NIL, *named = NIL, *head = NIL;
+    bool has_any = false, has_cell = false, has_rest_pattern = false;
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, heads);
+    GC_ROOT(gc, named);
     GC_ROOT(gc, head);
+    int literals = 0;
     for (; !is_nil(rows); rows = list_tail(rows)) {
         Value *first = list_head(list_head(rows));
         switch (kind_of(first)) {
             case MATCHES_ANY: has_any = true; break;
-            case MATCHES_LIST: has_rest_pattern = has_list = true; break;
+            case MATCHES_LIST: has_rest_pattern = true; break;
             case MATCHES_NIL:
-            case MATCHES_CONS: has_list = has_cell = true; add_head(gc, &heads, first); break;
-            case MATCHES_LITERAL: add_head(gc, &heads, first); break;
-            case MATCHES_VARIANT:
-                has_variant = true;
-                if (heads_contain(heads, first)) break;
-                // All of its type's, if none of them is there yet
-                for (Value *c = constructor_variant(list_head(first))->type->constructors; !is_nil(c); c = list_tail(c)) {
-                    head = gc_alloc_cons_value(gc, list_head(c), NIL);
-                    add_head(gc, &heads, head);
-                }
+            case MATCHES_CONS: has_cell = true; add_head(gc, &heads, first); break;
+            case MATCHES_LITERAL:
+                if (!heads_contain(heads, first)) literals++;
+                add_head(gc, &heads, first);
                 break;
+            case MATCHES_VARIANT: add_head(gc, &named, first); break;
         }
     }
-    if (has_list && !has_cell) {
+    bool has_yes = false, has_no = false;
+    for (Value *h = heads; !is_nil(h); h = list_tail(h)) {
+        if (kind_of(list_head(h)) != MATCHES_LITERAL) continue;
+        Value *literal = list_index(list_head(h), 1);
+        if (literal->type == TYPE_BOOLEAN) *(literal->data.as_boolean ? &has_yes : &has_no) = true;
+    }
+    named = list_reverse(gc, named);
+    add_variant_heads(gc, &heads, named);
+    if (has_cell && (strict || has_any || has_rest_pattern)) {
+        add_head(gc, &heads, NIL);
+        head = cons_pattern(gc, any, any);
+        add_head(gc, &heads, head);
+    } else if (has_rest_pattern) {
         // Only rest patterns: nothing tells lists apart. (Splitting them would
         // never end, since the tail of one is a rest pattern again.)
         head = gc_alloc_cons_value(gc, FALSE, NIL);
         add_head(gc, &heads, head);
-    } else if (has_list && (strict || has_any || has_rest_pattern)) {
-        add_head(gc, &heads, NIL);
-        head = cons_pattern(gc, any, any);
-        add_head(gc, &heads, head);
     }
-    Value *yes = literal_pattern(gc, TRUE);
-    GC_ROOT(gc, yes);
-    Value *no = literal_pattern(gc, FALSE);
-    bool has_yes = heads_contain(heads, yes), has_no = heads_contain(heads, no);
-    *rest = !has_variant && !has_list && !(has_yes && has_no) && (strict || has_any);
+    // Constructors, lists or both booleans leave nothing over, taken by
+    // themselves. A literal beside them means that other values come too.
+    bool both = has_yes && has_no;
+    bool closed = !is_nil(named) || has_cell || has_rest_pattern || both;
+    bool open = literals > (both ? 2 : 0);
+    *rest = (strict || has_any) && (open || !closed);
     // Shown for a missed value: the other boolean, if only one is there
-    *other = has_yes && is_nil(list_tail(heads)) ? no : has_no && is_nil(list_tail(heads)) ? yes : any;
+    *other = any;
+    if (!closed && literals == 1 && (has_yes || has_no)) *other = literal_pattern(gc, has_yes ? FALSE : TRUE);
     gc_root_restore(gc, roots);
     return heads;
 }
@@ -274,13 +305,23 @@ static Value *shape_of(GC *gc, Value *tail, Value *any) {
     return result;
 }
 
+// Whether some row of `rows` matches anything at all.
+static bool matches_everything(Value *rows) {
+    for (; !is_nil(rows); rows = list_tail(rows)) {
+        Value *p = list_head(rows);
+        while (!is_nil(p) && kind_of(list_head(p)) == MATCHES_ANY) p = list_tail(p);
+        if (is_nil(p)) return true;
+    }
+    return false;
+}
+
 // A case that no row of `rows` matches, as a list with a pattern for each
 // column, or NULL if there is none. `strict` has `true` for each column whose
 // every value must be covered, and `false` for the others.
 static Value *missed_case(GC *gc, Value *rows, Value *strict, Value *any) {
     stack_guard_check();
     if (is_nil(rows)) return repeat_before(gc, any, (size_t)list_length(strict), NIL);
-    if (is_nil(strict)) return NULL;
+    if (matches_everything(rows)) return NULL;  // also when no column is left
     Value *missed = NULL, *other = NULL;
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, rows);
@@ -334,7 +375,7 @@ static void append_pattern(GC *gc, UT_string *out, Value *pattern) {
     switch (kind_of(pattern)) {
         case MATCHES_ANY: utstring_printf(out, "_"); break;
         case MATCHES_NIL: utstring_printf(out, "()"); break;
-        case MATCHES_LIST: utstring_printf(out, "*_"); break;
+        case MATCHES_LIST: utstring_printf(out, "(*_)"); break;
         case MATCHES_LITERAL: {
             Value *literal = list_index(pattern, 1);
             const char *prefix = literal->type == TYPE_SYMBOL ? "'" : "";
@@ -365,7 +406,20 @@ static void append_pattern(GC *gc, UT_string *out, Value *pattern) {
     }
 }
 
-void check_match_covers(GC *gc, Value *clauses) {
+// The first constructor in the normal pattern `pattern` that the name of doesn't
+// mean in the `match`, or NULL. `*hint` then says what to do about it.
+static Value *unusable_constructor(GC *gc, Value *pattern, ConstructorNameCheck check, void *ctx, const char **hint) {
+    stack_guard_check();
+    PatternKind kind = kind_of(pattern);
+    if (kind == MATCHES_VARIANT && (*hint = check(gc, list_head(pattern), ctx)) != NULL) return list_head(pattern);
+    for (Value *p = parts_of(pattern); !is_nil(p); p = list_tail(p)) {
+        Value *found = unusable_constructor(gc, list_head(p), check, ctx, hint);
+        if (found != NULL) return found;
+    }
+    return NULL;
+}
+
+void check_match_covers(GC *gc, Value *clauses, ConstructorNameCheck check, void *ctx) {
     Value *rows = NIL;
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, clauses);
@@ -390,6 +444,11 @@ void check_match_covers(GC *gc, Value *clauses) {
         UT_string *text = gc_alloc_string(gc);
         GC_ROOT(gc, text);
         append_pattern(gc, text, list_head(missed));
+        const char *hint = NULL;
+        Value *unusable = unusable_constructor(gc, list_head(missed), check, ctx, &hint);
+        if (unusable != NULL) {
+            lyra_panic("this `match` can miss %s, but %s, or add a clause for `_`", utstring_body(text), hint);
+        }
         lyra_panic("this `match` can miss %s: add a clause for it, or one for `_`", utstring_body(text));
     }
     gc_root_restore(gc, roots);

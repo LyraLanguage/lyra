@@ -919,6 +919,30 @@ LYRA_NOINLINE static Value *walk_clause(GC *gc, Closure *closure, Scan *scope, V
     return with_tail(gc, clause, clause, body);
 }
 
+typedef struct NameContext {
+    Closure *closure;
+    Scan *scope;
+    char hint[300];
+} NameContext;
+
+// check_match_covers's question whether a pattern in the `match` could name
+// `constructor`.
+static const char *constructor_name_problem(GC *gc, Value *constructor, void *ctx) {
+    NameContext *context = ctx;
+    Value *name = constructor_variant(constructor)->name;
+    UT_string *key = name->data.as_symbol;
+    if (constructor_in_scope(gc, context->closure, context->scope, name) == constructor) return NULL;
+    const char *text = utstring_body(key);
+    Closure *binding = find_binding_closure(context->closure, key);
+    // An import can take the name of a built-in, but not of anything else
+    if (shadowed(context->scope, key) || (binding != NULL && binding->parent != NULL)) {
+        snprintf(context->hint, sizeof context->hint, "`%.100s` means something else here: rename that", text);
+    } else {
+        snprintf(context->hint, sizeof context->hint, "`%.100s` isn't in scope here: import it", text);
+    }
+    return context->hint;
+}
+
 LYRA_NOINLINE static Value *walk_match(GC *gc, Closure *closure, Scan *scope, Value *form, Value *args) {
     bool has_constructor = false;
     Rebuild rb = rebuild_start(form);
@@ -930,7 +954,10 @@ LYRA_NOINLINE static Value *walk_match(GC *gc, Closure *closure, Scan *scope, Va
     }
     form = rebuild_done(&rb);
     GC_ROOT(gc, form);
-    if (has_constructor) check_match_covers(gc, list_tail(list_tail(form)));
+    if (has_constructor) {
+        NameContext context = {closure, scope, ""};
+        check_match_covers(gc, list_tail(list_tail(form)), &constructor_name_problem, &context);
+    }
     gc_root_restore(gc, roots);
     return form;
 }

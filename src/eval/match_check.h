@@ -16,5 +16,14 @@
 // - Around constructor patterns, lists are taken as tuples: a list pattern
 //   there needs none for other lengths, nor a literal one for other values.
 //
+// Constructors, lists and both booleans each count as complete by themselves,
+// though a value could be of another type: only a literal beside them says so.
+//
 // A malformed clause or pattern is left for `match` to report.
-void check_match_covers(GC *gc, Value *clauses);
+//
+// The message shows a case that is missed. `check` says whether a clause for it
+// could be written: it returns NULL if the name of `constructor` means it in the
+// `match`, and otherwise what stands in the way and what to do about that, to
+// go between "but" and "or add a clause for `_`".
+typedef const char *(*ConstructorNameCheck)(GC *gc, Value *constructor, void *ctx);
+void check_match_covers(GC *gc, Value *clauses, ConstructorNameCheck check, void *ctx);

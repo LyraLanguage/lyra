@@ -7,8 +7,10 @@
 // macros, definitions below, imports); the errors for a pattern variable called
 // like a constructor, a wrong number of fields and a rest pattern; what counts
 // as covering every case, with the case each error shows; and that a chain of
-// values longer than the stack matches in a loop. test_check_agrees_with_matching
-// compares the check with matching itself on random patterns.
+// values longer than the stack matches in a loop, and that the check is quick for
+// a type with many constructors. test_check_agrees_with_matching compares the
+// check with matching itself on random patterns: two types, lists, literals
+// and pairs.
 //
 // Defining types and everything else about them is in test_type.c.
 //
@@ -28,6 +30,7 @@
 #include "test_support.h"
 #include "types/list.h"
 #include "types/repr.h"
+#include "types/symbol.h"
 #include "types/value.h"
 
 #define TYPES "(type S (Circle r) (Rect w h) (Unit) (deriving Eq Repr)) (type O (Some x) (None) (deriving Repr)) "
@@ -175,7 +178,12 @@ START_TEST(test_later_constructors) {
     assert_result("(match (A 1) ((A x) x) ((B) 0)) (import \"matcht_mod.lyra\" (A B))", "1");
     // The module's other constructors count, imported or not
     assert_panics("(import \"matcht_mod.lyra\" (A)) (match (A 1) ((A x) x))",
-                  "this `match` can miss (B): add a clause for it, or one for `_`");
+                  "this `match` can miss (B), but `B` isn't in scope here: import it, or add a clause for `_`");
+    // ... or if the name means something else, where a clause for it wouldn't help
+    assert_panics("(import \"matcht_mod.lyra\" (A)) (define B 1) (match (A 1) ((A x) x))",
+                  "this `match` can miss (B), but `B` means something else here: rename that, or add a clause for `_`");
+    assert_panics("(import \"matcht_mod.lyra\" (A B)) (lambda (v B) (match v ((A x) x)))",
+                  "this `match` can miss (B), but `B` means something else here: rename that, or add a clause for `_`");
     assert_panics("(fn f (v) (match v ((A x) x)))\n(begin (import \"matcht_mod.lyra\" (A B)))",
                   "`A` becomes a constructor only here, but a pattern above already uses the name (first at line 1, "
                   "column 22): move this definition above it");
@@ -220,6 +228,14 @@ START_TEST(test_missed_cases) {
     assert_misses("((Some ()) 1) ((Some (a)) 1) ((None) 2)", "(Some (_ _ *_))");
     assert_misses("((Some ()) 1) ((Some ((Unit) *_)) 1) ((None) 2)", "(Some ((Circle _) *_))");
     assert_covers("((Some ()) 1) ((Some (a *b)) 1) ((None) 2)");
+    // A list of any length, as it would be written in a clause
+    assert_misses("((Rect (*r) (None)) 1) ((Circle _) 1) ((Unit) 1)", "(Rect (*_) (Some _))");
+    // A literal beside constructors, lists or both booleans leaves the rest open
+    assert_misses("((Some 0) 1) ((Some ()) 2) ((Some (a *b)) 2) ((None) 3)", "(Some _)");
+    assert_misses("((Some 0) 1) ((Some true) 2) ((Some false) 2) ((None) 3)", "(Some _)");
+    assert_misses("((Some 0) 1) ((Some (Some _)) 2) ((Some (None)) 2) ((None) 3)", "(Some _)");
+    assert_misses("((Some ,k) 1) ((Some (Some _)) 2) ((Some (None)) 2) ((None) 3)", "(Some _)");
+    assert_covers("((Some 0) 1) ((Some ()) 2) ((Some (a *b)) 2) ((Some _) 2) ((None) 3)");
 }
 END_TEST
 
@@ -254,6 +270,29 @@ START_TEST(test_longer_than_the_stack) {
 }
 END_TEST
 
+// The `match` a simplifier has: a rule for each field, then the rest. Trying
+// every constructor of the type in each field would take minutes here.
+START_TEST(test_large_type) {
+    static char src[40000];
+    int used = snprintf(src, sizeof src, "(type K");
+    for (int i = 0; i < 40; i++) used += snprintf(src + used, sizeof src - used, " (K%d a b c d)", i);
+    used += snprintf(src + used, sizeof src - used, ") (lambda (v w) (match (list v w)");
+    for (int side = 0; side < 2; side++) {
+        for (int field = 0; field < 4; field++) {
+            used += snprintf(src + used, sizeof src - used, " ((%s(K2", side == 0 ? "" : "_ ");
+            for (int i = 0; i < 4; i++) used += snprintf(src + used, sizeof src - used, i == field ? " (K3 _ _ _ _)" : " _");
+            used += snprintf(src + used, sizeof src - used, ")%s) %d)", side == 0 ? " _" : "", field);
+        }
+    }
+    int before_last = used;
+    snprintf(src + used, sizeof src - used, " (_ 'rest)))");
+    assert_result(src, "<function>");
+    // Without the last clause, the case shown is the first
+    snprintf(src + before_last, sizeof src - before_last, "))");
+    assert_panics(src, "this `match` can miss ((K0 _ _ _ _) (K0 _ _ _ _)): add a clause for it, or one for `_`");
+}
+END_TEST
+
 // ---- The check against matching itself ---------------------------------------
 
 // A small random generator, so that a failure repeats.
@@ -263,80 +302,181 @@ static uint32_t random_below(uint32_t n) {
     return (random_state >> 16) % n;
 }
 
-// A random pattern for a field that holds a value of `T`, below.
-static void append_random_pattern(char *out, size_t cap, int depth) {
-    size_t used = strlen(out);
-    uint32_t pick = random_below(depth > 0 ? 6 : 3);
-    if (pick < 2) {
-        snprintf(out + used, cap - used, "_");
-    } else if (pick == 2) {
-        snprintf(out + used, cap - used, "(C)");
-    } else {
-        snprintf(out + used, cap - used, pick == 3 ? "(A " : "(B ");
-        append_random_pattern(out, cap, depth - 1);
-        if (pick != 3) {
-            snprintf(out + strlen(out), cap - strlen(out), " ");
-            append_random_pattern(out, cap, depth - 1);
+typedef struct Text {
+    char chars[30000];
+    size_t used;
+} Text;
+
+static void add_text(Text *out, const char *text) {
+    size_t length = strlen(text);
+    ck_assert_uint_lt(out->used + length, sizeof out->chars);
+    memcpy(out->chars + out->used, text, length + 1);
+    out->used += length;
+}
+
+// What a field holds: `t` or `u`, the types below; `l`, a list of `u`; `n`, a
+// number, string or symbol; or `b`, a boolean.
+#define RANDOM_TYPES "(type T (A u) (B u l) (C)) (type U (D n) (E b) (F t)) "
+
+typedef struct RandomVariant {
+    char type;
+    const char *name, *fields;
+} RandomVariant;
+
+static const RandomVariant VARIANTS[] = {{'t', "A", "u"}, {'t', "B", "ul"}, {'t', "C", ""},
+                                         {'u', "D", "n"}, {'u', "E", "b"}, {'u', "F", "t"}};
+
+// A random pattern for what `field` says, or a random value, as an expression.
+static void add_random(Text *out, char field, int depth, bool pattern) {
+    static const char *atoms[] = {"0", "1", "\"s\"", "'q"};
+    if (pattern && (depth == 0 || random_below(3) == 0)) {
+        add_text(out, "_");
+    } else if (field == 'n') {
+        add_text(out, atoms[random_below(4)]);
+    } else if (field == 'b') {
+        add_text(out, random_below(2) ? "true" : "false");
+    } else if (field == 'l') {
+        uint32_t count = depth == 0 ? 0 : random_below(3);
+        bool rest = pattern && random_below(2);
+        add_text(out, pattern ? "(" : "(list");
+        for (uint32_t i = 0; i < count; i++) {
+            if (!pattern || i > 0) add_text(out, " ");
+            add_random(out, 'u', depth - 1, pattern);
         }
-        snprintf(out + strlen(out), cap - strlen(out), ")");
+        if (rest) add_text(out, count > 0 ? " *_" : "*_");
+        add_text(out, ")");
+    } else {
+        // At the bottom of a value, a constructor that holds no `t` or `u`
+        const RandomVariant *variant = &VARIANTS[(field == 'u' ? 3 : 0) + (depth <= 0 ? (field == 'u' ? 0 : 2) : random_below(3))];
+        add_text(out, "(");
+        add_text(out, variant->name);
+        for (const char *f = variant->fields; *f != '\0'; f++) {
+            add_text(out, " ");
+            add_random(out, *f, depth - 1, pattern);
+        }
+        add_text(out, ")");
     }
 }
 
+// Write a value that the pattern `pattern` matches, as an expression, with a
+// symbol that no other pattern has for each `_`.
+static void add_value_of(Text *out, Value *pattern) {
+    if (pattern->type == TYPE_SYMBOL) {
+        add_text(out, "'other");
+        return;
+    }
+    char text[200];
+    if (pattern->type != TYPE_CONS || is_nil(pattern) || symbol_is(list_head(pattern), "quote")) {
+        GC gc;
+        gc_init(&gc);
+        snprintf(text, sizeof text, "%s", utstring_body(repr(&gc, pattern)));
+        gc_free_all(&gc);
+        add_text(out, text);
+        return;
+    }
+    add_text(out, "(");
+    Value *head = list_head(pattern);
+    bool is_variant = false;
+    for (size_t i = 0; i < sizeof VARIANTS / sizeof VARIANTS[0]; i++) is_variant |= symbol_is(head, VARIANTS[i].name);
+    if (is_variant) {
+        add_text(out, utstring_body(head->data.as_symbol));
+        pattern = list_tail(pattern);
+    } else {
+        add_text(out, "list");
+    }
+    for (; !is_nil(pattern); pattern = list_tail(pattern)) {
+        if (reader_is_spread(list_head(pattern))) break;  // an empty rest
+        add_text(out, " ");
+        add_value_of(out, list_head(pattern));
+    }
+    add_text(out, ")");
+}
+
 START_TEST(test_check_agrees_with_matching) {
-    // Random clauses, each tried on every value up to four constructors deep, one
-    // deeper than the patterns: if the check accepts a `match`, no value may fall through, and if it doesn't,
-    // the case it shows must be one that does.
+    // Random clauses for a `t`, or for a `t` and a `u` in a list, without a clause
+    // for `_`. If the check accepts them, none of many random values may fall
+    // through. If not, a value of the case it shows must, and a clause with
+    // that case, as it is written, must be accepted and match the value.
 #ifdef LYRA_GC_STRESS
-    int rounds = 2;
+    int rounds = 4, value_count = 5;
 #else
-    int rounds = 150;
+    int rounds = 300, value_count = 40;
 #endif
     int accepted = 0, rejected = 0;
+    static Text clauses, src;
     random_state = 409;
     for (int round = 0; round < rounds; round++) {
-        char clauses[600] = "", src[2400];
-        int count = 1 + (int)random_below(6);
+        bool pair = random_below(3) == 0;
+        clauses.used = 0;
+        add_text(&clauses, "");
+        int count = 3 + (int)random_below(12);
         for (int i = 0; i < count; i++) {
-            strcat(clauses, "(");
-            append_random_pattern(clauses, sizeof clauses, 2);
-            strcat(clauses, " true) ");
+            add_text(&clauses, pair ? "((" : "(");
+            size_t start = clauses.used;
+            do {  // a `_` here would cover everything
+                clauses.used = start;
+                add_random(&clauses, 't', 1 + (int)random_below(3), true);
+            } while (!pair && strcmp(clauses.chars + start, "_") == 0);
+            if (pair) {
+                add_text(&clauses, " ");
+                add_random(&clauses, 'u', 1 + (int)random_below(3), true);
+            }
+            add_text(&clauses, pair ? ") 1) " : " 1) ");
         }
         // Names a constructor in any case, so that it is checked
-        strcat(clauses, "((A (C)) true)");
-        static const char *values =
-            "(type T (A x) (B x y) (C))"
-            "(fn with-all (v vs rest) (match vs (() rest) ((w *more) (with-all v more (cons (B v w) rest)))))"
-            "(fn pairs (vs all rest) (match vs (() rest) ((v *more) (pairs more all (with-all v all rest)))))"
-            "(fn grow (vs) (cons (C) (pairs vs vs (map A vs))))"
-            "(define values (grow (grow (grow (list (C))))))";
-        snprintf(src, sizeof src, "%s (fn f (v) (match v %s)) (map f values) 'all", values, clauses);
+        add_text(&clauses, pair ? "(((C) (D 0)) 1)" : "((C) 1)");
+
+        src.used = 0;
+        add_text(&src, RANDOM_TYPES "(fn f (v) (match v ");
+        add_text(&src, clauses.chars);
+        add_text(&src, ")) (map f (list");
+        for (int i = 0; i < value_count; i++) {
+            add_text(&src, pair ? " (list " : " ");
+            add_random(&src, 't', (int)random_below(5), false);
+            if (pair) {
+                add_text(&src, " ");
+                add_random(&src, 'u', (int)random_below(5), false);
+                add_text(&src, ")");
+            }
+        }
+        add_text(&src, ")) 'all");
         bool panicked;
         char got[1024];
-        snprintf(got, sizeof got, "%s", run(src, &panicked));
+        snprintf(got, sizeof got, "%s", run(src.chars, &panicked));
         if (!panicked) {
-            ck_assert_str_eq(got, "all");
             accepted++;
             continue;
         }
         rejected++;
-        const char *before = "this `match` can miss ", *after = ": add a clause";
-        ck_assert_msg(strncmp(got, before, strlen(before)) == 0, "%s: %s", clauses, got);
-        char *missed = got + strlen(before);
-        char *end = strstr(missed, after);
-        ck_assert_ptr_nonnull(end);
+        const char *before = "this `match` can miss ", *after = ": add a clause for it, or";
+        char *end = strstr(got, after);
+        ck_assert_msg(strncmp(got, before, strlen(before)) == 0 && end != NULL, "%s: %s", clauses.chars, got);
         *end = '\0';
-        // With a catch-all the clauses are accepted. The shown case must have
-        // values that reach it.
-        snprintf(src, sizeof src,
-                 "%s (fn f (v) (match v %s (_ false))) (fn shown (v) (match v (%s true) (_ false)))"
-                 "(is-nil (filter (lambda (v) (and (shown v) (not (f v)))) values))",
-                 values, clauses, missed);
-        const char *none = run(src, &panicked);
-        ck_assert_msg(!panicked && strcmp(none, "false") == 0, "%s doesn't miss %s: %s", clauses, missed, none);
+        const char *missed = got + strlen(before);
+
+        GC gc;
+        gc_init(&gc);
+        gc_set_auto_collect(&gc, false);
+        ParseSource ps;
+        parse_source_init(&ps, missed, strlen(missed));
+        ParseStatus status;
+        Value *pattern = parse_next(&gc, &ps, &status, false);
+        ck_assert_int_eq(status, PARSE_OK);
+        src.used = 0;
+        add_text(&src, RANDOM_TYPES "(let ((v ");
+        add_value_of(&src, pattern);
+        gc_free_all(&gc);
+        add_text(&src, ")) (list (match v ");
+        add_text(&src, clauses.chars);
+        add_text(&src, " (_ 'missed)) (match v (");
+        add_text(&src, missed);
+        add_text(&src, " 'shown) (_ 'not))))");
+        const char *result = run(src.chars, &panicked);
+        ck_assert_msg(!panicked && strcmp(result, "(missed shown)") == 0, "%s: %s", src.chars, result);
     }
 #ifndef LYRA_GC_STRESS
     ck_assert_int_gt(accepted, 10);
-    ck_assert_int_gt(rejected, 10);
+    ck_assert_int_gt(rejected, 50);
 #else
     (void)accepted;
     (void)rejected;
@@ -355,6 +495,7 @@ static Suite *match_types_suite(void) {
     tcase_add_test(tc, test_missed_cases);
     tcase_add_test(tc, test_lists_as_tuples);
     tcase_add_test(tc, test_longer_than_the_stack);
+    tcase_add_test(tc, test_large_type);
     tcase_add_test(tc, test_check_agrees_with_matching);
     suite_add_tcase(s, tc);
     return s;
