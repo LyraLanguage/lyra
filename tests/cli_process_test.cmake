@@ -37,6 +37,7 @@ function(run name)
         RESULT_VARIABLE status
         OUTPUT_VARIABLE out
         ERROR_VARIABLE err
+        TIMEOUT 300  # one that never ends fails: its status isn't a number
         ${input_args})
     string(STRIP "${out}" out)
     set(ok TRUE)
@@ -299,6 +300,18 @@ else()
         run("file: a macro that expands to ${template} stops at the depth limit" EXPECT_STATUS 1
             EXPECT_ERR_CONTAINS "panic: `m` is still expanding after 1024 levels: a macro that calls itself must stop by testing its arguments, because it expands before the code runs
   at endless.lyra:2:1" ARGS endless.lyra)
+    endforeach()
+    # `m` comes back by way of `fn` or `my-when`, which must not be blamed,
+    # whichever of the two is the one past the limit.
+    foreach(template "(fn g () (m))" "(my-when true (m))")
+        foreach(call "(lambda () (m))" "(fn ff () (m))")
+            file(WRITE "${WORK}/endless.lyra" "(define-macro my-when (lambda (c x) `(if ,c ,x nil)))\n(define-macro m (lambda () `${template}))\n${call}\n")
+            string(FIND "${call}" "(m)" column)
+            math(EXPR column "${column} + 1")
+            run("file: ${call} blames `m`, which expands to ${template}" EXPECT_STATUS 1
+                EXPECT_ERR_CONTAINS "panic: `m` is still expanding after 1024 levels: a macro that calls itself must stop by testing its arguments, because it expands before the code runs
+  at endless.lyra:3:${column}" ARGS endless.lyra)
+        endforeach()
     endforeach()
     # The status proves the session kept going (and kept `deep`) after the panic.
     run("REPL: survives a stack overflow" EXPECT_STATUS 10

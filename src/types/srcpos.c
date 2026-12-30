@@ -59,6 +59,10 @@ static const char *name_text(uint32_t id) {
     return id != 0 && id < names_count ? names[id] : NULL;
 }
 
+const char *srcpos_intern_name(const char *text) {
+    return name_text(intern_name(text));
+}
+
 // Source ids share the name table but must fit GCObject.source (16 bits).
 uint16_t srcpos_source_id(const char *name) {
     uint32_t id = intern_name(name);
