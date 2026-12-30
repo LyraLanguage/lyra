@@ -14,9 +14,9 @@ SECONDS = 60
 # error, exit status
 CASES = {
     "CRLF": (b'(+ 1\r\n 2)\r\n(+ 3 4)\r\n', "3\n7", "", 0),
-    "a lone CR": (b"(+ 1 2)\r(car 5)\r(+ 3 4)", "3\n7", "<stdin>:2:1: panic", 0),
-    "blank lines count": (b"\r\n\r\n\n(car 5)\n", "", "<stdin>:4:1: panic", 0),
-    "a NUL": (b"(+ 1 2)\n(+ 1 \0 2)\n(+ 3 4)\n", "3\n7", "<stdin>:2:6: syntax error: NUL byte", 0),
+    "a lone CR": (b"(+ 1 2)\r(+ 3 4)\r(car 5)", "3\n7", "<stdin>:3:1: panic", 1),
+    "blank lines count": (b"\r\n\r\n\n(car 5)\n", "", "<stdin>:4:1: panic", 1),
+    "a NUL": (b"(+ 1 2)\n(+ 1 \0 2)\n(+ 3 4)\n", "3", "<stdin>:2:6: syntax error: NUL byte", 1),
     "a NUL in a string": (b'(count "a\0b")\n', "3", "", 0),
     "Ctrl-Z isn't the end": (b'(count "a\x1ab")\n(+ 1 2)\n', "3\n3", "", 0),
     "a tab in a string": (b'(count "a\tb")', "3", "", 0),
@@ -26,7 +26,8 @@ CASES = {
     "the end in a string, after its line": (b'"abc\n\n# done\n', "", "<stdin>:1:1: syntax error: unterminated", 1),
     "the end in an escape": (b'"abc\\', "", "<stdin>:1:1: syntax error: unterminated", 1),
     "the end in an escaped symbol": (b'(print @"abc', "", "<stdin>:1:9: syntax error: unterminated", 1),
-    "a string left open before the end": (b'"abc\n(+ 1 2)\n', "3", "<stdin>:1:1: syntax error: unterminated", 0),
+    "a string left open before the end": (b'"abc\n(+ 1 2)\n', "", "<stdin>:1:1: syntax error: unterminated", 1),
+    "the end in a number": (b"(+ 1 1e-", "", "<stdin>:1:6: syntax error: malformed number", 1),
 }
 
 
@@ -59,6 +60,21 @@ def answers_line_by_line(lyra):
         process.wait()
 
 
+def stops_at_error(lyra):
+    """At once, not when the feeder is done."""
+    process = subprocess.Popen([lyra], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        process.stdin.write(b"(car 5)\n")
+        process.stdin.flush()
+        status = process.wait(SECONDS)
+        return None if status == 1 else f"status {status}"
+    except subprocess.TimeoutExpired:
+        return "still running"
+    finally:
+        process.kill()
+        process.wait()
+
+
 def unreadable(lyra):
     """Input that can't be read isn't input that ends."""
     with tempfile.TemporaryDirectory() as folder, open(os.path.join(folder, "file"), "wb") as write_only:
@@ -71,6 +87,7 @@ def unreadable(lyra):
 def main():
     lyra = sys.argv[1]
     problems = {name: run_case(lyra, *case) for name, case in CASES.items()}
+    problems["stops at an error"] = stops_at_error(lyra)
     problems["unreadable input"] = unreadable(lyra)
     problems["answers line by line"] = answers_line_by_line(lyra)
     for name, problem in problems.items():
