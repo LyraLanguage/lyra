@@ -8,7 +8,7 @@
 
 Wall time swings with whatever else the machine is doing; the number of instructions a program executes does not. One run of `instr.py` can say whether a GC or evaluator change made Lyra slower, even while other agents build. Wall time is still the number for absolute speed, taken while nothing else runs.
 
-From Windows (commit first: it measures the commit, in WSL; see `.claude/README.md`, "Linux checks in WSL"):
+From Windows (commit first: it measures the commit, in WSL; see `.claude/bin/wsl.md`):
 
 ```bash
 python bench/instr.py --linux --base origin/main
