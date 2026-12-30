@@ -38,7 +38,7 @@ A name written in a macro's template means what it means where the template is w
 - **The prelude's names are pinned to the prelude,** whichever module the template is in, so they are equal. In the REPL and contexts, which may define such a name later, they are pinned to the module instead (`name_pin`).
 - **Every top level declares the names a template defines for itself** (`declare_name`), so the rest of the template can use one before its definition. One that a nested macro call defines isn't known until that call is expanded, as for plain names (#400, Q1).
 - **Numbers, not addresses,** make up the tags: modules in the order they are made, uses per file. Nothing in a key may depend on the run, or the compiler's output would.
-- **To show code to people, use `repr_code`,** not `repr`: it prints a template's names plainly unless that could mislead. **Its result is for reading only.** Code that goes back into an expansion keeps its tags, or the caller can capture its names: `expand-macro` returns tagged names while a transformer runs.
+- **To show code to people, use `repr_code`,** not `repr`: it prints a template's names plainly unless that could mislead. `plain_code.c` decides, by reading the form with its scopes, so **a new special form that binds names or holds data needs a case there too**, as in the walker. **Its result is for reading only.** Code that goes back into an expansion keeps its tags, or the caller can capture its names: `expand-macro` returns tagged names while a transformer runs.
 - User-defined types (#409): a constructor's name in a `match` pattern is a name that is used, so it needs `walk_name`.
 
 ## Static block scope for `define` (#121)

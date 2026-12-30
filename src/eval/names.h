@@ -103,6 +103,15 @@ Value *name_pin(GC *gc, const UT_string *key, Closure *home, Closure *binding, V
 // `sym` as data: without its tags, the symbol its author wrote.
 Value *name_datum(GC *gc, Value *sym);
 
+// `key` without any tags: the name as its author wrote it. A view, as from
+// name_untag.
+UT_string name_spelling(const UT_string *key);
+
+// `form` with every symbol in it, however deep in lists, replaced by what
+// `rewrite` gives for it. Shares what doesn't change.
+typedef Value *(*NameRewrite)(GC *gc, Value *sym, void *ctx);
+Value *name_rewrite(GC *gc, Value *form, NameRewrite rewrite, void *ctx);
+
 // `form` as data: with every symbol in it, however deep in lists, as data.
 // Shares what doesn't change.
 Value *name_datum_all(GC *gc, Value *form);
@@ -116,12 +125,12 @@ bool name_has_private(const Closure *closure, const UT_string *key);
 
 // ---- Printing ------------------------------------------------------------------
 
-// The code `form` for people: each tagged name in it is the plain symbol,
-// unless that could mislead, because `form` also has another name spelled the
-// same, because the plain name means something else in `closure`, or because
-// `form` defines it (and the plain name stays undefined). A name
-// left tagged is pinned if it is a module's. `closure` may be NULL
-// for a message about a form's shape, where what a name means doesn't matter.
+// The code `form` for people (plain_code.c): each name spelled the same way is
+// plain, unless reading the form in `closure` would then give one of them
+// another meaning, or `form` defines it for a use of a macro only (and the
+// plain name stays undefined). A name left tagged is pinned if it is a
+// module's. `closure` may be NULL for a message about a form's shape, where
+// only two different names spelled the same are kept apart.
 Value *name_plain_code(GC *gc, Closure *closure, Value *form);
 
 // The repr of name_plain_code.

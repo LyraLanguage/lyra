@@ -620,7 +620,9 @@ const BuiltinDoc builtin_docs[] = {
      "the built-in `+`, `<name helper>` one defined at the REPL, and `<name t 3>` a name written by the "
      "file's third use of a macro and private to it, or one that can't be told apart from that before the "
      "macro calls around it are expanded. In a macro's own code nothing is made plain, since the result can become "
-     "part of the macro's expansion, where a plain name could mean something of the caller's."},
+     "part of the macro's expansion, where a plain name could mean something of the caller's. Outside a "
+     "macro the result is ordinary code: if you evaluate it somewhere else, or a macro returns it later, its "
+     "plain names mean what they mean there."},
     {"expand-macro", "meta", DOC_FUNCTION, "(expand-macro form)",
      "Expand `form` repeatedly at its head until the head is no longer a macro.\n"
      "\n"

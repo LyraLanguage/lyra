@@ -5,7 +5,8 @@
 // Covers the cases of the #231 research (each at the REPL and as a file's
 // code), nested templates, `quote`, body-level definitions, definitions
 // at a top level, `import` and `export` written in a template, printing
-// (`expand-macro` and error messages), `=`, numbering, and modules that are
+// (`expand-macro` and error messages; also that each printed name reads as
+// what runs, over all combinations), `=`, numbering, and modules that are
 // collected.
 #include <check.h>
 #include <stdbool.h>
@@ -70,6 +71,8 @@ static const struct { const char *path, *code; } files[] = {
      "(define gen-call (lambda (x) `(secret (list ,x tag))))\n"},
     {DIR "/mk.lyra",
      "(export mk-b)\n(define hid list)\n(define-macro mk-b (lambda (n) `(define-macro ,n (lambda (x) `(hid ,x)))))\n"},
+    {DIR "/e.lyra",
+     "(export two)\n(define h 3)\n(define-macro two (lambda () `(begin (print h) (let ((h 1)) (print h)))))\n"},
     {DIR "/re.lyra", "(import \"chk.lyra\" (my-assert))\n(export my-assert)\n"},
     {DIR "/hidden.lyra",
      "(define-macro defzz (lambda () `(define zz 1)))\n(defzz)\n(export zz)\n"},
@@ -450,6 +453,13 @@ START_TEST(test_printing)
         {"(define h list) (define-macro my-let (lambda (n v b) `(let ((,n ,v)) ,b))) "
          "(define-macro m (lambda () `(my-let h 1 (h)))) (let ((h 2)) (expand-macro-once '(m)))",
          "(my-let <name h 1> 1 (<name h 1>))"},
+        // One symbol that is the module's in one place and bound in another
+        {"(import \"" DIR "/e.lyra\" (two)) (define h 9) (expand-macro '(two))",
+         "(begin (print <name h \"" DIR "/e.lyra\">) (let ((<name h 1> 1)) (print <name h 1>)))"},
+        {"(define t 5) (define-macro m (lambda () `(let ((t t)) (list t)))) (let ((t 9)) (expand-macro '(m)))",
+         "(let ((<name t 1> <name t>)) (list <name t 1>))"},
+        {"(define t 5) (define-macro m (lambda () `(let ((t t)) (list t)))) (expand-macro '(m))",
+         "(let ((t t)) (list t))"},
         // Two names spelled the same
         {CHK "(my-or)) (expand-macro '(my-or a b))", "(let ((t a)) (if t t b))"},
         {CHK "(my-or)) (expand-macro '(my-or a t))", "(let ((<name t 1> a)) (if <name t 1> <name t 1> t))"},
@@ -472,6 +482,134 @@ START_TEST(test_printing)
         {"(define-macro m (lambda () `(lambda (x 5) 1))) (m)", "panic: invalid parameter: 5"},
     };
     CHECK_CASES(cases);
+}
+END_TEST
+
+// ---- What is printed is what runs ------------------------------------------------
+//
+// Every combination of a template that uses, binds or defines `h`, where the
+// macro is, and what `h` is where it is used. The value of the call must be the
+// value of the printed expansion, read back with each `<name h ...>` replaced
+// by a name that means what it says: `module-h` for a module's and `own-h` for
+// one with a number. And a name is only printed that way if the plain one
+// would have given another value.
+
+typedef struct Shape {
+    const char *body;  // the template, `,x` being the caller's `h` or `u`
+    bool top_only;     // it defines something, so not in a `let`
+    bool may_overtag;  // a definition, or a macro call whose syntax isn't known
+    bool unclear;      // the module's `h` is in such a call, so its number may mean that one
+} Shape;
+
+static const Shape shapes[] = {
+    {"`(list h ,x)", false, false, false},
+    {"`(list 'h h ,x)", false, false, false},
+    {"`(dict (h ,x))", false, false, false},
+    {"`(let ((h 'own)) (list h ,x))", false, false, false},
+    {"`(let ((h h)) (list h ,x))", false, false, false},
+    {"`(let ((u h) (h u)) (list u h ,x))", false, false, false},
+    {"`(let (((h *r) (list 'own h))) (list h r ,x))", false, false, false},
+    {"`(list h (let ((h 'own)) (list h ,x)))", false, false, false},
+    {"`(let ((,x 'arg)) (list h ,x))", false, false, false},
+    {"`((lambda (h) (list h ,x)) h)", false, false, false},
+    {"`(list h ((lambda (h *r) (list h r ,x)) 'own h))", false, false, false},
+    {"`((lambda (*h) (list h ,x)) h)", false, false, false},
+    {"`(match h (h (list h ,x)))", false, false, false},
+    {"`(match (list 'own h) ((h *u) (list h u ,x)))", false, false, false},
+    {"`(match h (,(list 'unquote `h) (list 'same h ,x)) (h (list h ,x)))", false, false, false},
+    {"`(match (car '(h)) ('h (list h ,x)))", false, false, false},
+    {"`((lambda () (define h 'own) (list h ,x)))", false, false, false},
+    {"`(list h ((lambda () (begin (define h 'own)) (list h ,x))))", false, false, false},
+    {"`(list h ((lambda () (fn h () 'own) (list (h) ,x))))", false, false, false},
+    {"`(list h (let ((f (lambda (n) (let ((h n)) (list h ,x))))) (f 'own)))", false, false, false},
+    {"`(begin (fn f (h) (list h ,x)) (list h (f 'own)))", true, true, false},
+    {"`(begin (define h 'own) (list h ,x))", true, true, false},
+    {"`(begin (fn h () 'own) (list (h) ,x))", true, true, false},
+    {"`(begin (define ,x 'arg) (list h ,x))", true, true, false},
+    {"`(my-let h 'own (list h ,x))", false, true, false},
+    {"`(list h (my-let h 'own (list h ,x)))", false, true, false},
+    {"`(list h (my-let k 'own (list k h ,x)))", false, true, true},
+};
+
+#define MY_LET(name) "(define-macro " name " (lambda (n v b) `(let ((,n ,v)) ,b)))\n"
+
+// `text` with each `<name x ...>` as `module-x` or `own-x`, or as `x` if `plain`.
+static void name_what_is_meant(const char *text, bool plain, char *out, size_t size) {
+    size_t n = 0;
+    while (*text != '\0') {
+        ck_assert_uint_lt(n + 100, size);
+        if (strncmp(text, "<name ", 6) != 0) {
+            out[n++] = *text++;
+            continue;
+        }
+        text += 6;
+        size_t length = strcspn(text, " >");
+        const char *rest = text + length;
+        bool is_own = rest[0] == ' ' && rest[1] >= '0' && rest[1] <= '9';
+        bool is_h = length == 1 && text[0] == 'h';
+        n += (size_t)snprintf(out + n, size - n, "%s%.*s", plain && is_h ? "" : is_own ? "own-" : "module-",
+                              (int)length, text);
+        text = strchr(rest, '>') + 1;
+    }
+    out[n] = '\0';
+}
+
+START_TEST(test_printed_expansion_means_what_runs)
+{
+    int tagged = 0, untagged = 0;
+    for (size_t i = 0; i < sizeof shapes / sizeof shapes[0]; i++) {
+        // Bits: the macro is imported, the caller's top level has an `h`, a
+        // `let` around the call has one, and the call's argument is that `h`
+        for (int where = 0; where < 16; where++) {
+            const Shape *shape = &shapes[i];
+            bool imported = where & 1, has_top = where & 2, in_let = where & 4,
+                 passes_h = where & 8;
+            if ((!imported && !has_top) || (in_let && shape->top_only) || (passes_h && !has_top && !in_let)) continue;
+            const char *arg = passes_h ? "h" : "u";
+            char code[600], before[1200], program[4000], ran[1200], printed[1200], text[1200];
+            snprintf(code, sizeof code, MY_LET("my-let") "(define-macro m (lambda (x) %s))\n", shape->body);
+            if (imported) {
+                FILE *file = fopen(DIR "/shape.lyra", "wb");
+                ck_assert_ptr_nonnull(file);
+                fprintf(file, "(export m)\n(define h 'mod)\n%s", code);
+                fclose(file);
+            }
+            snprintf(before, sizeof before, "(define u 'u) (define module-h '%s) " MY_LET("module-my-let") "%s %s\n",
+                     imported ? "mod" : "top", has_top ? "(define h 'top)" : "",
+                     imported ? "(import \"" DIR "/shape.lyra\" (m))" : code);
+            if (shape->unclear) {
+                size_t n = strlen(before);
+                snprintf(before + n, sizeof before - n, "(define own-h module-h)\n");
+            }
+            const char *open = in_let ? "(let ((h 'let)) " : "", *close = in_let ? ")" : "";
+            snprintf(program, sizeof program, "%s%s(m %s)%s", before, open, arg, close);
+            snprintf(ran, sizeof ran, "%s", outcome(program, false));
+            ck_assert_msg(strncmp(ran, "panic", 5) != 0, "%s\n  gave %s", program, ran);
+            snprintf(program, sizeof program, "%s%s(expand-macro '(m %s))%s", before, open, arg, close);
+            snprintf(printed, sizeof printed, "%s", outcome(program, false));
+
+            name_what_is_meant(printed, false, text, sizeof text);
+            snprintf(program, sizeof program, "%s%s%s%s", before, open, text, close);
+            const char *got = outcome(program, false);
+            ck_assert_msg(strcmp(got, ran) == 0, "%s\n  gave %s\n  printed %s\n  which reads as %s", program, ran,
+                          printed, got);
+            if (strstr(printed, "<name h") == NULL) {
+                untagged++;
+                continue;
+            }
+            tagged++;
+            // Where every `h` outside the template is the same one, a wrong
+            // reading can give the right value
+            if (shape->may_overtag || (!imported && !in_let)) continue;
+            name_what_is_meant(printed, true, text, sizeof text);
+            snprintf(program, sizeof program, "%s%s%s%s", before, open, text, close);
+            ck_assert_msg(strcmp(outcome(program, false), ran) != 0, "%s\n  could be plain: %s", program, printed);
+        }
+    }
+    remove(DIR "/shape.lyra");
+    // Both happen a lot, or this tests nothing
+    ck_assert_int_gt(tagged, 30);
+    ck_assert_int_gt(untagged, 30);
 }
 END_TEST
 
@@ -605,6 +743,7 @@ static Suite *template_names_suite(void)
     tcase_add_test(tc, test_template_mentions_a_built_in);
     tcase_add_test(tc, test_names_as_data);
     tcase_add_test(tc, test_printing);
+    tcase_add_test(tc, test_printed_expansion_means_what_runs);
     tcase_add_test(tc, test_expand_macro_in_a_macro);
     tcase_add_test(tc, test_expanded_names_are_stable);
     tcase_add_test(tc, test_name_keeps_its_module);
