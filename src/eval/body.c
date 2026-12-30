@@ -4,6 +4,7 @@
 #include "eval/eval.h"
 #include "eval/call.h"
 #include "eval/closure.h"
+#include "eval/match_check.h"
 #include "builtins/intrinsics.h"
 #include "builtins/intrinsics_type.h"
 #include "builtins/module.h"
@@ -581,25 +582,98 @@ static void add_pattern_names(GC *gc, Value *pattern, Value **names) {
     gc_root_restore(gc, roots);
 }
 
-// `pattern` with its value patterns (`,expr`), which `match` evaluates in its
-// enclosing scope, walked.
-static Value *walk_pattern(GC *gc, Closure *closure, Scan *scope, Value *pattern) {
+// The constructor that `name`, a symbol in a pattern, names in `scope`, or NULL.
+// A file's constructors are known before it runs (#400), so `name` may stand
+// above their `type`. As for a macro, only the constructor's own name counts, not
+// a variable that holds it.
+LYRA_NOINLINE static Value *constructor_in_scope(GC *gc, Closure *closure, Scan *scope, Value *name) {
+    UT_string *key = name->data.as_symbol;
+    if (is_throwaway_param(name) || shadowed(scope, key)) return NULL;
+    bool is_local = false;
+    Value *value = get_var_binding(closure, key, &is_local);
+    if (is_local) return NULL;
+    if (value == UNINITIALIZED) value = module_declared_constructor(gc, find_binding_closure(closure, key), name);
+    if (value != NULL) {
+        Variant *variant = constructor_variant(value);
+        if (variant != NULL && symbol_eq(variant->name, name)) return value;
+    }
+    while (scope != NULL && !scope->is_file) scope = scope->outer;
+    if (scope != NULL) module_note_pattern_name(gc, closure, name);
+    return NULL;
+}
+
+// Panic if `name`, which a pattern would bind, is a constructor.
+LYRA_NOINLINE static void reject_constructor_binding(GC *gc, Closure *closure, Scan *scope, Value *name) {
+    Value *constructor = constructor_in_scope(gc, closure, scope, name);
+    if (constructor == NULL) return;
+    note_name_position(name);
+    UT_string *usage = gc_alloc_string(gc);
+    for (size_t i = constructor_variant(constructor)->field_count; i > 0; i--) utstring_printf(usage, " _");
+    const char *text = utstring_body(name->data.as_symbol);
+    lyra_panic("`%s` is a constructor, so a pattern can't bind it as a variable: write (%s%s) to match its values", text,
+               text, utstring_body(usage));
+}
+
+// Panic unless `pattern`, whose head is a constructor's name or the constructor
+// itself, has a pattern for each of its fields.
+LYRA_NOINLINE static void check_constructor_pattern(Value *pattern, const Variant *variant) {
+    if (pattern->pos != 0) srcpos_current = srcpos_of(pattern);
+    const char *name = utstring_body(variant->name->data.as_symbol);
+    for (Value *p = list_tail(pattern); !is_nil(p); p = list_tail(p)) {
+        if (reader_is_spread(list_head(p))) {
+            lyra_panic("the pattern for the constructor `%s` can't have a rest pattern: it needs one pattern for each "
+                       "field", name);
+        }
+    }
+    size_t given = (size_t)list_length(pattern) - 1;
+    if (given == variant->field_count) return;
+    UT_string fields;
+    utstring_init(&fields);
+    for (Value *f = variant->field_names; !is_nil(f); f = list_tail(f)) {
+        utstring_printf(&fields, " %s", utstring_body(list_head(f)->data.as_symbol));
+    }
+    char usage[200];
+    snprintf(usage, sizeof usage, "(%s%s)", name, utstring_body(&fields));
+    utstring_done(&fields);
+    lyra_panic("the pattern for the constructor `%s` needs a pattern for each field, as in %s, but has %zu", name, usage,
+               given);
+}
+
+// `pattern` with the constructors its constructor patterns name in place of
+// their names, so that `match` needs no lookup and they mean the same wherever
+// the code runs, and with its value patterns (`,expr`), which `match` evaluates
+// in its enclosing scope, walked. Sets `*has_constructor` if it names one.
+static Value *walk_pattern(GC *gc, Closure *closure, Scan *scope, Value *pattern, bool *has_constructor) {
     stack_guard_check();
+    if (pattern->type == TYPE_SYMBOL) reject_constructor_binding(gc, closure, scope, pattern);
     if (pattern->type != TYPE_CONS || is_nil(pattern)) return pattern;
     Value *head = list_head(pattern);
     if (symbol_is(head, "unquote")) {
         return list_length(pattern) == 2 ? walk_from(gc, closure, scope, pattern, list_tail(pattern)) : pattern;
     }
-    if (symbol_is(head, "unquote-splicing") || form_is(pattern, "quote", 1) || reader_is_spread(pattern)) {
+    if (reader_is_spread(pattern)) {
+        Value *name = list_index(pattern, 1);
+        if (list_length(pattern) == 2 && name->type == TYPE_SYMBOL) reject_constructor_binding(gc, closure, scope, name);
         return pattern;
+    }
+    if (symbol_is(head, "unquote-splicing") || form_is(pattern, "quote", 1)) {
+        return pattern;
+    }
+    Value *constructor = head->type == TYPE_SYMBOL            ? constructor_in_scope(gc, closure, scope, head)
+                         : constructor_variant(head) != NULL ? head  // walked before
+                                                             : NULL;
+    if (constructor != NULL) {
+        check_constructor_pattern(pattern, constructor_variant(constructor));
+        *has_constructor = true;
     }
     Rebuild rb = rebuild_start(pattern);
     size_t roots = gc_root_depth(gc);
     rebuild_root(gc, &rb);
-    for (Value *c = pattern; c->type == TYPE_CONS && !is_nil(c); c = list_tail(c)) {
+    if (constructor != NULL) rebuild_set(gc, &rb, pattern, constructor);
+    for (Value *c = constructor != NULL ? list_tail(pattern) : pattern; c->type == TYPE_CONS && !is_nil(c); c = list_tail(c)) {
         Value *element = list_head(c);
         if (element->type == TYPE_CONS && !is_nil(element) && symbol_is(list_head(element), "quote")) continue;
-        rebuild_set(gc, &rb, c, walk_pattern(gc, closure, scope, element));
+        rebuild_set(gc, &rb, c, walk_pattern(gc, closure, scope, element, has_constructor));
     }
     gc_root_restore(gc, roots);
     return rebuild_done(&rb);
@@ -825,31 +899,38 @@ LYRA_NOINLINE static Value *walk_let(GC *gc, Closure *closure, Scan *scope, Valu
     return nest_let(gc, form);
 }
 
-// One `(pattern body...)` clause of a `match`.
-LYRA_NOINLINE static Value *walk_clause(GC *gc, Closure *closure, Scan *scope, Value *clause) {
+// One `(pattern body...)` clause of a `match`. Sets `*has_constructor` if its
+// pattern names a constructor.
+LYRA_NOINLINE static Value *walk_clause(GC *gc, Closure *closure, Scan *scope, Value *clause, bool *has_constructor) {
     if (clause->type != TYPE_CONS || is_nil(clause)) return clause;
     Value *names = NIL;
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, clause);
     GC_ROOT(gc, names);
+    SrcLoc saved = srcpos_current;
+    // First, since a constructor's name is none the pattern binds
+    clause = with_item(gc, clause, clause, walk_pattern(gc, closure, scope, list_head(clause), has_constructor));
+    srcpos_current = saved;
     add_pattern_names(gc, list_head(clause), &names);
-    Value *pattern = walk_pattern(gc, closure, scope, list_head(clause));
-    clause = with_item(gc, clause, clause, pattern);
     Value *body = walk_body(gc, closure, scope, names, "a variable of the clause's pattern", list_tail(clause));
     gc_root_restore(gc, roots);
     return with_tail(gc, clause, clause, body);
 }
 
 LYRA_NOINLINE static Value *walk_match(GC *gc, Closure *closure, Scan *scope, Value *form, Value *args) {
+    bool has_constructor = false;
     Rebuild rb = rebuild_start(form);
     size_t roots = gc_root_depth(gc);
     rebuild_root(gc, &rb);
     rebuild_set(gc, &rb, args, walk(gc, closure, scope, list_head(args)));
     for (Value *c = list_tail(args); c->type == TYPE_CONS && !is_nil(c); c = list_tail(c)) {
-        rebuild_set(gc, &rb, c, walk_clause(gc, closure, scope, list_head(c)));
+        rebuild_set(gc, &rb, c, walk_clause(gc, closure, scope, list_head(c), &has_constructor));
     }
+    form = rebuild_done(&rb);
+    GC_ROOT(gc, form);
+    if (has_constructor) check_match_covers(gc, list_tail(list_tail(form)));
     gc_root_restore(gc, roots);
-    return rebuild_done(&rb);
+    return form;
 }
 
 LYRA_NOINLINE static Value *walk_dict(GC *gc, Closure *closure, Scan *scope, Value *form, Value *args) {

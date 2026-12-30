@@ -93,6 +93,16 @@ void module_set_mentions(GC *gc, Closure *defs, Value *names);
 // read as when it was declared, or NULL if it wasn't: `defs` isn't marked.
 RecordType *module_declared_type(GC *gc, Closure *defs, Value *form);
 
+// The constructor called `name` of a type that the file with the top level `defs`
+// is known to define, whose `type` form may not have run yet, or NULL.
+Value *module_declared_constructor(GC *gc, Closure *defs, Value *name);
+
+// The pattern of a `match` in the file with the top level `defs` uses `name`,
+// which is no constructor as far as is known. If it turns out to be one, that is
+// an error, since the pattern means something else then. Does nothing if `defs`
+// isn't marked.
+void module_note_pattern_name(GC *gc, Closure *defs, Value *name);
+
 // module_note_definition for a type's name, which is apart from the names of
 // variables: a file can define a type `Point` and a constructor `Point`.
 void module_note_type(GC *gc, Closure *defs, Value *name);

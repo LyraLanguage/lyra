@@ -75,6 +75,8 @@
 #define KEY_DEFINED "%\0module-defined:"
 // The same for a type's name
 #define KEY_DEFINED_TYPE "%\0module-defined-type:"
+// Followed by a name's key: where a pattern first used it, not as a constructor
+#define KEY_PATTERN "%\0module-pattern:"
 // The types the file is known to define: a list of each one's constructors
 #define KEY_TYPES "%\0module-types"
 // The prelude's names the file's code mentions so far (module_mentions)
@@ -620,6 +622,8 @@ static RecordType *find_declared_type(GC *gc, Closure *defs, Value *name) {
     return NULL;
 }
 
+static void reject_pattern_name(GC *gc, Closure *defs, Value *name);
+
 // Load the module at `path` (normalized) whose identity is `id`, unless
 // `program` has it already, and return its M as an eval-env. `chain` leads
 // to the importer.
@@ -755,6 +759,8 @@ static void import_names(GC *gc, TopLevel *top, Value *path, Value *names, const
     // An import defines its names here: at a file's top level, once (#121)
     for (Value *rest = names; !is_nil(rest); rest = list_tail(rest)) {
         module_note_definition(gc, top->defs, list_head(rest));
+        Value *value = get_own_var(module_defs, list_head(rest)->data.as_symbol);
+        if (constructor_variant(value) != NULL) reject_pattern_name(gc, top->defs, list_head(rest));
     }
     for (; !is_nil(names); names = list_tail(names)) {
         Value *name = list_head(names);
@@ -958,6 +964,54 @@ RecordType *module_declared_type(GC *gc, Closure *defs, Value *form) {
     return NULL;
 }
 
+Value *module_declared_constructor(GC *gc, Closure *defs, Value *name) {
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, name);
+    Value *types = get_hidden(gc, defs, HIDDEN(KEY_TYPES));
+    gc_root_restore(gc, roots);
+    for (; types != NULL && !is_nil(types); types = list_tail(types)) {
+        for (Value *c = list_head(types); !is_nil(c); c = list_tail(c)) {
+            if (symbol_eq(constructor_variant(list_head(c))->name, name)) return list_head(c);
+        }
+    }
+    return NULL;
+}
+
+// The key `prefix` followed by the key of `name`.
+static UT_string *prefixed_key(GC *gc, const char *prefix, size_t length, Value *name) {
+    UT_string *key = key_of(gc, prefix, length);
+    utstring_bincpy(key, utstring_body(name->data.as_symbol), utstring_len(name->data.as_symbol));
+    return key;
+}
+
+void module_note_pattern_name(GC *gc, Closure *defs, Value *name) {
+    // What the file has defined already can't become a constructor
+    if (find_binding_closure(defs, name->data.as_symbol) == defs && get_own_var(defs, name->data.as_symbol) != NULL) return;
+    if (get_hidden(gc, defs, HIDDEN(KEY_TRACKED)) == NULL) return;
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, name);
+    UT_string *key = prefixed_key(gc, HIDDEN(KEY_PATTERN), name);
+    GC_ROOT(gc, key);
+    if (get_own_var(defs, key) == NULL) set_var(gc, defs, key, name);
+    gc_root_restore(gc, roots);
+}
+
+// Panic if a pattern above the form that makes `name` a constructor in `defs` has
+// used the name as something else.
+static void reject_pattern_name(GC *gc, Closure *defs, Value *name) {
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, name);
+    Value *first = get_own_var(defs, prefixed_key(gc, HIDDEN(KEY_PATTERN), name));
+    gc_root_restore(gc, roots);
+    if (first == NULL) return;
+    char where[300];
+    srcpos_format_first(where, sizeof where, first);
+    if (name->pos != 0) srcpos_current = srcpos_of(name);
+    lyra_panic("`%s` becomes a constructor only here, but a pattern above already uses the name%s: "
+               "move this definition above it",
+               utstring_body(name->data.as_symbol), where);
+}
+
 Value *module_file_id(GC *gc, Closure *defs) {
     return get_hidden(gc, defs, HIDDEN(KEY_ID));
 }
@@ -973,6 +1027,7 @@ static void declare_type(GC *gc, Closure *defs, Value *form, bool marked) {
     Value *types = get_hidden(gc, defs, HIDDEN(KEY_TYPES));
     set_hidden(gc, defs, HIDDEN(KEY_TYPES), gc_alloc_cons_value(gc, constructors, types == NULL ? NIL : types));
     for (Value *c = constructors; !is_nil(c); c = list_tail(c)) {
+        if (!marked) reject_pattern_name(gc, defs, constructor_variant(list_head(c))->name);
         declare_name(gc, defs, constructor_variant(list_head(c))->name, marked);
     }
     gc_root_restore(gc, roots);
