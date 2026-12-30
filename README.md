@@ -50,6 +50,7 @@ Interpreter flags go before the file; everything after the file (or after `-c CO
 
 ## Documentation
 
+- [examples/](examples/README.md): small, complete programs to read and run.
 - [docs/reference/](docs/reference/index.md): every built-in name, generated from the same docs `lyra doc NAME` (or `(doc name)` in the REPL) prints.
 - [DESIGN.md](DESIGN.md): the long-term language vision (syntax, types, concurrency).
 - [ARCHITECTURE.md](ARCHITECTURE.md): a map of how the interpreter is built, with a `README.md` in each `src/` directory holding the rules for changing that code.

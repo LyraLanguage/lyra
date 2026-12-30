@@ -1,0 +1,39 @@
+# Endless sequences, made of functions.
+#
+# A stream here is a list of two things: its first item, and a function that
+# makes the rest of the stream when it is called. Nothing after the first item
+# exists until somebody asks for it, so a stream can go on for ever.
+
+## The stream n, n + 1, n + 2, ...
+(fn count-from (n)
+  (list n (lambda () (count-from (+ n 1)))))
+
+## The stream of the items of a stream for which `(is-wanted item)` is true.
+(fn keep (is-wanted (first rest))
+  (if (is-wanted first)
+      (list first (lambda () (keep is-wanted (rest))))
+      (keep is-wanted (rest))))
+
+## A list of the first `n` items of a stream.
+(fn take (n (first rest))
+  (if (= n 1)
+      (list first)
+      (cons first (take (- n 1) (rest)))))
+
+## The sieve of Eratosthenes. The first number of the stream is prime. The rest
+## of the primes come from sieving what is left without its multiples.
+(fn sieve ((prime rest))
+  (fn is-not-multiple (n) (not (= (mod n prime) 0)))
+  (list prime (lambda () (sieve (keep is-not-multiple (rest))))))
+
+(define primes (sieve (count-from 2)))
+
+## The Fibonacci numbers, starting with `a` and `b`.
+(fn fibonacci (a b)
+  (list a (lambda () (fibonacci b (+ a b)))))
+
+(print "primes:         " (take 12 primes))
+(print "ending in 3:    " (take 4 (keep (lambda (n) (= (mod n 10) 3)) primes)))
+(print "Fibonacci:      " (take 12 (fibonacci 0 1)))
+(print "even Fibonacci: " (take 5 (keep (lambda (n) (= (mod n 2) 0))
+                                        (fibonacci 0 1))))
