@@ -34,8 +34,9 @@
 #include "types/repr.h"
 #include "types/symbol.h"
 
-// How many rows the search may look at before it gives up: a second or two.
-// Only patterns that combine in very many ways come near this.
+// How many patterns `cases_of` and rows the search may look at, together, before
+// the check gives up: a second or two. Only patterns that combine in very many
+// ways come near this.
 #define MAX_WORK 2000000
 
 typedef enum PatternKind { MATCHES_ANY, MATCHES_LIST, MATCHES_LONGER, MATCHES_LITERAL, MATCHES_VARIANT } PatternKind;
@@ -162,6 +163,20 @@ static Value *parts_for(GC *gc, Value *pattern, Value *head, Value *any, Value *
 
 // ---- What can come in a position --------------------------------------------------
 
+typedef struct Search {
+    GC *gc;
+    Value *any;  // a pattern that matches anything
+    size_t work;  // see MAX_WORK
+} Search;
+
+static void add_work(Search *search, size_t amount) {
+    search->work += amount;
+    if (search->work > MAX_WORK) {
+        lyra_panic("the patterns of this `match` combine in too many ways to check whether it misses a case: "
+                   "add a clause for `_`");
+    }
+}
+
 static bool contains_case(Value *heads, Value *pattern) {
     for (; !is_nil(heads); heads = list_tail(heads)) {
         if (fits(pattern, list_head(heads))) return true;
@@ -238,8 +253,10 @@ static Value *heads_of(GC *gc, Value *patterns, bool strict, Value *any) {
 }
 
 // The cases of a position, from all of the clauses' patterns there.
-static Value *cases_of(GC *gc, Value *patterns, bool strict, Value *any) {
+static Value *cases_of(Search *search, Value *patterns, bool strict) {
     stack_guard_check();
+    GC *gc = search->gc;
+    Value *any = search->any;
     Value *cases = NIL, *heads = NIL, *rows = NIL, *parts = NIL, *column = NIL;
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, patterns);
@@ -252,10 +269,12 @@ static Value *cases_of(GC *gc, Value *patterns, bool strict, Value *any) {
         Value *head = list_head(heads);
         size_t count = part_count(head);
         bool named = false;
+        add_work(search, (size_t)list_length(patterns));
         rows = NIL;
         for (Value *p = patterns; count > 0 && !is_nil(p); p = list_tail(p)) {
             if (!fits(list_head(p), head)) continue;
             named |= kind_of(list_head(p)) != MATCHES_ANY;
+            add_work(search, count);
             rows = gc_alloc_cons_value(gc, parts_for(gc, list_head(p), head, any, NIL), rows);
         }
         parts = NIL;
@@ -273,7 +292,7 @@ static Value *cases_of(GC *gc, Value *patterns, bool strict, Value *any) {
                 column = gc_alloc_cons_value(gc, part, column);
             }
             // A constructor's fields are strict, and a list's elements as it is
-            column = cases_of(gc, column, strict || kind_of(head) == MATCHES_VARIANT, any);
+            column = cases_of(search, column, strict || kind_of(head) == MATCHES_VARIANT);
             parts = gc_alloc_cons_value(gc, column, parts);
         }
         parts = gc_alloc_cons_value(gc, head, list_reverse(gc, parts));
@@ -284,12 +303,6 @@ static Value *cases_of(GC *gc, Value *patterns, bool strict, Value *any) {
 }
 
 // ---- The search ----------------------------------------------------------------------
-
-typedef struct Search {
-    GC *gc;
-    Value *any;  // a pattern that matches anything
-    long work;   // how many rows it has looked at
-} Search;
 
 // The rows of `rows` whose first pattern fits the case `head`, with columns for
 // its parts in place of the first. If `head` is NULL, the rows whose first
@@ -336,11 +349,7 @@ static Value *missed_case(Search *search, Value *rows, Value *columns) {
     GC *gc = search->gc;
     if (is_nil(rows)) return repeat_before(gc, search->any, (size_t)list_length(columns), NIL);
     if (matches_everything(rows)) return NULL;  // also when no column is left
-    for (Value *r = rows; !is_nil(r); r = list_tail(r)) search->work++;
-    if (search->work > MAX_WORK) {
-        lyra_panic("the patterns of this `match` combine in too many ways to check whether it misses a case: "
-                   "add a clause for `_`");
-    }
+    add_work(search, (size_t)list_length(rows));
     Value *missed = NULL, *left = NIL, *parts = NIL;
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, rows);
@@ -449,7 +458,7 @@ void check_match_covers(GC *gc, Value *clauses, ConstructorNameCheck check, void
     patterns = list_reverse(gc, patterns);
     Search search = {gc, symbol_from_char(gc, "_"), 0};
     GC_ROOT(gc, search.any);
-    Value *columns = gc_alloc_cons_value(gc, cases_of(gc, patterns, false, search.any), NIL);
+    Value *columns = gc_alloc_cons_value(gc, cases_of(&search, patterns, false), NIL);
     GC_ROOT(gc, columns);
     Value *missed = missed_case(&search, rows, columns);
     if (missed != NULL) {
