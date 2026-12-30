@@ -83,6 +83,7 @@ jobs:
           - name: Linux (CMake)
             os: ubuntu-latest
             build: cmake
+            release: true
           - name: Windows (CMake, MSVC)
             os: windows-latest
             build: cmake
@@ -175,3 +176,13 @@ jobs:
       - name: Heavy tests (CMake)
         if: needs.changes.outputs.c != 'false' && matrix.build == 'cmake'
         run: ctest --test-dir build -C Debug --output-on-failure -L heavy --no-tests=error
+
+      # Some failures show only in an optimized build (#371), so the Linux job
+      # also runs the default tier in Release (-O3 -DNDEBUG; Check's assertions
+      # don't depend on NDEBUG). Linux only, so no extra time on the slow jobs.
+      - name: Release build and test (CMake)
+        if: needs.changes.outputs.c != 'false' && matrix.release
+        run: |
+          cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-release --parallel
+          ctest --test-dir build-release --output-on-failure
