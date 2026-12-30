@@ -558,6 +558,13 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
                                    "argument, or a rest parameter or pattern",
                                    utstring_body(repr(gc, operand)));
                     }
+                    // At the name, unless it was written elsewhere than the
+                    // call (a macro put a quoted symbol there): then the call
+                    // is what leads back to the macro's use
+                    SrcLoc name_at = srcpos_of(head);
+                    if (name_at.expansion == srcpos_current.expansion && name_at.source == srcpos_current.source) {
+                        note_symbol_position(head);
+                    }
                     lyra_panic("undefined variable used as function/macro: `%s`",
                                utstring_body(head->data.as_symbol));
                 }

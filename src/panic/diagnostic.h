@@ -6,6 +6,8 @@
 // that turns an error into text, as
 //
 //     shapes.lyra:41:3: panic: / expects numbers, but got "two"
+//         (/ x "two")
+//         ^^^^^^^^^^^
 //       in expansion of `area` at shapes.lyra:50:1
 //       hint: ...
 //
@@ -13,7 +15,7 @@
 // jump to it. Without a known position it starts at the category.
 //
 // Everything is in fixed buffers, truncated if it doesn't fit: a panic must
-// be able to fill one in without allocating. A Diagnostic is therefore about
+// be able to fill one in without allocating. A Diagnostic is therefore over
 // 5 KiB, too big for a local of a function that recurses with the program;
 // such code parses into panic_diagnostic() (panic.h).
 
@@ -38,6 +40,7 @@ typedef enum DiagnosticCategory {
 
 #define DIAGNOSTIC_MESSAGE_MAX 1024
 #define DIAGNOSTIC_HINT_MAX 512
+#define DIAGNOSTIC_EXCERPT_MAX 512
 #define DIAGNOSTIC_NOTES_MAX 72
 #define DIAGNOSTIC_NOTE_TEXT_MAX 2048
 
@@ -76,6 +79,10 @@ typedef struct Diagnostic {
     uint16_t source;  // types/srcpos.h
     size_t line, column;
     size_t end_line, end_column;  // just past the end; end_line 0 if unknown
+    // The line it is on, as it is shown, "" if the text isn't known, and the
+    // columns of it to underline (diagnostic_set_excerpt)
+    char excerpt[DIAGNOSTIC_EXCERPT_MAX];
+    size_t underline_start, underline_width;
     char hint[DIAGNOSTIC_HINT_MAX];  // what to do about it, "" if none
     DiagnosticNote notes[DIAGNOSTIC_NOTES_MAX];
     size_t note_count;
@@ -93,6 +100,18 @@ void diagnostic_set_message(Diagnostic *d, const char *fmt, ...) LYRA_PRINTF_FOR
 void diagnostic_vset_message(Diagnostic *d, const char *fmt, va_list args);
 void diagnostic_set_message_bytes(Diagnostic *d, const char *bytes, size_t length);
 void diagnostic_set_hint(Diagnostic *d, const char *fmt, ...) LYRA_PRINTF_FORMAT(2, 3);
+
+// Show the line of `text` that `d` is on, with `underline` bytes of it
+// underlined from its column on: at least one column, and never past the end of
+// the line. The first line of `text` has the number `first_line`. Without
+// indentation, with what a terminal can't print as U+FFFD, and cut around the
+// spot if it is long. No excerpt if the position isn't in `text`.
+void diagnostic_set_excerpt(Diagnostic *d, const char *text, size_t length, size_t first_line, size_t underline);
+
+// Where the byte at `line`/`column` is in `text`, whose first line has the
+// number `first_line`; false if there is no such place. Lines and columns count
+// as the reader's do (reader/parser.h).
+bool source_find(const char *text, size_t length, size_t first_line, size_t line, size_t column, size_t *offset);
 
 // Notes past DIAGNOSTIC_NOTES_MAX, or whose text doesn't fit, are dropped.
 void diagnostic_add_note(Diagnostic *d, SrcLoc at, const char *fmt, ...) LYRA_PRINTF_FORMAT(3, 4);

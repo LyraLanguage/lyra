@@ -20,7 +20,7 @@
 (count 5)
 (cons 1)
 (cdr 5)
-(concat '(1) 5 '(2))
+(reverse 5)
 (foldl + 0 5)
 (join 5 "a")
 (join "," '(1 2))

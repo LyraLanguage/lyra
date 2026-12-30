@@ -14,6 +14,8 @@ void diagnostic_reset(Diagnostic *d, DiagnosticCategory category) {
     d->source = 0;
     d->line = d->column = 0;
     d->end_line = d->end_column = 0;
+    d->excerpt[0] = '\0';
+    d->underline_start = d->underline_width = 0;
     d->hint[0] = '\0';
     d->note_count = 0;
     d->note_text_length = 0;
@@ -105,6 +107,11 @@ void diagnostic_report(const Diagnostic *d) {
     // Every byte of the message, NULs included, as print/write do on stdout
     fwrite(d->message, 1, d->message_length, stderr);
     fputc('\n', stderr);
+    if (d->excerpt[0] != '\0') {
+        fprintf(stderr, "    %s\n    %*s", d->excerpt, (int)d->underline_start, "");
+        for (size_t i = 0; i < d->underline_width; i++) fputc('^', stderr);
+        fputc('\n', stderr);
+    }
     for (size_t i = 0; i < d->note_count; i++) {
         fprintf(stderr, "  %s", diagnostic_note_text(d, i));
         SrcLoc at = d->notes[i].at;

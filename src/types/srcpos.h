@@ -91,13 +91,27 @@ static inline SrcLoc srcpos_of(const Value *v) {
 // false, missing), which are shared and have no header.
 void srcpos_set(Value *v, SrcLoc loc);
 
-// The id of the source named `name` (a file path, or a name such as `<repl>`),
-// registering it on first use. Ids are never reused, and the same name always gets the same id, so
-// the table grows only with distinct names. 0 (unnamed) if the table is full.
+// ---- Sources: where code came from ----
+
+// The id of the source named `name` (a file path, or a name such as
+// `<repl>`) whose text isn't known, registering it on first use. The same name
+// always gets the same id. Ids are never reused; 0 if the table is full.
 uint16_t srcpos_source_id(const char *name);
 
-// The name registered for `id`, or "<string>" for 0 or an unknown id.
+// The same with a copy of its text, for the line an error shows
+// (panic/excerpt.c); `first_line` is the number of the text's first line. The
+// copy is kept until the process exits: an error can come from any code read so
+// far, and by then the file may have changed. So use it for text the user wrote
+// or named, not for strings the program makes. Adding the same text under the
+// same name again gives the same id, and other text a new one, so positions
+// already given out keep their line. With the table full, the id without a text.
+uint16_t srcpos_add_source(const char *name, const char *text, size_t length, size_t first_line);
+
+// The name of source `id`, or "<string>" for 0 or an unknown id.
 const char *srcpos_source_name(uint16_t id);
+
+// The text of source `id`, or NULL if it isn't known.
+const char *srcpos_source_text(uint16_t id, size_t *length, size_t *first_line);
 
 // The most records one expansion chain keeps. Opening an expansion inside a
 // chain this deep drops the chain's outermost record, so a macro that

@@ -154,6 +154,8 @@ run("-c: a backslash before a raw newline is the same error, on the right line (
 b\")")
 run("-c: a raw newline in a string literal names the line and suggests \\n (#149)" EXPECT_STATUS 1
     EXPECT_ERR_CONTAINS "<command>:1:8: syntax error: line break inside a string literal
+    (print \"a
+           ^^
   hint: write `\\n` for a newline in a string"
     ARGS -c "(print \"a
 b\")")
@@ -192,18 +194,21 @@ file(WRITE "${WORK}/hash.lyra" "# a whole-line comment\n(print (repr (quote (1# 
 run("file: # comments in every position" EXPECT_STATUS 0 EXPECT_OUT "(1 2 a)" ARGS hash.lyra)
 file(WRITE "${WORK}/semicolon.lyra" "(print 1)\n(+ 1 2) ; an old-style comment\n(print 2)\n")
 run("file: ; is a syntax error that points to #, and nothing runs" EXPECT_STATUS 1 EXPECT_OUT ""
-    EXPECT_ERR_CONTAINS "is not a comment
-  hint: Lyra comments start with `#`"
+    EXPECT_ERR_CONTAINS "  hint: Lyra comments start with `#`"
     ARGS semicolon.lyra)
 run("-c: nan is a syntax error, since Lyra has no NaN (#93)" EXPECT_STATUS 1
     EXPECT_ERR_CONTAINS "<command>:1:9: syntax error: `nan` is not a value"
     ARGS -c "(list 1 nan)")
 run("-c: ** is reserved, and the error suggests one star (#295)" EXPECT_STATUS 1
     EXPECT_ERR_CONTAINS "<command>:1:12: syntax error: `**` is reserved
+    (lambda (a **opts) a)
+               ^^^^^^
   hint: write a rest parameter or a spread with one star, as `*opts`"
     ARGS -c "(lambda (a **opts) a)")
 run("-c: a bare ** suggests *rest (#295)" EXPECT_STATUS 1
     EXPECT_ERR_CONTAINS "<command>:1:2: syntax error: `**` is reserved
+    (**)
+     ^^
   hint: write a rest parameter or a spread with one star, as `*rest`"
     ARGS -c "(**)")
 run("-c: *xs spreads a list into a call (#295)" EXPECT_STATUS 0
@@ -243,6 +248,8 @@ file(WRITE "${WORK}/swallowed.lyra"
     "(fn f (x)\n  (let (y 1)\n    (+ x y))\n\n(fn g (x)\n  (* x 2))\n\n(g 3)\n")
 run("file: a dropped ) is located by the next column-1 form" EXPECT_STATUS 1
     EXPECT_ERR_CONTAINS "swallowed.lyra:1:1: syntax error: unclosed `(`: still open at line 5, which starts a new form at column 1
+    (fn f (x)
+    ^
   hint: it probably needs a `)` before line 5"
     ARGS swallowed.lyra)
 file(WRITE "${WORK}/swallowed2.lyra" "(fn f (x)\n  (let (y 1)\n    (+ x y)\n(fn g (x) x)\n")
@@ -270,10 +277,14 @@ run("-c: a malformed number names its position and why (#175)" EXPECT_STATUS 1
     ARGS -c "(list 0x)")
 run("-c: a leading zero explains itself (#175)" EXPECT_STATUS 1
     EXPECT_ERR_CONTAINS "<command>:1:7: syntax error: malformed number literal `017`
+    (list 017)
+          ^^^
   hint: leading zeros are not allowed in decimal integers"
     ARGS -c "(list 017)")
 run("-c: a leading zero on a non-octal literal does not suggest octal (#175)" EXPECT_STATUS 1
     EXPECT_ERR_CONTAINS "<command>:1:7: syntax error: malformed number literal `08`
+    (list 08)
+          ^^
   hint: leading zeros are not allowed in decimal integers (write `8`)"
     ARGS -c "(list 08)")
 run("-c: an out-of-range int names its position and the range (#175)" EXPECT_STATUS 1
@@ -453,6 +464,8 @@ run("file: a CR-only file counts lines in an error position" EXPECT_STATUS 1
 file(WRITE "${WORK}/pos-macro.lyra" "(define-macro add-one (lambda (x)\n  `(+ ,x one)))\n\n(define-macro twice (lambda (x)\n  `(begin (add-one ,x) (add-one ,x))))\n\n(twice 5)\n")
 run("file: a panic in a macro expansion names the template and the calls" EXPECT_STATUS 1
     EXPECT_ERR_CONTAINS "pos-macro.lyra:2:10: panic: undefined variable: `one`
+    `(+ ,x one)))
+           ^^^
   in expansion of `add-one` at pos-macro.lyra:5:11
   in expansion of `twice` at pos-macro.lyra:7:1" ARGS pos-macro.lyra)
 run("-c: a panic location says <command>" EXPECT_STATUS 1
@@ -565,6 +578,8 @@ file(WRITE "${WORK}/kinds/syntax-module.lyra" "(export x)\n(define x (begin (pri
 file(WRITE "${WORK}/kinds/syntax-importer.lyra" "(import \"syntax-module.lyra\" (x))\n(print x)\n")
 run("syntax: an error at the end of an imported module runs none of it" EXPECT_STATUS 1 EXPECT_OUT ""
     EXPECT_ERR_CONTAINS "kinds/syntax-module.lyra:3:12: syntax error: unmatched `)`: there is no open `(` for it to close
+    (define y ))
+               ^
   imported at kinds/syntax-importer.lyra:1:1" ARGS kinds/syntax-importer.lyra)
 run("syntax: an error at the end of a -c string runs none of it" EXPECT_STATUS 1 EXPECT_OUT ""
     EXPECT_ERR_CONTAINS "unclosed `(`" ARGS -c "(print \"before\") (print 1")

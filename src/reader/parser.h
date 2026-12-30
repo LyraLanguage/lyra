@@ -41,7 +41,7 @@ typedef struct {
 //
 // Every value read is stamped with its line and column (types/srcpos.h,
 // #66), in the source named by `source_id` (0, a string, unless the caller
-// sets it with srcpos_source_id). `positions` false reads without positions
+// sets it with srcpos_add_source or srcpos_source_id). `positions` false reads without positions
 // (the prelude does, so errors in its code are reported at the user's call).
 typedef struct ParseSource {
     const char *input;
@@ -49,6 +49,7 @@ typedef struct ParseSource {
     size_t pos;
     size_t line;
     size_t column;
+    size_t first_line;   // the number of the line `input` starts with (1, but see cli/main.c)
     uint16_t source_id;  // GCObject.source for every value read
     bool positions;      // stamp positions (true after parse_source_init)
     // Set by a parse_next that returns PARSE_TOO_DEEP (else 0): how many
@@ -111,6 +112,19 @@ Value *parse_bytes(GC *gc, const char *data, size_t length);
 // parse_bytes over a C string, for NUL-free text such as C literals (the
 // prelude, tests): strlen gives the length.
 Value *parse(GC *gc, const char *input);
+
+// Where a form ends: `end_line`/`end_column` is just past it, and
+// `first_line_size` is how many bytes of it are on the line it starts on,
+// without a comment after them.
+typedef struct FormSpan {
+    size_t end_line, end_column;
+    size_t first_line_size;
+} FormSpan;
+
+// Find the end of the form that starts at byte `start` of `text`, which is at
+// `line`/`column`. false if no complete form starts there. For the underline of
+// a panic, so it neither allocates nor recurses.
+bool reader_form_span(const char *text, size_t length, size_t start, size_t line, size_t column, FormSpan *span);
 
 // How many '(' are still open after the first `length` bytes at `data`, by a
 // plain token scan (comments and strings respected; stops quietly at a lexer

@@ -467,7 +467,7 @@ static Value *read_module_forms(GC *gc, Value *source, Value *path) {
     UT_string *code = source->data.as_string;
     ParseSource src;
     parse_source_init(&src, utstring_body(code), utstring_len(code));
-    src.source_id = srcpos_source_id(string_body(path));
+    src.source_id = srcpos_add_source(string_body(path), utstring_body(code), utstring_len(code), 1);
     Value *forms = NIL;
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, source);

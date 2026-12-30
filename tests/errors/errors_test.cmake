@@ -19,7 +19,7 @@ function(record title)
         set(input_args INPUT_FILE "${HERE}/${R_STDIN}")
     endif()
     execute_process(COMMAND "${LYRA}" ${R_ARGS} WORKING_DIRECTORY "${HERE}/files"
-                    RESULT_VARIABLE status OUTPUT_QUIET ERROR_VARIABLE err ${input_args})
+                    RESULT_VARIABLE status OUTPUT_QUIET ERROR_VARIABLE err ENCODING UTF-8 ${input_args})
     string(REPLACE "\r\n" "\n" err "${err}")
     set(actual "${actual}==== ${title} (exit status ${status})\n${err}\n" PARENT_SCOPE)
 endfunction()

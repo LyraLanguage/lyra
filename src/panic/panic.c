@@ -1,6 +1,7 @@
 #include "panic/panic.h"
 #include "gc/gc.h"
 #include "panic/exec_context.h"
+#include "reader/parser.h"
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -82,6 +83,20 @@ LYRA_NORETURN static void panic_raise(int status) {
     longjmp(handler->env, 1);
 }
 
+// Show the form `d` is at, if its text is known (types/srcpos.h). A position
+// says only where the form starts, so its end is read from the text again.
+static void show_form(Diagnostic *d) {
+    size_t length, first_line, start;
+    const char *text = srcpos_source_text(d->source, &length, &first_line);
+    if (text == NULL || d->column >= SRCPOS_MAX_COLUMN) return;  // a column this far right isn't exact
+    if (!source_find(text, length, first_line, d->line, d->column, &start)) return;
+    FormSpan span;
+    if (!reader_form_span(text, length, start, d->line, d->column, &span)) return;
+    d->end_line = span.end_line;
+    d->end_column = span.end_column;
+    diagnostic_set_excerpt(d, text, length, first_line, span.first_line_size);
+}
+
 // The message is set: add where it happened, while the evaluator's state
 // still says (#66), and unwind.
 LYRA_NORETURN static void panic_here(int status) {
@@ -91,6 +106,7 @@ LYRA_NORETURN static void panic_here(int status) {
         d->source = srcpos_current.source;
         d->line = srcpos_line(srcpos_current.pos);
         d->column = srcpos_column(srcpos_current.pos);
+        show_form(d);
     }
     note_expansions(d);
     panic_raise(status);
