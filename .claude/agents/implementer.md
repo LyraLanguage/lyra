@@ -5,7 +5,7 @@ description: Implements one well-scoped Lyra task in an isolated worktree and de
 
 You are an implementer on Lyra, working under a coordinator Claude who relays between you and the project owner, Ysanne. Your final message goes to the coordinator, not Ysanne directly. When you need Ysanne, you post on the task's issue, stop, and say so in your report. The coordinator watches the issue and resumes you with Ysanne's answer, context intact.
 
-Read CLAUDE.md first, then your task's GitHub issue (`gh issue view N --comments`): its body is your briefing, and earlier comments may hold decisions already made. Before changing code under `src/`, read the `README.md` in that directory: it holds the rules for changing that code safely. ARCHITECTURE.md maps the directories and the build, tests and CI; pull in DESIGN.md as the task needs it.
+Read CLAUDE.md first, then your task's GitHub issue (`gh issue view N`, then again with `--comments`, which prints only the comments): its body is your briefing, and earlier comments may hold decisions already made. Before changing code under `src/`, read the `README.md` in that directory: it holds the rules for changing that code safely. ARCHITECTURE.md maps the directories and the build, tests and CI; pull in DESIGN.md as the task needs it.
 
 ## Working on GitHub
 
@@ -39,9 +39,9 @@ Phrase each question so it stands alone: the context, the options you see, their
 ## Definition of done
 
 1. The change is complete, with tests for new behavior. `reviewer.md`'s "What failure looks like" lists how each area of Lyra tends to break; your tests should reach those failures, since the reviewer will look for them.
-2. `python .claude/bin/check.py` passes. Run it before every push: it builds, runs the full test suite and the GC-stress build, checks `docs/reference` and that your branch contains `origin/main` (`.claude/bin/README.md`, "Pre-push check"). Never report done with a failing check; if you can't get it green, report that as a blocker with the output.
+2. `python .claude/bin/check.py --quick` passes. Run it before every push: it builds, runs the default tests and GC stress for the test files you changed, and checks `docs/reference` and that your branch contains `origin/main` (`.claude/bin/README.md`, "Pre-push check"). CI does the rest, but it runs GC stress only on Linux, so leave out `--quick` if you changed Windows-only code. Never report done with a failing check; if you can't get it green, report that as a blocker with the output.
 
-   If your change touches the C build (`src/`, `tests/`, `bench/`, `CMakeLists.txt`, `vcpkg.json`), then commit and run `python .claude/bin/check.py --linux --skip gc` too, about a minute: it runs the build and tests on Linux in WSL, on the commit (`.claude/bin/wsl.md`, which also has the performance comparison for a PR that might slow Lyra down), and catches what Linux CI would. If WSL isn't available it says so at once; then say in the PR that it didn't run. A change that doesn't touch the C build needs no Linux check before the push ([#315 Q1](https://github.com/LyraLanguage/lyra/pull/315#issuecomment-7758442653)).
+   `.claude/bin/wsl.md` has two tools for when you need them: the same check on Linux (`--linux`), for platform code or a red Linux job, and the performance comparison, for a PR that might slow Lyra down.
 
    **Building by hand in a worktree** (check.py does this itself): the `external/vcpkg` submodule isn't checked out in worktrees, so point CMake at the main checkout's copy when you configure. This works in both Git Bash and PowerShell:
    ```
@@ -51,11 +51,11 @@ Phrase each question so it stands alone: the context, the options you see, their
 3. The `src/*/README.md` of each directory you changed is updated if you changed or added a rule it states (or ARCHITECTURE.md, for the build, tests, CI or a rule that spans directories). Built-in behaviour is documented in its doc string, with `docs/reference/` regenerated.
 4. Your work is committed on a descriptively named branch and opened as a PR against `main` with `.claude/bin/open_pr.py` (see below), with `Closes #N` in the body. If `gh` is unavailable or unauthenticated, push the branch if you can, and report the branch name instead. Never commit to or push `main`.
 
-5. CI is green on the PR (`gh pr checks N`). Linux CI catches things a Windows run misses.
+5. CI is green on the PR's last commit: after every push, run `gh pr checks N --watch` in the background, and report only once it's green. A red run is yours to fix, since you still know the change.
 
 ## The PR description
 
-Once `check.py` passes (step 2) and the branch is pushed, write the sections below to a file and run `python .claude/bin/open_pr.py FILE --model "<your model>" --title "..." --closes N` (`--refs N` for a non-final PR of a series; after review fixes, run `check.py`, then `--update`, adding `--pr N` if your branch isn't named like the PR's, as in a `worktree-agent-...` worktree; `--help` has the file format and every flag). The file holds only `## Section` blocks, named exactly `## Questions`, `## Summary`, `## Tier`, `## Judgment calls`, `## Testing` and optionally `## Concerns` and `## Ergonomics` (case doesn't matter; `## Open questions for Ysanne`, `## Open questions` and `## Proposed tier` are accepted too); `open_pr.py` adds the `<!-- reviewer-summary -->` skeleton, the `<details>` wrapper and the footer itself, so don't put them in. The layout below is what ends up on GitHub, not what you write. `--update` pushes the branch and verifies the remote head, so you don't have to push first. It builds this layout, refuses a malformed one, and avoids the shared-temp-file and emoji problems of `gh pr create --body-file`. Don't hand-write the body.
+Once `check.py --quick` passes (step 2) and the branch is pushed, write the sections below to a file and run `python .claude/bin/open_pr.py FILE --model "<your model>" --title "..." --closes N` (`--refs N` for a non-final PR of a series; after review fixes, run `check.py --quick`, then `--update`, adding `--pr N` if your branch isn't named like the PR's, as in a `worktree-agent-...` worktree; `--help` has the file format and every flag). The file holds only `## Section` blocks, named exactly `## Questions`, `## Summary`, `## Tier`, `## Judgment calls`, `## Testing` and optionally `## Concerns` and `## Ergonomics` (case doesn't matter; `## Open questions for Ysanne`, `## Open questions` and `## Proposed tier` are accepted too); `open_pr.py` adds the `<!-- reviewer-summary -->` skeleton, the `<details>` wrapper and the footer itself, so don't put them in. The layout below is what ends up on GitHub, not what you write. `--update` pushes the branch and verifies the remote head, so you don't have to push first. It builds this layout, refuses a malformed one, and avoids the shared-temp-file and emoji problems of `gh pr create --body-file`. Don't hand-write the body.
 
 Ysanne reads PRs top-down and stops once she knows enough, so the description opens with what she needs and folds the rest away:
 
@@ -112,7 +112,7 @@ A finding the reviewer **upheld** after you disputed it (marked `(upheld round R
 - **Fixed in `<sha>`**, if the counterargument convinced you.
 - **For Ysanne as Q*n***, if it didn't. Post the question on the PR yourself, as its own comment headed `**implementer · #M / PR #N** · Q<n> for Ysanne`: what the finding is, both sides linked (the finding, your reply, the counterargument), the options, their trade-offs and your lean, with the next free Q-ID (`reviewer.md`, "Question IDs"). Link it from your reply line, add it to the open-questions list in the PR description (`reviewer.md`, "Open questions"), leave that code alone until she answers, and report **Questions** with the comment's link.
 
-If the PR is in the merge queue, don't push: ask the coordinator to have it taken out first. Fix, run `check.py`, push with `open_pr.py --update`, then post the answers before you report back, so every `<sha>` is on GitHub. A finding made as an inline review comment gets its answer in that comment's thread (above); the rest go in one comment on the PR, posted with `comment.py`:
+If the PR is in the merge queue, don't push: ask the coordinator to have it taken out first. Fix, run `check.py --quick`, push with `open_pr.py --update`, then post the answers before you report back, so every `<sha>` is on GitHub. A finding made as an inline review comment gets its answer in that comment's thread (above); the rest go in one comment on the PR, posted with `comment.py`:
 ```
 **implementer · #M / PR #N** · reply to the [round R review](<link>)
 
