@@ -4,6 +4,8 @@
 
 // The most notes one chain of expansions gives; the rest are counted.
 #define CHAIN_MAX 32
+// Room for "... and at least N more expansions".
+#define COUNT_TEXT_MAX 64
 
 _Static_assert(SRCPOS_EXPANSION_DEPTH_MAX > CHAIN_MAX, "the expansions a diagnostic lists must be exact");
 _Static_assert(DIAGNOSTIC_NOTES_MAX >= 2 * (CHAIN_MAX + 1) + 1, "a panic can have two chains");
@@ -51,18 +53,19 @@ void diagnostic_set_hint(Diagnostic *d, const char *fmt, ...) {
     va_end(args);
 }
 
-void diagnostic_add_note(Diagnostic *d, SrcLoc at, const char *fmt, ...) {
-    if (d->note_count >= DIAGNOSTIC_NOTES_MAX) return;
+bool diagnostic_add_note(Diagnostic *d, SrcLoc at, const char *fmt, ...) {
+    if (d->note_count >= DIAGNOSTIC_NOTES_MAX) return false;
     size_t room = sizeof d->note_text - d->note_text_length;
     va_list args;
     va_start(args, fmt);
     int n = vsnprintf(d->note_text + d->note_text_length, room, fmt, args);
     va_end(args);
-    if (n < 0 || (size_t)n >= room) return;
+    if (n < 0 || (size_t)n >= room) return false;
     DiagnosticNote *note = &d->notes[d->note_count++];
     note->at = at;
     note->text = (uint16_t)d->note_text_length;
     d->note_text_length += (size_t)n + 1;
+    return true;
 }
 
 const char *diagnostic_note_text(const Diagnostic *d, size_t i) {
@@ -75,7 +78,10 @@ void diagnostic_add_expansions(Diagnostic *d, uint32_t id, const char *verb) {
     bool truncated = e.truncated;
     bool more = true;
     for (int shown = 0; more && shown < CHAIN_MAX; shown++) {
-        diagnostic_add_note(d, e.call_site, "%s `%s`", shown == 0 ? verb : "in expansion of", e.name);
+        // Leave room for the count, and for that of a second chain
+        size_t needed = strlen(verb) + strlen("in expansion of") + strlen(e.name) + 2 * COUNT_TEXT_MAX;
+        if (d->note_text_length + needed > sizeof d->note_text) break;
+        if (!diagnostic_add_note(d, e.call_site, "%s `%s`", shown == 0 ? verb : "in expansion of", e.name)) break;
         more = srcpos_expansion(e.call_site.expansion, &e);
     }
     // The count comes from the record, so a panic never walks a long chain. A

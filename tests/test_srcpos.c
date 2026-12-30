@@ -395,6 +395,28 @@ START_TEST(test_long_expansion_chains_are_cut)
 }
 END_TEST
 
+// The count is right even when long names leave no room for 32 lines.
+START_TEST(test_long_names_are_counted)
+{
+    Interp in; interp_init(&in);
+    const char *name = "a-macro-with-a-name-that-is-sixty-letters-long-from-end-to-end";
+    char src[512];
+    snprintf(src, sizeof src, "(define-macro %s (lambda (n)\n"
+             "  (if (= n 0) `undefined-thing `(%s ,(- n 1)))))", name, name);
+    run(&in, src);
+    snprintf(src, sizeof src, "(%s 40)", name);
+    ck_assert(source_panics(&in, NULL, src));
+    const char *loc = panic_location();
+    int listed = 0;
+    for (const char *p = loc; (p = strstr(p, "in expansion of")) != NULL; p++) listed++;
+    ck_assert_int_lt(listed, 32);
+    char count[64];
+    snprintf(count, sizeof count, "\n  ... and %d more expansions", 41 - listed);
+    ck_assert_msg(strstr(loc, count) != NULL, "%d listed: %s", listed, loc);
+    interp_free(&in);
+}
+END_TEST
+
 START_TEST(test_location_state_is_restored)
 {
     Interp in; interp_init(&in);
@@ -639,6 +661,7 @@ static Suite *srcpos_suite(void) {
     tcase_add_test(tc, test_panic_location_in_macro_expansions);
     tcase_add_test(tc, test_fallback_does_not_stamp_shared_values);
     tcase_add_test(tc, test_long_expansion_chains_are_cut);
+    tcase_add_test(tc, test_long_names_are_counted);
     tcase_add_test(tc, test_location_state_is_restored);
     tcase_add_test(tc, test_eval_keeps_positions);
     tcase_add_test(tc, test_expansion_table_is_bounded);

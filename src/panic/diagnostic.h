@@ -94,13 +94,13 @@ void diagnostic_vset_message(Diagnostic *d, const char *fmt, va_list args);
 void diagnostic_set_message_bytes(Diagnostic *d, const char *bytes, size_t length);
 void diagnostic_set_hint(Diagnostic *d, const char *fmt, ...) LYRA_PRINTF_FORMAT(2, 3);
 
-// Notes past DIAGNOSTIC_NOTES_MAX, or whose text doesn't fit, are dropped.
-void diagnostic_add_note(Diagnostic *d, SrcLoc at, const char *fmt, ...) LYRA_PRINTF_FORMAT(3, 4);
+// false, and no note, past DIAGNOSTIC_NOTES_MAX or if its text doesn't fit.
+bool diagnostic_add_note(Diagnostic *d, SrcLoc at, const char *fmt, ...) LYRA_PRINTF_FORMAT(3, 4);
 const char *diagnostic_note_text(const Diagnostic *d, size_t i);
 
 // One note "<verb> `m` at <call site>" for macro expansion `id`, then "in
-// expansion of" for each expansion around it. After 32 notes the rest are
-// counted: "... and N more expansions", or "at least N" if the chain was cut
+// expansion of" for each expansion around it. After 32 notes, or when no more
+// fit, the rest are counted: "... and N more expansions", or "at least N" if the chain was cut
 // at SRCPOS_EXPANSION_DEPTH_MAX. Nothing for id 0.
 void diagnostic_add_expansions(Diagnostic *d, uint32_t id, const char *verb);
 
