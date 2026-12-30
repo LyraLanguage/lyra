@@ -3,7 +3,7 @@
 Researchers survey how other languages behave; this lets them run what they
 cite instead of trusting docs (#297). The image is built from
 tools/langs/Dockerfile; languages and their pinned versions are listed in
-.claude/README.md, "Other languages".
+tools/langs/README.md.
 
     lang.py <lang> <file-or-source>   run a file, or the source text itself
     lang.py <lang> -                  run source read from stdin

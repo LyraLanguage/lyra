@@ -2,7 +2,7 @@
 #
 # Other languages, for researchers to run what they cite (#297).
 # Build and use: .claude/bin/lang.py --build ; .claude/bin/lang.py <lang> <file-or-source>
-# Table of languages and how to add one: .claude/README.md, "Other languages".
+# Table of languages and how to add one: README.md, next to this file.
 #
 # Everything is pinned: the base image by digest, upstream downloads by version
 # and sha256, Debian packages by the snapshot.debian.org date the base image was built from,
@@ -243,7 +243,7 @@ RUN fetch https://download.swift.org/swift-${SWIFT_VERSION}-release/debian13/swi
 
 # --- libraries (#297): pinned, installed now, so runs stay offline ----------------
 # Chosen for what research keeps citing: concurrency and async. Add one with the recipe in
-# .claude/README.md, "Other languages".
+# README.md, next to this file.
 
 # Debian packages: Python's anyio (Trio is installed above), Haskell's async (stm ships with GHC),
 # and, to build the rest, cargo, opam and their C dependencies.

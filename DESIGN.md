@@ -555,7 +555,7 @@ Performance of both the generated code and the compiler itself is a long-term pr
 3. **Native assembly** (eventually). Owning code generation means owning the stack frame layout. That is what makes Lyra's runtime design fully achievable: precise GC stack maps, growable green-thread stacks that are moved when they grow (Go-style, "millions of threads"), tail calls without workarounds, and fast compiles that LLVM can't offer. SBCL, Chez Scheme and Go all have their own backends for these reasons. Targets: x86-64 (System V and Windows) and ARM64.
 
 **Constraints the C backend must respect,** so it doesn't box in the GC or concurrency plans:
-- **Tail calls**: C guarantees none. Use `musttail` where available (clang, including `clang-cl` on Windows; recent GCC). Fall back to trampolines elsewhere. MSVC has no equivalent.
+- **Tail calls**: C guarantees none. Use `musttail` where available (clang, including `clang-cl` on Windows; recent GCC). Fall back to trampolines elsewhere. MSVC's `[[msvc::musttail]]` (Build Tools 14.50 and later) is experimental, x64 only and needs `/O2` (documented for C++; not tried here).
 - **GC roots**: C can't report where pointers live on its stack, and conservative stack scanning would pin objects and rule out the compacting GC (Stage 2 below). Generated code registers roots in an explicit **shadow stack** instead.
 - **Green threads**: stacks can't be moved without precise stack maps, so the C (and LLVM) backends use fixed-size stacks with guard pages and a small assembly stub for context switches.
 - **Plain, standard C only.** Never post-process the C compiler's output. GHC's via-C backend ended up needing the "evil mangler", a Perl script that rewrote gcc's assembly, and was eventually retired.
