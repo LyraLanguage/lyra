@@ -151,7 +151,7 @@ void assign_args(GC *gc, Closure *closure, Value *params, Value *args) {
     gc_root_restore(gc, roots);
 }
 
-Value *expand_derived_macro(GC *gc, Callable *macro, Value *form) {
+Value *expand_derived_macro(GC *gc, Callable *macro, Value *form, uint32_t *record) {
     // The macro body runs lexically: in a fresh child of the closure captured
     // where the macro was defined, not the caller's. `macro` keeps its
     // closure, parameters and body alive, and `form` its arguments.
@@ -174,6 +174,8 @@ Value *expand_derived_macro(GC *gc, Callable *macro, Value *form) {
         fallback.expansion = srcpos_open_expansion(name, call_site);
         srcpos_expanding = fallback.expansion;
     }
+
+    *record = fallback.expansion;
 
     Closure *new_closure = bind_args(gc, callable->closure, callable->params, list_tail(form),
                                      callable->local_count);
@@ -211,20 +213,50 @@ Value *expand_derived_macro(GC *gc, Callable *macro, Value *form) {
     return expansion;
 }
 
+// Whether a call at `at` is the first of a new run (ExpansionDepth): one the
+// user wrote in the arguments of the current run's call, so after it in the
+// same source. A call no template wrote that isn't there comes from a macro's
+// quoted code, and belongs to the run like a template's.
+static bool starts_run(const ExpansionDepth *depth, SrcLoc at) {
+    if (depth->levels == 0) return true;
+    if (at.pos == 0) return false;
+    if (depth->call.pos == 0) return true;
+    return at.expansion == 0 && at.source == depth->call.source && at.pos > depth->call.pos;
+}
+
+// Reported at the first call of the longest run, the innermost if several are.
+LYRA_NORETURN static void panic_expansion_too_deep(const ExpansionDepth *depth) {
+    SrcLoc call = {0, 0, 0};
+    const char *name = srcpos_expansion_call(depth->run_levels >= depth->longest_levels ? depth->run : depth->longest,
+                                             &call);
+    if (call.pos != 0) srcpos_current = call;
+    lyra_panic("`%s` is still expanding after %d levels: a macro that calls itself must stop by testing its "
+               "arguments, because it expands before the code runs",
+               name != NULL ? name : "?", EXPANSION_DEPTH_MAX);
+}
+
 Value *expand_one_level(GC *gc, Callable *macro, Value *form, ExpansionDepth *depth) {
+    if (depth->levels >= EXPANSION_DEPTH_MAX) panic_expansion_too_deep(depth);
     SrcLoc at = srcpos_of(form);
-    if (depth->macro == NULL || (at.pos != 0 && (at.expansion == 0 || depth->call.pos == 0))) {
+    bool new_run = starts_run(depth, at);
+    uint32_t unpositioned = 0;
+    if (new_run && at.pos == 0) {  // expand_derived_macro opens no record for it
+        unpositioned = srcpos_open_expansion(macro->name != NULL ? utstring_body(macro->name) : "?", at);
+    }
+    uint32_t record;
+    Value *expansion = expand_derived_macro(gc, macro, form, &record);
+    if (new_run) {
+        if (depth->run_levels >= depth->longest_levels) {
+            depth->longest = depth->run;
+            depth->longest_levels = depth->run_levels;
+        }
+        depth->run = record != 0 ? record : unpositioned;
+        depth->run_levels = 0;
         depth->call = at;
-        depth->macro = srcpos_intern_name(macro->name != NULL ? utstring_body(macro->name) : "?");
     }
-    if (depth->levels >= EXPANSION_DEPTH_MAX) {
-        if (depth->call.pos != 0) srcpos_current = depth->call;
-        lyra_panic("`%s` is still expanding after %d levels: a macro that calls itself must stop by testing its "
-                   "arguments, because it expands before the code runs",
-                   depth->macro, EXPANSION_DEPTH_MAX);
-    }
+    depth->run_levels++;
     depth->levels++;
-    return expand_derived_macro(gc, macro, form);
+    return expansion;
 }
 
 // macroexpand_1 for a form that came out of `*depth` expansions.

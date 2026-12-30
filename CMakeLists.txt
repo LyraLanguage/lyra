@@ -221,6 +221,10 @@ foreach(TEST_SRC ${TEST_SOURCES})
     # If the expansion depth limit (#370) breaks, this test's memory grows
     # until it is stopped, and Check's own timeouts don't work on Windows.
     if(TEST_NAME STREQUAL "test_eager_expansion")
+        # As for `lyra`: the limit must come before the stack runs out
+        if(MSVC)
+            target_link_options(${TEST_NAME} PRIVATE /STACK:8388608)
+        endif()
         if(LYRA_GC_STRESS OR LYRA_SANITIZE)
             set_tests_properties(${TEST_NAME} PROPERTIES TIMEOUT 1200)
         else()

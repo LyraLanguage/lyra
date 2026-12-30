@@ -612,10 +612,9 @@ START_TEST(test_macro_panics_leave_shared_prelude_usable)
     ASSERT_REPR(&in, prelude_works, "(3 4)");
     ASSERT_REPR(&in, in_context, "(3 4)");
 
-    // The endless expansion, in a `let`'s body. `fn` is an expansion too, so the
-    // 1,024th inside one is of the other macro.
-    ASSERT_PANICS(&in, "(import \"modt_mpanic/cyclic.lyra\" (g))", TOO_DEEP("b"));
-    ASSERT_PANICS(&in, "(fn h () (let ((x 1)) (b)))", TOO_DEEP("a"));
+    // The endless expansion, in a `let`'s body.
+    ASSERT_PANICS(&in, "(import \"modt_mpanic/cyclic.lyra\" (g))", TOO_DEEP("a"));
+    ASSERT_PANICS(&in, "(fn h () (let ((x 1)) (b)))", TOO_DEEP("b"));
     ASSERT_PANICS(&in, "(%eval '(let ((x 1)) (a)) e)", TOO_DEEP("a"));
     ASSERT_REPR(&in, prelude_works, "(3 4)");
     ASSERT_REPR(&in, in_context, "(3 4)");

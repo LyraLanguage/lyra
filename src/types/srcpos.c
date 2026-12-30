@@ -59,10 +59,6 @@ static const char *name_text(uint32_t id) {
     return id != 0 && id < names_count ? names[id] : NULL;
 }
 
-const char *srcpos_intern_name(const char *text) {
-    return name_text(intern_name(text));
-}
-
 // Source ids share the name table but must fit GCObject.source (16 bits).
 uint16_t srcpos_source_id(const char *name) {
     uint32_t id = intern_name(name);
@@ -179,6 +175,15 @@ uint32_t srcpos_open_expansion(const char *name, SrcLoc call_site) {
         truncated = true;
     }
     return intern_expansion(intern_name(name), call_site.pos, call_site.source, parent, truncated);
+}
+
+const char *srcpos_expansion_call(uint32_t id, SrcLoc *call_site) {
+    const Expansion *e = expansion_record(id);
+    if (e == NULL) return NULL;
+    call_site->pos = e->call_pos;
+    call_site->expansion = e->call_expansion;
+    call_site->source = e->call_source;
+    return name_text(e->name);
 }
 
 size_t srcpos_expansion_count(void) {

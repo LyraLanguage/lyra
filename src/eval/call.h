@@ -39,8 +39,9 @@ Closure *bind_args(GC *gc, Closure *parent, Value *params, Value *args, size_t e
 // expansion gets an expansion record (types/srcpos.h), the transformer runs
 // with it as srcpos_expanding, and the expansion's unpositioned lists and
 // symbols are replaced by copies positioned at the call (srcpos_stamp_expansion).
-// Doesn't count towards the limit: expand_one_level does.
-Value *expand_derived_macro(GC *gc, Callable *macro, Value *form);
+// `*record` gets the id of that record, or 0. Doesn't count towards the limit:
+// expand_one_level does.
+Value *expand_derived_macro(GC *gc, Callable *macro, Value *form, uint32_t *record);
 
 // How deep macro expansion may go (#370). An expansion that never ends always
 // goes ever deeper, along a chain at one position or nested in itself.
@@ -49,12 +50,20 @@ Value *expand_derived_macro(GC *gc, Callable *macro, Value *form);
 // How many expansions some code came out of, one inside or after the other.
 // It belongs to the code, not to the interpreter: calls side by side don't
 // add up, and code that runs while other code is expanded starts at zero.
+//
+// For the panic, the levels are split into runs, each belonging to a call the
+// user wrote: a call from a template is in the run of the call whose
+// expansion it is in, and a call the user wrote in that one's arguments
+// starts a run of its own. The panic blames the longest run. A macro that
+// calls itself keeps its run going, whatever it repeats of its arguments on
+// the way, while the calls in those arguments make short runs.
 typedef struct ExpansionDepth {
     uint32_t levels;
-    // The innermost of those calls that no template wrote, for the panic: where
-    // it is and what it calls. Its expansion is the one that hasn't ended.
-    SrcLoc call;
-    const char *macro;  // interned (srcpos_intern_name), so nothing to root; NULL at zero levels
+    uint32_t run_levels;      // those of the current run
+    uint32_t longest_levels;  // those of the longest run before it, 0 if none
+    uint32_t run;             // the expansion record (types/srcpos.h) of the current run's first call
+    uint32_t longest;         // that of the longest run before it
+    SrcLoc call;              // where the current run's first call is
 } ExpansionDepth;
 
 // expand_derived_macro for a call that came out of `*depth` expansions, which
