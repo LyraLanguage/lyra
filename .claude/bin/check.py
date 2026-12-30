@@ -409,6 +409,7 @@ def sanitizer_reports(lines):
 
 def tests_for(files):
     """The ctest names --quick runs for these changed paths; None means all."""
+    files = [f for f in files if not f.endswith(".md")]  # the READMEs in src/
     if "tests/test_support.h" in files:
         return None  # every test includes it
     if any(f.startswith(("src/gc/", "src/platform/")) for f in files):

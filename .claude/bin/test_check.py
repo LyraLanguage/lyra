@@ -156,6 +156,10 @@ class TestsFor(unittest.TestCase):
         for f in ("src/gc/gc.c", "src/platform/platform_file.c"):
             self.assertIsNone(check.tests_for([f, "tests/test_dict.c"]), f)
 
+    def test_a_readme_under_src_runs_nothing(self):
+        self.assertEqual(check.tests_for(["src/gc/README.md", "src/eval/README.md"]), [])
+        self.assertEqual(check.tests_for(["src/gc/README.md", "src/eval/eval.c"]), ["cli_process_test"])
+
     def test_nothing_relevant(self):
         self.assertEqual(check.tests_for([".claude/bin/check.py"]), [])
 

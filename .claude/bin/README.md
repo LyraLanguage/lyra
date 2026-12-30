@@ -16,7 +16,7 @@ Every agent that pushes runs `python .claude/bin/check.py --quick` first, and CI
 
 **`--quick`** limits the **gc** check to the test files changed since `origin/main`, plus `cli_process_test` if `src/` changed (about a minute). The full run takes 4 to 11 minutes, most of it `test_eval`. It is for what CI's GC stress, on Linux only, can miss: a change under `src/gc/` or `src/platform/` gets it even with `--quick`, and for other Windows-only code, leave `--quick` out.
 
-`--skip gc,docs` skips checks; `--skip build,gc` is enough when nothing in the C build changed. `--heavy` adds the heavy tier. A failing check prints the relevant part of its output and the path to its full log. CI runs the script tests too, in the Linux and Windows CMake jobs.
+`--skip gc,docs` skips checks; `--skip build,gc` is enough when, apart from `.claude/`, nothing on [ARCHITECTURE.md's C-relevant list](../../ARCHITECTURE.md#continuous-integration) changed. That list includes `docs/reference/`, whose check needs the build. `--heavy` adds the heavy tier. A failing check prints the relevant part of its output and the path to its full log. CI runs the script tests too, in the Linux and Windows CMake jobs.
 
 ## Waiting on commands
 
