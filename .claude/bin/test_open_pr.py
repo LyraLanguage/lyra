@@ -36,7 +36,7 @@ def ok_feature(cmd):
     return PR_INFO if cmd[:3] == ["gh", "pr", "view"] else "origin/feature"
 
 
-PR_INFO = json.dumps({"number": 7, "isCrossRepository": False, "headRefName": "feature", "body": "x\n\nCloses #1\n\nfooter"})
+PR_INFO = json.dumps({"number": 7, "isCrossRepository": False, "state": "OPEN", "headRefName": "feature", "body": "x\n\nCloses #1\n\nfooter"})
 
 
 def parse(text=GOOD):
@@ -177,6 +177,12 @@ class UpdateMerge(unittest.TestCase):
     def test_update_from_none(self):
         self.assertEqual(op.merge_questions("None.", "- **Q1. A:** b.")[0], "- **Q1. A:** b.")
 
+    def test_a_new_question_replaces_a_none_line_with_a_remark(self):  # #408
+        old = "None. The issue settled Q1.\n\n**Answered:**\n\n- **Q1** a: yes"
+        self.assertEqual(op.merge_questions(old, "- **Q2. B:** c.")[0],
+                         "- **Q2. B:** c.\n\n**Answered:**\n\n- **Q1** a: yes")
+        self.assertEqual(op.merge_questions(old, "None.")[0], old)
+
 
 class PushAndVerify(unittest.TestCase):
     """--update used to skip the push and report success with the remote behind (#268)."""
@@ -251,7 +257,7 @@ class FindingThePr(unittest.TestCase):
                 return upstream
             if cmd[:3] == ["gh", "pr", "view"] and cmd[3] in prs:
                 return json.dumps({"number": 9, "headRefName": "pr-branch", "body": body,
-                                   "isCrossRepository": False, **prs[cmd[3]]})
+                                   "isCrossRepository": False, "state": "OPEN", **prs[cmd[3]]})
             return None
 
         def run(cmd, stdin=None):
@@ -336,6 +342,15 @@ class FindingThePr(unittest.TestCase):
             self.update(["--pr", "9"], prs={"9": {"isCrossRepository": True}})
         self.assertIn("from a fork", str(cm.exception))
 
+    def test_merged_pr_is_refused_before_any_push(self):
+        from unittest import mock
+        pushed = []
+        with mock.patch.object(op, "push_and_verify", lambda *a: pushed.append(a)), \
+                self.assertRaises(SystemExit) as cm:
+            self.update(["--pr", "9"], prs={"9": {"state": "MERGED"}})
+        self.assertIn("is merged", str(cm.exception))
+        self.assertEqual(pushed, [])
+
     def test_every_closing_keyword_is_kept(self):
         _, edits = self.update([], body="Fixes #4\nresolved #5\nCLOSES: #6\nRefs #7\n")
         self.assertIn("Closes #4\nCloses #5\nCloses #6\nRefs #7\n", edits[0])
@@ -391,7 +406,7 @@ class BoardFlag(unittest.TestCase):
         self.addCleanup(guard.stop)
 
     def run_main(self, argv, calls=None, statuses=("Needs attention", "In progress"),
-                 on_board=True, set_error=None):
+                 on_board=True, set_error=None, push=False):
         from unittest import mock
         fake = mock.Mock()
         fake.status_name.side_effect = lambda t: next(
@@ -418,7 +433,7 @@ class BoardFlag(unittest.TestCase):
                     mock.patch.object(op, "run", fake_run), \
                     mock.patch.object(op, "run_ok", ok_feature), \
                     mock.patch.object(sys, "argv", ["open_pr.py", path, "--model", "m", "--title", "t",
-                                                    "--refs", "1", "--no-push"] + argv):
+                                                    "--refs", "1"] + ([] if push else ["--no-push"]) + argv):
                 op.main()
         finally:
             os.remove(path)
@@ -468,6 +483,15 @@ class BoardFlag(unittest.TestCase):
                 op.open_board()
         self.assertIn("open_pr: can't reach the board: offline", str(cm.exception))
         refresh.assert_called_once()  # the patched one, so no bot_token.py or network
+
+    def test_new_pr_under_another_branch_name(self):
+        from unittest import mock
+        pushed, calls = [], []
+        with mock.patch.object(op, "push_and_verify", lambda *a: pushed.append(a)):
+            self.run_main(["--head", "nice-name"], calls, push=True)
+        self.assertEqual(pushed, [("nice-name", "feature")])
+        create = next(c for c in calls if c[:3] == ["gh", "pr", "create"])
+        self.assertEqual(create[create.index("--head") + 1], "nice-name")
 
     def test_no_board_flag_leaves_board_alone(self):
         fake, _ = self.run_main([])

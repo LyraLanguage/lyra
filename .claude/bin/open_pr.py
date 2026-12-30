@@ -190,7 +190,7 @@ def merge_questions(old, new, replace=()):
     """
     head, sep, tail = old.partition(ANSWERED)
     tail = (ANSWERED + tail.rstrip()) if sep else ""
-    lines = [] if head.strip() == "None." else head.rstrip().split("\n")
+    lines = head.strip("\n").rstrip().split("\n")
     mine = split_questions(new)[0]
     present_open = {(m.group(1) or "") + m.group(2)
                     for m in re.finditer(r"^- \*\*(#\d+ )?(Q\d+)", head, re.M)}
@@ -228,7 +228,9 @@ def merge_questions(old, new, replace=()):
         elif key not in present:
             lines += text.split("\n")
             added.append(key)
-    out = "\n".join(lines) or "None."
+    if added and re.match(r"None\b", lines[0]):  # "None.", perhaps with a remark after it
+        del lines[0]
+    out = "\n".join(lines).strip("\n") or "None."
     return out + ("\n\n" + tail if tail else ""), added, replaced
 
 
@@ -316,7 +318,7 @@ def head_refs(body):
     return found[True], found[False]
 
 
-FIELDS = "number,body,headRefName,isCrossRepository"
+FIELDS = "number,body,headRefName,isCrossRepository,state"
 
 
 def find_pr(pr, local):
@@ -375,6 +377,9 @@ def main():
                     help="with --update, overwrite GitHub's open question Qn with the file's "
                          "(repeatable; only with --update; by default existing IDs are never touched)")
     ap.add_argument("--base", default="main")
+    ap.add_argument("--head", metavar="BRANCH",
+                    help="for a new PR, the branch's name on GitHub, if it should differ from the local "
+                         "one (later, --update needs --pr N)")
     ap.add_argument("--draft", action="store_true")
     ap.add_argument("--label", action="store_true", help="apply the 'tier: <tier>' label from the proposal; normally leave it off, since the "
                          "coordinator labels once the reviewer has confirmed the tier")
@@ -401,6 +406,10 @@ def main():
             raise Invalid("need --closes N or --refs N")
         if a.pr and not a.update:
             raise Invalid("--pr only applies with --update")
+        if a.head and a.update:
+            raise Invalid("--head is for a new PR; with --update, pass --pr N")
+        if a.head == "main":
+            raise Invalid("--head can't be main")
         if not a.update and not a.title:
             raise Invalid("--title is required to open a PR")
         for key in a.replace_question:
@@ -424,6 +433,9 @@ def main():
         if info.get("isCrossRepository"):
             sys.exit(f"open_pr: PR #{number} is from a fork; outside contributors' PRs are "
                      "Ysanne's alone, so agents never push to them or edit them.")
+        if info["state"] != "OPEN":
+            sys.exit(f"open_pr: PR #{number} (found by {how}) is {info['state'].lower()}; "
+                     "open a new one instead.\nNothing was pushed or changed.")
         print(f"open_pr: updating PR #{number} (head {head}, found by {how})", file=sys.stderr)
         if head == "main":
             sys.exit("open_pr: that PR's head is main; refusing to push there.")
@@ -480,9 +492,10 @@ def main():
         branch = run(["git", "branch", "--show-current"])
         if branch in ("", "main"):
             sys.exit("open_pr: not on a feature branch; never open a PR from main.")
+        head = a.head or branch
         if not a.no_push:
-            push_and_verify(branch)
-        cmd = ["gh", "pr", "create", "--base", a.base, "--head", branch,
+            push_and_verify(head, branch)
+        cmd = ["gh", "pr", "create", "--base", a.base, "--head", head,
                "--title", a.title, "--body-file", "-"] + (["--draft"] if a.draft else [])
         url = run(cmd, body.encode("utf-8")).splitlines()[-1]
     if a.label:

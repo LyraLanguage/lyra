@@ -183,10 +183,14 @@ def follow_up_report(start, end):
         if not REVERT.search(message):
             continue
         line = f"  {c['sha'][:7]} {message.splitlines()[0]}"
-        reverted = [p["number"] for sha in REVERTED_SHA.findall(message)
-                    for p in api_list(f"repos/{REPO}/commits/{sha}/pulls")]
-        if reverted:
-            line += f" (reverts a commit of {nums(reverted)})"
+        for sha in REVERTED_SHA.findall(message):
+            try:
+                reverted = [p["number"] for p in api_list(f"repos/{REPO}/commits/{sha}/pulls")]
+            except GhError:  # a commit that was never on GitHub, say
+                line += f" (can't look up {sha[:7]}, the commit it reverts)"
+                continue
+            if reverted:
+                line += f" (reverts a commit of {nums(reverted)})"
         found.append(line)
     lines += found or ["  none"]
     return lines

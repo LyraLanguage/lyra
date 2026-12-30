@@ -167,6 +167,18 @@ class FollowUps(unittest.TestCase):
         self.assertIn('1234567 Revert "x" (reverts a commit of #10)', out)
         self.assertNotIn("7654321", out)
 
+    def test_unknown_reverted_commit_does_not_stop_the_report(self):
+        def api_list(path):
+            if path.endswith("/pulls"):
+                raise metrics.GhError("No commit found for SHA")
+            return [commit("Revert it\n\nThis reverts commit abcdef1234.", "1234567" + "0" * 33)] \
+                if "/commits?" in path else []
+
+        with mock.patch.object(metrics, "gh_json", return_value=[]), \
+                mock.patch.object(metrics, "api_list", api_list):
+            out = "\n".join(metrics.follow_up_report(date(2026, 12, 15), date(2026, 12, 20)))
+        self.assertIn("1234567 Revert it (can't look up abcdef1", out)
+
 
 class Report(unittest.TestCase):
     def test_searches_and_sections(self):

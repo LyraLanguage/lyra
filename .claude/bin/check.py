@@ -1,7 +1,7 @@
 """Run Lyra's pre-push checks and print one pass/fail summary.
 
-Agents run this before every push or PR instead of following a prose recipe
-(#198). It exits 0 if every check that ran passed, 1 if any failed, 2 on a
+Agents run this, with --quick, before every push or PR instead of following a
+prose recipe (#198). It exits 0 if every check that ran passed, 1 if any failed, 2 on a
 usage error. Output stays short when things pass; a failing check prints the
 part of its output that says why, and keeps the full log under the build dir.
 
@@ -17,21 +17,20 @@ Checks, in the order they run:
   sanitize only with --sanitize (below): the suite under sanitizers, built
           in build-check-san-<names>/
 
-Each can be skipped: --skip gc,docs. A check whose input failed (tests after
-a failed build) is reported as "not run" and counts as a failure.
+Each can be skipped: --skip gc,docs. Skipping build skips tests and docs too,
+since they would test an old build. A check whose input failed (tests after a
+failed build) is reported as "not run" and counts as a failure.
 
 The checks test the working tree, not the commit, so a file never `git add`ed
 passes here and then fails CI. The summary warns (without failing) about
 untracked files under src/, tests/, docs/ and .claude/bin/.
 
-The GC-stress check runs the full default tier by default, because a missing
-root can as well be in src/ as in a test, and then any test that reaches that
-code can catch it, not only the tests the branch changed. That costs about
-two minutes on a Windows Debug build, most of it test_eval, which is cheap
-next to a failure that only CI finds. --quick runs only the test files changed since
-the merge base with origin/main (committed, uncommitted and untracked), plus
-cli_process_test if src/ changed; it is for quick iterations, not the final
-run before a push.
+The GC-stress check is the slowest: 4 to 11 minutes for the full default tier.
+With --quick it runs only the test files changed since the merge base with
+origin/main (committed, uncommitted and untracked), plus cli_process_test if
+src/ changed, which runs whole programs through every part of the interpreter
+in about a minute. CI runs the rest, but only on Linux, so a change under
+src/gc/ or src/platform/ gets the full tier even with --quick (#434 Q1).
 
 The build always uses CMake, on every platform, so test selection is one
 mechanism (ctest) everywhere. On Windows CMake picks
@@ -327,7 +326,7 @@ class Checker:
     def check_gc(self):
         names = self.changed_tests() if self.args.quick else None
         if names == []:
-            return "quick: no test files changed, nothing to run"
+            return "quick: nothing under src/ or tests/test_*.c changed, nothing to run"
         targets = None
         if names is not None:
             targets = ["lyra"] + [n for n in names if n != "cli_process_test"]
@@ -412,6 +411,8 @@ def tests_for(files):
     """The ctest names --quick runs for these changed paths; None means all."""
     if "tests/test_support.h" in files:
         return None  # every test includes it
+    if any(f.startswith(("src/gc/", "src/platform/")) for f in files):
+        return None  # CI's GC stress, on Linux only, isn't enough for these
     names = {os.path.splitext(os.path.basename(f))[0] for f in files
              if re.fullmatch(r"tests/test_\w+\.c", f)}
     if "tests/cli_process_test.cmake" in files or any(f.startswith("src/") for f in files):
@@ -453,7 +454,8 @@ def parse_args(argv):
     p.add_argument("--skip", default="", metavar="CHECKS",
                    help="comma-separated checks to skip, from: " + ",".join(CHECKS))
     p.add_argument("--quick", action="store_true",
-                   help="GC stress: only the test files changed since origin/main")
+                   help="GC stress: only the test files changed since origin/main, unless "
+                        "src/gc/ or src/platform/ changed")
     p.add_argument("--heavy", action="store_true",
                    help="also run the heavy test tier (CI runs it)")
     p.add_argument("--jobs", type=int, default=None,
@@ -499,7 +501,8 @@ def run_checks(run_one, skip):
     """Run every check not in `skip`; return {name: (status, seconds, note)}.
 
     `run_one(name)` returns the check's note or raises CheckFailed. A check
-    whose dependency failed or was not run is "not run" itself.
+    whose dependency failed or was not run is "not run" itself, and one whose
+    dependency is skipped is skipped.
     """
     needs = {"tests": "build", "docs": "build"}
     results = {}
@@ -508,9 +511,13 @@ def run_checks(run_one, skip):
             results[name] = ("skip", None, skip_note(name, skip))
             continue
         dep = needs.get(name)
+        if dep and results[dep][0] == "skip":
+            results[name] = ("skip", None, f"{dep} skipped")
+            continue
         if dep and results[dep][0] in ("FAIL", "not run"):
             results[name] = ("not run", None, f"{dep} failed")
             continue
+        print(f"running {name}", flush=True)
         start = time.monotonic()
         try:
             note = run_one(name)
