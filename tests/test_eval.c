@@ -4481,6 +4481,62 @@ START_TEST(test_gc_shadow_stack_roots)
 }
 END_TEST
 
+// The pending tail call is a root of its own (#415): nothing else holds these
+// objects, and none of them is on the shadow stack.
+START_TEST(test_gc_pending_tail_call_is_a_root)
+{
+    GC gc;
+    gc_init(&gc);
+    gc_set_auto_collect(&gc, false);  // built unrooted in C; only explicit collections
+
+    Closure *closure = make_closure(&gc, NULL);
+    Value *expr = list_append(&gc, make_int(&gc, 7), NIL);
+    eval_tail(&gc, closure, expr);
+    ck_assert_uint_eq(gc.root_count, 0);
+    ck_assert_uint_eq(gc.num_objects, 3);  // the closure, a cell, an int
+    gc_collect(&gc, NULL);
+    ck_assert_uint_eq(gc.num_objects, 3);
+    ck_assert_int_eq(list_head(gc.pending.expr)->data.as_int, 7);
+
+    // The next request replaces it: `expr` is garbage now
+    Callable *callable = gc_alloc_callable(&gc);
+    Value *args = list_append(&gc, make_int(&gc, 8), NIL);
+    apply_tail(&gc, closure, callable, args);
+    ck_assert_uint_eq(gc.num_objects, 6);
+    gc_collect(&gc, NULL);
+    ck_assert_uint_eq(gc.num_objects, 4);  // the closure, the callable, a cell, an int
+    ck_assert_ptr_eq(gc.pending.callable, callable);
+    ck_assert_int_eq(list_head(gc.pending.args)->data.as_int, 8);
+
+    // Picked up, it keeps nothing alive
+    gc.pending = (PendingCall){0};
+    gc_collect(&gc, NULL);
+    ck_assert_uint_eq(gc.num_objects, 0);
+    gc_free_all(&gc);
+}
+END_TEST
+
+// `run` clears the pending call when it picks it up, so a finished call isn't
+// kept alive by it.
+START_TEST(test_gc_pending_tail_call_is_cleared)
+{
+    GC gc;
+    gc_init(&gc);
+    Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
+    prelude(&gc, closure);
+    const char *programs[] = {"(if true (+ 1 2) 0)", "(apply + '(1 2))"};
+    for (size_t i = 0; i < sizeof programs / sizeof *programs; i++) {
+        ck_assert_int_eq(eval(&gc, closure, (char *)programs[i])->data.as_int, 3);
+        ck_assert_ptr_null(gc.pending.closure);
+        ck_assert_ptr_null(gc.pending.expr);
+        ck_assert_ptr_null(gc.pending.callable);
+        ck_assert_ptr_null(gc.pending.args);
+    }
+    gc_free_all(&gc);
+}
+END_TEST
+
 // A panic unwinds past the evaluator's gc_root_restore calls; the handler
 // puts the shadow stack back to its depth at panic_push.
 START_TEST(test_gc_panic_restores_root_depth)
@@ -5876,6 +5932,8 @@ Suite *eval_suite(void)
     tcase_add_test(tc_core, test_stack_overflow_in_c_recursion_panics);
     tcase_add_test(tc_core, test_gc_sweeps_call_closures);
     tcase_add_test(tc_core, test_gc_shadow_stack_roots);
+    tcase_add_test(tc_core, test_gc_pending_tail_call_is_a_root);
+    tcase_add_test(tc_core, test_gc_pending_tail_call_is_cleared);
     tcase_add_test(tc_core, test_gc_panic_restores_root_depth);
     tcase_add_test(tc_core, test_exec_context_isolates_panic_state);
     tcase_add_test(tc_core, test_gc_collects_during_evaluation);

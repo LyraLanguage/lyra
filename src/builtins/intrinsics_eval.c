@@ -84,7 +84,7 @@ Value *intrinsic_apply(GC *gc, Closure *closure, Value *args) {
 
     // Call the function with the arg list, in apply's own tail position
     if (fn->type == TYPE_FUNCTION) {
-        return apply_tail(closure, fn->data.as_function, arg_list);
+        return apply_tail(gc, closure, fn->data.as_function, arg_list);
     } else if (fn->type == TYPE_MACRO) {
         // Macros are compile-time only (#120): there's nothing to apply at
         // run time.
