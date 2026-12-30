@@ -7,11 +7,6 @@
 extern Value NIL_VALUE;
 extern Value *NIL;
 
-typedef struct ListWithEnd {
-    Value *list;
-    Value *end;
-} ListWithEnd;
-
 /// @brief Count the number of items in the list.
 /// @param list The list to count
 /// @return Number of items
@@ -48,11 +43,6 @@ Value *list_head(Value *list);
 /// @return 
 Value *list_tail(Value *list);
 
-/// @brief Get the head of the list, and reassign the pointer to the tail.
-/// @param [inout] list 
-/// @return The head of the list. If `list` is nil, returns nil.
-Value *list_pop(Value **list);
-
 /// @brief Add a new item to the list, and reassign the list pointer to the new head of the list.
 /// @param [inout] list
 void list_push(GC *gc, Value *item, Value **list);
@@ -61,11 +51,6 @@ void list_push(GC *gc, Value *item, Value **list);
 /// @param list 
 /// @return 
 Value *list_copy(GC *gc, Value *list);
-
-/// @brief Allocate a shallow copy of the list; return both a pointer to the head of the list and a pointer to the last value for optimization purposes
-/// @param list 
-/// @return 
-ListWithEnd list_copy_with_end(GC *gc, Value *list);
 
 /// @brief Get the item in the list at the specified index
 /// @param list 
@@ -95,7 +80,3 @@ Value *list_keep(GC *gc, Value *list, int n);
 /// @param list 
 /// @return 
 Value *list_reverse(GC *gc, Value *list);
-
-Value *list_map(GC *gc, Value *(*func)(Value *item), Value *list);
-
-Value *list_fold(GC *gc, Value *(*func)(GC *gc, Value *accumulator, Value *item), Value *list, Value *start);
