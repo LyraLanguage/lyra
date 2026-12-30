@@ -34,6 +34,7 @@ class Repl:
         self.shell = os.fork()
         if self.shell == 0:
             try:
+                os.close(self.terminal)  # so that it hangs up when the test ends
                 os.setsid()
                 fcntl.ioctl(self.other_end, termios.TIOCSCTTY, 0)
                 for fd in range(3):
@@ -198,6 +199,7 @@ def ctrl_z(repl):
     assert repl.is_raw()
     os.kill(repl.job(), signal.SIGTSTP)  # from elsewhere
     repl.expect(r"\[stopped\]")
+    assert not repl.is_raw()
     repl.type("fg\n")
     repl.expect(r"> \(\+ 1 2")
     repl.type(")\r")

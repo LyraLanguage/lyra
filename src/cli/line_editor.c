@@ -301,7 +301,7 @@ static Cluster next_cluster(const char *text, size_t length) {
         if (size == 0) size = 1;  // can't happen: the text is kept valid
         if (cluster.size == 0) {
             first = c;
-        } else if (char_is_unprintable(first) || c < 0x80) {
+        } else if (char_is_unprintable(first) || char_is_unprintable(c) || c < 0x80) {
             break;
         } else if (!is_joined_to_previous(c) && previous != 0x200D &&
                    !(is_flag_letter(c) && is_flag_letter(first) && cluster.size == 4)) {

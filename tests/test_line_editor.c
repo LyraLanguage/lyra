@@ -101,7 +101,7 @@ static void screen_write(const char *bytes, size_t length) {
             uint32_t c;
             size_t size = utf8_decode(bytes + i, length - i, &c);
             EXPECT(size > 0);
-            EXPECT(c >= 0x20);
+            EXPECT(!char_is_unprintable(c));  // the editor shows something else for those
             screen_put(c);
             i += size;
         }
@@ -369,6 +369,29 @@ START_TEST(test_widths) {
 }
 END_TEST
 
+// What would move the cursor or reorder the line is never sent, also after a
+// joiner (U+200D), which otherwise joins what follows it to what came before.
+// The test's terminal refuses it.
+START_TEST(test_unprintable_characters) {
+    static const char *const unprintable[] = {"\xC2\x9B", "\xE2\x80\xAE", "\xE2\x81\xA6", "\xD8\x9C"};
+    for (size_t i = 0; i < sizeof unprintable / sizeof unprintable[0]; i++) {
+        char keys[64], shown[16];
+        snprintf(keys, sizeof keys, "\x1b[200~a%sb\x1b[201~", unprintable[i]);
+        screen_init(40, 10);
+        start("> ");
+        type(keys);
+        ck_assert_str_eq(screen_text(0), "> a?b");
+        snprintf(keys, sizeof keys, "\x1b[200~a\xE2\x80\x8D%sb\x1b[201~", unprintable[i]);
+        snprintf(shown, sizeof shown, "a\xE2\x80\x8D%sb", unprintable[i]);
+        screen_init(40, 10);
+        start("> ");
+        type(keys);
+        ck_assert_str_eq(screen_text(0), "> a?b");
+        ck_assert_str_eq(text(), shown);  // the text itself is as pasted
+    }
+}
+END_TEST
+
 START_TEST(test_widths_terminals_disagree_on) {
     for (int joins = 0; joins < 2; joins++) {
         screen_init(40, 10);
@@ -439,7 +462,8 @@ START_TEST(test_random_keys) {
     static const char *const keys[] = {
         "a", "b-", " ", "\t", "\xC3\xA9", "\xE6\xBC\xA2", "\xF0\x9F\x98\x80", "e\xCC\x81", "\xF0\x9F\x91\x8D\xF0\x9F\x8F\xBD",
         "\xF0\x9F\x87\xA9", "\xF0\x9F\x91\xA9\xE2\x80\x8D\xF0\x9F\x91\xA7", LEFT, RIGHT, UP, DOWN, "\x01", "\x05", "\x17", "\x7f", "\x04", "\x0b", "\x15",
-        "\x1b" "b", "\x1b" "f", "\x1b" "d", "\x12", "\x07", "\x1b", "[", "\xFF", "\xE6", PASTE("x\ry z\r"), PASTE("\x02\r\r"),
+        "\x1b" "b", "\x1b" "f", "\x1b" "d", "\x12", "\x07", "\x1b", "[", "\xFF", "\xE6", "\xC2\x9B", "\xE2\x80\xAE", "\xE2\x80\x8D",
+        PASTE("x\ry z\r"), PASTE("\x02\r\r"),
         "0123456789", "long words here"};
     unsigned random = 454;
     for (int round = 0; round < 300; round++) {
@@ -497,6 +521,7 @@ int main(int argc, char **argv) {
     TCase *drawing = tcase_create("Screen");
     tcase_add_checked_fixture(drawing, setup, teardown);
     tcase_add_test(drawing, test_widths);
+    tcase_add_test(drawing, test_unprintable_characters);
     tcase_add_test(drawing, test_widths_terminals_disagree_on);
     tcase_add_test(drawing, test_long_line);
     tcase_add_test(drawing, test_taller_than_the_window);
