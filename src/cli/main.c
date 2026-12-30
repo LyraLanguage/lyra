@@ -137,7 +137,8 @@ static void eval_entry(GC *gc, Closure *global, EntrySource from, const char *te
 typedef enum ReadResult {
     READ_LINE,       // `line` holds one
     READ_ABANDONED,  // Ctrl-C at the prompt: drop the entry
-    READ_END         // the end of the input, or Ctrl-D at the prompt
+    READ_END,        // the end of the input, or Ctrl-D at the prompt
+    READ_FAILED      // piped input can't be read
 } ReadResult;
 
 // Read a line typed at the prompt.
@@ -159,6 +160,7 @@ static ReadResult read_piped_line(UT_string *line, bool *after_cr) {
     fflush(stdout);
     for (;;) {
         int c = getc(stdin);
+        if (c == EOF && ferror(stdin)) return READ_FAILED;  // `line` may be cut short
         if (c == EOF) return utstring_len(line) > 0 ? READ_LINE : READ_END;
         // A line ends at LF, CR or CRLF, as the parser counts them. CR ends it
         // at once: waiting to see whether LF follows could wait forever.
@@ -171,10 +173,19 @@ static ReadResult read_piped_line(UT_string *line, bool *after_cr) {
     }
 }
 
+// Whether the text classify_entry has just called invalid is cut short: it ends
+// inside a string literal. That isn't ENTRY_INCOMPLETE, since a literal can't
+// go on in another line.
+static bool ends_in_string(void) {
+    const char *kind = panic_diagnostic()->kind;
+    return kind != NULL && strcmp(kind, "unterminated-string") == 0;
+}
+
 // Read, evaluate and print until the input ends. Returns the exit status.
 static int repl(GC *gc, Closure *global) {
     bool typed = platform_input_is_terminal();
     int status = 0;
+    bool cut_short = false;  // the last entry so far ends inside a string
 
     Replxx *replxx = NULL;
     if (typed) {
@@ -216,13 +227,20 @@ static int repl(GC *gc, Closure *global) {
             printf("\n");
             continue;
         }
+        if (result == READ_FAILED) {
+            fflush(stdout);
+            fprintf(stderr, "Error: Could not read standard input\n");
+            status = PANIC_DEFAULT_STATUS;
+            break;
+        }
         if (result == READ_END) {
             // Mid-entry, the open form is a syntax error, as at the end of a
             // file. Piped input is a program, so it then fails like one.
             if (utstring_len(entry) > 0) {
                 panic_report();  // from classify_entry
-                if (!typed) status = PANIC_DEFAULT_STATUS;
+                cut_short = true;
             }
+            if (cut_short && !typed) status = PANIC_DEFAULT_STATUS;
             break;
         }
 
@@ -240,6 +258,7 @@ static int repl(GC *gc, Closure *global) {
 
         EntryState state = classify_entry(gc, from, text, length);
         if (state == ENTRY_INCOMPLETE) continue;
+        if (state != ENTRY_BLANK) cut_short = state == ENTRY_INVALID && ends_in_string();
 
         // The entry is finished one way or another. History keeps it whole;
         // an abandoned or unfinished entry never gets here, so it isn't kept.

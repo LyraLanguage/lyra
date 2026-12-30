@@ -2,8 +2,10 @@
 sent, and the input is taken byte for byte. What a text file can hold is in
 cli_process_test.cmake. Run by ctest as `piped_input_test.py path/to/lyra`."""
 
+import os
 import subprocess
 import sys
+import tempfile
 import threading
 
 SECONDS = 60
@@ -20,6 +22,11 @@ CASES = {
     "a tab in a string": (b'(count "a\tb")', "3", "", 0),
     "a quote with nothing after it": (b"(+ 1 2)\n'", "3", "<stdin>:2:1: syntax error", 1),
     "nothing": (b"", "", "", 0),
+    "the end in a string": (b'(print 1)\n(print "abc', "1\n()", "<stdin>:2:8: syntax error: unterminated string", 1),
+    "the end in a string, after its line": (b'"abc\n\n# done\n', "", "<stdin>:1:1: syntax error: unterminated", 1),
+    "the end in an escape": (b'"abc\\', "", "<stdin>:1:1: syntax error: unterminated", 1),
+    "the end in an escaped symbol": (b'(print @"abc', "", "<stdin>:1:9: syntax error: unterminated", 1),
+    "a string left open before the end": (b'"abc\n(+ 1 2)\n', "3", "<stdin>:1:1: syntax error: unterminated", 0),
 }
 
 
@@ -52,9 +59,19 @@ def answers_line_by_line(lyra):
         process.wait()
 
 
+def unreadable(lyra):
+    """Input that can't be read isn't input that ends."""
+    with tempfile.TemporaryDirectory() as folder, open(os.path.join(folder, "file"), "wb") as write_only:
+        done = subprocess.run([lyra], stdin=write_only, capture_output=True, timeout=SECONDS)
+    if done.returncode == 1 and b"Error: Could not read standard input" in done.stderr:
+        return None
+    return f"stderr {done.stderr!r}, status {done.returncode}"
+
+
 def main():
     lyra = sys.argv[1]
     problems = {name: run_case(lyra, *case) for name, case in CASES.items()}
+    problems["unreadable input"] = unreadable(lyra)
     problems["answers line by line"] = answers_line_by_line(lyra)
     for name, problem in problems.items():
         print(f"FAIL: {name}: {problem}" if problem else f"ok: {name}")
