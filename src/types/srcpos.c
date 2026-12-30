@@ -91,13 +91,15 @@ static uint16_t new_source(Source source) {
 }
 
 uint16_t srcpos_source_id(const char *name) {
-    Name *n = names[intern_name(name)];
+    uint32_t name_id = intern_name(name);  // before reading `names`, which it may move
+    Name *n = names[name_id];
     if (n->bare_source == 0) n->bare_source = new_source((Source){n->id, NULL, 0, 1});
     return n->bare_source;
 }
 
 uint16_t srcpos_add_source(const char *name, const char *text, size_t length, size_t first_line) {
-    Name *n = names[intern_name(name)];
+    uint32_t name_id = intern_name(name);  // before reading `names`, which it may move
+    Name *n = names[name_id];
     const Source *newest = source_record(n->newest_source);
     if (newest != NULL && newest->length == length && newest->first_line == first_line &&
         memcmp(newest->text, text, length) == 0) {
