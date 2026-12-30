@@ -51,7 +51,10 @@ Value *expand_derived_macro(GC *gc, Callable *macro, Value *form);
 // add up, and code that runs while other code is expanded starts at zero.
 typedef struct ExpansionDepth {
     uint32_t levels;
-    SrcLoc call;  // the innermost of those calls that no template wrote, for the panic
+    // The innermost of those calls that no template wrote, for the panic: where
+    // it is and what it calls. Its expansion is the one that hasn't ended.
+    SrcLoc call;
+    const char *macro;  // interned (srcpos_intern_name), so nothing to root; NULL at zero levels
 } ExpansionDepth;
 
 // expand_derived_macro for a call that came out of `*depth` expansions, which

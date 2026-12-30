@@ -518,7 +518,7 @@ START_TEST(test_self_reexpanding_macro_is_bounded)
     run(&in, "(define-macro count-down (lambda (n) (if (= n 0) nil `(count-down ,(- n 1)))))");
     size_t before = srcpos_expansion_count();
     char loop[64];
-    snprintf(loop, sizeof loop, "\n\n\n(count-down %d)", LOOP_ITERATIONS);
+    snprintf(loop, sizeof loop, "\n\n\n(count-down %d)", 2 * LOOP_ITERATIONS);
     run(&in, loop);
     ck_assert_uint_le(srcpos_expansion_count() - before, LOOP_RECORDS_MAX);
     interp_free(&in);

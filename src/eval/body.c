@@ -59,12 +59,23 @@ typedef struct BodyForm {
     ExpansionDepth depth;
 } BodyForm;
 
+// A scope inside `outer` (or on its own, if NULL) that binds nothing yet,
+// `bound_as` being what its parameters are called. Every Scan starts here, so
+// a new field needs setting only where it isn't zero.
+static Scan new_scan(Scan *outer, bool expand, const char *bound_as) {
+    Scan scan = {.outer = outer, .expand = expand, .bound_as = bound_as,
+                 .params = NIL, .bindings = NIL, .locals = NIL, .expanded = NIL};
+    if (outer != NULL) scan.depth = outer->depth;
+    return scan;
+}
+
 // The outermost scope of a top-level form. It binds nothing, but collects the
 // prelude's names the form uses, which a macro call further down the file
 // then can't define (#400). The user roots `mentions` and `expanded`, and
 // calls keep_mentions when the form has been expanded.
 static Scan file_scan(void) {
-    Scan scan = {NULL, true, NIL, NULL, NIL, "", NIL, 0, NIL, true, NULL, NULL, {0}, 0, NULL, 0};
+    Scan scan = new_scan(NULL, true, "");
+    scan.is_file = true;
     return scan;
 }
 
@@ -426,17 +437,20 @@ static Value *scan(GC *gc, Closure *closure, Scan scan, Value *body, size_t *cou
 }
 
 Value *scan_body(GC *gc, Closure *closure, Value *params, Value *body, size_t *count) {
-    Scan state = {NULL, false, params, NULL, NIL, "a parameter", NIL, 0, NIL, false, NULL, NULL, {0}, 0, NULL, 0};
+    Scan state = new_scan(NULL, false, "a parameter");
+    state.params = params;
     return scan(gc, closure, state, body, count);
 }
 
 Value *scan_let_body(GC *gc, Closure *closure, Value *bindings, Value *body, size_t *count) {
-    Scan state = {NULL, false, NIL, NULL, bindings, LET_BOUND_AS, NIL, 0, NIL, false, NULL, NULL, {0}, 0, NULL, 0};
+    Scan state = new_scan(NULL, false, LET_BOUND_AS);
+    state.bindings = bindings;
     return scan(gc, closure, state, body, count);
 }
 
 Value *scan_clause_body(GC *gc, Closure *frame, Value *body, size_t *count) {
-    Scan state = {NULL, false, NIL, frame, NIL, "a variable of the clause's pattern", NIL, 0, NIL, false, NULL, NULL, {0}, 0, NULL, 0};
+    Scan state = new_scan(NULL, false, "a variable of the clause's pattern");
+    state.frame = frame;
     return scan(gc, frame, state, body, count);
 }
 
@@ -617,7 +631,8 @@ static Value *walk_body_forms(GC *gc, Closure *closure, Scan *scope, Value *list
 // and checked, in order (scan_form, as scan_body does); then each form is
 // walked with all of them in scope.
 static Value *walk_body(GC *gc, Closure *closure, Scan *outer, Value *names, const char *bound_as, Value *body) {
-    Scan scope = {outer, true, names, NULL, NIL, bound_as, NIL, 0, NIL, false, NULL, NULL, outer->depth, 0, NULL, 0};
+    Scan scope = new_scan(outer, true, bound_as);
+    scope.params = names;
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, scope.params);
     GC_ROOT(gc, scope.locals);
@@ -791,8 +806,7 @@ LYRA_NOINLINE static Value *walk_let(GC *gc, Closure *closure, Scan *scope, Valu
             lyra_panic("let binds `%s` more than once", utstring_body(name->data.as_symbol));
         }
     }
-    // The names bound so far
-    Scan before = {scope, true, NIL, NULL, NIL, LET_BOUND_AS, NIL, 0, NIL, false, NULL, NULL, scope->depth, 0, NULL, 0};
+    Scan before = new_scan(scope, true, LET_BOUND_AS);  // the names bound so far
     GC_ROOT(gc, before.params);
     for (Value *b = rb.list; !is_nil(b); b = list_tail(b)) {
         Value *binding = list_head(b);

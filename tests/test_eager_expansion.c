@@ -319,6 +319,50 @@ START_TEST(test_endless_expansion_panics)
 }
 END_TEST
 
+// The macro named is the one at the call reported, not whichever is expanded
+// when the limit is reached: `m`, which comes back by way of the innocent
+// `my-when`, alternates with it. So each kind of case is tried with an even
+// and an odd number of expansions around it (`fn` is one). cli_process_test
+// has the same for `fn`, which nests too deep for this executable's stack.
+START_TEST(test_endless_expansion_names_its_macro)
+{
+    static const struct {
+        const char *call, *location;
+    } cases[] = {
+        {"\n(m)", "  at line 2, column 1"},
+        {"\n(my-when true (m))", "  at line 2, column 15"},
+        {"\n(lambda () (m))", "  at line 2, column 12"},
+        {"\n(fn f () (m))", "  at line 2, column 10"},
+        // Not another form of the same body
+        {"\n(fn f () (my-when true 1) (m) (my-when true 2))", "  at line 2, column 27"},
+        // No position but that of the `expand-macro` call
+        {"(define form (list 'm))\n(expand-macro form)", "  at line 2, column 1"},
+        {"(define form (list 'my-when true (list 'm)))\n(expand-macro (expand-macro-once form))",
+         "  at line 2, column 1"},
+    };
+    static const char *const macros[] = {"(define-macro m (lambda () `(my-when true (m))))",
+                                         "(define-macro m (lambda () (list 'my-when true (list 'm))))"};
+#ifdef LYRA_GC_STRESS
+    const size_t step = 3;
+#else
+    const size_t step = 1;
+#endif
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i += step) {
+        for (size_t k = 0; k < sizeof macros / sizeof macros[0]; k++) {
+            if (k == 0 && i >= 5) continue;  // its template has positions
+            Interp in;
+            interp_init(&in);
+            run_repr(&in, "(define-macro my-when (lambda (c x) x))");
+            run_repr(&in, macros[k]);
+            ASSERT_PANICS(&in, cases[i].call, TOO_DEEP("m"));
+            ck_assert_msg(strcmp(panic_location(), cases[i].location) == 0, "%s: panicked%s", cases[i].call,
+                          panic_location());
+            interp_free(&in);
+        }
+    }
+}
+END_TEST
+
 // 1,024 expansions are allowed and one more isn't, wherever they are.
 START_TEST(test_expansion_depth_limit)
 {
@@ -332,24 +376,25 @@ START_TEST(test_expansion_depth_limit)
     static const struct {
         const char *before, *after;
         int most;  // the largest argument that stays within the limit
+        const char *named;  // the macro the user called, if it isn't `down`
     } places[] = {
-        {"(down ", ")", 1023},
-        {"(expand-macro '(down ", "))", 1023},
-        {"(lambda () (down ", "))", 1023},
-        {"(lambda () (down ", ") 1)", 1023},
-        {"(lambda () (define x (down ", ")) x)", 1023},
-        {"(fn f () (down ", "))", 1022},  // `fn` is a macro too
-        {"(let ((x (down ", "))) x)", 1023},
-        {"(match 1 (1 (down ", ")))", 1023},
-        {"`(1 ,(down ", "))", 1023},
-        {"(%eval-string \"(down ", ")\")", 1023},
-        {"(lambda () (nested ", "))", 1022},
-        {"(lambda () 1 (begin 2 (nested ", ")) 3)", 1022},
-        {"(list (nested ", "))", 1022},
-        {"(in-begin ", ")", 1022},  // a top-level `begin`, which is split
-        {"(lambda () (in-begin ", "))", 1022},
-        {"(in-define ", ")", 1022},
-        {"(lambda () (in-define ", "))", 1022},
+        {"(down ", ")", 1023, NULL},
+        {"(expand-macro '(down ", "))", 1023, NULL},
+        {"(lambda () (down ", "))", 1023, NULL},
+        {"(lambda () (down ", ") 1)", 1023, NULL},
+        {"(lambda () (define x (down ", ")) x)", 1023, NULL},
+        {"(fn f () (down ", "))", 1022, NULL},  // `fn` is a macro too
+        {"(let ((x (down ", "))) x)", 1023, NULL},
+        {"(match 1 (1 (down ", ")))", 1023, NULL},
+        {"`(1 ,(down ", "))", 1023, NULL},
+        {"(%eval-string \"(down ", ")\")", 1023, NULL},
+        {"(lambda () (nested ", "))", 1022, "nested"},
+        {"(lambda () 1 (begin 2 (nested ", ")) 3)", 1022, "nested"},
+        {"(list (nested ", "))", 1022, "nested"},
+        {"(in-begin ", ")", 1022, "in-begin"},  // a top-level `begin`, which is split
+        {"(lambda () (in-begin ", "))", 1022, "in-begin"},
+        {"(in-define ", ")", 1022, "in-define"},
+        {"(lambda () (in-define ", "))", 1022, "in-define"},
     };
 #ifdef LYRA_GC_STRESS
     const size_t step = 5;
@@ -361,7 +406,9 @@ START_TEST(test_expansion_depth_limit)
         snprintf(src, sizeof src, "%s%d%s", places[i].before, places[i].most, places[i].after);
         run_repr(&in, src);
         snprintf(src, sizeof src, "%s%d%s", places[i].before, places[i].most + 1, places[i].after);
-        ASSERT_PANICS(&in, src, TOO_DEEP("down"));
+        char expected[256];
+        snprintf(expected, sizeof expected, TOO_DEEP("%s"), places[i].named != NULL ? places[i].named : "down");
+        ASSERT_PANICS(&in, src, expected);
     }
     interp_free(&in);
 }
@@ -394,7 +441,7 @@ START_TEST(test_expansions_side_by_side_do_not_add_up)
     // Each form of a body counts on from its own expansions, not another's:
     // `(down 600)` first, then code with 601 of its own inside
     run_repr(&in, "(fn f () (down 600) (list (down 600)) (begin (thunk 600) (list (thunk 600))) (down 600))");
-    ASSERT_PANICS(&in, "(lambda () (list 1) (begin (one) (thunk 1023)) (down 600))", TOO_DEEP("down"));
+    ASSERT_PANICS(&in, "(lambda () (list 1) (begin (one) (thunk 1023)) (down 600))", TOO_DEEP("thunk"));
     ck_assert_str_eq(panic_location(), "  at line 1, column 34");
 #endif
     interp_free(&in);
@@ -435,7 +482,7 @@ START_TEST(test_expansions_across_a_file_do_not_add_up)
     write_file(DIR "/many.lyra", DOWN "(define-macro def (lambda (n) `(begin (define x (down ,n)))))\n(export x)\n(def 1022)\n");
     ASSERT_REPR(&in, "(%eval '(begin (import \"" DIR "/many.lyra\" (x)) x) (%make-eval-env))", "done");
     write_file(DIR "/many.lyra", DOWN "(define-macro def (lambda (n) `(begin (define x (down ,n)))))\n(export x)\n(def 1023)\n");
-    ASSERT_PANICS(&in, "(%eval '(import \"" DIR "/many.lyra\" (x)) (%make-eval-env))", TOO_DEEP("down"));
+    ASSERT_PANICS(&in, "(%eval '(import \"" DIR "/many.lyra\" (x)) (%make-eval-env))", TOO_DEEP("def"));
     ck_assert_str_eq(panic_location(), "  at " DIR "/many.lyra:4:1");
     interp_free(&in);
     remove(DIR "/many.lyra");
@@ -470,7 +517,7 @@ START_TEST(test_code_run_by_a_macro_counts_from_zero)
             if (extra == 0) {
                 ASSERT_REPR(&in, src, "done");
             } else {
-                ASSERT_PANICS(&in, src, TOO_DEEP("down"));
+                ASSERT_PANICS(&in, src, TOO_DEEP("outer"));
             }
             interp_free(&in);
         }
@@ -1286,8 +1333,9 @@ static Suite *eager_suite(void) {
     suite_add_tcase(s, when);
 
     TCase *depth = tcase_create("Depth");
-    tcase_set_timeout(depth, 300);
+    tcase_set_timeout(depth, 30);
     tcase_add_test(depth, test_endless_expansion_panics);
+    tcase_add_test(depth, test_endless_expansion_names_its_macro);
     tcase_add_test(depth, test_expansion_depth_limit);
     tcase_add_test(depth, test_expansions_side_by_side_do_not_add_up);
     tcase_add_test(depth, test_expansions_across_a_file_do_not_add_up);

@@ -213,12 +213,15 @@ Value *expand_derived_macro(GC *gc, Callable *macro, Value *form) {
 
 Value *expand_one_level(GC *gc, Callable *macro, Value *form, ExpansionDepth *depth) {
     SrcLoc at = srcpos_of(form);
-    if (at.pos != 0 && (at.expansion == 0 || depth->call.pos == 0)) depth->call = at;
+    if (depth->macro == NULL || (at.pos != 0 && (at.expansion == 0 || depth->call.pos == 0))) {
+        depth->call = at;
+        depth->macro = srcpos_intern_name(macro->name != NULL ? utstring_body(macro->name) : "?");
+    }
     if (depth->levels >= EXPANSION_DEPTH_MAX) {
         if (depth->call.pos != 0) srcpos_current = depth->call;
         lyra_panic("`%s` is still expanding after %d levels: a macro that calls itself must stop by testing its "
                    "arguments, because it expands before the code runs",
-                   macro->name != NULL ? utstring_body(macro->name) : "?", EXPANSION_DEPTH_MAX);
+                   depth->macro, EXPANSION_DEPTH_MAX);
     }
     depth->levels++;
     return expand_derived_macro(gc, macro, form);

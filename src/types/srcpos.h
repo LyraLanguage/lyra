@@ -106,6 +106,9 @@ const char *srcpos_source_name(uint16_t id);
 // panic prints ("... and at least N more expansions").
 #define SRCPOS_EXPANSION_DEPTH_MAX 256
 
+// A copy of `text` that lasts until the process exits, the same one each time.
+const char *srcpos_intern_name(const char *text);
+
 // Record that macro `name` (its print name) is being expanded at the call
 // whose position is `call_site`, and return the expansion's id. A record
 // identical to an existing one (same name, call position and enclosing
