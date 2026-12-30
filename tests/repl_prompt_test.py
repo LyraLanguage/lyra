@@ -6,10 +6,20 @@ import os
 import pty
 import re
 import select
+import signal
 import sys
 import time
 
-ENTRIES = b"(car 5)\n(list 1\n  (car 6))\n)\n(exit 7)\n"
+# Each line, typed once the text before it has appeared since the last one: the
+# prompt for it. Typing ahead would look like a paste, whose line breaks stay in
+# the entry.
+LINES = [
+    (r"> ", "(car 5)"),
+    (r"but got 5[^>]*> ", "(list 1"),
+    (r"\.\.\. ", "  (car 6))"),
+    (r"but got 6[^>]*> ", ")"),
+    (r"to close[^>]*> ", "(exit 7)"),
+]
 EXPECTED = [
     "<repl>:1:1: panic: car expects a list, but got 5",
     "<repl>:2:3: panic: car expects a list, but got 6",
@@ -23,32 +33,33 @@ def run(lyra):
     if pid == 0:
         os.environ["TERM"] = "xterm"
         os.execv(lyra, [lyra])
-    output = b""
-    typed = False
+    output = ""
+    seen = 0  # how much of `output` came before the last line typed
+    lines = list(LINES)
     deadline = time.monotonic() + SECONDS
-    while time.monotonic() < deadline:
+    while True:
+        if time.monotonic() > deadline:
+            os.kill(pid, signal.SIGKILL)
+            break
         if not select.select([terminal], [], [], 1)[0]:
             continue
         try:
             chunk = os.read(terminal, 65536)
         except OSError:  # Linux: the other end is closed
-            chunk = b""
+            break
         if not chunk:
             break
-        output += chunk
-        if not typed and b"> " in output:
-            os.write(terminal, ENTRIES)
-            typed = True
-    else:
-        os.kill(pid, 9)
+        output += re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", chunk.decode("utf-8", "replace"))
+        if lines and re.search(lines[0][0], output[seen:]):
+            seen = len(output)
+            os.write(terminal, lines.pop(0)[1].encode() + b"\r")
     status = os.waitpid(pid, 0)[1]
-    return status, output.decode("utf-8", "replace")
+    return status, output
 
 
 def main():
     status, output = run(sys.argv[1])
-    text = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", output)
-    missing = [line for line in EXPECTED if line not in text]
+    missing = [line for line in EXPECTED if line not in output]
     if not (os.WIFEXITED(status) and os.WEXITSTATUS(status) == 7):
         missing.append(f"exit status 7 (wait status {status})")
     if missing:
