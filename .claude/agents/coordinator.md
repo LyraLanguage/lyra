@@ -82,7 +82,16 @@ The coordinator follows the temp-file rule in `implementer.md` ("Temp files"): i
 
 The coordinator's reports to Ysanne (what merged, what waits on her, research posted) live on the pinned issue #155, "Coordinator reports (running log)", so a session restart or context reset doesn't lose them. Each report is one comment, headed `**coordinator · report, <date>**`. Decisions are not made there: a question or PR that needs Ysanne is still answered in its own thread, and the report only links to it. The poller ignores bot comments, so these comments wake nobody; Ysanne reads them when she chooses, and her replies there are picked up by the poller like any other comment by a person. They wake the coordinator only while the poller is running (it runs while anything awaits her); otherwise the coordinator sees them when the poller next starts.
 
-Each report also carries one line per task finished in the period: tokens, tool uses, the PR number and whether the PR is docs-only (from the subagent's completion notice). The custodian reads these lines for token outliers and repeated waste (`custodian.md`), so a report without them leaves it nothing to measure.
+### Token rows: in every report of a finished task
+
+**The comment that reports a task as finished carries its row.** An agent run you don't report on its own (a first review round, say) gets its row in your next report. The custodian's outlier check (`custodian.md`) has only these rows to read. Copy this; the two rows are real:
+
+| Task | PR | Docs-only | Agent | Tokens | Tools |
+|---|---|---|---|---|---|
+| third review | #442 | no | reviewer, fresh | 151k | 22 |
+| fixes after review | #450 | no | implementer, resumed | 227k | 9 |
+
+Tokens and Tools are `subagent_tokens` and `tool_uses` from the completion notice. Agent is the type, then `fresh` or `resumed`: `subagent_tokens` is the context size at the end, so a resumed agent's figure includes its earlier work. A task with no PR puts its issue number under PR and `-` under Docs-only.
 
 Small edits to an existing PR (a body fix, a relink, a typo) go through `gh pr edit` directly or a fresh Haiku agent, never a resumed implementer or reviewer: resuming reloads that agent's whole context to change a line.
 
