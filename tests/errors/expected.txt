@@ -384,6 +384,10 @@
 <stdin>:13:13: panic: export is only allowed at the top level of a file, not inside a function or other scope
     ((lambda () (export x)))
                 ^^^^^^^^^^
+<stdin>:15:1: panic: import: an uninterned symbol (from `gensym` or `unique`) cannot name a library, because it has no spelling to find a file by; use an ordinary symbol or a path string
+    (import-unique)
+    ^^^^^^^^^^^^^^^
+  in expansion of `import-unique` at <stdin>:15:1
 
 ==== lyra < syntax.lyra (exit status 0)
 <stdin>:2:1: syntax error: unmatched `)`: there is no open `(` for it to close
@@ -455,6 +459,10 @@
 <stdin>:20:7: syntax error: `,@` has no expression after it
     (list ,@)
           ^^
+<stdin>:21:10: syntax error: unknown escape sequence in a string literal: `\` followed by byte 0xC3
+    "unknown \é escape"
+             ^
+  hint: the escapes are `\n`, `\t`, `\r`, `\\`, `\"` and `\0`
 
 ==== lyra < values.lyra (exit status 0)
 <stdin>:2:1: panic: + expects numbers, but got "a"
@@ -680,6 +688,11 @@ panic: wrong number of arguments: expected 1, but got 0
 ==== lyra nothing-after-quote.lyra (exit status 1)
 nothing-after-quote.lyra:2:9: syntax error: `'` has no expression after it
     (list 1 '
+            ^
+
+==== lyra nul-byte.lyra (exit status 1)
+nul-byte.lyra:2:9: syntax error: NUL byte outside a string literal
+    (list 1 � 2)
             ^
 
 ==== lyra unclosed-before-form.lyra (exit status 1)

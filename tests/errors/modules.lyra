@@ -11,3 +11,5 @@
 (export _)
 ((lambda () (import "m.lyra" (x))))
 ((lambda () (export x)))
+(define-macro import-unique (lambda () (list 'import (unique "m") '(x))))
+(import-unique)
