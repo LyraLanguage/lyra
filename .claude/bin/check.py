@@ -13,6 +13,8 @@ Checks, in the order they run:
   build   configure and build with CMake in build-check/
   tests   ctest, the default tier (add --heavy for the heavy tier too)
   docs    `lyra doc --markdown` into a scratch dir must match docs/reference/
+  editors the files under editors/ must be what editors/generate.py writes, and
+          the grammar must split code as the built lyra does (editors/compare.py)
   gc      the same suite under LYRA_GC_STRESS, built in build-check-gc/
   sanitize only with --sanitize (below): the suite under sanitizers, built
           in build-check-san-<names>/
@@ -22,7 +24,7 @@ a failed build) is reported as "not run" and counts as a failure.
 
 The checks test the working tree, not the commit, so a file never `git add`ed
 passes here and then fails CI. The summary warns (without failing) about
-untracked files under src/, tests/, docs/ and .claude/bin/.
+untracked files under src/, tests/, docs/, editors/ and .claude/bin/.
 
 The GC-stress check runs the full default tier by default, because a missing
 root can as well be in src/ as in a test, and then any test that reaches that
@@ -68,7 +70,7 @@ import subprocess
 import sys
 import time
 
-CHECKS = ["branch", "eol", "scripts", "build", "tests", "docs", "gc", "sanitize"]
+CHECKS = ["branch", "eol", "scripts", "build", "tests", "docs", "editors", "gc", "sanitize"]
 BUILD_DIR = "build-check"
 GC_BUILD_DIR = "build-check-gc"
 TOOLCHAIN = os.path.join("external", "vcpkg", "scripts", "buildsystems", "vcpkg.cmake")
@@ -77,7 +79,7 @@ COMPILERS = {"gcc": "g++", "clang": "clang++"}
 # --sanitize names, and the -fsanitize names CMake's LYRA_SANITIZE takes.
 SANITIZERS = {"ubsan": "undefined", "address": "address"}
 # Untracked files here pass locally but are missing from the pushed commit.
-WATCHED = ("src/", "tests/", "docs/", ".claude/bin/")
+WATCHED = ("src/", "tests/", "docs/", "editors/", ".claude/bin/")
 SHOW_LINES = 60  # most lines of a failing check's output to print
 
 
@@ -314,6 +316,21 @@ class Checker:
                               f"  {os.path.relpath(lyra, self.root).replace(os.sep, '/')} doc --markdown docs/reference")
         return f"{len(generated)} files match"
 
+    # --- editors ------------------------------------------------------------
+
+    def check_editors(self):
+        notes = []
+        for script, extra in (("generate.py", ["--check"]),
+                              ("compare.py", [self.lyra_exe(BUILD_DIR)])):
+            path = os.path.join(self.root, "editors", script)
+            status, out = run([sys.executable, "-B", path, *extra], self.root)
+            if status != 0:
+                raise CheckFailed("editors/ out of date" if script == "generate.py"
+                                  else "the grammar disagrees with the reader",
+                                  "\n".join(tail(out.splitlines())))
+            notes.append(out.strip())
+        return "; ".join(notes)
+
     # --- gc stress ----------------------------------------------------------
 
     def changed_tests(self):
@@ -501,7 +518,7 @@ def run_checks(run_one, skip):
     `run_one(name)` returns the check's note or raises CheckFailed. A check
     whose dependency failed or was not run is "not run" itself.
     """
-    needs = {"tests": "build", "docs": "build"}
+    needs = {"tests": "build", "docs": "build", "editors": "build"}
     results = {}
     for name in CHECKS:
         if name in skip:

@@ -257,7 +257,7 @@ class RunChecks(unittest.TestCase):
         self.assertNotIn("tests", ran)
         self.assertNotIn("docs", ran)
         self.assertEqual(results["tests"][0], "not run")
-        self.assertEqual(check.failures(results), ["build", "tests", "docs"])
+        self.assertEqual(check.failures(results), ["build", "tests", "docs", "editors"])
 
     def test_skipped_checks_do_not_fail(self):
         results = self.run_quietly(lambda name: "fine", skip=["build", "gc"])
