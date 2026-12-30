@@ -171,6 +171,8 @@ static ReadResult read_piped_line(UT_string *line, bool *after_cr) {
         if (second_half) continue;
         if (c == '\n' || c == '\r') return READ_LINE;
         char byte = (char)c;
+        // Doubled, since utstring grows by what is asked for: two bytes here
+        if (line->n - line->i < 2) utstring_reserve(line, line->n);
         utstring_bincpy(line, &byte, 1);
     }
 }
