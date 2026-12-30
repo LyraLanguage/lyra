@@ -504,11 +504,16 @@ void panic_used_before_definition(Closure *closure, Value *symbol) {
 
 // What to call `function`, applied by the call `form` (NULL if by `apply` or an
 // intrinsic), in a message: the name it was defined under, else the one it is
-// called by here.
+// called by here if that was written in the program's text. A call without a
+// position is the prelude's, whose names mean nothing to the user, and so does
+// the name of a gensym.
 static const char *function_name(Callable *function, Value *form) {
     if (function->name != NULL) return utstring_body(function->name);
-    if (form != NULL && form->type == TYPE_CONS && !is_nil(form) && list_head(form)->type == TYPE_SYMBOL) {
-        return utstring_body(list_head(form)->data.as_symbol);
+    if (form != NULL && form->type == TYPE_CONS && !is_nil(form)) {
+        Value *head = list_head(form);
+        if (head->type == TYPE_SYMBOL && head->pos != 0 && symbol_is_interned(head)) {
+            return utstring_body(head->data.as_symbol);
+        }
     }
     return "a function";
 }

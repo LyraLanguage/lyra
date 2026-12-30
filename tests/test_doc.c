@@ -502,8 +502,8 @@ START_TEST(test_doc_form)
     assert_contains(out, "local: value");
     free(out);
 
-    ck_assert_panics(&in, "(doc)", "doc expects one name, as in `(doc foldl)`, but got 0 arguments");
-    ck_assert_panics(&in, "(doc 5)", "doc expects a name, as in `(doc foldl)`, but got 5");
+    ck_assert_panics(&in, "(doc)", "doc expects exactly 1 argument, but got 0");
+    ck_assert_panics(&in, "(doc 5)", "doc expects a name, but got 5");
     interp_free(&in);
 }
 END_TEST

@@ -75,3 +75,17 @@ _
 (let (((a *b) '())) a)
 # A long value is cut
 (car "0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789")
+# A function without a name of its own, called by a built-in one's parameter
+(map (lambda (x y) x) '(1))
+(foldl (lambda (x) x) 0 '(1))
+(apply (lambda (x) x) '())
+(let ((local-name (lambda (x) x))) (local-name))
+# Bound to a name later, which isn't its own
+(define functions (list (lambda (x) x)))
+((lambda (g) (define alias g) (alias)) (car functions))
+((car functions))
+# A name the program never wrote
+(define-macro with-gensym (lambda () (let ((s (gensym))) `(let ((,s (lambda (x) x))) (,s)))))
+(with-gensym)
+(define-macro define-gensym (lambda () (let ((s (gensym))) `((lambda () (define ,s (lambda (x) x)) (,s))))))
+(define-gensym)

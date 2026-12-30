@@ -78,9 +78,7 @@ Closure *bind_args(GC *gc, Closure *parent, Value *params, Value *args, size_t e
     return frame;
 }
 
-// How many values `params`, a parameter list or a pattern, takes; `*at_least` if
-// a rest parameter takes any more.
-static int count_params(Value *params, bool *at_least) {
+int count_params(Value *params, bool *at_least) {
     int count = 0;
     *at_least = false;
     for (Value *p = params; !is_nil(p); p = list_tail(p)) {

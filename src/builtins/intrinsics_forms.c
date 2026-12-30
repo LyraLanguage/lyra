@@ -414,9 +414,9 @@ Value *check_define_args(GC *gc, Value *args) {
         Value *name = list_head(args);
         // (define (f x) ...) is Scheme's function shorthand; point at `fn`.
         if (name->type == TYPE_CONS && list_head(name)->type == TYPE_SYMBOL) {
-            char hint[256];
-            snprintf(hint, sizeof hint, "to define a function, write `(fn %.100s (...) ...)`",
-                     utstring_body(list_head(name)->data.as_symbol));
+            char hint[REPR_SHORT_MAX + 64];
+            snprintf(hint, sizeof hint, "to define a function, write `(fn %s (...) ...)`",
+                     repr_of(gc, list_head(name)));
             lyra_panic_with_hint(hint, "define expects a symbol as its name, but got %s", repr_of(gc, name));
         }
         lyra_panic("define expects a symbol as its name, but got %s", repr_of(gc, name));
@@ -446,10 +446,14 @@ Value *perform_define(GC *gc, Closure *closure, Value *args, bool top_level) {
     if (top_level) {
         module_note_definition(gc, closure, name);
     }
-    Value *value = eval_s_expr(gc, closure, list_index(args, 1));
-    if (value->type == TYPE_FUNCTION && value->data.as_function->type == DERIVED_FUNCTION &&
-        value->data.as_function->name == NULL) {
-        value->data.as_function->name = name->data.as_symbol;  // for messages (value.h)
+    Value *definition = list_index(args, 1);
+    Value *value = eval_s_expr(gc, closure, definition);
+    // The function's name, for messages (value.h), if this `define` made it. Any
+    // other expression may give a function made elsewhere, and this may be only
+    // one of its names. A gensym isn't a name the user knows.
+    if (definition->type == TYPE_CONS && !is_nil(definition) && symbol_is(list_head(definition), "lambda") &&
+        value->type == TYPE_FUNCTION && symbol_is_interned(name)) {
+        value->data.as_function->name = name->data.as_symbol;
     }
     if (top_level) {
         set_var(gc, closure, name->data.as_symbol, value);
@@ -739,7 +743,10 @@ static bool pattern_matches_impl(GC *gc, Closure *closure, Value *pattern, Value
     const char *unquote_kind = pattern_unquote_kind(pattern);
     if (unquote_kind != NULL) {
         if (strcmp(unquote_kind, "unquote-splicing") == 0) {
-            lyra_panic("match: `,@` isn't allowed in a pattern");
+            // As `,@x` was written; a hand-written `(unquote-splicing)` as it is
+            bool is_shorthand = list_length(pattern) == 2;
+            lyra_panic("match: `%s%s` isn't allowed in a pattern", is_shorthand ? ",@" : "",
+                       repr_of(gc, is_shorthand ? list_index(pattern, 1) : pattern));
         }
         if (list_length(pattern) != 2) {
             lyra_panic("unquote expects exactly 1 argument, but got %d", list_length(pattern) - 1);
@@ -800,7 +807,8 @@ static bool pattern_matches_impl(GC *gc, Closure *closure, Value *pattern, Value
         // A rest pattern, `*rest`, matches the rest of the list, and must be last
         if (reader_is_spread(pattern_head)) {
             if (!is_nil(list_tail(pattern))) {
-                lyra_panic("match: a rest pattern must come last");
+                lyra_panic("match: the rest pattern `*%s` must come last",
+                           repr_of(gc, spread_operand(pattern_head)));
             }
             // Value must be a list (already checked above)
             return true;

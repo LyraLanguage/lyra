@@ -28,6 +28,10 @@ bool is_throwaway_param(Value *param);
 // patterns counted by their leaves): the inline slots its call frame needs.
 size_t count_param_slots(Value *params);
 
+// How many values `params`, a processed parameter list or pattern, takes;
+// `*at_least` if a rest parameter takes any more.
+int count_params(Value *params, bool *at_least);
+
 // A new frame under `parent`, sized for `params` plus `extra_slots` (the
 // body's definitions, Derived.local_count), with `args` bound to them
 // (assign_args).

@@ -2587,7 +2587,7 @@ START_TEST(test_spread_patterns)
     assert_eval_repr(&gc, closure, "(match '((1 2) 3) (((a *b) *c) (list a b c)))", "(1 (2) (3))");
     assert_eval_repr(&gc, closure, "(match '(add 1 2) (('add *args) (+ *args)))", "3");
     assert_eval_repr(&gc, closure, "(match '(1 2) ((*foo*) foo*))", "(1 2)");
-    ck_assert_panics(&gc, closure, "(match '(1 2) ((*r a) 1))", "match: a rest pattern must come last");
+    ck_assert_panics(&gc, closure, "(match '(1 2) ((*r a) 1))", "match: the rest pattern `*r` must come last");
     ck_assert_panics(&gc, closure, "(match '(1) ((*1) 1))", "a rest pattern must be a name, but got `*1`");
     ck_assert_panics(&gc, closure, "(match '(1) ((a *true) 1))", "`true` is a literal and can't be bound");
     ck_assert_panics(&gc, closure, "(match '(1) (*-inf 1))", "`-inf` is a literal and can't be bound");
@@ -4817,7 +4817,7 @@ START_TEST(test_match_value_patterns)
 
     // ,@ has no meaning in a pattern
     ck_assert_panics(&gc, closure, "(match pair ((1 ,@rest) 'no) (_ 'no))",
-                     "match: `,@` isn't allowed in a pattern");
+                     "match: `,@rest` isn't allowed in a pattern");
 
     gc_free_all(&gc);
 }

@@ -917,7 +917,7 @@ LYRA_NOINLINE static HeadKind expand_head(GC *gc, Closure *closure, Scan *scope,
         if ((*form)->pos != 0) srcpos_current = srcpos_of(*form);
         Value *head = list_head(*form);
         if (head->type != TYPE_SYMBOL) {
-            // Any other head is "not callable" when it runs
+            // Any other head is an error when it runs (a call expects a function)
             if (head->type == TYPE_CONS) kind = HEAD_EXPRESSION;
             break;
         }

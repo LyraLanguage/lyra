@@ -506,7 +506,7 @@ run("file: a panic in main exits as any panic" EXPECT_STATUS 1
     EXPECT_ERR_CONTAINS "panic: car expects a list, but got 5" ARGS kinds/main-panics.lyra)
 file(WRITE "${WORK}/kinds/main-args.lyra" "(fn main (x) x)\n")
 run("file: main is called with no arguments" EXPECT_STATUS 1
-    EXPECT_ERR_CONTAINS "panic: main expects exactly 1 argument, but got 0" ARGS kinds/main-args.lyra)
+    EXPECT_ERR_CONTAINS "panic: `main` is called without arguments, but it expects 1" ARGS kinds/main-args.lyra)
 file(WRITE "${WORK}/kinds/main-value.lyra" "(define main 5)\n")
 run("file: a main that isn't a function is an error" EXPECT_STATUS 1
     EXPECT_ERR_CONTAINS "panic: `main` must be a function, but it is 5" ARGS kinds/main-value.lyra)

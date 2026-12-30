@@ -1012,13 +1012,22 @@ void module_finish_entry(GC *gc, Closure *root, bool is_module) {
     if (main_value == NULL) {
         return;  // loading it was the point (it has been checked)
     }
-    // No form is being evaluated: an error about `main` itself, such as a
-    // parameter it has, is at its definition
+    // No form is being evaluated, so an error about `main` itself is at its definition
     SrcLoc saved_loc = srcpos_current;
     Value *name = get_hidden(gc, root, HIDDEN(KEY_DEFINED "main"));
     if (name != NULL && name->pos != 0) srcpos_current = srcpos_of(name);
     if (main_value->type != TYPE_FUNCTION) {
         lyra_panic("`main` must be a function, but it is %s", repr_of(gc, main_value));
+    }
+    Callable *function = main_value->data.as_function;
+    if (function->type == DERIVED_FUNCTION) {
+        bool at_least;
+        int expected = count_params(function->data.as_derived.params, &at_least);
+        if (expected > 0) {
+            lyra_panic_with_hint("`(command-line-args)` gives the program's arguments",
+                                 "`main` is called without arguments, but it expects %s%d",
+                                 at_least ? "at least " : "", expected);
+        }
     }
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, main_value);

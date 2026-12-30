@@ -114,10 +114,10 @@
 <stdin>:37:1: panic: match expects each clause to be `(pattern body ...)`, but got x
     (match 5 x)
     ^^^^^^^^^^^
-<stdin>:38:1: panic: match: `,@` isn't allowed in a pattern
+<stdin>:38:1: panic: match: `,@x` isn't allowed in a pattern
     (match 5 (,@x 1))
     ^^^^^^^^^^^^^^^^^
-<stdin>:39:1: panic: match: a rest pattern must come last
+<stdin>:39:1: panic: match: the rest pattern `*a` must come last
     (match '(1 2) ((*a b) 1))
     ^^^^^^^^^^^^^^^^^^^^^^^^^
 <stdin>:40:1: panic: match pattern binds `a` more than once
@@ -175,6 +175,10 @@
     (fn f)
     ^^^^^^
   while expanding `fn` at <stdin>:60:1
+<stdin>:61:1: panic: define expects a symbol as its name, but got (関数関数関数関数関数関数関数関数関数関数関数関数関...
+    (define (関数関数関数関数関数関数関数関数関数関数関数関数関数関数関数関数関数 a) a)
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  hint: to define a function, write `(fn 関数関数関数関数関数関数関数関数関数関数関数関数関... (...) ...)`
 
 ==== lyra < functions.lyra (exit status 0)
 <stdin>:2:1: panic: undefined variable: `undefined-name`
@@ -262,12 +266,14 @@
 <stdin>:31:1: panic: unique: a symbol name can't contain a NUL byte
     (unique "a\0b")
     ^^^^^^^^^^^^^^^
-<stdin>:32:1: panic: doc expects one name, as in `(doc foldl)`, but got 0 arguments
+<stdin>:32:1: panic: doc expects exactly 1 argument, but got 0
     (doc)
     ^^^^^
-<stdin>:33:1: panic: doc expects a name, as in `(doc foldl)`, but got 5
+  hint: write the name as it is, as in `(doc foldl)`
+<stdin>:33:1: panic: doc expects a name, but got 5
     (doc 5)
     ^^^^^^^
+  hint: write the name as it is, as in `(doc foldl)`
 <stdin>:34:1: panic: the program's own message
     (panic "the program's own message")
     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -372,6 +378,32 @@
 <stdin>:77:1: panic: car expects a list, but got "0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789...
     (car "0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 ...
     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+<stdin>:79:1: panic: a function expects exactly 2 arguments, but got 1
+    (map (lambda (x y) x) '(1))
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+<stdin>:80:1: panic: a function expects exactly 1 argument, but got 2
+    (foldl (lambda (x) x) 0 '(1))
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+<stdin>:81:1: panic: a function expects exactly 1 argument, but got 0
+    (apply (lambda (x) x) '())
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^
+<stdin>:82:36: panic: local-name expects exactly 1 argument, but got 0
+    (let ((local-name (lambda (x) x))) (local-name))
+                                       ^^^^^^^^^^^^
+<stdin>:85:31: panic: alias expects exactly 1 argument, but got 0
+    ((lambda (g) (define alias g) (alias)) (car functions))
+                                  ^^^^^^^
+<stdin>:86:1: panic: a function expects exactly 1 argument, but got 0
+    ((car functions))
+    ^^^^^^^^^^^^^^^^^
+<stdin>:88:86: panic: a function expects exactly 1 argument, but got 0
+    (define-macro with-gensym (lambda () (let ((s (gensym))) `(let ((,s (lambda (x) x))) (,s)))))
+                                                                                         ^^^^
+  in expansion of `with-gensym` at <stdin>:89:1
+<stdin>:90:100: panic: a function expects exactly 1 argument, but got 0
+    ...m))) `((lambda () (define ,s (lambda (x) x)) (,s))))))
+                                                    ^^^^
+  in expansion of `define-gensym` at <stdin>:91:1
 
 ==== lyra < modules.lyra (exit status 0)
 <stdin>:2:1: panic: import expects a module and a list of names, but got 1 argument
@@ -713,15 +745,22 @@ macro-defines-built-in.lyra:3:6: panic: `reverse` is defined by a macro here, bu
          ^^^^^^^
   hint: move this definition above that code
 
+==== lyra main-expects-arguments.lyra (exit status 1)
+main-expects-arguments.lyra:2:9: panic: `main` is called without arguments, but it expects at least 2
+    (define main two)
+            ^^^^
+  hint: `(command-line-args)` gives the program's arguments
+
 ==== lyra main-is-a-value.lyra (exit status 1)
 main-is-a-value.lyra:1:9: panic: `main` must be a function, but it is 5
     (define main 5)
             ^^^^
 
 ==== lyra main-takes-an-argument.lyra (exit status 1)
-main-takes-an-argument.lyra:1:5: panic: main expects exactly 1 argument, but got 0
+main-takes-an-argument.lyra:1:5: panic: `main` is called without arguments, but it expects 1
     (fn main (args) args)
         ^^^^
+  hint: `(command-line-args)` gives the program's arguments
 
 ==== lyra nothing-after-quote.lyra (exit status 1)
 nothing-after-quote.lyra:2:9: syntax error: `'` has no expression after it
