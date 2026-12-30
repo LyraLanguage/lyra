@@ -567,27 +567,29 @@ static bool is_undefined_yet(Closure *closure, Value *form) {
 // Evaluate one top-level form and return whether it was a definition. With
 // `module_only` (a file being imported) a non-definition panics; otherwise
 // (the entry file) it is evaluated like any other form and makes the file a
-// script.
-static bool eval_top_level_form(GC *gc, Closure *defs, Value *form, bool module_only) {
+// script. `outer`: how many macro expansions `form` came out of.
+static bool eval_top_level_form(GC *gc, Closure *defs, Value *form, bool module_only,
+                                const ExpansionDepth *outer) {
     stack_guard_check();
     bool definition = true;
+    ExpansionDepth depth = *outer;
     Value *resolved = NULL;
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, form);
     GC_ROOT(gc, resolved);
-    FormKind kind = resolve_form(gc, defs, form, true, &resolved);
+    FormKind kind = resolve_form(gc, defs, form, true, &depth, &resolved);
     module_declare_form(gc, defs, resolved);  // a macro call's are only known now
     Value *bound = head_binding(defs, resolved);
     if (kind == FORM_DEFINE || kind == FORM_DEFINE_MACRO || is_special_form(bound, &intrinsic_export) ||
         is_special_form(bound, &intrinsic_import)) {
-        eval_top_level(gc, defs, resolved);
+        eval_top_level_expansion(gc, defs, resolved, &depth);
     } else if (kind == FORM_BEGIN) {
         for (Value *rest = list_tail(resolved); !is_nil(rest); rest = list_tail(rest)) {
-            if (!eval_top_level_form(gc, defs, list_head(rest), module_only)) definition = false;
+            if (!eval_top_level_form(gc, defs, list_head(rest), module_only, &depth)) definition = false;
         }
     } else if (!module_only) {
         note_script_form(gc, defs, resolved);
-        eval_top_level(gc, defs, resolved);  // expanded, then run
+        eval_top_level_expansion(gc, defs, resolved, &depth);  // expanded, then run
         definition = false;
     } else {
         SrcLoc at = srcpos_of(resolved);
@@ -654,9 +656,10 @@ static Value *load_module(GC *gc, Closure *program, Value *chain, Value *path, V
     // Literal top-level imports first (module_hoist_imports), so every
     // definition sees them; then the other forms, in order.
     forms = module_hoist_imports(gc, defs, forms);
+    const ExpansionDepth written = {0};  // each form starts afresh
     module_declare_file(gc, defs, forms);  // each covers the whole file (#400)
     for (Value *rest = forms; !is_nil(rest); rest = list_tail(rest)) {
-        eval_top_level_form(gc, defs, list_head(rest), true);
+        eval_top_level_form(gc, defs, list_head(rest), true, &written);
     }
 
     // Every exported name must be defined in the module (by a definition or
@@ -1002,7 +1005,8 @@ void module_note_definition(GC *gc, Closure *defs, Value *name) {
 // ---- Running a file directly ----------------------------------------------
 
 bool module_eval_entry_form(GC *gc, Closure *root, Value *form) {
-    return eval_top_level_form(gc, root, form, false);
+    const ExpansionDepth written = {0};
+    return eval_top_level_form(gc, root, form, false, &written);
 }
 
 void module_finish_entry(GC *gc, Closure *root, bool is_module) {

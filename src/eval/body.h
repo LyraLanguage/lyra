@@ -30,6 +30,7 @@
 #include <stddef.h>
 #include "types/value.h"
 #include "gc/gc.h"
+#include "eval/call.h"
 
 // Where a `define-macro` may be written (#167, Q2), for its panics.
 #define DEFINE_MACRO_PLACE \
@@ -46,8 +47,9 @@ typedef enum FormKind {
 // a derived-macro call at the head is expanded first, by the evaluator's
 // rules (by its own name, not through a parameter), and so on until the head
 // is no macro call. `*resolved` gets the form that decides it: the last
-// expansion, or `form` itself if it isn't a macro call.
-FormKind resolve_form(GC *gc, Closure *closure, Value *form, bool expand, Value **resolved);
+// expansion, or `form` itself if it isn't a macro call. `*depth` is how many
+// expansions `form` came out of, and becomes how many `*resolved` did.
+FormKind resolve_form(GC *gc, Closure *closure, Value *form, bool expand, ExpansionDepth *depth, Value **resolved);
 
 // The names the body `body` of a `lambda` with processed parameter list
 // `params`, being evaluated in `closure`, defines at body level: the name
@@ -83,6 +85,9 @@ Value *eval_lambda_body(GC *gc, Closure *frame, Derived *derived, bool tail);
 // module's frame, where definitions are allowed. A definition at a file's
 // top level is checked against the file's earlier ones (module.h).
 Value *eval_top_level(GC *gc, Closure *closure, Value *form);
+
+// eval_top_level for a form that came out of `depth` expansions (resolve_form).
+Value *eval_top_level_expansion(GC *gc, Closure *closure, Value *form, const ExpansionDepth *depth);
 
 // eval_top_level with the last expression in tail position (`%eval`).
 Value *eval_top_level_tail(GC *gc, Closure *closure, Value *form);

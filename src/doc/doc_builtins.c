@@ -139,6 +139,10 @@ const BuiltinDoc builtin_docs[] = {
      "there. Anywhere else, in a function body, an `if` branch or any other expression, it is an "
      "error when that code is expanded, even if it would never run.\n"
      "\n"
+     "A macro's expansion may call macros, itself included, but only 1024 levels deep: then it panics. "
+     "So a macro that calls itself must stop by testing its arguments. An `if` in the code it returns "
+     "comes too late, since that code is expanded, both branches, before it runs.\n"
+     "\n"
      "Macros are compile-time only. Each top-level form is expanded completely before it runs, then "
      "the next form is expanded: every macro call in it, including ones in function bodies and in "
      "branches that never run, is replaced by its expansion, once, however often the code runs. (A call "
@@ -588,7 +592,7 @@ const BuiltinDoc builtin_docs[] = {
      "Expand `form` repeatedly at its head until the head is no longer a macro.\n"
      "\n"
      "Only the head is ever expanded: subforms are never touched, so a macro call nested inside the result stays unexpanded. Like `expand-macro-once`, special forms, calls and atoms come back "
-     "unchanged, and it always uses the macros' current definitions."},
+     "unchanged, and it always uses the macros' current definitions. Panics if `form` is still a macro call after 1024 expansions."},
     {"read", "meta", DOC_FUNCTION, "(read text)",
      "Parse the first form in string `text` into data, without evaluating it.\n"
      "\n"

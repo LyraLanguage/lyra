@@ -39,10 +39,24 @@ Closure *bind_args(GC *gc, Closure *parent, Value *params, Value *args, size_t e
 // expansion gets an expansion record (types/srcpos.h), the transformer runs
 // with it as srcpos_expanding, and the expansion's unpositioned lists and
 // symbols are replaced by copies positioned at the call (srcpos_stamp_expansion).
-// `*returned` (may be NULL) gets the value the transformer itself returned,
-// before that copying: the same list each time if the macro returns a shared
-// one, which is how the expander recognizes an endless expansion (body.c).
-Value *expand_derived_macro(GC *gc, Callable *macro, Value *form, Value **returned);
+// Doesn't count towards the limit: expand_one_level does.
+Value *expand_derived_macro(GC *gc, Callable *macro, Value *form);
+
+// How deep macro expansion may go (#370). An expansion that never ends always
+// goes ever deeper, along a chain at one position or nested in itself.
+#define EXPANSION_DEPTH_MAX 1024
+
+// How many expansions some code came out of, one inside or after the other.
+// It belongs to the code, not to the interpreter: calls side by side don't
+// add up, and code that runs while other code is expanded starts at zero.
+typedef struct ExpansionDepth {
+    uint32_t levels;
+    SrcLoc call;  // the innermost of those calls that no template wrote, for the panic
+} ExpansionDepth;
+
+// expand_derived_macro for a call that came out of `*depth` expansions, which
+// becomes the expansion's own depth. Panics at EXPANSION_DEPTH_MAX.
+Value *expand_one_level(GC *gc, Callable *macro, Value *form, ExpansionDepth *depth);
 
 // Expand `form` one step if its head is a symbol bound (in `closure`) to a
 // derived macro. Anything else -- atoms, nil, non-macro heads, intrinsic
@@ -51,7 +65,8 @@ Value *expand_derived_macro(GC *gc, Callable *macro, Value *form, Value **return
 Value *macroexpand_1(GC *gc, Closure *closure, Value *form, bool *expanded);
 
 // Repeatedly apply macroexpand_1 at the head until the form is no longer a
-// derived-macro call. Subforms are not expanded.
+// derived-macro call, at most EXPANSION_DEPTH_MAX times: then it panics.
+// Subforms are not expanded.
 Value *macroexpand(GC *gc, Closure *closure, Value *form, bool *expanded);
 
 // Macros (and special forms) are compile-time only (#120): one is used by
