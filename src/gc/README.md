@@ -25,7 +25,8 @@ return list;
 - **Single-object constructors protect their input.** `gc_alloc_value` roots the pointer it wraps, and `gc_alloc_cons_value(gc, car, cdr)` (behind `list_append`) roots both. So `make_string(gc, gc_alloc_string(gc))` and `list_append(gc, x, list_append(gc, y, NIL))` are safe.
 - **Watch argument lists with two allocating calls.** In `f(make_int(gc, 1), make_int(gc, 2))` the first result is unrooted while the second allocates. The same goes for a message built from two `repr`s (`panic_with_reprs` in builtins/intrinsics_math.c roots the first).
 - **Interior pointers** (a `Cons *`, the `end` of a list being built, a `char *` into a string) are fine while the object they point into is rooted. A moving collector (#62) would have to re-derive them.
-- **Static storage isn't scanned** unless something roots it. The evaluator's `pending` tail-call slot is the one case, and `run` roots it.
+- **Static storage isn't scanned** unless something roots it.
+- **The pending tail call is a root of its own.** `gc_mark` marks the four fields of `gc->pending` (see [../eval/README.md](../eval/README.md#proper-tail-calls-are-a-guarantee)), so nobody puts them on the shadow stack.
 - **Panics skip `gc_root_restore`.** `panic_push(&handler, gc)` records the shadow-stack depth and the panic restores it (see [../panic/README.md](../panic/README.md)). Pass the interpreter's GC to every `panic_push`.
 
 ## Changing the collector
