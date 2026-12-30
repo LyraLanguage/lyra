@@ -167,6 +167,8 @@ const BuiltinDoc builtin_docs[] = {
      "A field is a name or a pair `(name Type)`, and the two can be mixed: `(Circle (radius "
      "Float))`. The type can be any form. It is kept as written, and nothing checks it yet.\n"
      "\n"
+     "`match` takes values apart, with patterns that look like the calls: `(match s ((Circle r) r) ((Rect w h) w))`.\n"
+     "\n"
      "Values can't be changed, and have only the fields declared. `(get p 'x)` reads a field and "
      "`(assoc p 'x 10)` gives a copy with another value in it; both panic if the value's "
      "constructor has no such field. A type with one field is still a type of its own: a `(Money "
@@ -196,7 +198,8 @@ const BuiltinDoc builtin_docs[] = {
      "file before any of it runs.\n"
      "\n"
      "A type is identified by its file and its name. Defining a type again at the REPL makes a new "
-     "type: values of the old one are not equal to its values. Returns `nil`."},
+     "type: values of the old one are not equal to its values, and a `match` in a function defined "
+     "before still means the old one. Returns `nil`."},
     {"let", "definitions", DOC_SPECIAL_FORM, "(let (*bindings) *body)",
      "Bind local names, then evaluate a body: `(let ((x 1) (y 2)) (+ x y))` is `3`.\n"
      "\n"
@@ -237,6 +240,17 @@ const BuiltinDoc builtin_docs[] = {
      "collects the remaining elements, and `*rest` alone matches any list\n"
      "- `,expr` evaluates `expr` in the surrounding scope and matches a value `=` to it, without binding "
      "(use this for uninterned symbols from `unique`); `,@` panics\n"
+     "- `(Circle r)`, a list headed by the name of a constructor (see `type`), matches a value that "
+     "constructor made, with a pattern for each field, in order; `(None)` matches one with no fields\n"
+     "\n"
+     "A `match` with a constructor in some pattern must cover every case, or it is an error when the "
+     "code is expanded, with a case it can miss: every constructor of the type, and for each field, "
+     "every value it could hold, so `(Circle 0)` alone leaves out the other circles. A clause for `_` "
+     "covers the rest. Around constructor patterns, a list is taken as a tuple: "
+     "`(((Some a) (Some b)) ...)` must cover the other options, but not lists of other lengths. A "
+     "name counts as a constructor if it is one in the scope of the `match`, also when its `type` "
+     "stands further down the file, but not if a local variable hides it. A pattern can't use one as "
+     "a variable: a bare `None` is an error.\n"
      "\n"
      "A pattern may not bind a name twice. Example: `(match '(add 1 2) (('add a b) (+ a b)) (_ 0))` is "
      "`3`."},

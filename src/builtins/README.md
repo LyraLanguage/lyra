@@ -1,6 +1,11 @@
 # builtins/: intrinsics and the prelude
 
-Every name a Lyra program starts with. `prelude.c` binds them: C intrinsics (functions and special forms) and definitions written in Lyra (`fn`, `map`, ...). The C side is split by area: `intrinsics.c` (core forms, arithmetic, lists, I/O, `match`), `intrinsics_module.c` (`import`, `export` and the module loader), `intrinsics_dict.c`, `intrinsics_type.c` (`type`), `intrinsics_record.c` (what `get`, `assoc` and `<` do with values of such types), `intrinsics_string.c`, `intrinsics_read.c` (`read`/`read-many`, and `%source-position`, the compiler's view of where a form was written, #66) and `intrinsics_eval.c` (`%make-eval-env`/`%eval`).
+Every name a Lyra program starts with. `prelude.c` binds them: C intrinsics (functions and special forms) and definitions written in Lyra (`fn`, `map`, ...). The C side keeps ordinary functions apart from special forms, since compiled programs (#40) will call the functions from C and handle the forms themselves:
+- **Special forms:** `intrinsics_forms.c` (`lambda`, `let`, quoting, `if`, `define`, `and`, `or`, `begin`, `match`, `dict`, and the checks on binding names), `intrinsics_type.c` (`type`), `intrinsics_module.c` (`import`, `export` and the module loader) and [../doc/doc.c](../doc/doc.c) (`doc`).
+- **Ordinary functions:** `intrinsics.c` (`not`, lists, symbols, type predicates), `intrinsics_math.c` (arithmetic, comparisons, number conversions), `intrinsics_io.c` (`string`, output, panics, the process, files), `intrinsics_dict.c`, `intrinsics_record.c` (what `get`, `assoc` and `<` do with values of types defined with `type`), `intrinsics_string.c` and `intrinsics_read.c` (`read`/`read-many`, and `%source-position`, the compiler's view of where a form was written, #66).
+- **Functions that need the evaluator:** `intrinsics_eval.c` (`apply`, `expand-macro`, `expand-macro-once`, `%eval-string`, `%make-eval-env`, `%eval`). The other function files must not include `eval/`, except for `eval/closure.h` (the `Closure` of the signature, through `intrinsics.h`); a new function that evaluates, expands or applies goes here.
+
+Argument checks that several of these files share are `static inline` in `intrinsics_args.h`.
 
 What each built-in does is in its doc string ([../doc/doc_builtins.c](../doc/doc_builtins.c)) and the generated [docs/reference/](../../docs/reference/index.md). This file is about writing them.
 

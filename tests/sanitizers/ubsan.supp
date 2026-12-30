@@ -6,4 +6,4 @@
 # Every entry needs a comment above it saying why the report is not a bug.
 # A real bug is not suppressed: it gets an issue and a fix. Signed overflow
 # is always a bug here, since Lyra's int wraparound is defined to be done in
-# unsigned arithmetic (src/builtins/intrinsics.c, wrapping_negate).
+# unsigned arithmetic (src/builtins/intrinsics_math.c, wrapping_negate).

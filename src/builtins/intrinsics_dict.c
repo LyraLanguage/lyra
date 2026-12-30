@@ -3,10 +3,8 @@
 // they were.
 
 #include "builtins/intrinsics.h"
+#include "builtins/intrinsics_args.h"
 #include "builtins/intrinsics_record.h"
-#include "eval/eval.h"
-#include "eval/call.h"
-#include "reader/parser.h"
 #include "panic/panic.h"
 #include "types/repr.h"
 #include "types/value_hash.h"
@@ -28,10 +26,6 @@ static Value MISSING_VALUE = {.type = TYPE_SYMBOL, .data = {.as_symbol = &MISSIN
 Value *MISSING = &MISSING_VALUE;
 
 // ---- Argument helpers ------------------------------------------------------
-
-static const char *repr_of(GC *gc, Value *v) {
-    return utstring_body(repr(gc, v));
-}
 
 static void expect_args(const char *name, Value *args, int n) {
     int got = list_length(args);
@@ -80,7 +74,7 @@ LYRA_NORETURN static void panic_type_not_hashable(GC *gc, const char *name, cons
 
 // The trie hash of `key`, after checking it can be a key at all. `role` is
 // "dict key" or "set member".
-static uint64_t checked_hash(GC *gc, const char *name, const char *role, Value *key) {
+uint64_t checked_hash(GC *gc, const char *name, const char *role, Value *key) {
     Value *bad = value_unhashable_part(key);
     if (bad != NULL && bad->type == TYPE_RECORD) panic_type_not_hashable(gc, name, role, key, bad);
     if (bad == key) {
@@ -102,39 +96,7 @@ static uint64_t key_hash_for(GC *gc, const char *name, Value *coll, Value *key) 
     return checked_hash(gc, name, coll->type == TYPE_DICT ? "dict key" : "set member", key);
 }
 
-static Value *eval_checked(GC *gc, Closure *closure, const char *name, Value *expr) {
-    Value *v = eval_s_expr(gc, closure, expr);
-    if (v == NULL) lyra_panic("%s: failed to evaluate %s", name, repr_of(gc, expr));
-    return v;
-}
-
 // ---- Construction ----------------------------------------------------------
-
-Value *intrinsic_dict(GC *gc, Closure *closure, Value *args) {
-    // (dict (key-expr value-expr) ...): a special form, since its arguments
-    // are pairs to evaluate, not calls. A repeated key keeps its last value.
-    ChampNode *root = champ_empty(CHAMP_DICT_STRIDE);
-    Value *key = NULL;
-    size_t roots = gc_root_depth(gc);
-    GC_ROOT(gc, root);
-    GC_ROOT(gc, key);
-    for (; !is_nil(args); args = list_tail(args)) {
-        Value *pair = list_head(args);
-        if (reader_is_spread(pair)) {
-            // Not a function call, so `*pairs` doesn't spread (#295)
-            lyra_panic("dict expects (key value) pairs, but got the spread *%s",
-                       repr_of(gc, spread_operand(pair)));
-        }
-        if (pair->type != TYPE_CONS || list_length(pair) != 2) {
-            lyra_panic("dict expects (key value) pairs, but got %s", repr_of(gc, pair));
-        }
-        key = eval_checked(gc, closure, "dict", list_index(pair, 0));
-        Value *value = eval_checked(gc, closure, "dict", list_index(pair, 1));
-        root = champ_insert(gc, root, key, value, checked_hash(gc, "dict", "dict key", key));
-    }
-    gc_root_restore(gc, roots);
-    return make_dict(gc, root);
-}
 
 Value *intrinsic_set(GC *gc, Closure *closure, Value *args) {
     (void)closure;
