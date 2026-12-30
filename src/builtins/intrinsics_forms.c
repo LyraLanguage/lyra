@@ -380,10 +380,10 @@ Value *intrinsic_if(GC *gc, Closure *closure, Value *args) {
     // Both branches are in tail position.
     if (is_truthy(condition)) {
         // Evaluate then branch
-        return eval_tail(closure, list_index(args, 1));
+        return eval_tail(gc, closure, list_index(args, 1));
     } else if (list_index(args, 2)) {
         // Evaluate else branch if it exists
-        return eval_tail(closure, list_index(args, 2));
+        return eval_tail(gc, closure, list_index(args, 2));
     } else {
         // No else branch, return nil
         return NIL;
@@ -522,7 +522,7 @@ Value *intrinsic_and(GC *gc, Closure *closure, Value *args) {
 
     // The last operand's value is the result whatever it is, so it's in
     // tail position.
-    return eval_tail(closure, list_head(args));
+    return eval_tail(gc, closure, list_head(args));
 }
 
 Value *intrinsic_or(GC *gc, Closure *closure, Value *args) {
@@ -541,7 +541,7 @@ Value *intrinsic_or(GC *gc, Closure *closure, Value *args) {
 
     // The last operand's value is the result whatever it is, so it's in
     // tail position.
-    return eval_tail(closure, list_head(args));
+    return eval_tail(gc, closure, list_head(args));
 }
 
 Value *intrinsic_begin(GC *gc, Closure *closure, Value *args) {
