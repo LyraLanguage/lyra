@@ -1,6 +1,6 @@
 // types/decimal.c, the decimal to double conversion that the reader and repr
-// share (#367), and types/ascii.h, the reader's character classes (#386):
-// published hard cases, ties at every binary exponent and the limits.
+// share (#367): published hard cases, ties at every binary exponent and the
+// limits. Also types/ascii.h, the reader's character classes (#386).
 // tests/test_number_fuzz.c checks the reader's literals against the same exact
 // reference, and tests/test_parser.c the reader in a decimal-comma locale.
 
