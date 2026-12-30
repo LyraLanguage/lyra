@@ -49,19 +49,12 @@ typedef struct Glyph {
     bool varies;        // not in every terminal (char_width.h), and `width` is a guess
 } Glyph;
 
-// Characters that would move the cursor, or reorder the rest of the line (the
-// bidirectional controls), as U+FFFD.
-static bool is_unprintable(uint32_t c) {
-    return c < 0x20 || (c >= 0x7F && c < 0xA0) || c == 0x061C || c == 0x200E || c == 0x200F ||
-           (c >= 0x2028 && c <= 0x202E) || (c >= 0x2066 && c <= 0x2069);
-}
-
 static Glyph next_glyph(const char *bytes, size_t length) {
     uint32_t c;
     size_t size = utf8_decode(bytes, length, &c);
     if (size == 0) return (Glyph){"\xEF\xBF\xBD", 3, 1, 1, false};  // not UTF-8
     if (c == '\t') return (Glyph){" ", 1, 1, 1, false};
-    if (is_unprintable(c)) return (Glyph){"\xEF\xBF\xBD", 3, size, 1, false};
+    if (char_is_unprintable(c)) return (Glyph){"\xEF\xBF\xBD", 3, size, 1, false};
     int width = char_width(c);
     bool varies = width == CHAR_WIDTH_VARIES;
     return (Glyph){bytes, size, size, varies ? 1 : width, varies};

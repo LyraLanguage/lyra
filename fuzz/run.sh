@@ -76,7 +76,7 @@ if [ ! -f "$build/CMakeCache.txt" ]; then
     # -O1: libFuzzer's usual level, several times faster than -O0 under ASan.
     mkdir -p "$build"
     cmake -S "$root" -B "$build" -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_FLAGS=-O1 \
-        -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+        -DCMAKE_C_COMPILER=clang \
         -DCMAKE_TOOLCHAIN_FILE="$toolchain" -DLYRA_FUZZ=ON -DLYRA_GC_STRESS=$stress \
         >"$log" 2>&1 || { tail -40 "$log"; exit 1; }
 fi

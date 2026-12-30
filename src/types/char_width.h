@@ -1,9 +1,10 @@
 #pragma once
 
 // How text lines up in a terminal, for the underlines of error messages
-// (panic/excerpt.c). Our own table, since the C library's wcwidth depends on
+// (panic/excerpt.c) and the line editor (cli/line_editor.c). Our own table, since the C library's wcwidth depends on
 // the locale and Windows has none.
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -17,6 +18,10 @@
 // characters and emoji), or CHAR_WIDTH_VARIES for one that may join or change
 // the characters next to it.
 int char_width(uint32_t c);
+
+// Whether `c` would move the cursor or reorder the rest of the line (the
+// bidirectional controls), so that something else has to be shown for it.
+bool char_is_unprintable(uint32_t c);
 
 // Decode the UTF-8 character at the start of `bytes` (`length` >= 1 of them)
 // into `c`. Returns its size in bytes, or 0 if there is no valid one.

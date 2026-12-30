@@ -13,9 +13,7 @@ if(NOT DEFINED CMAKE_TOOLCHAIN_FILE)
         CACHE STRING "Vcpkg toolchain file")
 endif()
 
-# CXX is enabled only so the lyra executable can be linked by the C++ driver
-# (see LINKER_LANGUAGE below); every Lyra source file is still C.
-project(lyra C CXX)
+project(lyra C)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -88,7 +86,6 @@ endif()
 
 find_path(UTHASH_INCLUDE_DIR NAMES uthash.h REQUIRED)
 find_package(Threads REQUIRED)
-find_package(replxx CONFIG REQUIRED)
 find_package(check CONFIG REQUIRED)
 set(CHECK_LIBRARY $<IF:$<TARGET_EXISTS:Check::check>,Check::check,Check::checkShared>)
 
@@ -111,8 +108,8 @@ endif()
 option(LYRA_FUZZ "Build the libFuzzer targets in fuzz/ (clang only)" OFF)
 if(LYRA_FUZZ)
     if(NOT CMAKE_C_COMPILER_ID MATCHES "Clang" OR MSVC)
-        message(FATAL_ERROR "LYRA_FUZZ needs clang (configure with -DCMAKE_C_COMPILER=clang "
-                            "-DCMAKE_CXX_COMPILER=clang++); fuzz/run.sh does this")
+        message(FATAL_ERROR "LYRA_FUZZ needs clang (configure with -DCMAKE_C_COMPILER=clang); "
+                            "fuzz/run.sh does this")
     endif()
     # A fuzz build is already an ASan+UBSan build, with UBSan non-recovering
     # so libFuzzer sees every report as a crash; LYRA_SANITIZE's recoverable
@@ -143,11 +140,7 @@ else()
 endif()
 
 add_executable(lyra src/cli/main.c)
-target_link_libraries(lyra PRIVATE lyra_core replxx::replxx)
-# replxx is a C++ library and vcpkg builds it static, but its exported target
-# doesn't declare a dependency on the C++ standard library. Linking with the
-# C++ driver pulls that in (libstdc++/libc++ on Linux/macOS; a no-op on MSVC).
-set_target_properties(lyra PROPERTIES LINKER_LANGUAGE CXX)
+target_link_libraries(lyra PRIVATE lyra_core)
 if(MSVC)
     # MSVC executables default to a 1 MiB main-thread stack, Linux to 8 MiB.
     # Match Linux so ordinary non-tail recursion (foldr over 10k elements, ...)

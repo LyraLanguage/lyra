@@ -66,13 +66,13 @@ git clone --recurse-submodules <url>
 git submodule sync --recursive
 ```
 
-Libraries (`uthash`, `check`, `replxx`) are installed via vcpkg, which is compiled locally as part of the build, so no system-level libraries are needed beyond a compiler toolchain.
+Libraries (`uthash`, `check`) are installed via vcpkg, which is compiled locally as part of the build, so no system-level libraries are needed beyond a compiler toolchain.
 
 ### Linux / macOS (CMake)
 
 macOS is untested: CI doesn't build it, and Lyra hasn't been run on a Mac ([#14](https://github.com/LyraLanguage/lyra/issues/14)).
 
-Prerequisites: `git`, a C and a C++ compiler (`gcc` and `g++`, or clang; replxx is C++), `cmake` (3.21+), `automake`, `autoconf`, `libtool`, plus `curl`, `zip`, `unzip` and `tar` for vcpkg. `pkg-config` is optional (some vcpkg ports use it if present).
+Prerequisites: `git`, a C and a C++ compiler (`gcc` and `g++`, or clang; Lyra and its libraries are C, but vcpkg refuses to start without a C++ one), `cmake` (3.21+), `automake`, `autoconf`, `libtool`, plus `curl`, `zip`, `unzip` and `tar` for vcpkg. `pkg-config` is optional (some vcpkg ports use it if present).
 
 ```shell
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug   # first run bootstraps vcpkg and installs dependencies
