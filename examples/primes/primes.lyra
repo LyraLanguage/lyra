@@ -14,11 +14,13 @@
       (list first (lambda () (keep is-wanted (rest))))
       (keep is-wanted (rest))))
 
-## A list of the first `n` items of a stream.
+## A list of the first `n` items of a stream. It stops at the last one without
+## asking for the next, which might take for ever to find.
 (fn take (n (first rest))
-  (if (= n 1)
-      (list first)
-      (cons first (take (- n 1) (rest)))))
+  (match n
+    (0 nil)
+    (1 (list first))
+    (_ (cons first (take (- n 1) (rest))))))
 
 ## The sieve of Eratosthenes. The first number of the stream is prime. The rest
 ## of the primes come from sieving what is left without its multiples.

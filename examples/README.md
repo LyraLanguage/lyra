@@ -12,7 +12,9 @@ Small, complete programs that show Lyra as it is written today. Each one is mean
 | [calculator](calculator/calculator.lyra) | works out `2 * (3 + 4)` | a tokenizer, a parser and an evaluator |
 | [adventure](adventure/adventure.lyra) | plays a tiny text adventure | a program split into modules, and state that never changes in place |
 
-If Lisp is new to you, this is most of the syntax: `(f x y)` calls `f` with `x` and `y`, and that goes for operators too, so `(+ 1 2)` is `1 + 2`. `(fn name (x y) ...)` defines a function, whose result is its last expression, and `(let ((x 1) (y 2)) ...)` names values for the code inside it. `'word` is a symbol, a name used as data. `#` starts a comment, and `##` a comment that documents the definition below it. `lyra doc NAME` explains any built-in name, and so does the [reference](../docs/reference/index.md).
+If Lisp is new to you, this is most of the syntax: `(f x y)` calls `f` with `x` and `y`, and that goes for operators too, so `(+ 1 2)` is `1 + 2`. `(fn name (x y) ...)` defines a function, whose result is its last expression, and `(let ((x 1) (y 2)) ...)` names values for the code inside it. `(lambda (x) ...)` is a function without a name, as in Python. `'word` is a symbol, a name used as data. `#` starts a comment, and `##` a comment that documents the definition below it. `lyra doc NAME` explains any built-in name, and so does the [reference](../docs/reference/index.md).
+
+Lists are taken apart by patterns, as in Python's `first, *rest = items`. The pattern `(first *rest)` can stand for a parameter, so `(fn f (n (first *rest)) ...)` takes two arguments, the second a list. Without the star, `(first rest)` matches a list of exactly two items. It can stand for a name in `let`, and in `match`, which tries patterns in order as Python's `match` does. In a call, `*items` passes the items as separate arguments, as in Python. `(car items)` is the first item of a list and `(cdr items)` the rest. `nil` is the empty list, also written `()`, and counts as false. `missing` is what a lookup gives when it finds nothing.
 
 ## Running one
 
@@ -34,6 +36,8 @@ To add a program, make a directory with the program and a `session.txt`, which n
 ```shell
 cmake -DLYRA="$PWD/build/lyra" -DEXAMPLE="$PWD/examples/NAME" -DWORK="$PWD/build/examples/NAME" -DUPDATE=ON -P examples/run_session.cmake
 ```
+
+A program that writes a file must name it `*.data`, as `todo` does. Git ignores those files, and the test leaves them out of its copy, so running a program by hand can't change its test.
 
 A test must print the same thing every time, and quickly:
 

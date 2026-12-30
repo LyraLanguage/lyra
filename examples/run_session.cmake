@@ -12,10 +12,10 @@ if(NOT EXISTS "${session}")
     message(FATAL_ERROR "${EXAMPLE} has a program but no session.txt (examples/README.md)")
 endif()
 
-# A fresh copy, so that a program may write files, and starts without any
-# that an earlier run left.
+# A fresh copy, so that a program may write files. Those are named *.data, and
+# any that running the program by hand left in EXAMPLE stay out of the copy.
 file(REMOVE_RECURSE "${WORK}")
-file(COPY "${EXAMPLE}/" DESTINATION "${WORK}")
+file(COPY "${EXAMPLE}/" DESTINATION "${WORK}" PATTERN "*.data" EXCLUDE)
 
 file(READ "${session}" expected)
 file(STRINGS "${session}" commands REGEX "^\\$ ")
@@ -50,6 +50,7 @@ if(UPDATE)
     string(REGEX REPLACE "\n$" "" actual "${actual}")
     file(CONFIGURE OUTPUT "${session}" CONTENT "@actual@" @ONLY NEWLINE_STYLE LF)
 elseif(NOT actual STREQUAL expected)
-    message(FATAL_ERROR "The output differs from ${session}.\n"
-        "---- expected ----\n${expected}\n---- actual ----\n${actual}")
+    # NOTICE prints text as it is; FATAL_ERROR squeezes spaces.
+    message(NOTICE "---- expected ----\n${expected}---- actual ----\n${actual}----")
+    message(FATAL_ERROR "The output differs from ${session}.")
 endif()

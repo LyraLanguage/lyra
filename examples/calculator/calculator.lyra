@@ -34,10 +34,11 @@
   (tokens-from 0))
 
 ## The float written in `text`. `read` turns text into the value
-## it would be in a program, or `missing` if it isn't written correctly.
+## it would be in a program, which for text like ".5" is not a number.
 (fn parse-number (text)
   (let ((number (read text)))
-    (if (= number missing) (panic "not a number: " text))
+    (if (not (or (is-int number) (is-float number)))
+        (panic "not a number: " text))
     (float number)))
 
 # Step 2: tokens to a tree
