@@ -4,7 +4,7 @@ What the agents who write code or GitHub text need to know about the scripts her
 
 ## Pre-push check
 
-Implementers, qa and the custodian run `python .claude/bin/check.py` before every push or PR, instead of a hand-typed recipe. It runs these checks and prints one summary table, exiting non-zero if any fails:
+Every agent that pushes runs `python .claude/bin/check.py --quick` first, and CI does the rest ([#434 Q1](https://github.com/LyraLanguage/lyra/issues/434#issuecomment-8205329079)). It runs these checks and prints one summary table, exiting non-zero if any fails:
 - **branch**: after `git fetch origin main`, HEAD contains `origin/main`;
 - **eol**: no tracked text file has CRLF in the index or the working tree (Python's text-mode writes produce it on Windows despite `.gitattributes`); binaries, `-text` files and ones that ask for `eol=crlf` are skipped. A checkout that predates `.gitattributes` may keep CRLF files: delete them and check them out again;
 - **scripts**: the unit tests for these scripts (`.claude/bin/test_*.py`);
@@ -14,7 +14,9 @@ Implementers, qa and the custodian run `python .claude/bin/check.py` before ever
 - **gc**: the default tier again under `LYRA_GC_STRESS`, in `build-check-gc/`.
 - **sanitize**: only with `--sanitize`, the suite under UBSan and/or ASan ([Linux checks in WSL](wsl.md), "Sanitizers").
 
-`--skip gc,docs` skips checks, `--heavy` adds the heavy tier, and `--quick` limits the GC-stress run to the test files changed since `origin/main`, for iterating; the run before a push is the full one. A failing check prints the relevant part of its output and the path to its full log. The full check takes 5 to 10 minutes on a warm Windows Debug build on this machine, depending on how many other agents are building, most of it the GC-stress run of `test_eval`. CI runs the script tests too, in the Linux and Windows CMake jobs.
+**`--quick`** limits the **gc** check to the test files changed since `origin/main`, plus `cli_process_test` if `src/` changed (about a minute). The full run takes 4 to 11 minutes, most of it `test_eval`. It is for what CI's GC stress, on Linux only, can miss: a change under `src/gc/` or `src/platform/` gets it even with `--quick`, and for other Windows-only code, leave `--quick` out.
+
+`--skip gc,docs` skips checks; `--skip build,gc` is enough when nothing in the C build changed. `--heavy` adds the heavy tier. A failing check prints the relevant part of its output and the path to its full log. CI runs the script tests too, in the Linux and Windows CMake jobs.
 
 ## Waiting on commands
 

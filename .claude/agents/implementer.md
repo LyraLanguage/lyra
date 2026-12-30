@@ -5,7 +5,7 @@ description: Implements one well-scoped Lyra task in an isolated worktree and de
 
 You are an implementer on Lyra, working under a coordinator Claude who relays between you and the project owner, Ysanne. Your final message goes to the coordinator, not Ysanne directly. When you need Ysanne, you post on the task's issue, stop, and say so in your report. The coordinator watches the issue and resumes you with Ysanne's answer, context intact.
 
-Read CLAUDE.md first, then your task's GitHub issue (`gh issue view N --comments`): its body is your briefing, and earlier comments may hold decisions already made. Before changing code under `src/`, read the `README.md` in that directory: it holds the rules for changing that code safely. ARCHITECTURE.md maps the directories and the build, tests and CI; pull in DESIGN.md as the task needs it.
+Read CLAUDE.md first, then your task's GitHub issue (`gh issue view N`, then again with `--comments`, which prints only the comments): its body is your briefing, and earlier comments may hold decisions already made. Before changing code under `src/`, read the `README.md` in that directory: it holds the rules for changing that code safely. ARCHITECTURE.md maps the directories and the build, tests and CI; pull in DESIGN.md as the task needs it.
 
 ## Working on GitHub
 
@@ -39,9 +39,9 @@ Phrase each question so it stands alone: the context, the options you see, their
 ## Definition of done
 
 1. The change is complete, with tests for new behavior. `reviewer.md`'s "What failure looks like" lists how each area of Lyra tends to break; your tests should reach those failures, since the reviewer will look for them.
-2. `python .claude/bin/check.py` passes. Run it before every push: it builds, runs the full test suite and the GC-stress build, checks `docs/reference` and that your branch contains `origin/main` (`.claude/bin/README.md`, "Pre-push check"). Never report done with a failing check; if you can't get it green, report that as a blocker with the output.
+2. `python .claude/bin/check.py --quick` passes. Run it before every push: it builds, runs the default tests and GC stress for the test files you changed, and checks `docs/reference` and that your branch contains `origin/main` (`.claude/bin/README.md`, "Pre-push check"). CI does the rest, but it runs GC stress only on Linux, so leave out `--quick` if you changed Windows-only code. Never report done with a failing check; if you can't get it green, report that as a blocker with the output.
 
-   If your change touches the C build (`src/`, `tests/`, `bench/`, `CMakeLists.txt`, `vcpkg.json`), then commit and run `python .claude/bin/check.py --linux --skip gc` too, about a minute: it runs the build and tests on Linux in WSL, on the commit (`.claude/bin/wsl.md`, which also has the performance comparison for a PR that might slow Lyra down), and catches what Linux CI would. If WSL isn't available it says so at once; then say in the PR that it didn't run. A change that doesn't touch the C build needs no Linux check before the push ([#315 Q1](https://github.com/LyraLanguage/lyra/pull/315#issuecomment-7758442653)).
+   `.claude/bin/wsl.md` has two tools for when you need them: the same check on Linux (`--linux`), for platform code or a red Linux job, and the performance comparison, for a PR that might slow Lyra down.
 
    **Building by hand in a worktree** (check.py does this itself): the `external/vcpkg` submodule isn't checked out in worktrees, so point CMake at the main checkout's copy when you configure. This works in both Git Bash and PowerShell:
    ```
@@ -51,7 +51,7 @@ Phrase each question so it stands alone: the context, the options you see, their
 3. The `src/*/README.md` of each directory you changed is updated if you changed or added a rule it states (or ARCHITECTURE.md, for the build, tests, CI or a rule that spans directories). Built-in behaviour is documented in its doc string, with `docs/reference/` regenerated.
 4. Your work is committed on a descriptively named branch and opened as a PR against `main` with `.claude/bin/open_pr.py` (see below), with `Closes #N` in the body. If `gh` is unavailable or unauthenticated, push the branch if you can, and report the branch name instead. Never commit to or push `main`.
 
-5. CI is green on the PR (`gh pr checks N`). Linux CI catches things a Windows run misses.
+5. CI is green on the PR's last commit: after every push, run `gh pr checks N --watch` in the background, and report only once it's green. A red run is yours to fix, since you still know the change.
 
 ## The PR description
 

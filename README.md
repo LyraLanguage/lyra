@@ -124,4 +124,4 @@ GitHub Actions (`.github/workflows/ci.yml`) builds Lyra and runs both test tiers
 
 ## Contributing
 
-Run `python .claude/bin/check.py` before pushing: it builds, runs both test builds (normal and GC stress), and checks that `docs/reference/` is up to date. Most work on Lyra is done by Claude agents under a coordinator; [CLAUDE.md](CLAUDE.md) and [.claude/](.claude/README.md) describe that workflow. Claude Code started in the repo's root directory runs as that coordinator ([.claude/agents/coordinator.md](.claude/agents/coordinator.md)); `claude --agent claude` starts a plain session instead.
+Run `python .claude/bin/check.py --quick` before pushing: it builds, runs the tests, repeats the ones you changed under GC stress, and checks that `docs/reference/` is up to date. CI runs the rest. Most work on Lyra is done by Claude agents under a coordinator; [CLAUDE.md](CLAUDE.md) and [.claude/](.claude/README.md) describe that workflow. Claude Code started in the repo's root directory runs as that coordinator ([.claude/agents/coordinator.md](.claude/agents/coordinator.md)); `claude --agent claude` starts a plain session instead.
