@@ -413,10 +413,11 @@
 <stdin>:13:13: panic: export is only allowed at the top level of a file, not inside a function or other scope
     ((lambda () (export x)))
                 ^^^^^^^^^^
-<stdin>:15:1: panic: import: an uninterned symbol (from `gensym` or `unique`) cannot name a library, because it has no spelling to find a file by; use an ordinary symbol or a path string
+<stdin>:15:1: panic: import: an uninterned symbol (from `gensym` or `unique`) can't name a library, because it has no spelling to find a file by
     (import-unique)
     ^^^^^^^^^^^^^^^
   in expansion of `import-unique` at <stdin>:15:1
+  hint: use an ordinary symbol or a path string
 
 ==== lyra < syntax.lyra (exit status 0)
 <stdin>:2:1: syntax error: unmatched `)`: there is no open `(` for it to close
@@ -713,10 +714,14 @@ macro-defines-built-in.lyra:3:6: panic: `reverse` is defined by a macro here, bu
   hint: move this definition above that code
 
 ==== lyra main-is-a-value.lyra (exit status 1)
-panic: `main` must be a function, but it is 5
+main-is-a-value.lyra:1:9: panic: `main` must be a function, but it is 5
+    (define main 5)
+            ^^^^
 
 ==== lyra main-takes-an-argument.lyra (exit status 1)
-panic: main expects exactly 1 argument, but got 0
+main-takes-an-argument.lyra:1:5: panic: main expects exactly 1 argument, but got 0
+    (fn main (args) args)
+        ^^^^
 
 ==== lyra nothing-after-quote.lyra (exit status 1)
 nothing-after-quote.lyra:2:9: syntax error: `'` has no expression after it

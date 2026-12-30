@@ -800,8 +800,9 @@ Value *intrinsic_import(GC *gc, Closure *closure, Value *args) {
         // A library: `lib/NAME.lyra` beside the program's entry file
         if (!symbol_is_interned(spec)) {
             // Its key is `name NUL serial`, which the path would be cut at
-            lyra_panic("import: an uninterned symbol (from `gensym` or `unique`) cannot name a library, "
-                       "because it has no spelling to find a file by; use an ordinary symbol or a path string");
+            lyra_panic_with_hint("use an ordinary symbol or a path string",
+                                 "import: an uninterned symbol (from `gensym` or `unique`) can't name a library, "
+                                 "because it has no spelling to find a file by");
         }
         library = utstring_body(spec->data.as_symbol);
         Value *entry = get_hidden(gc, top.program, HIDDEN(KEY_FILE));
@@ -1011,6 +1012,11 @@ void module_finish_entry(GC *gc, Closure *root, bool is_module) {
     if (main_value == NULL) {
         return;  // loading it was the point (it has been checked)
     }
+    // No form is being evaluated: an error about `main` itself, such as a
+    // parameter it has, is at its definition
+    SrcLoc saved_loc = srcpos_current;
+    Value *name = get_hidden(gc, root, HIDDEN(KEY_DEFINED "main"));
+    if (name != NULL && name->pos != 0) srcpos_current = srcpos_of(name);
     if (main_value->type != TYPE_FUNCTION) {
         lyra_panic("`main` must be a function, but it is %s", repr_of(gc, main_value));
     }
@@ -1018,4 +1024,5 @@ void module_finish_entry(GC *gc, Closure *root, bool is_module) {
     GC_ROOT(gc, main_value);
     call(gc, root, main_value->data.as_function, NIL);  // its value is ignored
     gc_root_restore(gc, roots);
+    srcpos_current = saved_loc;
 }

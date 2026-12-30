@@ -892,7 +892,7 @@ START_TEST(test_spellings_are_one_module)
 }
 END_TEST
 
-// An uninterned symbol cannot name a library: its key is cut at the NUL, so
+// An uninterned symbol can't name a library: its key is cut at the NUL, so
 // it would load lib/G__0.lyra or lib/u.lyra (#319).
 START_TEST(test_import_uninterned_library)
 {
@@ -902,8 +902,8 @@ START_TEST(test_import_uninterned_library)
     write_file("modt_unint/lib/u.lyra", "(export x)\n(define x 1)\n");
     write_file("modt_unint/lib/unique.lyra", "(export x)\n(define x 1)\n");
     Interp in; interp_init(&in);
-    const char *msg = "import: an uninterned symbol (from `gensym` or `unique`) cannot name a library, "
-                      "because it has no spelling to find a file by; use an ordinary symbol or a path string";
+    const char *msg = "import: an uninterned symbol (from `gensym` or `unique`) can't name a library, "
+                      "because it has no spelling to find a file by";
     // import does not evaluate its first argument, so a macro supplies the symbol
     run(&in, "(define-macro imp-gensym (lambda () `(import ,(gensym) (x))))");
     run(&in, "(define-macro imp-u (lambda () `(import ,(unique 'u) (x))))");
