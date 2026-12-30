@@ -136,23 +136,37 @@ static Value *run_forms(Interp *in, const char *src, bool as_file) {
     return result;
 }
 
-// What `src` gives in a new interpreter: its last value's repr, or
-// "panic: " and the message.
-static const char *outcome(const char *src, bool as_file) {
+// What `src` gives in `in`: its last value's repr, or "panic: " and the message.
+static const char *outcome_in(Interp *in, const char *src, bool as_file) {
     static char text[1200];
-    Interp in;
-    interp_init(&in);
     PanicHandler handler;
-    panic_push(&handler, &in.gc);
+    panic_push(&handler, &in->gc);
     if (setjmp(handler.env) == 0) {
-        Value *value = run_forms(&in, src, as_file);
-        snprintf(text, sizeof text, "%s", utstring_body(repr(&in.gc, value)));
+        Value *value = run_forms(in, src, as_file);
+        snprintf(text, sizeof text, "%s", utstring_body(repr(&in->gc, value)));
         panic_pop(&handler);
     } else {
         snprintf(text, sizeof text, "panic: %s", panic_message());
     }
+    return text;
+}
+
+// The same in a new interpreter
+static const char *outcome(const char *src, bool as_file) {
+    Interp in;
+    interp_init(&in);
+    const char *text = outcome_in(&in, src, as_file);
     gc_free_all(&in.gc);
     return text;
+}
+
+// The same in a new evaluation context of `in`, which shares its prelude: under
+// GC stress, loading that for every program takes too long.
+static const char *outcome_in_context(Interp *in, const char *src) {
+    char program[4200];
+    int n = snprintf(program, sizeof program, "(%%eval '(begin %s) (%%make-eval-env))", src);
+    ck_assert_int_lt(n, (int)sizeof program);
+    return outcome_in(in, program, false);
 }
 
 typedef struct Case {
@@ -556,41 +570,45 @@ static void name_what_is_meant(const char *text, bool plain, char *out, size_t s
 
 START_TEST(test_printed_expansion_means_what_runs)
 {
+    Interp in;
+    interp_init(&in);
     int tagged = 0, untagged = 0;
     for (size_t i = 0; i < sizeof shapes / sizeof shapes[0]; i++) {
+        const Shape *shape = &shapes[i];
+        char code[600], path[60];
+        snprintf(code, sizeof code, MY_LET("my-let") "(define-macro m (lambda (x) %s))\n", shape->body);
+        // A path of its own, since a module is loaded once
+        snprintf(path, sizeof path, DIR "/shape%d.lyra", (int)i);
+        FILE *file = fopen(path, "wb");
+        ck_assert_ptr_nonnull(file);
+        fprintf(file, "(export m)\n(define h 'mod)\n%s", code);
+        fclose(file);
         // Bits: the macro is imported, the caller's top level has an `h`, a
         // `let` around the call has one, and the call's argument is that `h`
         for (int where = 0; where < 16; where++) {
-            const Shape *shape = &shapes[i];
             bool imported = where & 1, has_top = where & 2, in_let = where & 4,
                  passes_h = where & 8;
             if ((!imported && !has_top) || (in_let && shape->top_only) || (passes_h && !has_top && !in_let)) continue;
             const char *arg = passes_h ? "h" : "u";
-            char code[600], before[1200], program[4000], ran[1200], printed[1200], text[1200];
-            snprintf(code, sizeof code, MY_LET("my-let") "(define-macro m (lambda (x) %s))\n", shape->body);
-            if (imported) {
-                FILE *file = fopen(DIR "/shape.lyra", "wb");
-                ck_assert_ptr_nonnull(file);
-                fprintf(file, "(export m)\n(define h 'mod)\n%s", code);
-                fclose(file);
-            }
+            char import[100], before[1200], program[4000], ran[1200], printed[1200], text[1200];
+            snprintf(import, sizeof import, "(import \"%s\" (m))", path);
             snprintf(before, sizeof before, "(define u 'u) (define module-h '%s) " MY_LET("module-my-let") "%s %s\n",
                      imported ? "mod" : "top", has_top ? "(define h 'top)" : "",
-                     imported ? "(import \"" DIR "/shape.lyra\" (m))" : code);
+                     imported ? import : code);
             if (shape->unclear) {
                 size_t n = strlen(before);
                 snprintf(before + n, sizeof before - n, "(define own-h module-h)\n");
             }
             const char *open = in_let ? "(let ((h 'let)) " : "", *close = in_let ? ")" : "";
             snprintf(program, sizeof program, "%s%s(m %s)%s", before, open, arg, close);
-            snprintf(ran, sizeof ran, "%s", outcome(program, false));
+            snprintf(ran, sizeof ran, "%s", outcome_in_context(&in, program));
             ck_assert_msg(strncmp(ran, "panic", 5) != 0, "%s\n  gave %s", program, ran);
             snprintf(program, sizeof program, "%s%s(expand-macro '(m %s))%s", before, open, arg, close);
-            snprintf(printed, sizeof printed, "%s", outcome(program, false));
+            snprintf(printed, sizeof printed, "%s", outcome_in_context(&in, program));
 
             name_what_is_meant(printed, false, text, sizeof text);
             snprintf(program, sizeof program, "%s%s%s%s", before, open, text, close);
-            const char *got = outcome(program, false);
+            const char *got = outcome_in_context(&in, program);
             ck_assert_msg(strcmp(got, ran) == 0, "%s\n  gave %s\n  printed %s\n  which reads as %s", program, ran,
                           printed, got);
             if (strstr(printed, "<name h") == NULL) {
@@ -603,10 +621,11 @@ START_TEST(test_printed_expansion_means_what_runs)
             if (shape->may_overtag || (!imported && !in_let)) continue;
             name_what_is_meant(printed, true, text, sizeof text);
             snprintf(program, sizeof program, "%s%s%s%s", before, open, text, close);
-            ck_assert_msg(strcmp(outcome(program, false), ran) != 0, "%s\n  could be plain: %s", program, printed);
+            ck_assert_msg(strcmp(outcome_in_context(&in, program), ran) != 0, "%s\n  could be plain: %s", program, printed);
         }
+        remove(path);
     }
-    remove(DIR "/shape.lyra");
+    gc_free_all(&in.gc);
     // Both happen a lot, or this tests nothing
     ck_assert_int_gt(tagged, 30);
     ck_assert_int_gt(untagged, 30);
@@ -743,13 +762,18 @@ static Suite *template_names_suite(void)
     tcase_add_test(tc, test_template_mentions_a_built_in);
     tcase_add_test(tc, test_names_as_data);
     tcase_add_test(tc, test_printing);
-    tcase_add_test(tc, test_printed_expansion_means_what_runs);
     tcase_add_test(tc, test_expand_macro_in_a_macro);
     tcase_add_test(tc, test_expanded_names_are_stable);
     tcase_add_test(tc, test_name_keeps_its_module);
     tcase_add_test(tc, test_ordinary_keys_have_no_tag);
     tcase_add_test(tc, test_panic_ends_the_use);
     suite_add_tcase(s, tc);
+
+    TCase *reading = tcase_create("Reading");
+    tcase_set_timeout(reading, 30);  // over a thousand small programs
+    tcase_add_checked_fixture(reading, write_files, remove_files);
+    tcase_add_test(reading, test_printed_expansion_means_what_runs);
+    suite_add_tcase(s, reading);
     return s;
 }
 
