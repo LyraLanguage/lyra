@@ -88,14 +88,14 @@
     },
     {
       "name": "keyword.control.lyra",
-      "match": "(?<=\\()(?:unquote-splicing|define-macro|quasiquote|unquote|define|export|import|lambda|begin|match|quote|dict|and|doc|let|fn|if|or)(?=[ \\t\\n\\x0B\\f\\r()\"#;]|$)"
+      "match": "(?<=\\()(?:unquote-splicing|define-macro|quasiquote|unquote|define|export|import|lambda|begin|match|quote|and|let|fn|if|or)(?=[ \\t\\n\\x0B\\f\\r()\"#;]|$)"
     },
     {
-      "name": "support.function.lyra",
-      "match": "(?<=\\()(?:command-line-args|expand-macro-once|panic-with-status|is-special-form|list-directory|expand-macro|intersection|is-function|starts-with|difference|from-bytes|is-boolean|set-remove|write-file|ends-with|is-string|is-symbol|load-file|parse-int|read-file|read-many|contains|is-float|is-macro|truncate|ceiling|entries|is-dict|is-list|members|reverse|set-add|dissoc|divmod|filter|gensym|is-int|is-nil|is-set|string|symbol|unique|values|apply|assoc|bytes|count|float|floor|foldl|foldr|panic|print|round|slice|union|write|byte|cons|exit|find|join|keys|list|read|repr|car|cdr|div|get|int|map|mod|not|set|<=|>=|\\*|\\+|-|/|<|=|>)(?=[ \\t\\n\\x0B\\f\\r()\"#;]|$)"
+      "name": "entity.name.function.builtin.lyra",
+      "match": "(?<=\\()(?:command-line-args|expand-macro-once|panic-with-status|is-special-form|list-directory|expand-macro|intersection|is-function|starts-with|difference|from-bytes|is-boolean|set-remove|write-file|ends-with|is-string|is-symbol|load-file|parse-int|read-file|read-many|contains|is-float|is-macro|truncate|ceiling|entries|is-dict|is-list|members|reverse|set-add|dissoc|divmod|filter|gensym|is-int|is-nil|is-set|string|symbol|unique|values|apply|assoc|bytes|count|float|floor|foldl|foldr|panic|print|round|slice|union|write|byte|cons|dict|exit|find|join|keys|list|read|repr|car|cdr|div|doc|get|int|map|mod|not|set|<=|>=|\\*|\\+|-|/|<|=|>)(?=[ \\t\\n\\x0B\\f\\r()\"#;]|$)"
     },
     {
-      "name": "support.constant.lyra",
+      "name": "constant.language.value.lyra",
       "match": "(?:missing)(?=[ \\t\\n\\x0B\\f\\r()\"#;]|$)"
     },
     {

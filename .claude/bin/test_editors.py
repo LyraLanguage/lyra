@@ -85,7 +85,15 @@ class Grammar(unittest.TestCase):
 
     def test_names_count_only_as_the_head(self):
         self.assertEqual(self.scopes("(car car)")[1:3],
-                         [("support.function", "car"), ("meta.symbol", "car")])
+                         [("entity.name.function.builtin", "car"), ("meta.symbol", "car")])
+
+    def test_constructors_look_alike(self):  # `dict` is a special form, `set` a function
+        self.assertEqual({self.scopes(f"({name})")[1][0] for name in ("dict", "set", "list", "doc")},
+                         {"entity.name.function.builtin"})
+        for name in ("dict", "set"):
+            names = generate.read_names()
+            self.assertNotIn(name, generate.heads(names)[0])
+            self.assertIn(name, generate.heads(names)[1])
 
     def test_compare_sees_a_grammar_error(self):
         g = generate.grammar(generate.read_names())

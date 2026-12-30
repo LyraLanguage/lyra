@@ -34,6 +34,8 @@ Preferences > Browse Packages, then copy the folder `editors/sublime` there as `
 
 Comments, strings, numbers, literals, quotes and spreads, text the reader would reject, the name in a definition, and built-in names at the head of a list. The files know only the built-in names: your own functions and macros stay uncoloured.
 
+Built-in names come in two colours. Keywords shape the program (`define`, `fn`, `if`, `let`, `match`, `and`, `or`, `quote`, `import`, ...). Everything else reads as a function, `set`, `list` and `dict` alike, whether or not the interpreter makes it a special form (`READS_AS_CALL` in `generate.py`). In the TextMate grammar they have the scope of a function's name, since JetBrains' default themes don't colour `support.function`; so a definition's name and a built-in look the same. JetBrains' themes leave operators, `'` and `*` among them, mostly plain.
+
 Where they differ from the reader:
 - An integer too large for 64 bits, and a NUL inside `@"..."`, aren't shown as errors.
 - Parentheses that don't balance, and a quote with nothing after it, aren't marked.

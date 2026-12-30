@@ -80,6 +80,8 @@ def grammar_tokens(grammar, text):
                 tokens.append("string")
             elif scope.startswith("constant.numeric"):
                 tokens.append("number")
+            elif scope.startswith("constant.language.value"):
+                tokens.append("symbol")  # a name the prelude binds, as `missing`
             elif scope.startswith("constant.language"):
                 tokens.append({"true": "boolean", "false": "boolean", "nil": "nil"}.get(found, "number"))
             elif scope.startswith("punctuation"):
