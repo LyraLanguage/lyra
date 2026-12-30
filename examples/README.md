@@ -39,5 +39,5 @@ A test must print the same thing every time, and quickly:
 
 - **Dicts and sets have no order.** `keys`, `values`, `entries`, `members` and printing a whole dict or set give a different order on every run, so sort first or ask for each item by name.
 - **Every command must succeed.** One that panics or writes to stderr fails the test, so no session depends on the wording of Lyra's error messages.
-- **Keep it small.** A program also runs in a build that collects garbage at every allocation, which is about 30 times slower.
+- **Keep it small.** A program also runs in a build that collects garbage at every allocation, which is 20 to 60 times slower.
 - **Keep commands plain.** Arguments may be quoted as in a Unix shell, but `;`, `[` and `]` have a meaning in CMake and don't work, and there is no redirection.
