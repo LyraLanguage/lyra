@@ -9,6 +9,7 @@
 #include "types/repr.h"
 #include "types/srcpos.h"
 #include "types/symbol.h"
+#include "gc/heap.h"
 #include <inttypes.h>
 #include <stdlib.h>
 
