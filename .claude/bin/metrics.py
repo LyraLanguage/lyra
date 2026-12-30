@@ -1,4 +1,4 @@
-"""The custodian's tiering metrics (.claude/README.md, "Tiering metrics").
+"""The custodian's tiering metrics (.claude/agents/custodian.md, "Tiering metrics").
 
   metrics.py --from YYYY-MM-DD [--to YYYY-MM-DD]
 

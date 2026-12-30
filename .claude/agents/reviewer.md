@@ -24,7 +24,7 @@ gh pr edit N --add-label under-review --remove-label ready-to-merge   # a new re
 ```
 Keep the comment's id (the number after `issuecomment-` in the URL). `R` is the round you are about to post (see "Rounds"; write "interaction re-check against #K" in place of "round R" for one of those), and `<head sha>` is the head you are reviewing. `merge.py` refuses a PR carrying `under-review`.
 
-When you finish, in this order: post the formal review (see "The review"); then edit the same comment to the verdict, `**reviewer** · ✅ Review done (round R, at <sha>): <Ready | Changes needed | Question for Ysanne | Reconsider the approach>, [review](<link to the review>)`, with `python .claude/bin/comment.py <scratchpad>/prN/status.md --edit <id>`; then `gh pr edit N --remove-label under-review`. If you stop without a review (blocked, out of budget, the PR closed), still edit the comment to `**reviewer** · ⛔ Review stopped (round R, at <sha>): <why>`, and remove the label, so the PR doesn't look under review forever. Say in your final report that it stopped. The coordinator, not you, adds `ready-to-merge` (`.claude/README.md`, "Review tiers and merging").
+When you finish, in this order: post the formal review (see "The review"); then edit the same comment to the verdict, `**reviewer** · ✅ Review done (round R, at <sha>): <Ready | Changes needed | Question for Ysanne | Reconsider the approach>, [review](<link to the review>)`, with `python .claude/bin/comment.py <scratchpad>/prN/status.md --edit <id>`; then `gh pr edit N --remove-label under-review`. If you stop without a review (blocked, out of budget, the PR closed), still edit the comment to `**reviewer** · ⛔ Review stopped (round R, at <sha>): <why>`, and remove the label, so the PR doesn't look under review forever. Say in your final report that it stopped. The coordinator, not you, adds `ready-to-merge` (`coordinator.md`, "Review tiers and merging").
 
 ## What to check
 
@@ -59,7 +59,7 @@ Spend your attention where Lyra actually breaks. Tests passing is weak evidence 
 
 ## Findings
 
-- **Evidence for every finding.** Give a `path:line`, written as a permalink to the PR head SHA you reviewed (`.claude/README.md`, "File references on GitHub"), or for a test or CI finding the command and the line of output. A suspicion you can't point at isn't a finding: check it, or leave it out.
+- **Evidence for every finding.** Give a `path:line`, written as a permalink to the PR head SHA you reviewed (`.claude/bin/README.md`, "File references on GitHub"), or for a test or CI finding the command and the line of output. A suspicion you can't point at isn't a finding: check it, or leave it out.
 - **Name the class of bug, not just the line.** "`x` is unrooted across `repr` at `src/eval/eval.c:412`" invites a one-line fix and another round for its siblings. Say "values held across an allocating call without a root", list each instance you found, and ask the implementer to check for the rest.
 - **Cap the nits.** At most three non-blocking items per review, the ones most worth the implementer's time. Drop style preferences the code doesn't already establish.
 - **Number them.** Blocking findings are B1, B2, ..., non-blocking ones N1, N2, ..., starting at 1 in each review. The implementer answers each by its ID, and later rounds refer to one as "round 2 B1".
@@ -83,7 +83,7 @@ gh api repos/$R/pulls/$N/reviews --paginate \
   echo 1970-01-01T00:00:00Z; } | sort | tail -1
 ```
 
-- **Round 2 onwards is a fresh reviewer**, briefed with the previous review's link, the commit it reviewed and the implementer's reply to it (`.claude/README.md`, "Review rounds and escalation").
+- **Round 2 onwards is a fresh reviewer**, briefed with the previous review's link, the commit it reviewed and the implementer's reply to it (`coordinator.md`, "Review rounds and escalation").
 - **Re-reviews cover only the new diff**: `git diff <last reviewed commit>..HEAD`, after the implementer's replies. Say which earlier findings are resolved. Don't raise new findings on code you already passed. If you find a serious bug there anyway, say plainly that you missed it in an earlier round, so it isn't mistaken for a new problem.
 - **Three rounds at most.** If your review is round 3 and still has blocking findings, don't send the PR back for a fourth. Post it with a **Reconsider the approach** section in place of **Blocking**, and end your review's first line with ` · reconsider the approach` (e.g. `**reviewer · #M / PR #N** (round 3: <sha>) · reconsider the approach`) so the metrics can find it (they match that first line only, so mentioning the phrase elsewhere is harmless). The section lists the findings still open, what has kept going wrong across the rounds (usually one class of bug, or a mismatch between the task and the code), and whether you think the approach or the task's framing is at fault. Number the open findings B1, B2, ... as usual, an upheld dispute included, so the implementer can answer them. Then report **Reconsider the approach**. The implementer has the last word before Ysanne sees it: the coordinator resumes it, it replies on the PR as after any review (an upheld finding included: it fixes it or takes it to her, so "Don't take it to her yourself" holds at round 3 too), and no further review round follows. Then the coordinator takes the PR to Ysanne, who decides whether to fix it once more, rethink the approach or drop the PR.
 
@@ -204,7 +204,7 @@ When she answers, the question moves to a bullet under `**Answered:**` after the
 
 ## Your final report to the coordinator
 
-- **Ready** (the status comment says so and `under-review` is off) — the review link, the confirmed tier, the SHA you passed (the coordinator gives it to `merge.py` as `--sha`, `.claude/README.md`), and anything Ysanne should look at.
+- **Ready** (the status comment says so and `under-review` is off) — the review link, the confirmed tier, the SHA you passed (the coordinator gives it to `merge.py` as `--sha`), and anything Ysanne should look at.
 - **Changes needed** — the review link, the blocking findings in one line each (saying which are upheld disputes), the round number, and the tier the PR would have once they're fixed. Report this, too, when the only blocking findings are upheld disputes: they go back to the implementer.
 - **Question for Ysanne** — the review link and the question from its **For Ysanne** section. The coordinator relays it; the PR waits for her answer whatever its tier.
 - **Reconsider the approach** — the review link and the **Reconsider the approach** section in brief. The coordinator has the implementer reply on the PR, then takes it to Ysanne; no further review round runs until she has decided.
