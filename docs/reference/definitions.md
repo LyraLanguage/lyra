@@ -84,7 +84,7 @@ What a name written in the template means doesn't depend on where the macro is u
 
 Special forms, `_` and quoted data (`'(a b)`) are the same everywhere. All of this is about templates. In code built with [`list`](lists.md#list) or [`cons`](lists.md#cons), `'helper` is a plain symbol, which the caller's code can capture: write `` `helper ``, a template of one name, to mean the file's own `helper`, and use `gensym` for a variable, as in `` (list `helper x) ``.
 
-A name from another macro's template isn't [`=`](comparison.md#eq) to the plain symbol. So if your macro looks for a word such as `in` among its arguments, a template that calls it writes `,'in`.
+While a macro runs, a name from any template, its own included, isn't [`=`](comparison.md#eq) to the plain symbol: `` (= `kind 'kind) `` is `false`, also in a function the macro calls, and dict keys and set members follow the same rule. So compare with `(string x)`, or write `'kind` for a name that is data. If your macro looks for a word such as `in` among its arguments, a template that calls it writes `,'in`.
 
 `define-macro` must stand at the top level of a file, the REPL or `-c` code, or in a [`begin`](#begin) there. Anywhere else, in a function body, an [`if`](#if) branch or any other expression, it is an error when that code is expanded, even if it would never run.
 

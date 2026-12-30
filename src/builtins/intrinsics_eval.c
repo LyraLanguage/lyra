@@ -98,15 +98,21 @@ Value *intrinsic_apply(GC *gc, Closure *closure, Value *args) {
 // (expand-macro-once form) / (expand-macro form): expand without evaluating.
 // The macro head is resolved in the caller's closure. Non-macro forms,
 // including special forms, come back unchanged. The names that templates wrote
-// come back as plain symbols where that means the same (name_plain_code).
+// come back as plain symbols where that means the same (name_plain_code), for
+// people to read. But a macro puts them into code for its caller, where a plain
+// name could mean something else, so there they keep their tags.
+static Value *expansion_result(GC *gc, Closure *closure, Value *expansion) {
+    return macro_use_current.file != 0 ? expansion : name_plain_code(gc, closure, expansion);
+}
+
 Value *intrinsic_expand_macro_once(GC *gc, Closure *closure, Value *args) {
     expect_arity("expand-macro-once", args, 1);
-    return name_plain_code(gc, closure, macroexpand_1(gc, closure, list_head(args), NULL));
+    return expansion_result(gc, closure, macroexpand_1(gc, closure, list_head(args), NULL));
 }
 
 Value *intrinsic_expand_macro(GC *gc, Closure *closure, Value *args) {
     expect_arity("expand-macro", args, 1);
-    return name_plain_code(gc, closure, macroexpand(gc, closure, list_head(args), NULL));
+    return expansion_result(gc, closure, macroexpand(gc, closure, list_head(args), NULL));
 }
 
 Value *intrinsic_eval_string(GC *gc, Closure *closure, Value *args) {

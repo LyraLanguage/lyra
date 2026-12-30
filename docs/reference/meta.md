@@ -49,7 +49,7 @@ Expand the macro call `form` one step, without evaluating it.
 
 After `(define-macro twice (lambda (x) (list '+ x x)))`, `(expand-macro-once '(twice 3))` is `(+ 3 3)`. Only macros written in Lyra expand: special forms, function calls and atoms come back unchanged. `form` is an ordinary argument, so quote it. It always expands afresh with the macro's current definition, and never changes how `form` itself would evaluate.
 
-A name written in the macro's template is shown as a plain symbol unless that could mislead. Then it says where it comes from: `<name helper "m/chk.lyra">` is that file's own `helper`, `<name + prelude>` the built-in [`+`](arithmetic.md#plus), `<name helper>` one defined at the REPL, and `<name t 3>` a name private to the file's third use of a macro.
+A name written in the macro's template is shown as a plain symbol unless that could mislead. Then it says where it comes from: `<name helper "m/chk.lyra">` is that file's own `helper`, `<name + prelude>` the built-in [`+`](arithmetic.md#plus), `<name helper>` one defined at the REPL, and `<name t 3>` a name written by the file's third use of a macro and private to it, or one that can't be told apart from that before the macro calls around it are expanded. In a macro's own code nothing is made plain, since the result can become part of the macro's expansion, where a plain name could mean something of the caller's.
 
 <a id="expand-macro"></a>
 

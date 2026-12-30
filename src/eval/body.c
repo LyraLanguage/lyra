@@ -5,6 +5,7 @@
 #include "eval/call.h"
 #include "eval/closure.h"
 #include "eval/names.h"
+#include "eval/rebuild.h"
 #include "builtins/intrinsics.h"
 #include "builtins/module.h"
 #include "panic/panic.h"
@@ -250,95 +251,6 @@ FormKind resolve_form(GC *gc, Closure *closure, Value *form, bool expand, Expans
     keep_mentions(gc, closure, &file);
     gc_root_restore(gc, roots);
     return kind;
-}
-
-// ---- Rebuilding code ----------------------------------------------------------
-//
-// The expander never writes into the code it is given: the same conses can be
-// data the program holds, or code in another scope, module or function, where
-// they expand differently (#355). It returns a new list where something
-// changed, sharing every part that didn't. A copied cell keeps its position.
-
-// `list` with some of its elements replaced: copied up to the last cell
-// replaced, and only if there is one. The user roots `list` and `result`
-// (rebuild_root).
-typedef struct Rebuild {
-    Value *list;    // the original
-    Value *next;    // its first cell not copied yet
-    Value *result;  // the copy so far, or NULL
-    Value *end;     // the copy's last cell
-} Rebuild;
-
-static Rebuild rebuild_start(Value *list) {
-    Rebuild rb = {list, list, NULL, NULL};
-    return rb;
-}
-
-static void rebuild_root(GC *gc, Rebuild *rb) {
-    GC_ROOT(gc, rb->list);
-    GC_ROOT(gc, rb->result);
-}
-
-// Append `item` to the copy, in a cell positioned like `cell`.
-static void rebuild_append(GC *gc, Rebuild *rb, Value *item, Value *cell) {
-    Value *copy = gc_alloc_cons_value(gc, item, NIL);
-    srcpos_set(copy, srcpos_of(cell));
-    if (rb->result == NULL) {
-        rb->result = copy;
-    } else {
-        rb->end->data.as_cons->cdr = copy;
-    }
-    rb->end = copy;
-}
-
-// Copy the original's cells up to `stop`, which isn't copied.
-static void rebuild_copy_to(GC *gc, Rebuild *rb, Value *stop) {
-    for (; rb->next != stop; rb->next = list_tail(rb->next)) {
-        rebuild_append(gc, rb, list_head(rb->next), rb->next);
-    }
-}
-
-// Put `item` in place of the element at `cell`, a cell of the original after
-// the ones already replaced.
-LYRA_NOINLINE static void rebuild_set(GC *gc, Rebuild *rb, Value *cell, Value *item) {
-    if (item == list_head(cell)) return;
-    size_t roots = gc_root_depth(gc);
-    GC_ROOT(gc, item);
-    rebuild_copy_to(gc, rb, cell);
-    rebuild_append(gc, rb, item, cell);
-    rb->next = list_tail(cell);
-    gc_root_restore(gc, roots);
-}
-
-// The new list, or the original if nothing changed.
-static Value *rebuild_done(Rebuild *rb) {
-    if (rb->result == NULL) return rb->list;
-    rb->end->data.as_cons->cdr = rb->next;  // share the rest (nil, or a dotted end, too)
-    return rb->result;
-}
-
-// `list` with `item` in place of the element at its cell `cell`.
-LYRA_NOINLINE static Value *with_item(GC *gc, Value *list, Value *cell, Value *item) {
-    if (item == list_head(cell)) return list;
-    Rebuild rb = rebuild_start(list);
-    size_t roots = gc_root_depth(gc);
-    rebuild_root(gc, &rb);
-    rebuild_set(gc, &rb, cell, item);
-    gc_root_restore(gc, roots);
-    return rebuild_done(&rb);
-}
-
-// `list` with `tail` in place of what follows its cell `cell`.
-LYRA_NOINLINE static Value *with_tail(GC *gc, Value *list, Value *cell, Value *tail) {
-    if (tail == list_tail(cell)) return list;
-    Rebuild rb = rebuild_start(list);
-    size_t roots = gc_root_depth(gc);
-    rebuild_root(gc, &rb);
-    GC_ROOT(gc, tail);
-    rebuild_copy_to(gc, &rb, list_tail(cell));
-    rb.next = tail;
-    gc_root_restore(gc, roots);
-    return rebuild_done(&rb);
 }
 
 // ---- Finding a body's definitions -------------------------------------------

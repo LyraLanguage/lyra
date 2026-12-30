@@ -119,13 +119,15 @@ bool name_has_private(const Closure *closure, const UT_string *key);
 // The code `form` for people: each tagged name in it is the plain symbol,
 // unless that could mislead, because `form` also has another name spelled the
 // same, because the plain name means something else in `closure`, or because
-// `form` defines it (and the plain name stays undefined). `closure` may be NULL
+// `form` defines it (and the plain name stays undefined). A name
+// left tagged is pinned if it is a module's. `closure` may be NULL
 // for a message about a form's shape, where what a name means doesn't matter.
 Value *name_plain_code(GC *gc, Closure *closure, Value *form);
 
 // The repr of name_plain_code.
 UT_string *repr_code(GC *gc, Closure *closure, Value *form);
 
-// Append the printed form of a tagged key: `<name helper "m/chk.lyra">`,
-// `<name + prelude>`, or `<name t 3>` for a name private to use 3.
+// Append the printed form of a tagged key: `<name helper "m/chk.lyra">` or
+// `<name + prelude>` for a pinned one, `<name t 3>` for a marked one, which use
+// 3 wrote. name_plain_code pins the names it can tell are a module's.
 void name_repr(const UT_string *key, UT_string *out);

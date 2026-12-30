@@ -154,7 +154,9 @@ const BuiltinDoc builtin_docs[] = {
      "code can capture: write `` `helper ``, a template of one name, to mean the file's own `helper`, "
      "and use `gensym` for a variable, as in `` (list `helper x) ``.\n"
      "\n"
-     "A name from another macro's template isn't `=` to the plain symbol. So if your macro looks for a "
+     "While a macro runs, a name from any template, its own included, isn't `=` to the plain symbol: "
+     "`` (= `kind 'kind) `` is `false`, also in a function the macro calls, and dict keys and set members "
+     "follow the same rule. So compare with `(string x)`, or write `'kind` for a name that is data. If your macro looks for a "
      "word such as `in` among its arguments, a template that calls it writes `,'in`.\n"
      "\n"
      "`define-macro` must stand at the top level of a file, the REPL or `-c` code, or in a `begin` "
@@ -615,8 +617,10 @@ const BuiltinDoc builtin_docs[] = {
      "\n"
      "A name written in the macro's template is shown as a plain symbol unless that could mislead. Then it "
      "says where it comes from: `<name helper \"m/chk.lyra\">` is that file's own `helper`, `<name + prelude>` "
-     "the built-in `+`, `<name helper>` one defined at the REPL, and `<name t 3>` a name private to the "
-     "file's third use of a macro."},
+     "the built-in `+`, `<name helper>` one defined at the REPL, and `<name t 3>` a name written by the "
+     "file's third use of a macro and private to it, or one that can't be told apart from that before the "
+     "macro calls around it are expanded. In a macro's own code nothing is made plain, since the result can become "
+     "part of the macro's expansion, where a plain name could mean something of the caller's."},
     {"expand-macro", "meta", DOC_FUNCTION, "(expand-macro form)",
      "Expand `form` repeatedly at its head until the head is no longer a macro.\n"
      "\n"

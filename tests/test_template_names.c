@@ -68,6 +68,8 @@ static const struct { const char *path, *code; } files[] = {
      "(define secret (lambda (x) (list 'secret x tag)))\n"
      "(define tag 'gen)\n"
      "(define gen-call (lambda (x) `(secret (list ,x tag))))\n"},
+    {DIR "/mk.lyra",
+     "(export mk-b)\n(define hid list)\n(define-macro mk-b (lambda (n) `(define-macro ,n (lambda (x) `(hid ,x)))))\n"},
     {DIR "/re.lyra", "(import \"chk.lyra\" (my-assert))\n(export my-assert)\n"},
     {DIR "/hidden.lyra",
      "(define-macro defzz (lambda () `(define zz 1)))\n(defzz)\n(export zz)\n"},
@@ -435,6 +437,19 @@ START_TEST(test_printing)
          "(<name helper \"" DIR "/chk.lyra\"> helper)"},
         {"(define-macro m (lambda () `(helper))) (define helper list) (let ((helper 1)) (expand-macro '(m)))",
          "(<name helper>)"},
+        // A template written by a template: the file of the binding, not of the macro
+        {"(import \"" DIR "/mk.lyra\" (mk-b)) (define hid 1) (mk-b q) (list (expand-macro '(q 5)) (q 5))",
+         "((<name hid \"" DIR "/mk.lyra\"> 5) (5))"},
+        // The template's own variable, though the file has one of that name
+        {"(define t 5) (define-macro my-or (lambda (a b) `(let ((t ,a)) (if t t ,b)))) (expand-macro '(my-or 1 t))",
+         "(let ((<name t 1> 1)) (if <name t 1> <name t 1> t))"},
+        {"(define t 5) (define-macro m (lambda (a) `(match ,a (t ((lambda (u) (list t u)) 1))))) (let ((t 1)) (expand-macro '(m 2)))",
+         "(match 2 (t ((lambda (u) (list t u)) 1)))"},
+        {"(define zz 1) (define-macro defzz (lambda (v) `(define zz ,v))) (expand-macro '(defzz 5))",
+         "(define <name zz 1> 5)"},
+        {"(define h list) (define-macro my-let (lambda (n v b) `(let ((,n ,v)) ,b))) "
+         "(define-macro m (lambda () `(my-let h 1 (h)))) (let ((h 2)) (expand-macro-once '(m)))",
+         "(my-let <name h 1> 1 (<name h 1>))"},
         // Two names spelled the same
         {CHK "(my-or)) (expand-macro '(my-or a b))", "(let ((t a)) (if t t b))"},
         {CHK "(my-or)) (expand-macro '(my-or a t))", "(let ((<name t 1> a)) (if <name t 1> <name t 1> t))"},
@@ -455,6 +470,26 @@ START_TEST(test_printing)
          "panic: define expects a symbol as its name, but got (f x); to define a function, write (fn f (...) ...)"},
         {"(define-macro m (lambda () `(match 1 (2 1) y))) (m)", "panic: match: invalid clause y (expected a list)"},
         {"(define-macro m (lambda () `(lambda (x 5) 1))) (m)", "panic: invalid parameter: 5"},
+    };
+    CHECK_CASES(cases);
+}
+END_TEST
+
+// A macro that expands a call itself puts the result into its caller's code, so
+// the names in it keep their meaning there.
+START_TEST(test_expand_macro_in_a_macro)
+{
+    static const Case cases[] = {
+        {"(define-macro n (lambda (x) `(list ,x))) (define-macro m (lambda (x) (expand-macro-once `(n ,x))))\n"
+         "(fn g (list) (m 3)) (g (lambda (*x) 'hijacked))", "(3)"},
+        {"(define-macro n (lambda (x) `(list ,x))) (define-macro m (lambda (x) (expand-macro `(n ,x))))\n"
+         "(fn g (list) (m 3)) (g (lambda (*x) 'hijacked))", "(3)"},
+        // Through a function
+        {"(define-macro n (lambda (x) `(list ,x))) (define ex (lambda (f) (expand-macro f)))\n"
+         "(define-macro m (lambda (x) (ex `(n ,x)))) (fn g (list) (m 3)) (g (lambda (*x) 'hijacked))", "(3)"},
+        // A private variable
+        {"(define-macro my-or (lambda (a b) `(let ((t ,a)) (if t t ,b))))\n"
+         "(define-macro m (lambda (a b) (expand-macro (list 'my-or a b)))) (let ((t 7)) (m false t))", "7"},
     };
     CHECK_CASES(cases);
 }
@@ -570,6 +605,7 @@ static Suite *template_names_suite(void)
     tcase_add_test(tc, test_template_mentions_a_built_in);
     tcase_add_test(tc, test_names_as_data);
     tcase_add_test(tc, test_printing);
+    tcase_add_test(tc, test_expand_macro_in_a_macro);
     tcase_add_test(tc, test_expanded_names_are_stable);
     tcase_add_test(tc, test_name_keeps_its_module);
     tcase_add_test(tc, test_ordinary_keys_have_no_tag);
