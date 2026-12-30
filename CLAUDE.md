@@ -43,7 +43,7 @@ Each directory under `src/` has a short `README.md` with the rules for changing 
 Any C code that allocates `Value`s must follow the GC rooting rule in [src/gc/README.md](src/gc/README.md#the-rooting-rule).
 
 ### Macro hygiene
-Write names in a `quasiquote` template plainly: a free name means what it means in the file the template is in, and a name the template binds is private to that use of the macro. To use or define a name where the macro is used, write `,'name`. Code built with `list`/`cons` has none of this, so there a variable still needs `gensym`.
+Write names in a `quasiquote` template plainly: a free name means what it means in the file the template is in, and a name the template binds is private to that use of the macro. To use or define a name where the macro is used, write `,'name`. Code built with `list`/`cons` has none of this: take a variable from `gensym`, and name a function with `` `helper ``.
 
 ### Test after non-trivial changes
 While you iterate, `ctest --test-dir build -C Debug` runs the default tier. Before a push, `python .claude/bin/check.py` runs everything: the build, that same `ctest` tier, the GC-stress build and the `docs/reference` check ([.claude/bin/README.md](.claude/bin/README.md#pre-push-check)).
