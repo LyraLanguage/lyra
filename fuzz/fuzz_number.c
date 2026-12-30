@@ -115,7 +115,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     ParseSource src;
     parse_source_init(&src, (const char *)data, size);
     ParseStatus status;
-    Value *v = parse_next(&gc, &src, &status, true);
+    Value *v = parse_next(&gc, &src, &status, NULL);
 
     bool number = size > 0 && (isdigit(data[0]) ||
                                (data[0] == '-' && size > 1 && isdigit(data[1])));

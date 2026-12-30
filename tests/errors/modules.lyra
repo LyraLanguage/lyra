@@ -1,0 +1,13 @@
+# import and export
+(import "m.lyra")
+(import 5 (x))
+(import "m.lyra" x)
+(import "m.lyra" ((x)))
+(import "m.lyra" (_))
+(import "m.lyra" (x x))
+(import "" (x))
+(import "a\0b" (x))
+(export 5)
+(export _)
+((lambda () (import "m.lyra" (x))))
+((lambda () (export x)))

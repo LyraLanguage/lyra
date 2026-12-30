@@ -7,8 +7,33 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "panic/panic.h"
 #include "panic/stack_guard.h"
 #include "platform/platform_stack.h"
+
+// --- Where a panic happened ---
+//
+// The last panic's position and notes on one string: "  at WHERE" if it has a
+// position, then a line per note. Empty if nothing is known. Valid until the
+// next call.
+static inline const char *panic_location(void) {
+    static char text[8192];
+    const Diagnostic *d = panic_diagnostic();
+    size_t n = 0;
+    text[0] = '\0';
+    if (d->line != 0) {
+        n += (size_t)snprintf(text, sizeof text, "  at %s:%zu:%zu", srcpos_source_name(d->source), d->line, d->column);
+    }
+    for (size_t i = 0; i < d->note_count && n < sizeof text; i++) {
+        n += (size_t)snprintf(text + n, sizeof text - n, "%s  %s", n > 0 ? "\n" : "", diagnostic_note_text(d, i));
+        if (d->notes[i].at.pos != 0 && n < sizeof text) {
+            char where[1024];
+            srcpos_format_where(where, sizeof where, d->notes[i].at);
+            n += (size_t)snprintf(text + n, sizeof text - n, " at %s", where);
+        }
+    }
+    return text;
+}
 
 // --- Sizing "deeper than the stack" tests from the real stack ---
 //

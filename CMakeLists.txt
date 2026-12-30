@@ -252,6 +252,14 @@ if(LYRA_TEST_ENV)
     set_tests_properties(cli_process_test PROPERTIES ENVIRONMENT "${LYRA_TEST_ENV}")
 endif()
 
+# The exact text of every error (see the script).
+add_test(NAME errors_test
+    COMMAND ${CMAKE_COMMAND} -DLYRA=$<TARGET_FILE:lyra> -DWORK=${CMAKE_BINARY_DIR}/errors_test
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/errors/errors_test.cmake)
+if(LYRA_TEST_ENV)
+    set_tests_properties(errors_test PROPERTIES ENVIRONMENT "${LYRA_TEST_ENV}")
+endif()
+
 # Running out of memory inside utstring, utarray and uthash (#394): a probe
 # that makes each one's allocation fail (see the script). Not a Check binary,
 # since each case ends the process.

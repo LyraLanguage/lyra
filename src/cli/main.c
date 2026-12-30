@@ -72,16 +72,29 @@ typedef enum EntryState {
     ENTRY_READY        // every form is complete
 } EntryState;
 
-// Classify the entry without evaluating it (parse errors stay quiet here;
-// the caller re-parses to print one). The forms parsed here are garbage for
-// the next collection.
-static EntryState classify_entry(GC *gc, const char *text, size_t length) {
+// Text typed or piped into the REPL: what it is called in errors, and the
+// line its first byte is on.
+typedef struct EntrySource {
+    uint16_t id;
+    size_t line;
+} EntrySource;
+
+static void entry_source_init(ParseSource *src, EntrySource from, const char *text, size_t length) {
+    parse_source_init(src, text, length);
+    src->source_id = from.id;
+    src->line = from.line;
+}
+
+// Classify the entry without evaluating it. What is wrong with an invalid or
+// incomplete one is left in panic_diagnostic(), for panic_report. The forms
+// parsed here are garbage for the next collection.
+static EntryState classify_entry(GC *gc, EntrySource from, const char *text, size_t length) {
     ParseSource src;
-    parse_source_init(&src, text, length);
+    entry_source_init(&src, from, text, length);
     bool any = false;
     for (;;) {
         ParseStatus status;
-        parse_next(gc, &src, &status, true);
+        parse_next(gc, &src, &status, panic_diagnostic());
         if (status == PARSE_EOF) return any ? ENTRY_READY : ENTRY_BLANK;
         if (status == PARSE_INCOMPLETE) return ENTRY_INCOMPLETE;
         if (status == PARSE_ERROR || status == PARSE_TOO_DEEP) return ENTRY_INVALID;
@@ -89,26 +102,15 @@ static EntryState classify_entry(GC *gc, const char *text, size_t length) {
     }
 }
 
-// Re-parse the entry loudly so the parser prints what is wrong with it.
-static void report_entry_error(GC *gc, const char *text, size_t length) {
-    ParseSource src;
-    parse_source_init(&src, text, length);
-    ParseStatus status;
-    do {
-        parse_next(gc, &src, &status, false);
-    } while (status == PARSE_OK);
-    printf("Parse error\n");
-}
-
-// Every form of `src`, in order, or NULL if any of it doesn't parse (the
-// parser has printed why).
+// Every form of `src`, in order, or NULL if any of it doesn't parse (why is in
+// panic_diagnostic()).
 static Value *parse_all(GC *gc, ParseSource *src) {
     Value *forms = NIL;
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, forms);
     for (;;) {
         ParseStatus status;
-        Value *ast = parse_next(gc, src, &status, false);
+        Value *ast = parse_next(gc, src, &status, panic_diagnostic());
         if (status == PARSE_EOF) break;
         if (status != PARSE_OK) {
             gc_root_restore(gc, roots);
@@ -124,9 +126,9 @@ static Value *parse_all(GC *gc, ParseSource *src) {
 // Evaluate every form of a complete entry, printing each result. Its
 // literal imports go first (module_hoist_imports: each entry is a unit). A
 // panic abandons the rest of the entry, as it would in a file.
-static void eval_entry(GC *gc, Closure *global, const char *text, size_t length) {
+static void eval_entry(GC *gc, Closure *global, EntrySource from, const char *text, size_t length) {
     ParseSource src;
-    parse_source_init(&src, text, length);
+    entry_source_init(&src, from, text, length);
     Value *forms = parse_all(gc, &src);
     if (forms == NULL) return;  // classify_entry let only complete entries through
     size_t roots = gc_root_depth(gc);
@@ -147,6 +149,11 @@ void repl(GC *gc, Closure *global) {
     if (is_tty) {
         printf("Welcome to Lyra REPL. Press Ctrl+D to exit.\n");
     }
+
+    // Typed entries each start at line 1. Piped input is one text, so its
+    // lines are counted through.
+    EntrySource from = {srcpos_source_id(is_tty ? "<repl>" : "<stdin>"), 1};
+    size_t lines_read = 0;
 
     // The entry being typed: lines joined with '\n'. Nothing is evaluated
     // until the whole entry balances (#105).
@@ -173,11 +180,12 @@ void repl(GC *gc, Closure *global) {
             }
             // End of input mid-entry: the open form is a parse error, as at
             // the end of a file.
-            if (utstring_len(entry) > 0) {
-                report_entry_error(gc, utstring_body(entry), utstring_len(entry));
-            }
+            if (utstring_len(entry) > 0) panic_report();  // from classify_entry
             break;
         }
+
+        lines_read++;
+        if (!is_tty && utstring_len(entry) == 0) from.line = lines_read;
 
         // Skip empty lines; a blank line inside an entry is kept (it may sit
         // inside a string)
@@ -189,16 +197,16 @@ void repl(GC *gc, Closure *global) {
         const char *text = utstring_body(entry);
         size_t length = utstring_len(entry);
 
-        EntryState state = classify_entry(gc, text, length);
+        EntryState state = classify_entry(gc, from, text, length);
         if (state == ENTRY_INCOMPLETE) continue;
 
         // The entry is finished one way or another. History keeps it whole;
         // an abandoned or unfinished entry never gets here, so it isn't kept.
         if (state != ENTRY_BLANK) replxx_history_add(replxx, text);
         if (state == ENTRY_INVALID) {
-            report_entry_error(gc, text, length);
+            panic_report();
         } else if (state == ENTRY_READY) {
-            eval_entry(gc, global, text, length);
+            eval_entry(gc, global, from, text, length);
         }
         utstring_clear(entry);
 
@@ -213,32 +221,22 @@ void repl(GC *gc, Closure *global) {
 
 // Parse and evaluate every expression in the `length` bytes at `source`.
 // Nothing is echoed: a program prints only what it prints itself (#172; the
-// REPL is the one place values are echoed). Any failure (parse error,
-// evaluation error, panic) is reported on stderr and exits with status 1. `context` (may be
-// NULL) names the source in parse/evaluation error messages, and means the
-// source is the program's entry file: its content decides whether it is a
-// module, whose `main` is then called, or a script (module.h, #122). `owned`
+// REPL is the one place values are echoed). Any failure, a syntax error
+// included, is a panic, for run_source. `context` (NULL for `-c` code) is the
+// path of the source's file, and means the source is the program's entry
+// file: its content decides whether it is a module, whose `main` is then
+// called, or a script (module.h, #122). `owned`
 // (may be NULL) is freed before exiting or returning.
 static void eval_source(GC *gc, Closure *global, const char *source, size_t length,
                         const char *context, char *owned) {
     ParseSource src;
     parse_source_init(&src, source, length);
-    if (context) {
-        src.source_id = srcpos_source_id(context);  // panic locations name the file (#66)
-    }
+    src.source_id = srcpos_source_id(context ? context : "<command>");
     // The whole source is parsed first: a syntax error anywhere stops it
     // before any of it runs (#122 Q26), and its literal imports are resolved
     // before anything else (module_hoist_imports, Q25).
     Value *forms = parse_all(gc, &src);
-    if (forms == NULL) {
-        if (context) {
-            fprintf(stderr, "Parse error in file '%s'\n", context);
-        } else {
-            fprintf(stderr, "Parse error\n");
-        }
-        free(owned);
-        lyra_exit(1);
-    }
+    if (forms == NULL) lyra_panic_unreadable(NULL);
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, forms);
     forms = module_hoist_imports(gc, global, forms);

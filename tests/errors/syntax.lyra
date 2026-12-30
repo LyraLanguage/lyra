@@ -1,0 +1,20 @@
+# Text that can't be read
+)
+"no end
+"unknown \q escape"
+@"a\0b"
+(print 0x)
+(print 017)
+(print 08)
+(print 00)
+(print 12abc)
+(print 99999999999999999999)
+(print 1) ; a comment in another Lisp
+(list car <function>)
+(g *(rest xs))
+(g *"text")
+(lambda (a **opts) a)
+(list 1 nan)
+(list ')
+(list `)
+(list ,@)

@@ -3160,7 +3160,7 @@ START_TEST(test_panic_programmer_errors)
     ck_assert_panics(&gc, closure, "`(a ,@(no-such-fn))", "undefined variable used as function/macro: `no-such-fn`");
 
     // %eval-string: parse errors panic, and panics inside the evaluated code propagate
-    ck_assert_panics(&gc, closure, "(%eval-string \"(+ 1\")", "%eval-string: parse error");
+    ck_assert_panics(&gc, closure, "(%eval-string \"(+ 1\")", "unclosed `(`: still open at the end of the input");
     ck_assert_panics(&gc, closure, "(%eval-string \"(panic \\\"inner\\\")\")", "inner");
     ck_assert_panics(&gc, closure, "(%eval-string 1)", "%eval-string expects a string argument, but got 1");
 
@@ -4160,10 +4160,9 @@ START_TEST(test_exec_context_isolates_panic_state)
     PanicHandler outer;
     panic_push(&outer, &gc);
     if (setjmp(outer.env) == 0) {
-        // A marker no real location looks like: the task's panic must
-        // format its location into its own context, not over this
-        static const char main_location_before[] = "main context's location";
-        snprintf(main_ctx->panic_location, sizeof main_ctx->panic_location, "%s", main_location_before);
+        // A marker no real position looks like: the task's panic must
+        // record its position in its own context, not over this
+        main_ctx->diagnostic.line = SIZE_MAX;
         ExecContext task;
         exec_context_init(&task);
         ctx_seen.main_limit_before = main_ctx->stack_guard_limit;
@@ -4194,8 +4193,8 @@ START_TEST(test_exec_context_isolates_panic_state)
         ctx_seen.main_status_after = panic_exit_status();
         ctx_seen.main_innermost_after = main_ctx->panic_innermost;
         ctx_seen.main_limit_after = main_ctx->stack_guard_limit;
-        ctx_seen.main_location_kept = panic_location() == main_ctx->panic_location &&
-                                      strcmp(main_ctx->panic_location, main_location_before) == 0;
+        ctx_seen.main_location_kept = panic_diagnostic() == &main_ctx->diagnostic &&
+                                      main_ctx->diagnostic.line == SIZE_MAX;
 
         // and the outer handler still catches the main context's panics
         lyra_panic("to outer");

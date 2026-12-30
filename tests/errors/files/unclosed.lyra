@@ -1,0 +1,5 @@
+(print "never runs")
+(fn sum-checks (xs)
+  (if (empty? xs)
+      0
+      (+ (car xs) (sum-checks (cdr xs)))

@@ -265,11 +265,11 @@ static void check_round_trip(Interp *in, uint64_t seed, int it, Value *v, bool e
     ParseSource src;
     parse_source_init(&src, utstring_body(text), utstring_len(text));
     ParseStatus st;
-    Value *back = parse_next(gc, &src, &st, true);
+    Value *back = parse_next(gc, &src, &st, NULL);
     ck_assert_msg(back != NULL, SEEDMSG ": the printed text does not read: %s", SEEDARGS, shown);
     GC_ROOT(gc, back);
     ParseStatus st2;
-    ck_assert_msg(parse_next(gc, &src, &st2, true) == NULL && st2 == PARSE_EOF,
+    ck_assert_msg(parse_next(gc, &src, &st2, NULL) == NULL && st2 == PARSE_EOF,
                   SEEDMSG ": the printed text is more than one form: %s", SEEDARGS, shown);
     if (evaluable) {
         back = eval_top_level(gc, in->global, back);
@@ -434,7 +434,7 @@ static void check_unreadable(GC *gc, uint64_t seed, int it, Value *v) {
     ParseSource src;
     parse_source_init(&src, utstring_body(text), utstring_len(text));
     ParseStatus st;
-    Value *back = parse_next(gc, &src, &st, true);
+    Value *back = parse_next(gc, &src, &st, NULL);
     ck_assert_msg(back == NULL && st == PARSE_ERROR,
                   SEEDMSG ": text with an unreadable value read with status %d: %s", SEEDARGS, (int)st, shown);
     tally_unreadable++;

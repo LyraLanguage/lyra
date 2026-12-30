@@ -460,7 +460,7 @@ static Value *read_module_file(GC *gc, Value *path, const char *library) {
 }
 
 // Every form in `source` (a string named `path`), in order. Panics on a
-// parse error, after the parser has printed it. Running out of stack while
+// syntax error, at its position in the file. Running out of stack while
 // parsing is the file's fault only if it nests deeply (parse_text_too_deep);
 // otherwise the caller was already deep, and it is a stack overflow (#316).
 static Value *read_module_forms(GC *gc, Value *source, Value *path) {
@@ -474,16 +474,10 @@ static Value *read_module_forms(GC *gc, Value *source, Value *path) {
     GC_ROOT(gc, forms);
     for (;;) {
         ParseStatus status;
-        Value *form = parse_next(gc, &src, &status, false);
+        Value *form = parse_next(gc, &src, &status, panic_diagnostic());
         if (status == PARSE_EOF) break;
-        if (status == PARSE_TOO_DEEP) {
-            if (!parse_text_too_deep(&src)) stack_guard_overflow();
-            lyra_panic("import: could not parse \"%s\": nesting too deep (depth %zu at line %zu)",
-                       string_body(path), src.too_deep_depth, src.too_deep_line);
-        }
-        if (status != PARSE_OK) {
-            lyra_panic("import: could not parse \"%s\"", string_body(path));
-        }
+        if (status == PARSE_TOO_DEEP && !parse_text_too_deep(&src)) stack_guard_overflow();
+        if (status != PARSE_OK) lyra_panic_unreadable("imported");
         forms = gc_alloc_cons_value(gc, form, forms);
     }
     forms = list_reverse(gc, forms);

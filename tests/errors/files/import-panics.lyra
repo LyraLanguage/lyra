@@ -1,0 +1,2 @@
+(import "mod/panics.lyra" (area))
+(print (area 3 "two"))
