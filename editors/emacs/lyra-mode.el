@@ -48,6 +48,7 @@
   (setq-local comment-start "# "
               comment-start-skip "#+ *"
               comment-add 0
+              indent-tabs-mode nil
               lisp-indent-function #'lyra-indent-function
               indent-line-function #'lyra-indent-line
               indent-region-function nil
@@ -70,6 +71,8 @@
 (defun lyra-send-region (start end)
   "Send the region from START to END to the REPL."
   (interactive "r")
+  (unless (get-buffer-process "*lyra*")
+    (user-error "No Lyra REPL is running: start one with M-x run-lyra"))
   (comint-send-string "*lyra*" (concat (string-trim (buffer-substring-no-properties start end)) "\n")))
 
 (defun lyra-send-defun ()

@@ -88,7 +88,7 @@
 		</dict>
 		<dict>
 			<key>match</key>
-			<string>(?&lt;=\()(define|define-macro|fn)[ \t]+((?!\*[^ \t\n\x0B\f\r()"#;]|@"|[',`])[^ \t\n\x0B\f\r()"#;]+)</string>
+			<string>(?&lt;=\()(define|define-macro|fn)[ \t]+((?!\*(?:[^ \t\n\x0B\f\r()"#;]|[("])|nan(?=[ \t\n\x0B\f\r()"#;]|$)|@"|[',`])[^ \t\n\x0B\f\r()"#;]+)</string>
 			<key>captures</key>
 			<dict>
 				<key>1</key>

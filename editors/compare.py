@@ -176,6 +176,8 @@ def reader_tokens(lyra, texts):
 # One of each thing the grammar has a rule for, and the ways each can go wrong
 CASES = [
     "(define x 1)", "(define (f) 1)", "(define-macro m (lambda (x) x))", "(fn f (x) x)", "(fn (x) x)",
+    "(define nan 1)", "(define *(a) 1)", "(fn *(a) 1)", '(define *"a" 1)', "(define-macro **x 1)", "(define * 1)",
+    "(define nanx 1)",
     "(define true 1)", "(define 5 1)", "(define *x 1)", '(define @"a b" 1)', "(define ,x 1)",
     "(*(f))", '(*"s")', "(* (f) 2)", "(* 2 3)", "(f *xs)", "(f *,x)", "*true", "a*b", "a*", "*", "**x", "** x",
     "true false nil inf -inf missing", "True -nil +inf -nan", "nan", "(nan)", "banana nan? annan",

@@ -37,7 +37,7 @@ Comments, strings, numbers, literals, quotes and spreads, text the reader would 
 Where they differ from the reader:
 - An integer too large for 64 bits, and a NUL inside `@"..."`, aren't shown as errors.
 - Parentheses that don't balance, and a quote with nothing after it, aren't marked.
-- Emacs colours `@"..."` as a string, shows a bad or unclosed string as an ordinary one, and can be misled by a `'`, `` ` ``, `,` or `\` in the middle of a name.
+- Emacs colours `@"..."` as a string, shows a string with a bad escape as an ordinary one, colours everything after an unclosed string as string up to the next quote, and can be misled by a `'`, `` ` ``, `,` or `\` in the middle of a name.
 - Emacs doesn't colour a number or a literal written straight after `*` or `,@`.
 - Vim's indentation counts parentheses inside `#` comments, so an unbalanced one there can shift the lines after it.
 - In Vim and Emacs, a lone CR inside a file with other line endings doesn't end a comment.

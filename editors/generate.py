@@ -86,8 +86,9 @@ def grammar(names):
     escapes = {"patterns": [scoped("constant.character.escape", r'\\[ntr\\"0]'),
                             scoped("invalid.illegal.escape", r"\\.")]}
     definers = alternatives(present(DEFINERS, names))
-    # Not a name: a spread, `@"..."`, or a quoted or unquoted form
-    defined = rf"""(?!\*{SYM}|@"|[',`])[^{DELIMITERS}]+"""
+    # Not a name: what the reader refuses (`*(`, `*"`, `**`, `nan`), a spread,
+    # `@"..."`, or a quoted or unquoted form. The rules below then colour it.
+    defined = rf"""(?!\*(?:{SYM}|[("])|nan{END}|@"|[',`])[^{DELIMITERS}]+"""
     patterns = [
         scoped("comment.line.documentation", r"##.*$"),
         scoped("comment.line.number-sign", r"#.*$"),
@@ -311,6 +312,7 @@ def emacs_files(names):
   (setq-local comment-start "# "
               comment-start-skip "#+ *"
               comment-add 0
+              indent-tabs-mode nil
               lisp-indent-function #'lyra-indent-function
               indent-line-function #'lyra-indent-line
               indent-region-function nil
@@ -333,6 +335,8 @@ def emacs_files(names):
 (defun lyra-send-region (start end)
   "Send the region from START to END to the REPL."
   (interactive "r")
+  (unless (get-buffer-process "*lyra*")
+    (user-error "No Lyra REPL is running: start one with M-x run-lyra"))
   (comint-send-string "*lyra*" (concat (string-trim (buffer-substring-no-properties start end)) "\\n")))
 
 (defun lyra-send-defun ()

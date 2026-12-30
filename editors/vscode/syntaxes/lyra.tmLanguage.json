@@ -55,7 +55,7 @@
       }
     },
     {
-      "match": "(?<=\\()(define|define-macro|fn)[ \\t]+((?!\\*[^ \\t\\n\\x0B\\f\\r()\"#;]|@\"|[',`])[^ \\t\\n\\x0B\\f\\r()\"#;]+)",
+      "match": "(?<=\\()(define|define-macro|fn)[ \\t]+((?!\\*(?:[^ \\t\\n\\x0B\\f\\r()\"#;]|[(\"])|nan(?=[ \\t\\n\\x0B\\f\\r()\"#;]|$)|@\"|[',`])[^ \\t\\n\\x0B\\f\\r()\"#;]+)",
       "captures": {
         "1": {
           "name": "keyword.control.lyra"
