@@ -37,6 +37,7 @@
 // code turns that into a panic with lyra_panic_unreadable.
 
 #include <setjmp.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include "types/value.h"
 #include "panic/exec_context.h"  // PANIC_DEFAULT_STATUS; the panic state lives there
@@ -94,6 +95,10 @@ LYRA_NORETURN void lyra_panic_bytes(int status, const char *bytes, size_t length
 // "imported at app.lyra:1:1"), followed by that form's expansions; NULL if
 // nothing is being evaluated.
 LYRA_NORETURN void lyra_panic_unreadable(const char *verb);
+
+// Whether the code at `at` was written inside the form at `form`, or as that
+// form. false if the form's text isn't kept (types/srcpos.h). For choosing a panic's position: it reads the form again.
+bool is_inside_form(SrcLoc at, SrcLoc form);
 
 // Flush stdout and stderr, then end the process with `status`. The one way
 // Lyra ends the process on purpose: `(exit)`, a panic with no handler, and the

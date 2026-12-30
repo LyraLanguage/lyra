@@ -101,6 +101,19 @@ static const Range WIDE[] = {
     {0x20000, 0x323AF},
 };
 
+// Characters that take part in sequences whose width varies (char_width.h).
+static const Range VARIES[] = {
+    {0x0900, 0x0DFF},    // Indic scripts: vowel signs and conjuncts
+    {0x0E33, 0x0E33}, {0x0EB3, 0x0EB3},  // Thai and Lao AM
+    {0x1000, 0x109F}, {0x1780, 0x17DF},  // Myanmar, Khmer
+    {0x1900, 0x1CFF},    // Limbu to Vedic
+    {0x200D, 0x200D}, {0x20E3, 0x20E3},  // the joiner, the keycap
+    {0xA800, 0xA95F}, {0xA980, 0xAADF}, {0xAAE0, 0xAAFF}, {0xABC0, 0xABFF},  // Indic, Javanese, Cham, Meetei
+    {0xFE0E, 0xFE0F},    // text or emoji style
+    {0x11000, 0x11FFF},  // more Indic scripts
+    {0x1F1E6, 0x1F1FF}, {0x1F3FB, 0x1F3FF}, {0xE0020, 0xE007F},  // flags, skin tones, tags
+};
+
 #define IN_TABLE(table, c) in_table((table), sizeof(table) / sizeof((table)[0]), (c))
 
 static bool in_table(const Range *table, size_t count, uint32_t c) {
@@ -120,6 +133,7 @@ static bool in_table(const Range *table, size_t count, uint32_t c) {
 
 int char_width(uint32_t c) {
     if (c < 0x300) return 1;
+    if (IN_TABLE(VARIES, c)) return CHAR_WIDTH_VARIES;
     return IN_TABLE(ZERO_WIDTH, c) ? 0 : IN_TABLE(WIDE, c) ? 2 : 1;
 }
 

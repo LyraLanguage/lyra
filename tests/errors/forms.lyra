@@ -52,6 +52,8 @@
 (forever)
 (define-macro built-by-hand (lambda () (list 'undefined-function 1)))
 (built-by-hand)
+(define-macro thread (lambda (x f) `(,f ,x)))
+(thread 5 undefined-argument)
 (define-macro broken (lambda (x) (car x)))
 (broken 5)
 (fn)

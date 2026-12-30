@@ -92,6 +92,39 @@ START_TEST(test_display_columns)
 }
 END_TEST
 
+// Where terminals disagree on the width of what comes before the end of the
+// spot, the line is shown and nothing is underlined.
+START_TEST(test_widths_that_vary)
+{
+    static const char *const sequences[] = {
+        "\xE2\x9A\xA0\xEF\xB8\x8F",                                          // a warning sign, emoji style
+        "\xF0\x9F\x91\x8D\xF0\x9F\x8F\xBD",                                  // a thumb with a skin tone
+        "\xF0\x9F\x91\xA8\xE2\x80\x8D\xF0\x9F\x91\xA9",                      // two people joined
+        "1\xEF\xB8\x8F\xE2\x83\xA3", "1\xE2\x83\xA3",                       // keycaps
+        "\xF0\x9F\x87\xB3\xF0\x9F\x87\xB1",                                  // a flag
+        "\xF0\x9F\x8F\xB4\xF3\xA0\x81\xA7\xF3\xA0\x81\xBF",                  // a flag made with tags
+        "\xE0\xA4\x95\xE0\xA4\xBF", "\xE0\xA4\x95\xE0\xA5\x8D\xE0\xA4\xB7",  // Devanagari syllables
+    };
+    for (size_t i = 0; i < sizeof sequences / sizeof sequences[0]; i++) {
+        char text[64], expected[80];
+        size_t n = strlen(sequences[i]);
+        snprintf(text, sizeof text, "(f \"%s\" x)", sequences[i]);
+        for (size_t spot = 4; spot <= n + 7; spot += n + 3) {  // the string, then x
+            static Diagnostic d;
+            diagnostic_reset(&d, DIAGNOSTIC_PANIC);
+            d.line = 1;
+            d.column = spot;
+            diagnostic_set_excerpt(&d, text, strlen(text), 1, spot == 4 ? n + 2 : 1);
+            ck_assert_str_eq(d.excerpt, text);
+            ck_assert_msg(d.underline_width == 0, "sequence %zu, column %zu", i, spot);
+        }
+        // After the spot it doesn't matter
+        snprintf(expected, sizeof expected, "%s\n ^", text);
+        ck_excerpt(text, 1, 2, 1, expected);
+    }
+}
+END_TEST
+
 // What would move the cursor or reorder the line is shown as U+FFFD.
 START_TEST(test_unprintable_characters)
 {
@@ -189,7 +222,8 @@ START_TEST(test_char_width)
     ck_assert_int_eq(char_width('a'), 1);
     ck_assert_int_eq(char_width(0xE9), 1);
     ck_assert_int_eq(char_width(0x301), 0);
-    ck_assert_int_eq(char_width(0x200D), 0);
+    ck_assert_int_eq(char_width(0x200D), CHAR_WIDTH_VARIES);
+    ck_assert_int_eq(char_width(0x200B), 0);
     ck_assert_int_eq(char_width(0x65E5), 2);
     ck_assert_int_eq(char_width(0x1F600), 2);
     ck_assert_int_eq(char_width(0x10FFFF), 1);
@@ -237,8 +271,7 @@ static uint32_t rng_below(uint32_t n) {
 }
 
 // Whatever the parser reads as a form, reader_form_span finds the same end of.
-START_TEST(test_form_span_agrees_with_the_parser)
-{
+static void check_form_spans(int texts) {
     static const char *const pieces[] = {
         "(", "(", "(", ")", ")", ")", " ", " ", "\n", "\r\n", "\r", "\t", "'", "`", ",", ",@", "*", "* ", "a", "-",
         "12", "1.5", "\"s\"", "\"a b\\\"c)\"", "\"\\\\\"", "@\"x y\"", "@x", "# c )\n", "a#b\n", "<", "\xC3\xA9", "nil",
@@ -246,7 +279,7 @@ START_TEST(test_form_span_agrees_with_the_parser)
     GC gc;
     gc_init(&gc);
     int forms = 0;
-    for (int i = 0; i < 20000; i++) {
+    for (int i = 0; i < texts; i++) {
         char text[256];
         size_t length = 0;
         for (uint32_t n = 1 + rng_below(24); n > 0; n--) {
@@ -272,8 +305,19 @@ START_TEST(test_form_span_agrees_with_the_parser)
         }
         if (i % 1000 == 0) gc_collect(&gc, NULL);
     }
-    ck_assert_int_gt(forms, 5000);
+    ck_assert_int_gt(forms, texts / 4);
     gc_free_all(&gc);
+}
+
+START_TEST(test_form_span_agrees_with_the_parser)
+{
+    check_form_spans(2000);
+}
+END_TEST
+
+START_TEST(test_form_span_agrees_with_the_parser_heavy)
+{
+    check_form_spans(200000);
 }
 END_TEST
 
@@ -306,7 +350,7 @@ START_TEST(test_source_texts)
 END_TEST
 
 // Runs last in its own TCase: it fills the table for the whole process. A name
-// whose id is known keeps it; positions then just have no line to show.
+// that is new then still gets an id; its positions just have no line to show.
 START_TEST(test_full_source_table)
 {
     uint16_t bare = srcpos_source_id("full.lyra");
@@ -319,8 +363,16 @@ START_TEST(test_full_source_table)
         if (last == bare) break;
     }
     ck_assert_uint_eq(last, bare);
-    ck_assert_uint_eq(srcpos_source_id("another.lyra"), 0);
-    ck_assert_uint_eq(srcpos_add_source("another.lyra", "x", 1, 1), 0);
+    uint16_t late = srcpos_add_source("late.lyra", "x", 1, 1);
+    size_t length, first_line;
+    ck_assert_str_eq(srcpos_source_name(late), "late.lyra");
+    ck_assert_ptr_null(srcpos_source_text(late, &length, &first_line));
+    // Until there are too many names as well
+    for (int i = 0; late != 0 && i <= UINT16_MAX; i++) {
+        snprintf(text, sizeof text, "%d.lyra", i);
+        late = srcpos_source_id(text);
+    }
+    ck_assert_uint_eq(late, 0);
     ck_assert_str_eq(srcpos_source_name(bare), "full.lyra");
 }
 END_TEST
@@ -332,6 +384,7 @@ static Suite *excerpt_suite(void) {
     tcase_add_test(tc, test_line_endings);
     tcase_add_test(tc, test_position_outside_the_text);
     tcase_add_test(tc, test_display_columns);
+    tcase_add_test(tc, test_widths_that_vary);
     tcase_add_test(tc, test_unprintable_characters);
     tcase_add_test(tc, test_long_lines_are_cut_around_the_spot);
     tcase_add_test(tc, test_long_lines_of_other_widths);
@@ -342,6 +395,12 @@ static Suite *excerpt_suite(void) {
     tcase_add_test(tc_span, test_form_span);
     tcase_add_test(tc_span, test_form_span_agrees_with_the_parser);
     suite_add_tcase(s, tc_span);
+
+    TCase *tc_span_heavy = tcase_create("FormSpanHeavy");
+    tcase_set_tags(tc_span_heavy, TEST_TIER_HEAVY);
+    tcase_set_timeout(tc_span_heavy, 900);
+    tcase_add_test(tc_span_heavy, test_form_span_agrees_with_the_parser_heavy);
+    suite_add_tcase(s, tc_span_heavy);
 
     TCase *tc_texts = tcase_create("SourceTexts");
     tcase_add_test(tc_texts, test_source_texts);

@@ -104,7 +104,8 @@ uint16_t srcpos_source_id(const char *name);
 // far, and by then the file may have changed. So use it for text the user wrote
 // or named, not for strings the program makes. Adding the same text under the
 // same name again gives the same id, and other text a new one, so positions
-// already given out keep their line. With the table full, the id without a text.
+// already given out keep their line. Once the table is nearly full, the id
+// without a text.
 uint16_t srcpos_add_source(const char *name, const char *text, size_t length, size_t first_line);
 
 // The name of source `id`, or "<string>" for 0 or an unknown id.

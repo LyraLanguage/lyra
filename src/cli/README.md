@@ -20,7 +20,7 @@
 - Line editing is **replxx** (libedit has no MSVC port).
 - **Multi-line entries** (#105): lines accumulate (joined with `\n`) until the entry parses. `classify_entry` parses the text first, leaving a syntax error in `panic_diagnostic()`: `PARSE_INCOMPLETE` reads another line at a `... ` prompt indented by `parse_open_depth`; any other error is reported at once and the entry is dropped. A complete entry's forms are evaluated in order; a panic abandons the rest.
 - Ctrl-C clears the entry; Ctrl-D mid-entry reports the unclosed form, then exits as at the end of a file. History gets one item per finished entry.
-- Piped stdin takes the same loop, but replxx prints no prompts without a TTY, so `cli_process_test` can't cover the `...` prompt or Ctrl-C.
+- Piped stdin takes the same loop, but replxx prints no prompts without a TTY, so `cli_process_test` can't cover the prompt. `tests/repl_prompt_test.py` types at one through a pseudo-terminal, on Linux and macOS.
 
 ## Tests
 tests/test_cli.c covers `cli_parse` and `(command-line-args)`. tests/cli_process_test.cmake runs the real executable: output, exit statuses, `--`, `-c`, REPL input via stdin, UTF-8 arguments, parse diagnostics with positions, stack overflow, `lyra doc`, and that `docs/reference/` is up to date. The exact text of every error is in tests/errors (../panic/README.md, "Diagnostics").

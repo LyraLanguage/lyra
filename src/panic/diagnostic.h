@@ -80,7 +80,7 @@ typedef struct Diagnostic {
     size_t line, column;
     size_t end_line, end_column;  // just past the end; end_line 0 if unknown
     // The line it is on, as it is shown, "" if the text isn't known, and the
-    // columns of it to underline (diagnostic_set_excerpt)
+    // columns of it to underline, none if the width is 0 (diagnostic_set_excerpt)
     char excerpt[DIAGNOSTIC_EXCERPT_MAX];
     size_t underline_start, underline_width;
     char hint[DIAGNOSTIC_HINT_MAX];  // what to do about it, "" if none
@@ -104,7 +104,8 @@ void diagnostic_set_hint(Diagnostic *d, const char *fmt, ...) LYRA_PRINTF_FORMAT
 // Show the line of `text` that `d` is on, with `underline` bytes of it
 // underlined from its column on: at least one column, and never past the end of
 // the line. The first line of `text` has the number `first_line`. Without
-// indentation, with what a terminal can't print as U+FFFD, and cut around the
+// indentation, with nothing underlined if where the spot is depends on the
+// terminal (types/char_width.h), with what a terminal can't print as U+FFFD, and cut around the
 // spot if it is long. No excerpt if the position isn't in `text`.
 void diagnostic_set_excerpt(Diagnostic *d, const char *text, size_t length, size_t first_line, size_t underline);
 
@@ -113,13 +114,13 @@ void diagnostic_set_excerpt(Diagnostic *d, const char *text, size_t length, size
 // as the reader's do (reader/parser.h).
 bool source_find(const char *text, size_t length, size_t first_line, size_t line, size_t column, size_t *offset);
 
-// Notes past DIAGNOSTIC_NOTES_MAX, or whose text doesn't fit, are dropped.
-void diagnostic_add_note(Diagnostic *d, SrcLoc at, const char *fmt, ...) LYRA_PRINTF_FORMAT(3, 4);
+// false, and no note, past DIAGNOSTIC_NOTES_MAX or if its text doesn't fit.
+bool diagnostic_add_note(Diagnostic *d, SrcLoc at, const char *fmt, ...) LYRA_PRINTF_FORMAT(3, 4);
 const char *diagnostic_note_text(const Diagnostic *d, size_t i);
 
 // One note "<verb> `m` at <call site>" for macro expansion `id`, then "in
-// expansion of" for each expansion around it. After 32 notes the rest are
-// counted: "... and N more expansions", or "at least N" if the chain was cut
+// expansion of" for each expansion around it. After 32 notes, or when no more
+// fit, the rest are counted: "... and N more expansions", or "at least N" if the chain was cut
 // at SRCPOS_EXPANSION_DEPTH_MAX. Nothing for id 0.
 void diagnostic_add_expansions(Diagnostic *d, uint32_t id, const char *verb);
 

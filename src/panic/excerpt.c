@@ -46,6 +46,7 @@ typedef struct Glyph {
     size_t size;        // how many bytes that is
     size_t source;      // how many bytes of the line it stands for
     int width;          // columns
+    bool varies;        // not in every terminal (char_width.h), and `width` is a guess
 } Glyph;
 
 // Characters that would move the cursor, or reorder the rest of the line (the
@@ -58,10 +59,12 @@ static bool is_unprintable(uint32_t c) {
 static Glyph next_glyph(const char *bytes, size_t length) {
     uint32_t c;
     size_t size = utf8_decode(bytes, length, &c);
-    if (size == 0) return (Glyph){"\xEF\xBF\xBD", 3, 1, 1};  // not UTF-8
-    if (c == '\t') return (Glyph){" ", 1, 1, 1};
-    if (is_unprintable(c)) return (Glyph){"\xEF\xBF\xBD", 3, size, 1};
-    return (Glyph){bytes, size, size, char_width(c)};
+    if (size == 0) return (Glyph){"\xEF\xBF\xBD", 3, 1, 1, false};  // not UTF-8
+    if (c == '\t') return (Glyph){" ", 1, 1, 1, false};
+    if (is_unprintable(c)) return (Glyph){"\xEF\xBF\xBD", 3, size, 1, false};
+    int width = char_width(c);
+    bool varies = width == CHAR_WIDTH_VARIES;
+    return (Glyph){bytes, size, size, varies ? 1 : width, varies};
 }
 
 void diagnostic_set_excerpt(Diagnostic *d, const char *text, size_t length, size_t first_line, size_t underline) {
@@ -79,12 +82,16 @@ void diagnostic_set_excerpt(Diagnostic *d, const char *text, size_t length, size
 
     // The columns where the spot starts and ends, and where the line does
     size_t from = 0, to = 0, columns = 0;
+    bool known = true;  // whether every terminal has them in the same place
     for (size_t i = indent; i < size;) {
         if (i <= spot) from = columns;
         Glyph g = next_glyph(line + i, size - i);
         columns += (size_t)g.width;
         i += g.source;
-        if (i <= spot_end) to = columns;
+        if (i <= spot_end) {
+            to = columns;
+            if (g.varies) known = false;
+        }
     }
     if (spot == size) from = columns;
     if (to <= from) to = from + 1;
@@ -139,5 +146,5 @@ void diagnostic_set_excerpt(Diagnostic *d, const char *text, size_t length, size
     }
     out[used] = '\0';
     d->underline_start = dots + from - (left > 0 ? shown_left : 0);
-    d->underline_width = to - from;
+    d->underline_width = known ? to - from : 0;
 }

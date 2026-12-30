@@ -7,9 +7,15 @@
 #include <stddef.h>
 #include <stdint.h>
 
-// The columns the character `c` takes up: 0 (a combining mark or joiner), 1 or
-// 2 (most CJK characters and emoji). A sequence that a terminal may join into
-// one picture still counts as its parts.
+// char_width's answer when terminals don't agree. Some add up the code points
+// and some measure the character they make together: an emoji with a variation
+// selector, a skin tone or a joiner, a keycap, a flag, or a syllable of an Indic
+// or a similar script.
+#define CHAR_WIDTH_VARIES (-1)
+
+// The columns the character `c` takes up: 0 (a combining mark), 1, 2 (most CJK
+// characters and emoji), or CHAR_WIDTH_VARIES for one that may join or change
+// the characters next to it.
 int char_width(uint32_t c);
 
 // Decode the UTF-8 character at the start of `bytes` (`length` >= 1 of them)
