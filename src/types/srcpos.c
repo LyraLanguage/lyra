@@ -78,9 +78,13 @@ static Source *source_record(uint16_t id) {
     return id != 0 && id < sources_count ? &sources[id] : NULL;
 }
 
+// Ids only a source without a text can get, so that a program that has read
+// very many texts can still name the files it imports after that.
+#define SOURCES_KEPT_FOR_NAMES 1024
+
 // Returns 0 if the table is full: ids must fit GCObject.source (16 bits).
 static uint16_t new_source(Source source) {
-    if (sources_count > UINT16_MAX) return 0;
+    if (sources_count > UINT16_MAX - (source.text != NULL ? SOURCES_KEPT_FOR_NAMES : 0)) return 0;
     if (sources_count >= sources_capacity) {
         size_t capacity = sources_capacity ? sources_capacity * 2 : 64;
         sources = checked_alloc(realloc(sources, capacity * sizeof *sources));

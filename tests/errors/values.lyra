@@ -46,3 +46,4 @@
 (contains 5 1)
 (union)
 (union (set 1) 5)
+(print "❤️" (car 5))

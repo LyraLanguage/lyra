@@ -155,18 +155,21 @@
     (built-by-hand)
     ^^^^^^^^^^^^^^^
   in expansion of `built-by-hand` at <stdin>:54:1
-<stdin>:55:34: panic: car expects a list, but got 5
+<stdin>:56:11: panic: undefined variable used as function/macro: `undefined-argument`
+    (thread 5 undefined-argument)
+              ^^^^^^^^^^^^^^^^^^
+<stdin>:57:34: panic: car expects a list, but got 5
     (define-macro broken (lambda (x) (car x)))
                                      ^^^^^^^
-  while expanding `broken` at <stdin>:56:1
-<stdin>:57:1: panic: wrong number of arguments: expected at least 2, but got 0
+  while expanding `broken` at <stdin>:58:1
+<stdin>:59:1: panic: wrong number of arguments: expected at least 2, but got 0
     (fn)
     ^^^^
-  while expanding `fn` at <stdin>:57:1
-<stdin>:58:1: panic: wrong number of arguments: expected at least 2, but got 1
+  while expanding `fn` at <stdin>:59:1
+<stdin>:60:1: panic: wrong number of arguments: expected at least 2, but got 1
     (fn f)
     ^^^^^^
-  while expanding `fn` at <stdin>:58:1
+  while expanding `fn` at <stdin>:60:1
 
 ==== lyra < functions.lyra (exit status 0)
 <stdin>:2:1: panic: undefined variable: `undefined-name`
@@ -606,6 +609,8 @@
 <stdin>:48:1: panic: union expects a set, but got 5
     (union (set 1) 5)
     ^^^^^^^^^^^^^^^^^
+<stdin>:49:17: panic: car expects a list, but got 5
+    (print "❤️" (car 5))
 
 ==== lyra defined-twice.lyra (exit status 1)
 defined-twice.lyra:2:5: panic: `helper` is defined twice at the top level (first at defined-twice.lyra:1:5); only the REPL allows redefinition

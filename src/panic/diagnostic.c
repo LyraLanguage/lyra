@@ -114,9 +114,12 @@ void diagnostic_report(const Diagnostic *d) {
     fwrite(d->message, 1, d->message_length, stderr);
     fputc('\n', stderr);
     if (d->excerpt[0] != '\0') {
-        fprintf(stderr, "    %s\n    %*s", d->excerpt, (int)d->underline_start, "");
-        for (size_t i = 0; i < d->underline_width; i++) fputc('^', stderr);
-        fputc('\n', stderr);
+        fprintf(stderr, "    %s\n", d->excerpt);
+        if (d->underline_width > 0) {
+            fprintf(stderr, "    %*s", (int)d->underline_start, "");
+            for (size_t i = 0; i < d->underline_width; i++) fputc('^', stderr);
+            fputc('\n', stderr);
+        }
     }
     for (size_t i = 0; i < d->note_count; i++) {
         fprintf(stderr, "  %s", diagnostic_note_text(d, i));
