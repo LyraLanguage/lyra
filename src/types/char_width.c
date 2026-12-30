@@ -101,16 +101,26 @@ static const Range WIDE[] = {
     {0x20000, 0x323AF},
 };
 
-// Characters that take part in sequences whose width varies (char_width.h).
+// Characters that take part in sequences whose width varies (char_width.h). By
+// Unicode 16.0, every character that joins the one before it (category Mc, and
+// the others with the property Grapheme_Extend) or after it is here or in
+// ZERO_WIDTH, and whole blocks of the scripts whose letters join.
 static const Range VARIES[] = {
+    {0x0600, 0x0605}, {0x06DD, 0x06DD}, {0x070F, 0x070F}, {0x0890, 0x0891}, {0x08E2, 0x08E2},  // Arabic, Syriac
     {0x0900, 0x0DFF},    // Indic scripts: vowel signs and conjuncts
     {0x0E33, 0x0E33}, {0x0EB3, 0x0EB3},  // Thai and Lao AM
-    {0x1000, 0x109F}, {0x1780, 0x17DF},  // Myanmar, Khmer
+    {0x0F3E, 0x0F3F}, {0x0F7F, 0x0F7F},  // Tibetan
+    {0x1000, 0x109F}, {0x1715, 0x1715}, {0x1734, 0x1734}, {0x1780, 0x17DF},  // Myanmar, Philippine scripts, Khmer
     {0x1900, 0x1CFF},    // Limbu to Vedic
     {0x200D, 0x200D}, {0x20E3, 0x20E3},  // the joiner, the keycap
+    {0x302E, 0x302F},    // Hangul tone marks
     {0xA800, 0xA95F}, {0xA980, 0xAADF}, {0xAAE0, 0xAAFF}, {0xABC0, 0xABFF},  // Indic, Javanese, Cham, Meetei
+    {0xD7B0, 0xD7FB},    // old Hangul vowels and finals
     {0xFE0E, 0xFE0F},    // text or emoji style
+    {0xFF9E, 0xFF9F},    // half-width Japanese voicing marks
     {0x11000, 0x11FFF},  // more Indic scripts
+    {0x1612A, 0x1612C}, {0x16F51, 0x16F87}, {0x16FF0, 0x16FF1},  // Gurung Khema, Miao, Vietnamese
+    {0x1D165, 0x1D166}, {0x1D16D, 0x1D172},  // musical notes
     {0x1F1E6, 0x1F1FF}, {0x1F3FB, 0x1F3FF}, {0xE0020, 0xE007F},  // flags, skin tones, tags
 };
 
