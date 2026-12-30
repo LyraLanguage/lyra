@@ -552,7 +552,7 @@ static void add_param_names(GC *gc, Value *params, Value **names) {
 }
 
 // Push onto `*names` the names the `match` pattern `pattern` binds, as
-// intrinsics.c's walk_pattern_names reads it: value patterns (`,expr`) and
+// intrinsics_forms.c's walk_pattern_names reads it: value patterns (`,expr`) and
 // quoted literals bind nothing.
 static void add_pattern_names(GC *gc, Value *pattern, Value **names) {
     stack_guard_check();
@@ -1071,7 +1071,7 @@ static Value *run_forms(GC *gc, Closure *closure, Value *forms, bool tail, bool 
         } else {
             if (top_level) resolved = expand_top_level(gc, closure, resolved, &depth);
             if (tail && last) {
-                result = eval_tail(closure, resolved);  // nothing may run after this
+                result = eval_tail(gc, closure, resolved);  // nothing may run after this
             } else {
                 result = eval_s_expr(gc, closure, resolved);
             }

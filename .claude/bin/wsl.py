@@ -59,7 +59,7 @@ def wsl_cmd(*args, user=None, environ=os.environ):
     exe = shutil.which("wsl")
     if not exe:
         raise WslError("wsl.exe not found: WSL isn't installed on this machine. "
-                       "See .claude/README.md, \"Linux checks in WSL\".")
+                       "See .claude/bin/wsl.md.")
     cmd = [exe]
     distro = environ.get("LYRA_WSL_DISTRO")
     if distro:

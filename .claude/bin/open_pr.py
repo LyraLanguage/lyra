@@ -32,11 +32,14 @@ head is the local branch's name. If that branch has no PR, nothing is pushed or
 edited: when its upstream has one, the message names it and says to rerun with
 --pr N (a worktree branch named differently from the PR's needs --pr; git can't
 tell it from `git checkout -b part2 origin/part1`, which must not update part1's PR).
+It prints which PR it is updating.
 Like a new PR it first pushes HEAD (to the PR's head branch, `git push origin
 HEAD:<head>`, never forced) and checks with `git ls-remote` that origin's head is
-local HEAD (--no-push skips both). Without --closes/--refs it keeps the body's
-existing closing-keyword and `Refs #N` lines (all of them); with either, the ones given
-replace them, and the dropped ones are printed. A fork PR is refused. It keeps the
+local HEAD, failing loudly if not: it once reported success with the remote behind,
+#268 (--no-push skips both). Without --closes/--refs it keeps the body's
+existing closing-keyword lines (any GitHub keyword, kept as `Closes`) and `Refs #N`
+lines, all of them; with either, the ones given
+replace them, and the dropped ones are printed. A fork PR is refused (those are Ysanne's alone). It keeps the
 reviewer's summary as it is on GitHub. Questions are only added, never
 overwritten: the GitHub list, including the reviewer's rewordings and
 additions and the coordinator's **Answered:** lines, stays verbatim, and only
@@ -52,7 +55,6 @@ Examples:
     open_pr.py pr.md --model Opus --title t --closes 1 --dry-run   # print body
 
 Needs `gh` (already authenticated as the bot) and git. Stdlib only.
-Usage: open_pr.py FILE [options]   (see --help)
 """
 
 import argparse
@@ -357,7 +359,7 @@ def run(cmd, stdin=None):
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("file", help="Markdown file of '## Section' blocks, or - for stdin")
     ap.add_argument("--model", required=True, help="your model, for the write-up's summary line")
     ap.add_argument("--title", help="PR title (required unless --update)")
@@ -374,10 +376,12 @@ def main():
                          "(repeatable; only with --update; by default existing IDs are never touched)")
     ap.add_argument("--base", default="main")
     ap.add_argument("--draft", action="store_true")
-    ap.add_argument("--label", action="store_true", help="apply the 'tier: <tier>' label")
+    ap.add_argument("--label", action="store_true", help="apply the 'tier: <tier>' label from the proposal; normally leave it off, since the "
+                         "coordinator labels once the reviewer has confirmed the tier")
     ap.add_argument("--board", action="store_true",
                     help=f"add the PR to the decision board, a new PR at Status '{BOARD_STATUS}' "
-                         "(with --update only if not yet on the board) (board.py)")
+                         "(with --update only if not yet on the board, so a 'Needs attention' set later "
+                         "survives; that status is for when it waits on Ysanne) (board.py)")
     ap.add_argument("--board-status", metavar="S", help="Status to set instead (implies --board)")
     ap.add_argument("--lean", metavar="TEXT", help="Lean text for the board item (implies --board)")
     ap.add_argument("--no-push", action="store_true", help="don't push (or verify the push of) the branch first")
