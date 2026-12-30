@@ -4,6 +4,7 @@
 #include "eval/body.h"
 #include "builtins/intrinsics.h"
 #include "types/list.h"
+#include "types/record.h"
 #include "types/symbol.h"
 #include <stdio.h>
 #include <string.h>
@@ -645,6 +646,9 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
             case INTRINSIC_FUNCTION:
             case INTRINSIC_MACRO:
                 result = target->data.as_intrinsic(gc, closure, args);
+                break;
+            case CONSTRUCTOR:
+                result = make_record(gc, target->data.as_constructor, args);
                 break;
             default:
                 lyra_panic("internal error: unknown callable type %d", target->type);

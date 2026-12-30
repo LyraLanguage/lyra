@@ -2,6 +2,7 @@
 
 #include "types/value.h"
 #include "gc/gc.h"
+#include "types/record.h"
 #include <stdbool.h>
 #include <stddef.h>
 
@@ -69,7 +70,9 @@ void module_note_definition(GC *gc, Closure *defs, Value *name);
 // UNINITIALIZED (eval/closure.h) in `defs`, its top level, unless `defs`
 // binds it already. So using one before its definition has run is an error,
 // not a read of the prelude's binding. Visibly: by a `define`,
-// `define-macro`, `fn` or `import`, or one in a top-level `begin`. What
+// `define-macro`, `type` (its constructors), `fn` or `import`, or one in a
+// top-level `begin`. A `type` form is read then, so a malformed one panics
+// before the file runs. What
 // another macro call defines isn't known until the call is expanded, so
 // whoever expands a top-level form declares it too (module_declare_form),
 // before running it. Both do nothing for a top level that isn't marked: the
@@ -85,6 +88,18 @@ void module_declare_form(GC *gc, Closure *defs, Value *form);
 // the call defines couldn't be known (#400, Q1).
 Value *module_mentions(GC *gc, Closure *defs);
 void module_set_mentions(GC *gc, Closure *defs, Value *names);
+
+// The type that `form`, a `type` form of the file with the top level `defs`, was
+// read as when it was declared, or NULL if it wasn't: `defs` isn't marked.
+RecordType *module_declared_type(GC *gc, Closure *defs, Value *form);
+
+// module_note_definition for a type's name, which is apart from the names of
+// variables: a file can define a type `Point` and a constructor `Point`.
+void module_note_type(GC *gc, Closure *defs, Value *name);
+
+// What identifies the file with the top level `defs`, a string, or NULL for the
+// REPL, `-c` and contexts. A type is identified by it and the type's name.
+Value *module_file_id(GC *gc, Closure *defs);
 
 // How many modules the program root `program` has loaded (for tests).
 size_t module_loaded_count(GC *gc, Closure *program);

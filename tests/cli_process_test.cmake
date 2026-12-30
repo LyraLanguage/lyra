@@ -477,7 +477,7 @@ run("file: imports are relative to the importing file, libraries to lib/ beside 
 file(WRITE "${WORK}/modapp/top.lyra" "(export x)\n(define x 1)\n\n  (print x)\n")
 file(WRITE "${WORK}/modapp/use-top.lyra" "(import \"top.lyra\" (x))\n")
 run("file: a module's non-definition is reported at its position" EXPECT_STATUS 1
-    EXPECT_ERR_CONTAINS "panic: a module may contain only definitions (define, define-macro, fn, export, import) at its top level, but got (print x)
+    EXPECT_ERR_CONTAINS "panic: a module may contain only definitions (define, define-macro, fn, type, export, import) at its top level, but got (print x)
   at modapp/top.lyra:4:3" ARGS modapp/use-top.lyra)
 file(WRITE "${WORK}/modapp/cyc-main.lyra" "(import \"cyc-mod.lyra\" (m))\n")
 file(WRITE "${WORK}/modapp/cyc-mod.lyra" "(import \"cyc-main.lyra\" (z))\n(export m)\n(define m 1)\n")
@@ -517,7 +517,7 @@ run("file: a macro that expands to an expression makes the file a script" EXPECT
     EXPECT_OUT "expression ran" ARGS kinds/macro-script.lyra)
 file(WRITE "${WORK}/kinds/import-script.lyra" "(import \"macro-script.lyra\" (main))\n")
 run("file: importing a script is an error" EXPECT_STATUS 1
-    EXPECT_ERR_CONTAINS "panic: a module may contain only definitions (define, define-macro, fn, export, import) at its top level, but got (print \"expression ran\")" ARGS kinds/import-script.lyra)
+    EXPECT_ERR_CONTAINS "panic: a module may contain only definitions (define, define-macro, fn, type, export, import) at its top level, but got (print \"expression ran\")" ARGS kinds/import-script.lyra)
 file(WRITE "${WORK}/kinds/macro-defs.lyra" "(define-macro defs (lambda (a b) `(begin (define ,a 1) (define ,b 2))))\n(defs p q)\n(fn main () (print (+ p q)))\n")
 run("file: a macro that expands to definitions keeps the file a module" EXPECT_STATUS 0
     EXPECT_OUT "3" ARGS kinds/macro-defs.lyra)

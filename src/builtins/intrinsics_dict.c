@@ -3,6 +3,7 @@
 // they were.
 
 #include "builtins/intrinsics.h"
+#include "builtins/intrinsics_type.h"
 #include "eval/eval.h"
 #include "eval/call.h"
 #include "reader/parser.h"
@@ -65,10 +66,23 @@ static const char *kind_name(Value *v) {
     }
 }
 
+// `bad`, which is `key` or in it, is a value of a type that doesn't derive Hash.
+LYRA_NORETURN static void panic_type_not_hashable(GC *gc, const char *name, const char *role, Value *key, Value *bad) {
+    char hint[DERIVE_HINT_SIZE];
+    record_derive_hint(bad->data.as_record->variant->type, DERIVE_EQ | DERIVE_HASH, hint);
+    const char *type = record_type_name(bad);  // `key` keeps it alive, and `args` keeps `key`
+    if (bad == key) {
+        lyra_panic("%s: a `%s` can't be a %s, since its type doesn't derive `Hash`: %s", name, type, role, hint);
+    }
+    lyra_panic("%s: %s can't be a %s, since it contains a `%s`, whose type doesn't derive `Hash`: %s", name,
+               repr_of(gc, key), role, type, hint);
+}
+
 // The trie hash of `key`, after checking it can be a key at all. `role` is
 // "dict key" or "set member".
 static uint64_t checked_hash(GC *gc, const char *name, const char *role, Value *key) {
     Value *bad = value_unhashable_part(key);
+    if (bad != NULL && bad->type == TYPE_RECORD) panic_type_not_hashable(gc, name, role, key, bad);
     if (bad == key) {
         lyra_panic("%s: a %s must have total equality, but %s is %s", name, role,
                    repr_of(gc, key), kind_name(key));
@@ -146,7 +160,9 @@ Value *intrinsic_get(GC *gc, Closure *closure, Value *args) {
     if (argc != 2 && argc != 3) {
         lyra_panic("get expects a dict, a key and an optional default, but got %d arguments", argc);
     }
-    Value *d = expect_dict(gc, "get", list_index(args, 0));
+    Value *d = list_index(args, 0);
+    if (d->type == TYPE_RECORD) return record_get(gc, d, args);
+    expect_dict(gc, "get", d);
     Value *key = list_index(args, 1);
     Value **entry = champ_lookup(d->data.as_champ, key, checked_hash(gc, "get", "dict key", key));
     if (entry) return entry[1];
@@ -157,9 +173,11 @@ Value *intrinsic_assoc(GC *gc, Closure *closure, Value *args) {
     (void)closure;
     // (assoc dict key value)
     expect_args("assoc", args, 3);
-    Value *d = expect_dict(gc, "assoc", list_index(args, 0));
+    Value *d = list_index(args, 0);
     Value *key = list_index(args, 1);
     Value *value = list_index(args, 2);
+    if (d->type == TYPE_RECORD) return record_assoc(gc, d, key, value);
+    expect_dict(gc, "assoc", d);
     ChampNode *root = d->data.as_champ;
     ChampNode *new_root = champ_insert(gc, root, key, value, checked_hash(gc, "assoc", "dict key", key));
     return new_root == root ? d : make_dict(gc, new_root);

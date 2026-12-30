@@ -5,6 +5,7 @@
 #include "eval/call.h"
 #include "eval/closure.h"
 #include "builtins/intrinsics.h"
+#include "builtins/intrinsics_type.h"
 #include "builtins/module.h"
 #include "panic/panic.h"
 #include "panic/stack_guard.h"
@@ -223,6 +224,10 @@ static FormKind resolve(GC *gc, Closure *closure, Value *form, bool expand, Scan
             kind = FORM_BEGIN;
             break;
         }
+        if (is_special_form(value, &intrinsic_type)) {
+            kind = FORM_TYPE;
+            break;
+        }
         if (!expand || value->type != TYPE_MACRO || value->data.as_macro->type != DERIVED_MACRO || is_local ||
             !is_macro_own_name(value->data.as_macro, head)) {
             break;
@@ -386,6 +391,7 @@ static Value *scan_form(GC *gc, Closure *closure, Scan *scan, Value *form) {
     if (kind == FORM_BEGIN) return scan_forms(gc, closure, scan, resolved, list_tail(resolved));
     if (kind == FORM_EXPRESSION) return resolved;
     if (kind == FORM_DEFINE_MACRO) panic_define_macro_not_top_level(resolved);
+    if (kind == FORM_TYPE) panic_type_not_top_level(resolved);
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, resolved);
 
@@ -649,6 +655,7 @@ typedef enum SyntaxKind {
     SYNTAX_DICT,         // (dict (key value) ...): both halves of each pair
     SYNTAX_DEFINE,       // not at a body's or file's top level: left alone, it panics when it runs
     SYNTAX_DEFINE_MACRO, // not at a top level: an error now (Q2)
+    SYNTAX_TYPE,         // not at a top level: an error now, as a `define-macro` is
     SYNTAX_EXPRESSIONS,  // (if ...), (and ...), (or ...), (begin ...): every argument
     SYNTAX_INERT         // no expressions: (doc name), (import ...), (export ...), or read elsewhere (`quote`'s kin)
 } SyntaxKind;
@@ -667,6 +674,7 @@ static const struct {
     SPECIAL_FORM("dict", intrinsic_dict, SYNTAX_DICT),
     SPECIAL_FORM("define", intrinsic_define, SYNTAX_DEFINE),
     SPECIAL_FORM("define-macro", intrinsic_define_macro, SYNTAX_DEFINE_MACRO),
+    SPECIAL_FORM("type", intrinsic_type, SYNTAX_TYPE),
     SPECIAL_FORM("if", intrinsic_if, SYNTAX_EXPRESSIONS),
     SPECIAL_FORM("and", intrinsic_and, SYNTAX_EXPRESSIONS),
     SPECIAL_FORM("or", intrinsic_or, SYNTAX_EXPRESSIONS),
@@ -879,6 +887,8 @@ static Value *walk_special_form(GC *gc, Closure *closure, Scan *scope, Callable 
             return args != NULL ? walk_from(gc, closure, scope, form, args) : form;
         case SYNTAX_DEFINE_MACRO:
             panic_define_macro_not_top_level(form);
+        case SYNTAX_TYPE:
+            panic_type_not_top_level(form);
         case SYNTAX_INERT:
             // `(doc name)` or `(doc 'name)` uses the name; `export` doesn't
             if (args != NULL && special->data.as_intrinsic == &intrinsic_doc) {
@@ -1055,6 +1065,8 @@ static Value *run_forms(GC *gc, Closure *closure, Value *forms, bool tail, bool 
                 resolved = with_item(gc, resolved, cell, expand_top_level(gc, closure, list_head(cell)));
             }
             result = eval_definition(gc, closure, resolved, kind, top_level);
+        } else if (kind == FORM_TYPE) {
+            result = perform_type(gc, closure, resolved);  // only at a top level: the expander has checked
         } else if (kind == FORM_BEGIN) {
             // A top-level `begin` is split: each form is expanded and run
             // before the next is expanded (#167, Q1)

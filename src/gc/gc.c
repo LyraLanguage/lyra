@@ -5,6 +5,7 @@
 #include <string.h>
 #include "types/list.h"
 #include "types/champ.h"
+#include "types/record.h"
 #include "types/boolean.h"
 #include "builtins/intrinsics.h"
 #include "eval/closure.h"
@@ -149,6 +150,7 @@ static bool value_type_has_pointer(ValueType type) {
 // Allocate a new Value through the GC
 Value *gc_alloc_value(GC *gc, ValueType type, ValueData data) {
     if (type == TYPE_CONS) gc_abort("lyra: GC bug: a list cell owns its Cons, so use gc_alloc_cons_value");
+    if (type == TYPE_RECORD) gc_abort("lyra: GC bug: a record owns its fields, so use gc_alloc_record_value");
     // Every pointer member of ValueData is an object pointer at offset 0, so
     // rooting the union through one of them protects whichever it holds.
     size_t roots = gc_root_depth(gc);
@@ -200,6 +202,27 @@ UT_string *gc_alloc_string(GC *gc) {
 
 ChampNode *gc_alloc_champ_node(GC *gc, size_t nslots) {
     return gc_alloc_block(gc, sizeof(ChampNode) + nslots * sizeof(void *), GC_CHAMP_NODE);
+}
+
+Value *gc_alloc_record_value(GC *gc, Variant *variant) {
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, variant);
+    size_t size = sizeof(Value) + sizeof(Record) + variant->field_count * sizeof(Value *);
+    Value *value = gc_alloc_block(gc, size, GC_RECORD);
+    gc_root_restore(gc, roots);
+    GC_STATS_VALUE_TYPE(TYPE_RECORD);
+    value->type = TYPE_RECORD;
+    value->data.as_record = (Record *)(value + 1);
+    value->data.as_record->variant = variant;
+    return value;
+}
+
+RecordType *gc_alloc_record_type(GC *gc) {
+    return gc_alloc_block(gc, sizeof(RecordType), GC_RECORD_TYPE);
+}
+
+Variant *gc_alloc_variant(GC *gc) {
+    return gc_alloc_block(gc, sizeof(Variant), GC_VARIANT);
 }
 
 // ---- Marking ---------------------------------------------------------------
@@ -315,6 +338,8 @@ static void gc_trace(GC *gc, void *obj, GCObjectType type) {
                 push_value(gc, derived->params);
                 push_value(gc, derived->definition);
                 push_value(gc, derived->locals);
+            } else if (callable->type == CONSTRUCTOR) {
+                push_object(gc, callable->data.as_constructor);
             }
             break;
         }
@@ -324,6 +349,29 @@ static void gc_trace(GC *gc, void *obj, GCObjectType type) {
             size_t children = champ_node_arity(node);
             for (size_t i = 0; i < entry_slots; i++) push_value(gc, node->slots[i]);
             for (size_t i = 0; i < children; i++) push_champ(gc, node->slots[entry_slots + i]);
+            break;
+        }
+        case GC_RECORD: {
+            // Last field first, like a cell's cdr: a recursive type usually
+            // nests there (types/README.md)
+            Record *record = ((Value *)obj)->data.as_record;
+            for (size_t i = record->variant->field_count; i > 0; i--) push_value(gc, record->fields[i - 1]);
+            push_object(gc, record->variant);
+            break;
+        }
+        case GC_RECORD_TYPE: {
+            RecordType *record_type = obj;
+            push_object(gc, record_type->name);
+            push_value(gc, record_type->module);
+            push_value(gc, record_type->form);
+            push_value(gc, record_type->constructors);
+            break;
+        }
+        case GC_VARIANT: {
+            Variant *variant = obj;
+            push_object(gc, variant->type);
+            push_value(gc, variant->name);
+            push_value(gc, variant->field_names);
             break;
         }
         case GC_UTSTRING:

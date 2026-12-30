@@ -4,7 +4,7 @@
 
 [Reference index](index.md)
 
-Persistent (immutable) hash maps and sets: every operation returns a new value and leaves its arguments unchanged. Keys and members must have total equality, so functions and macros (also nested inside a list) are rejected. Floats are fine, since they are never NaN; `0.0` and `-0.0` are the same key, and `1` and `1.0` are different keys.
+Persistent (immutable) hash maps and sets: every operation returns a new value and leaves its arguments unchanged. Keys and members must have total equality, so functions and macros (also nested inside a list) are rejected, and so are values of a type that doesn't derive `Hash` (see [`type`](definitions.md#type)). Floats are fine, since they are never NaN; `0.0` and `-0.0` are the same key, and `1` and `1.0` are different keys.
 
 <a id="dict"></a>
 
@@ -47,7 +47,9 @@ A set of the given members: `(set 'a 'b 'c)`. Duplicates collapse.
 
 The value stored under `key` in dict `d`, or [`missing`](#missing) (or `default`, if given) when absent.
 
-[`missing`](#missing) is distinct from a stored [`nil`](lists.md#nil). Dicts only: use [`contains`](#contains) to test set membership.
+[`missing`](#missing) is distinct from a stored [`nil`](lists.md#nil). Not for sets: use [`contains`](#contains) to test membership.
+
+If `d` is a value of a type defined with [`type`](definitions.md#type), `(get d 'x)` reads its field `x`. A field the value doesn't have panics, and a `default` isn't allowed, since the type says which fields there are.
 
 <a id="assoc"></a>
 
@@ -60,6 +62,8 @@ The value stored under `key` in dict `d`, or [`missing`](#missing) (or `default`
 ```
 
 A copy of dict `d` with `key` bound to `value` (added or replaced).
+
+If `d` is a value of a type defined with [`type`](definitions.md#type), `(assoc d 'x 10)` is a copy with `10` in its field `x`, and panics if it has no such field.
 
 <a id="dissoc"></a>
 
