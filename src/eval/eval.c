@@ -3,6 +3,7 @@
 #include "eval/closure.h"
 #include "eval/body.h"
 #include "builtins/intrinsics.h"
+#include "builtins/module.h"
 #include "types/list.h"
 #include "types/record.h"
 #include "types/symbol.h"
@@ -515,7 +516,8 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
                 Value *value = get_var_binding(closure, expr->data.as_symbol, &is_local);
                 if (value == NULL) {
                     note_symbol_position(expr);
-                    lyra_panic("undefined variable: `%s`", utstring_body(expr->data.as_symbol));
+                    lyra_panic("undefined variable: `%s`%s", utstring_body(expr->data.as_symbol),
+                               module_type_note(gc, closure, expr));
                 }
                 if (value == UNINITIALIZED) {
                     panic_used_before_definition(closure, expr);
@@ -559,8 +561,8 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
                                    "argument, or a rest parameter or pattern",
                                    utstring_body(repr(gc, operand)));
                     }
-                    lyra_panic("undefined variable used as function/macro: `%s`",
-                               utstring_body(head->data.as_symbol));
+                    lyra_panic("undefined variable used as function/macro: `%s`%s", utstring_body(head->data.as_symbol),
+                               module_type_note(gc, closure, head));
                 }
             } else if (head->type == TYPE_CONS) {
                 value = eval_s_expr(gc, closure, head);

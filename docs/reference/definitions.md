@@ -103,7 +103,7 @@ The last clause may be `(deriving ...)`, which asks for any of these:
 
 - `Eq`: [`=`](comparison.md#eq) compares two values by constructor and fields. Without it, [`=`](comparison.md#eq) on two values of the type panics.
 - `Hash`: the values can be dict keys and set members, which panic without it. Needs `Eq`.
-- `Repr`: a value prints as the call that makes it, `(Point 1 2)`. Without it, one prints as `<Point>`, the type's name.
+- `Repr`: a value prints as the call that makes it, `(Point 1 2)`. Without it, one prints as `<Point>`, the type's name. One gap for now: values inside a list print as a quoted list, `(Group '((Point 1 2)))`, and that text evaluates to a list of code, not of points.
 - `Order`: [`<`](comparison.md#lt), [`<=`](comparison.md#lt-eq), [`>`](comparison.md#gt) and [`>=`](comparison.md#gt-eq) compare two values, first by constructor, in the order the type lists them, then by the fields from first to last. Without it, they panic. Needs `Eq`.
 
 Each applies to the fields too: [`=`](comparison.md#eq) on a type that derives `Eq` panics when it gets to a field whose type doesn't.

@@ -258,7 +258,10 @@ static Value *compare_numbers(GC *gc, const char *name, CmpOp op, Value *args) {
             int c = record_order(gc, name, a, b);
             return (op == CMP_LT ? c < 0 : op == CMP_LE ? c <= 0 : op == CMP_GT ? c > 0 : c >= 0) ? TRUE : FALSE;
         }
-        panic_with_reprs(gc, "%s expects two numbers or two strings, but got %s and %s", name, a, b);
+        panic_with_reprs(gc, a->type == TYPE_RECORD || b->type == TYPE_RECORD
+                                 ? "%s expects two numbers, two strings or two values of one type, but got %s and %s"
+                                 : "%s expects two numbers or two strings, but got %s and %s",
+                         name, a, b);
     }
     if (a->type != b->type) {
         panic_with_reprs(gc, "%s cannot compare %s and %s: mixed int and float", name, a, b);

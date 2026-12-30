@@ -97,18 +97,46 @@ static Value *read_fields(GC *gc, Value *clause) {
     return list_reverse(gc, names);
 }
 
+// The Derive flag that `name` stands for in a `deriving` clause, or 0.
+static unsigned derive_flag(Value *name) {
+    static const Derive all[] = {DERIVE_EQ, DERIVE_HASH, DERIVE_REPR, DERIVE_ORDER};
+    for (size_t i = 0; i < sizeof all / sizeof all[0]; i++) {
+        if (symbol_is(name, derive_name(all[i]))) return all[i];
+    }
+    return 0;
+}
+
+// Panic if `clause` or what follows it, in the list `clauses` that starts with
+// it, was meant as a `deriving` clause: `deriving Eq` without its parentheses, or
+// `(derive Eq)`, which would otherwise define a constructor.
+static void reject_near_deriving(GC *gc, Value *clauses) {
+    Value *clause = list_head(clauses);
+    bool bare = symbol_is(clause, "deriving");
+    if (!bare) {
+        if (!is_list_form(clause) || list_head(clause)->type != TYPE_SYMBOL || is_nil(list_tail(clause))) return;
+        const char *head = name_text(list_head(clause));
+        if (strncmp(head, "deriv", 5) != 0 && strncmp(head, "Deriv", 5) != 0) return;
+        for (Value *n = list_tail(clause); !is_nil(n); n = list_tail(n)) {
+            if (derive_flag(list_head(n)) == 0) return;  // a field: a constructor after all
+        }
+    }
+    at_form(clause);
+    UT_string *names = gc_alloc_string(gc);
+    for (Value *n = list_tail(bare ? clauses : clause); !is_nil(n) && derive_flag(list_head(n)) != 0; n = list_tail(n)) {
+        utstring_printf(names, " %s", name_text(list_head(n)));
+    }
+    lyra_panic("what a type derives is written as (deriving%s), in parentheses at the end of the `type` form",
+               utstring_len(names) ? utstring_body(names) : " Eq");
+}
+
 // The Derive flags of the clause `(deriving name ...)`.
 static unsigned read_deriving(GC *gc, Value *clause) {
-    static const Derive all[] = {DERIVE_EQ, DERIVE_HASH, DERIVE_REPR, DERIVE_ORDER};
     static const char expects[] = "deriving expects one or more of Eq, Hash, Repr and Order";
     unsigned derives = 0;
     if (is_nil(list_tail(clause))) panic_at(gc, clause, expects);
     for (Value *n = list_tail(clause); !is_nil(n); n = list_tail(n)) {
         Value *name = list_head(n);
-        unsigned flag = 0;
-        for (size_t i = 0; i < sizeof all / sizeof all[0]; i++) {
-            if (symbol_is(name, derive_name(all[i]))) flag = all[i];
-        }
+        unsigned flag = derive_flag(name);
         if (flag == 0) panic_at(gc, name, expects);
         if (derives & flag) {
             at_form(name);
@@ -186,6 +214,7 @@ RecordType *read_type_form(GC *gc, Value *form, Value *module) {
             }
             type->derives = read_deriving(gc, clause);
         } else {
+            reject_near_deriving(gc, c);
             add_constructor(gc, type, clause, count++);
         }
     }
@@ -214,7 +243,10 @@ Value *perform_type(GC *gc, Closure *closure, Value *form) {
     // A file's types were read before it ran (module_declare_file)
     RecordType *type = module_declared_type(gc, closure, form);
     GC_ROOT(gc, type);
-    if (type == NULL) type = read_type_form(gc, form, module_file_id(gc, closure));
+    if (type == NULL) {
+        type = read_type_form(gc, form, module_file_id(gc, closure));
+        module_keep_type(gc, closure, type);
+    }
     module_note_type(gc, closure, list_index(form, 1));
     // All or nothing, like an import
     for (Value *c = type->constructors; !is_nil(c); c = list_tail(c)) {
