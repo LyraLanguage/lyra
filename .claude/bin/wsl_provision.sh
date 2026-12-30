@@ -46,7 +46,7 @@ main() {
         exit 2
     fi
     if ! command -v dnf >/dev/null; then
-        echo "wsl_provision.sh: no dnf here; this script targets Fedora (see .claude/README.md)." >&2
+        echo "wsl_provision.sh: no dnf here; this script targets Fedora (see .claude/bin/wsl.md)." >&2
         exit 2
     fi
     local missing=()
