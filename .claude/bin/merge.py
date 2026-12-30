@@ -1,4 +1,4 @@
-"""Put an agent PR in the merge queue as .claude/README.md ("Review tiers and merging") says, and tidy up after merges.
+"""Put an agent PR in the merge queue as .claude/agents/coordinator.md ("Review tiers and merging") says, and tidy up after merges.
 
   merge.py N --sha REVIEWED [--allow-tier specified|design]
              [--overlap-ok PR] [--no-check-merge-trees] [--ignore-under-review] [--dry-run]
@@ -27,7 +27,7 @@ It refuses, listing every reason at once, unless:
     with a warning: only for a merge someone has reviewed by other means;
   - no PR that changes the same files has merged since REVIEWED, is
     `ready-to-merge` or is in the queue. Those need an interaction re-check
-    (.claude/README.md, "The merge queue"), which is a judgment: do it, or
+    (.claude/agents/coordinator.md, "The merge queue"), which is a judgment: do it, or
     decide it isn't needed, then name the PR with --overlap-ok (repeatable,
     for this run only). Sharing only ARCHITECTURE.md is noted, not refused.
 It warns, without refusing, when no reviewer review on the PR is on REVIEWED
