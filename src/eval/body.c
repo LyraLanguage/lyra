@@ -1041,7 +1041,7 @@ static Value *run_forms(GC *gc, Closure *closure, Value *forms, bool tail, bool 
         } else {
             if (top_level) resolved = expand_top_level(gc, closure, resolved, &depth);
             if (tail && last) {
-                result = eval_tail(closure, resolved);  // nothing may run after this
+                result = eval_tail(gc, closure, resolved);  // nothing may run after this
             } else {
                 result = eval_s_expr(gc, closure, resolved);
             }

@@ -69,6 +69,15 @@ typedef struct GCObject {
 // Where the objects live (gc/heap.h)
 typedef struct GCHeap GCHeap;
 
+// The tail call an intrinsic has requested and the evaluator hasn't picked up
+// yet (eval/README.md); all NULL when there is none. A GC root.
+typedef struct PendingCall {
+    Closure *closure;
+    Value *expr;
+    Callable *callable;
+    Value *args;
+} PendingCall;
+
 // GC state
 typedef struct GC {
     GCHeap *heap;
@@ -83,6 +92,7 @@ typedef struct GC {
     void ***roots;  // the shadow stack: addresses of rooted C variables (gc.h)
     size_t root_count;
     size_t root_capacity;
+    PendingCall pending;  // marked like a root; written by eval_tail, apply_tail and `run` (eval/eval.c)
     bool auto_collect;  // collect during allocation (gc_set_auto_collect)
     // Cumulative allocation statistics, never reset by a collection (readers
     // take deltas). Bytes include each object's GCObject header. Malloc'd

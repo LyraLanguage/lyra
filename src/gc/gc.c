@@ -52,6 +52,7 @@ void gc_init(GC *gc) {
     gc->roots = NULL;
     gc->root_count = 0;
     gc->root_capacity = 0;
+    gc->pending = (PendingCall){0};
     gc->auto_collect = true;
     gc->peak_objects = 0;
 }
@@ -345,12 +346,17 @@ static void gc_trace(GC *gc, void *obj, GCObjectType type) {
     }
 }
 
-// Mark everything reachable from the shadow stack and from `root` (may be NULL)
+// Mark everything reachable from the shadow stack, from the pending tail call
+// and from `root` (may be NULL)
 static void gc_mark(GC *gc, Closure *root) {
     push_object(gc, root);
     for (size_t i = 0; i < gc->root_count; i++) {
         push_root_slot(gc, gc->roots[i]);
     }
+    push_object(gc, gc->pending.closure);
+    push_value(gc, gc->pending.expr);
+    push_object(gc, gc->pending.callable);
+    push_value(gc, gc->pending.args);
     void **top;
     while ((top = (void **)utarray_back(gc->mark_stack)) != NULL) {
         void *obj = *top;
