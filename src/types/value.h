@@ -199,9 +199,10 @@ struct Callable {
     /// default)"), as a TYPE_STRING; NULL if unknown. A derived callable's parameter
     /// list is rendered from `data.as_derived.params` instead.
     Value *signature;
-    /// @brief Macros only: the name `define-macro` (or the prelude) first
-    /// bound it to, for messages such as the panic when a macro is applied at
-    /// run time; NULL for functions. A symbol key (symbol.h), so
+    /// @brief The name `define` or `define-macro` (or, for a macro, the
+    /// prelude) first bound it to, for messages such as the panic for a wrong
+    /// number of arguments; NULL for a function never defined under a name and
+    /// for intrinsic functions, which know theirs. A symbol key (symbol.h), so
     /// utstring_body gives the print name.
     UT_string *name;
     union {

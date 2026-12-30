@@ -35,10 +35,10 @@ static Value *eval_spread(GC *gc, Closure *closure, Value *form) {
     if (list->type != TYPE_CONS) {
         // The panic drops these roots (gc/README.md)
         GC_ROOT(gc, list);
-        UT_string *written = repr(gc, operand);
+        UT_string *written = repr_short(gc, operand);
         GC_ROOT(gc, written);
-        lyra_panic("spread *%s expects a list, but got %s",
-                   utstring_body(written), utstring_body(repr(gc, list)));
+        lyra_panic("the spread `*%s` expects a list, but got %s",
+                   utstring_body(written), repr_of(gc, list));
     }
     return list;
 }
@@ -139,7 +139,7 @@ static Value *qq_eval_splice(GC *gc, Closure *closure, Value *splice_form) {
     Value *spliced_list = eval_s_expr(gc, closure, list_index(splice_form, 1));
     if (spliced_list->type != TYPE_CONS) {
         lyra_panic("unquote-splicing expects a list, but got %s",
-                   utstring_body(repr(gc, spliced_list)));
+                   repr_of(gc, spliced_list));
     }
     return spliced_list;
 }
@@ -269,7 +269,7 @@ static Value *qq_template(GC *gc, Closure *closure, Value *expr, int depth) {
         // At depth 0 the enclosing list splices it (qq_list); reaching it
         // here means it is not in a list, e.g. `,@xs
         if (depth == 0) {
-            lyra_panic("unquote-splicing used outside a list");
+            lyra_panic("unquote-splicing (`,@`) is only allowed inside a list");
         }
         arg_depth = depth - 1;
     } else {
@@ -454,7 +454,7 @@ static void note_symbol_position(Value *symbol) {
 static void reject_throwaway_read(Value *symbol) {
     if (is_throwaway_param(symbol)) {
         note_symbol_position(symbol);
-        lyra_panic("`_` is a throwaway and cannot be read");
+        lyra_panic("`_` is a throwaway and can't be read");
     }
 }
 
@@ -485,6 +485,17 @@ void panic_used_before_definition(Closure *closure, Value *symbol) {
         why = ": a definition in a file covers the whole file, so the built-in one isn't visible here";
     }
     lyra_panic("`%s` is used before its definition%s", utstring_body(key), why);
+}
+
+// What to call `function`, applied by the call `form` (NULL if by `apply` or an
+// intrinsic), in a message: the name it was defined under, else the one it is
+// called by here.
+static const char *function_name(Callable *function, Value *form) {
+    if (function->name != NULL) return utstring_body(function->name);
+    if (form != NULL && form->type == TYPE_CONS && !is_nil(form) && list_head(form)->type == TYPE_SYMBOL) {
+        return utstring_body(list_head(form)->data.as_symbol);
+    }
+    return "a function";
 }
 
 static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Value *args) {
@@ -554,9 +565,9 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
                         // function call's argument (#295), e.g. `(define x *xs)`
                         // or an operand of a special form such as `if`.
                         Value *operand = spread_operand(expr);
-                        lyra_panic("*%s can't be used here: a spread can only be a function call's "
+                        lyra_panic("`*%s` can't be used here: a spread can only be a function call's "
                                    "argument, or a rest parameter or pattern",
-                                   utstring_body(repr(gc, operand)));
+                                   repr_of(gc, operand));
                     }
                     // At the name, unless it was written elsewhere than the
                     // call (a macro put a quoted symbol there): then the call
@@ -565,16 +576,15 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
                     if (name_at.expansion == srcpos_current.expansion && name_at.source == srcpos_current.source) {
                         note_symbol_position(head);
                     }
-                    lyra_panic("undefined variable used as function/macro: `%s`",
-                               utstring_body(head->data.as_symbol));
+                    lyra_panic("undefined variable: `%s`", utstring_body(head->data.as_symbol));
                 }
             } else if (head->type == TYPE_CONS) {
                 value = eval_s_expr(gc, closure, head);
                 if (value == NULL) {
-                    lyra_panic("call head evaluated to no value: %s", utstring_body(repr(gc, head)));
+                    lyra_panic("internal error: a call head evaluated to no value: %s", repr_of(gc, head));
                 }
             } else {
-                lyra_panic("not callable: %s", utstring_body(repr(gc, head)));
+                lyra_panic("a call expects a function, but got %s", repr_of(gc, head));
             }
 
             // Call `value` with the rest of `expr`: evaluated arguments for a
@@ -605,14 +615,14 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
                     // then: the macro was defined later (Q3). Never expand
                     // here, so an entry point that skips the expander
                     // fails loudly instead of silently expanding lazily.
-                    lyra_panic("`%s` is a macro defined after this code was expanded: "
-                               "define macros before using them",
-                               utstring_body(head->data.as_symbol));
+                    lyra_panic_with_hint("define a macro before the code that uses it",
+                                         "`%s` is a macro defined after this code was expanded",
+                                         utstring_body(head->data.as_symbol));
                 }
                 callable = macro;  // a special form: applied to its unevaluated arguments
                 args = list_tail(expr);
             } else {
-                lyra_panic("not callable: %s", utstring_body(repr(gc, value)));
+                lyra_panic("a call expects a function, but got %s", repr_of(gc, value));
             }
             continue;
         }
@@ -630,7 +640,8 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
                 Derived *derived = &target->data.as_derived;
                 closure = frame != NULL
                         ? frame
-                        : bind_args(gc, derived->closure, derived->params, args, derived->local_count);
+                        : bind_args(gc, derived->closure, derived->params, args, derived->local_count,
+                                    function_name(target, expr));
                 frame = NULL;
                 result = eval_lambda_body(gc, closure, derived, true);
                 break;

@@ -10,7 +10,7 @@ Lyra's error model is **panic** for programmer errors and, later, ok/err **resul
 - **Check your own `malloc`s.** Those hooks only cover the libraries.
 
 ## How a panic works
-- `lyra_panic(fmt, ...)` fills in the current execution context's `Diagnostic` (below), pops that context's innermost `PanicHandler` and `longjmp`s to it. With no handler, it prints the diagnostic and exits 1. `lyra_panic_with_status` sets the exit status; `lyra_panic_bytes` keeps a message containing NUL bytes (for `(panic ...)`); `lyra_panic_unreadable` raises a syntax error the parser has just reported. `panic_report` prints the last one.
+- `lyra_panic(fmt, ...)` fills in the current execution context's `Diagnostic` (below), pops that context's innermost `PanicHandler` and `longjmp`s to it. With no handler, it prints the diagnostic and exits 1. `lyra_panic_with_status` sets the exit status; `lyra_panic_with_hint` adds a hint; `lyra_panic_bytes` keeps a message containing NUL bytes (for `(panic ...)`); `lyra_panic_unreadable` raises a syntax error the parser has just reported. `panic_report` prints the last one.
 - **Only C installs handlers.** Lyra code can't catch a panic, so it always unwinds to a top-level handler: the REPL's (`repl_eval`) or file/`-c` mode's (`run_source`), both in [../cli/main.c](../cli/main.c), and the test helpers.
 - Every deliberate process exit goes through `lyra_exit` (flush stdout and stderr, then `exit`), except `main` returning (the normal end, `-h`, a usage error, `lyra doc`), a malformed `LYRA_HASH_SEED` (a plain `exit(1)` on the first hash, types/hash.c) and the aborts: running out of memory ("Out of memory" above) and a detected GC bug (`gc_abort`, gc/heap.h).
 
@@ -29,7 +29,6 @@ Lyra's error model is **panic** for programmer errors and, later, ok/err **resul
 - **The parser never panics.** It returns `NULL`, so its manually managed tokens can't leak through a `longjmp`. Callers that load code (`%eval-string`, `import`, the prelude, file mode) pass it `panic_diagnostic()` and call `lyra_panic_unreadable` after `parse_next` returns. They turn `PARSE_TOO_DEEP` into the stack-overflow panic (`stack_guard_overflow()`) unless the text itself nests deeply (`parse_text_too_deep`, reader/README.md) (#316).
 - **Where it happened is separate from the message (#66).** A panic takes the position of the innermost positioned form being evaluated when it is raised, and adds a note for each macro expansion that came from (`in expansion of `m``) and for a transformer that was running (`while expanding `m``). `panic_message()` never contains any of it, so tests keep comparing messages exactly, and a message must not repeat the position itself.
 - **A handler saves and restores the evaluator's position state** (`srcpos_current`, `srcpos_expanding`) like the shadow-stack depth, because the jump skips the code that would have restored it.
-- **Message style:** `<name> expects <what>, but got <repr>`, e.g. `car expects a list, but got 5`. Embed values with `repr`; with two values, root the first (`panic_with_reprs`).
 - **I/O failures don't panic yet:** `load-file` and `list-directory` print and return `nil` (marked `// TODO: result`), and `read-file`/`write-file` return `nil` silently. They become err results once those exist.
 - **In tests**, use `eval_panics()`/`ck_assert_panics()` (tests/test_eval.c), and keep `ck_assert` calls outside the protected region: in Check's no-fork mode (Windows) a failed assertion `longjmp`s too and would skip `panic_pop`.
 
@@ -49,6 +48,19 @@ Lyra's error model is **panic** for programmer errors and, later, ok/err **resul
 - **The underline counts what a terminal shows,** not bytes: a tab is shown as one space, wide characters count two (types/char_width.h), and what would move the cursor or reorder the line is shown as U+FFFD. A long line is cut around the spot.
 - **Everything is in fixed buffers,** since a panic can't allocate. Don't put a `Diagnostic` (over 5 KiB) in a frame that recurses with the program.
 - **tests/errors/expected.txt holds the exact text of every error.** Give a new one a line in the `.lyra` file next to it that it belongs to, and update the expected text (tests/errors/errors_test.cmake says how).
+
+## Writing a message
+Every message, a panic's or the parser's, follows these (#106 Q8):
+1. Lowercase, one line, no final period.
+2. Start with the name of the function or form that complains: `import: "mod" is a directory, not a file`. That name is written bare, like the word it is. A function's own name comes from where it was defined, so `(map two '(1))` complains as `two`.
+3. For a bad argument, `<name> expects <what>, but got <repr>`: `car expects a list, but got 5`, `car expects exactly 1 argument, but got 0`.
+4. Any other name, and code, in backticks: ``undefined variable: `x` ``. File paths in `"..."`. Values through `repr_of` (types/repr.h), which cuts long ones; with two values, root the first (`panic_with_reprs`).
+5. Never the position of the error: the first line has it. Another place may be named (`(first at m.lyra:3:5)`).
+6. State the rule, not the failure: "a rest pattern must come last", not "invalid pattern".
+7. No internal `%` names, unless the program called that function itself.
+8. What to do about it goes in the hint (`lyra_panic_with_hint`, `error_hint`), not in the message.
+
+A bug in the interpreter starts with `internal error:` instead.
 
 ## The stack guard
 - **Any C function that can recurse to a depth the Lyra program controls calls `stack_guard_check()` on entry.** Today: `run` (once per C frame, so tail calls never reach it again), the quasiquote walker `qq_template`, the macro expander's walkers in eval/body.c, `repr`, `values_equal` and the two walkers in `types/value_hash.c`. Add the check to any **new** recursion over Lyra data. Recursion bounded by the source text or a fixed structure (parameter patterns, `match` patterns, CHAMP trie walks, the scope chain) doesn't need it.

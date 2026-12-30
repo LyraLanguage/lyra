@@ -106,7 +106,8 @@ Value *intrinsic_get(GC *gc, Closure *closure, Value *args) {
     // key gives `missing`.
     int argc = list_length(args);
     if (argc != 2 && argc != 3) {
-        lyra_panic("get expects a dict, a key and an optional default, but got %d arguments", argc);
+        lyra_panic("get expects a dict, a key and an optional default, but got %d %s", argc,
+                   plural_args(argc));
     }
     Value *d = expect_dict(gc, "get", list_index(args, 0));
     Value *key = list_index(args, 1);

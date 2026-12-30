@@ -78,6 +78,9 @@ LYRA_NORETURN void lyra_panic(const char *fmt, ...) LYRA_PRINTF_FORMAT(1, 2);
 
 // Same, but a handler that ends the process (file / -c mode, or no handler)
 // exits with `status`. Handlers that don't exit (the REPL) ignore it.
+// The same with a hint, a line of its own that says what to do about it.
+LYRA_NORETURN void lyra_panic_with_hint(const char *hint, const char *fmt, ...) LYRA_PRINTF_FORMAT(2, 3);
+
 LYRA_NORETURN void lyra_panic_with_status(int status, const char *fmt, ...) LYRA_PRINTF_FORMAT(2, 3);
 
 // Same, with a message of `length` raw bytes (NULs allowed) instead of a

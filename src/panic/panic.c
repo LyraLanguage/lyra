@@ -98,8 +98,8 @@ static void show_form(Diagnostic *d) {
 }
 
 // The message is set: add where it happened, while the evaluator's state
-// still says (#66), and unwind.
-LYRA_NORETURN static void panic_here(int status) {
+// still says (#66), and `hint` (NULL for none), and unwind.
+LYRA_NORETURN static void panic_here(int status, const char *hint) {
     Diagnostic *d = panic_diagnostic();
     diagnostic_reset(d, DIAGNOSTIC_PANIC);
     if (srcpos_current.pos != 0) {
@@ -109,6 +109,7 @@ LYRA_NORETURN static void panic_here(int status) {
         show_form(d);
     }
     note_expansions(d);
+    if (hint != NULL) diagnostic_set_hint(d, "%s", hint);
     panic_raise(status);
 }
 
@@ -116,19 +117,26 @@ void lyra_panic(const char *fmt, ...) {
     va_list args;
     va_start(args, fmt);
     diagnostic_vset_message(panic_diagnostic(), fmt, args);
-    panic_here(PANIC_DEFAULT_STATUS);
+    panic_here(PANIC_DEFAULT_STATUS, NULL);
+}
+
+void lyra_panic_with_hint(const char *hint, const char *fmt, ...) {
+    va_list args;
+    va_start(args, fmt);
+    diagnostic_vset_message(panic_diagnostic(), fmt, args);
+    panic_here(PANIC_DEFAULT_STATUS, hint);
 }
 
 void lyra_panic_with_status(int status, const char *fmt, ...) {
     va_list args;
     va_start(args, fmt);
     diagnostic_vset_message(panic_diagnostic(), fmt, args);
-    panic_here(status);
+    panic_here(status, NULL);
 }
 
 void lyra_panic_bytes(int status, const char *bytes, size_t length) {
     diagnostic_set_message_bytes(panic_diagnostic(), bytes, length);
-    panic_here(status);
+    panic_here(status, NULL);
 }
 
 void lyra_panic_unreadable(const char *verb) {

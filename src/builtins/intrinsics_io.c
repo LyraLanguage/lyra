@@ -23,7 +23,7 @@
 static const char *path_arg(const char *name, Value *path) {
     UT_string *s = path->data.as_string;
     if (memchr(utstring_body(s), 0, utstring_len(s))) {
-        lyra_panic("%s: a path cannot contain a NUL byte", name);
+        lyra_panic("%s: a path can't contain a NUL byte", name);
     }
     return utstring_body(s);
 }
@@ -35,7 +35,7 @@ Value *intrinsic_load_file(GC *gc, Closure *closure, Value *args) {
 
     Value *filename_val = list_index(args, 0);
     if (filename_val->type != TYPE_STRING) {
-        panic_expected(gc, "load-file", "a string filename", filename_val);
+        panic_expected(gc, "load-file", "a string path", filename_val);
     }
 
     const char *filename = path_arg("load-file", filename_val);
@@ -269,7 +269,7 @@ Value *intrinsic_panic_with_status(GC *gc, Closure *closure, Value *args) {
         panic_expected(gc, "panic-with-status", "an int exit status", status);
     }
     if (status->data.as_int < 1 || status->data.as_int > 255) {
-        lyra_panic("panic-with-status exit status must be between 1 and 255, got %" PRId64,
+        lyra_panic("panic-with-status expects an exit status from 1 to 255, but got %" PRId64,
                    status->data.as_int);
     }
     UT_string *message = panic_message_from_args(gc, list_tail(args));
@@ -306,12 +306,12 @@ Value *intrinsic_exit(GC *gc, Closure *closure, Value *args) {
     if (n == 1) {
         Value *code = list_head(args);
         if (code->type != TYPE_INT) {
-            lyra_panic("exit expects an int exit code, but got %s", utstring_body(repr(gc, code)));
+            lyra_panic("exit expects an int exit status, but got %s", repr_of(gc, code));
         }
         // The C exit status is an int: cutting a wider one down to it could
         // turn a failure into a 0. #396 may narrow this to 0-255.
         if (code->data.as_int < INT_MIN || code->data.as_int > INT_MAX) {
-            lyra_panic("exit status must be between %d and %d, got %" PRId64,
+            lyra_panic("exit expects an exit status from %d to %d, but got %" PRId64,
                        INT_MIN, INT_MAX, code->data.as_int);
         }
         status = (int)code->data.as_int;

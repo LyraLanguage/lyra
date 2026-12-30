@@ -207,7 +207,7 @@ START_TEST(test_macro_expansion_private_names_known_gap)
     Interp in; interp_init(&in);
     run(&in, "(import \"modt_q9/check.lyra\" (my-assert))");
     ASSERT_REPR(&in, "(my-assert (= 1 1))", "true");
-    ASSERT_PANICS(&in, "(my-assert (= 1 2))", "undefined variable used as function/macro: `%fail`");
+    ASSERT_PANICS(&in, "(my-assert (= 1 2))", "undefined variable: `%fail`");
     run(&in, "(define %fail (lambda (msg) (string \"importer's \" msg)))");
     ASSERT_REPR(&in, "(my-assert (= 1 3))", "\"importer's (= 1 3)\"");
     interp_free(&in);
@@ -315,7 +315,7 @@ START_TEST(test_module_top_level_only_definitions)
     Interp in; interp_init(&in);
     run(&in, "(import \"modt_top/ok.lyra\" (a b c d m))");
     ASSERT_REPR(&in, "(list a b c (d) m)", "(1 2 3 4 5)");
-    const char *msg = "a module may contain only definitions (define, define-macro, fn, export, import) at its "
+    const char *msg = "a module may contain only definitions (`define`, `define-macro`, `fn`, `export`, `import`) at its "
                       "top level, but got ";
     char expected[256];
     snprintf(expected, sizeof expected, "%s(print \"hi\")", msg);
@@ -347,7 +347,7 @@ START_TEST(test_import_export_only_at_top_level)
     // In a module, a function body's export is caught as a non-definition
     // first; an export nested in a definition's value runs at the top level.
     ASSERT_PANICS(&in, "(import \"modt_scope/m.lyra\" (x))",
-                  "a module may contain only definitions (define, define-macro, fn, export, import) at its "
+                  "a module may contain only definitions (`define`, `define-macro`, `fn`, `export`, `import`) at its "
                   "top level, but got (f)");
     run(&in, "(import \"modt_scope/fn.lyra\" (x))");
     ASSERT_REPR(&in, "x", "1");
@@ -665,11 +665,11 @@ START_TEST(test_import_cycle_is_error)
     write_file("modt_cyc/lead.lyra", "(import \"b.lyra\" (y))\n(export w)\n(define w 1)\n");
     Interp in; interp_init(&in);
     ASSERT_PANICS(&in, "(import \"modt_cyc/a.lyra\" (x))",
-                  "import cycle: modt_cyc/a.lyra -> modt_cyc/b.lyra -> modt_cyc/c.lyra -> modt_cyc/a.lyra");
+                  "import: files can't import each other in a cycle: \"modt_cyc/a.lyra\" -> \"modt_cyc/b.lyra\" -> \"modt_cyc/c.lyra\" -> \"modt_cyc/a.lyra\"");
     ASSERT_PANICS(&in, "(import \"modt_cyc/self.lyra\" (s))",
-                  "import cycle: modt_cyc/self.lyra -> modt_cyc/self.lyra");
+                  "import: files can't import each other in a cycle: \"modt_cyc/self.lyra\" -> \"modt_cyc/self.lyra\"");
     ASSERT_PANICS(&in, "(import \"modt_cyc/lead.lyra\" (w))",
-                  "import cycle: modt_cyc/b.lyra -> modt_cyc/c.lyra -> modt_cyc/a.lyra -> modt_cyc/b.lyra");
+                  "import: files can't import each other in a cycle: \"modt_cyc/b.lyra\" -> \"modt_cyc/c.lyra\" -> \"modt_cyc/a.lyra\" -> \"modt_cyc/b.lyra\"");
     // A failed load registers nothing
     ck_assert_uint_eq(module_loaded_count(&in.gc, in.global), 0);
     interp_free(&in);
@@ -814,14 +814,11 @@ START_TEST(test_import_errors)
     ck_assert_str_eq(panic_location(), "  at modt_err/bad.lyra:2:11\n  imported at <string>:1:1");
     ck_assert_int_eq(panic_diagnostic()->category, DIAGNOSTIC_SYNTAX_ERROR);
     ASSERT_PANICS(&in, "(import \"m.lyra\")",
-                  "import expects a module and a list of names, as (import \"file.lyra\" (name ...)) or "
-                  "(import library (name ...)), but got 1 arguments");
+                  "import expects a module and a list of names, but got 1 argument");
     ASSERT_PANICS(&in, "(import 5 (x))",
-                  "import expects a file path string or a library name, as (import \"file.lyra\" (name ...)) or "
-                  "(import library (name ...)), but got 5");
+                  "import expects a file path string or a library name, but got 5");
     ASSERT_PANICS(&in, "(import \"m.lyra\" x)",
-                  "import expects a list of names to import, as (import \"file.lyra\" (name ...)) or "
-                  "(import library (name ...)), but got x");
+                  "import expects a list of names to import, but got x");
     ASSERT_PANICS(&in, "(import \"m.lyra\" (x x))", "import: `x` is listed twice");
     ASSERT_PANICS(&in, "(import \"\" (x))", "import expects a file path, but got an empty string");
     ASSERT_PANICS(&in, "(export 5)", "export expects symbols, but got 5");

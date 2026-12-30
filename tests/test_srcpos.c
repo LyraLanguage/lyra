@@ -280,7 +280,7 @@ START_TEST(test_panic_location_in_function_bodies)
     ck_assert_panic_at(&in, NULL, "(define g (%eval (list 'lambda '(x) (list 'car 'x)) (%make-eval-env)))\n  (g 5)",
                        "car expects a list, but got 5", "  at <string>:2:3");
     // Arity errors are the call's
-    ck_assert_panic_at(&in, NULL, "(fn h (a b) a)\n(h\n 1)", "wrong number of arguments: expected 2, but got 1",
+    ck_assert_panic_at(&in, NULL, "(fn h (a b) a)\n(h\n 1)", "h expects exactly 2 arguments, but got 1",
                        "  at <string>:2:1");
     interp_free(&in);
 }
@@ -320,7 +320,7 @@ START_TEST(test_panic_location_in_macro_expansions)
                        "  at <string>:9:8\n"
                        "  while expanding `second-of` at <string>:3:1");
     // An expansion built with `list` has no positions: the call site
-    ck_assert_panic_at(&in, NULL, "  (call-built)", "undefined variable used as function/macro: `undefined-fn`",
+    ck_assert_panic_at(&in, NULL, "  (call-built)", "undefined variable: `undefined-fn`",
                        "  at <string>:1:3\n"
                        "  in expansion of `call-built` at <string>:1:3");
     // An error in the caller's own argument keeps the argument's position
@@ -332,7 +332,7 @@ START_TEST(test_panic_location_in_macro_expansions)
     ck_assert_panic_at(&in, NULL, "(let ((x 1))\n  (car x))", "car expects a list, but got 1",
                        "  at <string>:2:3");
     // A prelude macro (no positions) falls back to the user's call
-    ck_assert_panic_at(&in, NULL, "\n (fn)", "wrong number of arguments: expected at least 2, but got 0",
+    ck_assert_panic_at(&in, NULL, "\n (fn)", "fn expects at least 2 arguments, but got 0",
                        "  at <string>:2:2\n"
                        "  while expanding `fn` at <string>:2:2");
     // The expanded code reports the same location the second time
@@ -441,7 +441,7 @@ START_TEST(test_eval_keeps_positions)
     ck_assert_panic_at(&in, NULL, "(%eval-string \"(print 1)\\n (car 5)\" \"mod/x.lyra\")",
                        "car expects a list, but got 5", "  at mod/x.lyra:2:2");
     ck_assert(source_panics(&in, NULL, "(%eval-string \"1\" 2)"));
-    ck_assert_str_eq(panic_message(), "%eval-string expects a string source name, but got 2");
+    ck_assert_str_eq(panic_message(), "%eval-string expects a string as the source name, but got 2");
     interp_free(&in);
 }
 END_TEST

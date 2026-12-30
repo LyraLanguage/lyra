@@ -396,15 +396,15 @@ static Value *scan_form(GC *gc, Closure *closure, Scan *scan, Value *form) {
     UT_string *key = name->data.as_symbol;
     if (is_bound_param(scan, key)) {
         note_name_position(name);
-        lyra_panic("`%s` is defined in a body where it is already %s: give the definition another name",
-                   utstring_body(key), scan->bound_as);
+        lyra_panic_with_hint("give the definition another name", "`%s` is defined in a body where it is already %s",
+                             utstring_body(key), scan->bound_as);
     }
     if (find_local(scan->expanded, key) != NULL) {
         // The local would cover the whole body, but an earlier call of the
         // name was already expanded as the macro
         note_name_position(name);
-        lyra_panic("`%s` is defined in a body that calls it earlier as a macro: give the definition another name",
-                   utstring_body(key));
+        lyra_panic_with_hint("give the definition another name",
+                             "`%s` is defined in a body that calls it earlier as a macro", utstring_body(key));
     }
     Value *first = find_local(scan->locals, key);
     if (first != NULL) {

@@ -665,8 +665,8 @@ START_TEST(test_eval_stray_unquote)
     GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
-    const char *uq = "unquote (,) used outside a quasiquote template";
-    const char *uqs = "unquote-splicing (,@) used outside a quasiquote template";
+    const char *uq = "unquote (`,`) is only allowed inside a quasiquote template";
+    const char *uqs = "unquote-splicing (`,@`) is only allowed inside a quasiquote template";
     eval_string(&gc, closure, "(define x 1)");
     eval_string(&gc, closure, "(define xs '(1 2))");
     ck_assert_panics(&gc, closure, ",x", uq);
@@ -763,7 +763,7 @@ START_TEST(test_eval_quasiquote_nested_splicing)
     eval_string(&gc, closure, "(define qs '(12))");
     assert_eval_result_repr(&gc, closure, "(car (cdr `(a `(b ,@,@two c))))", "(b 10 11 12 c)");
     // Not in a list, there is nothing to splice the forms into
-    ck_assert_panics(&gc, closure, "`(a `,,@two)", "unquote-splicing used outside a list");
+    ck_assert_panics(&gc, closure, "`(a `,,@two)", "unquote-splicing (`,@`) is only allowed inside a list");
     ck_assert_panics(&gc, closure, "`(a `(b ,,@5))", "unquote-splicing expects a list, but got 5");
     ck_assert_panics(&gc, closure, "`(a `(b (unquote ,@two extra)))",
                      "unquote expects exactly 1 argument, but got 2");
@@ -773,7 +773,7 @@ START_TEST(test_eval_quasiquote_nested_splicing)
     assert_eval_repr(&gc, closure, "(%eval (car (cdr `(a `(b ,@ys ,,(car xs))))) env)", "(b 3 4 1)");
     // A depth-1 ,@ is not spliced, so it may stand outside a list
     assert_eval_repr(&gc, closure, "`(a `,@xs)", "(a (quasiquote (unquote-splicing xs)))");
-    ck_assert_panics(&gc, closure, "`,@xs", "unquote-splicing used outside a list");
+    ck_assert_panics(&gc, closure, "`,@xs", "unquote-splicing (`,@`) is only allowed inside a list");
 
     gc_free_all(&gc);
 }
@@ -1130,7 +1130,7 @@ START_TEST(test_is_list)
     ck_assert_ptr_eq(eval_string(&gc, closure, "(is-list \"a\")"), FALSE);
     ck_assert_ptr_eq(eval_string(&gc, closure, "(is-list 'a)"), FALSE);
     // is-cons is gone, with no alias.
-    ck_assert_panics(&gc, closure, "(is-cons '(1))", "undefined variable used as function/macro: `is-cons`");
+    ck_assert_panics(&gc, closure, "(is-cons '(1))", "undefined variable: `is-cons`");
     ck_assert_panics(&gc, closure, "(is-list)", "is-list expects exactly 1 argument, but got 0");
 
     gc_free_all(&gc);
@@ -1587,7 +1587,7 @@ START_TEST(test_expand_macro_1_name_removed)
     prelude(&gc, closure);
 
     ck_assert_panics(&gc, closure, "(expand-macro-1 '(let ((x 1)) x))",
-                     "undefined variable used as function/macro: `expand-macro-1`");
+                     "undefined variable: `expand-macro-1`");
     ck_assert_str_eq(eval_repr(&gc, closure, "(expand-macro-once '(let ((x 1)) x))"), "(let ((x 1)) x)");
 
     gc_free_all(&gc);
@@ -2169,9 +2169,9 @@ START_TEST(test_literals_cannot_be_bound)
     // Other non-symbols keep their messages, and near-miss names bind fine
     ck_assert_panics(&gc, closure, "(define 5 1)", "define expects a symbol as its name, but got 5");
     ck_assert_panics(&gc, closure, "(define (f x) x)",
-                     "define expects a symbol as its name, but got (f x); to define a function, write (fn f (...) ...)");
+                     "define expects a symbol as its name, but got (f x)");
     ck_assert_panics(&gc, closure, "(define (1 2) 3)", "define expects a symbol as its name, but got (1 2)");
-    ck_assert_panics(&gc, closure, "(lambda (5) 1)", "invalid parameter: 5");
+    ck_assert_panics(&gc, closure, "(lambda (5) 1)", "a parameter must be a name or a pattern, but got 5");
     assert_eval_repr(&gc, closure, "(let ((truex 1) (-nan 2) (nil? 3)) (list truex -nan nil?))",
                      "(1 2 3)");
     assert_eval_repr(&gc, closure, "((lambda (@\"a b\") @\"a b\") 7)", "7");
@@ -2377,9 +2377,9 @@ START_TEST(test_spread_call_site)
     ck_assert_panics(&gc, closure, "(list (panic \"earlier\") *undefined-name)", "earlier");
     ck_assert_panics(&gc, closure, "(list *ys (panic \"later\") *undefined-name)", "later");
     // The arity check counts the spread elements
-    ck_assert_panics(&gc, closure, "((lambda (a b) a) *xs)", "wrong number of arguments: expected 2, but got 3");
+    ck_assert_panics(&gc, closure, "((lambda (a b) a) *xs)", "a function expects exactly 2 arguments, but got 3");
     ck_assert_panics(&gc, closure, "((lambda (a b *r) a) *nil 1)",
-                     "wrong number of arguments: expected at least 2, but got 1");
+                     "a function expects at least 2 arguments, but got 1");
     ck_assert_panics(&gc, closure, "(cons *xs)", "cons expects exactly 2 arguments, but got 3");
     // A tail call through a spread still runs in constant stack
     eval_string(&gc, closure, "(fn count-down (n *more) (if (= n 0) 'done (count-down (- n 1) *more)))");
@@ -2459,15 +2459,15 @@ START_TEST(test_spread_errors)
     eval_string(&gc, closure, "(define xs (list 1 2 3))");
     eval_string(&gc, closure, "(define n 5)");
     // Not a list
-    ck_assert_panics(&gc, closure, "(list 1 *n)", "spread *n expects a list, but got 5");
-    ck_assert_panics(&gc, closure, "(list *n 1)", "spread *n expects a list, but got 5");
-    ck_assert_panics(&gc, closure, "(list *5)", "spread *5 expects a list, but got 5");
-    ck_assert_panics(&gc, closure, "(list 1 *true)", "spread *true expects a list, but got true");
+    ck_assert_panics(&gc, closure, "(list 1 *n)", "the spread `*n` expects a list, but got 5");
+    ck_assert_panics(&gc, closure, "(list *n 1)", "the spread `*n` expects a list, but got 5");
+    ck_assert_panics(&gc, closure, "(list *5)", "the spread `*5` expects a list, but got 5");
+    ck_assert_panics(&gc, closure, "(list 1 *true)", "the spread `*true` expects a list, but got true");
     // `*(` is a read error (reader/README.md); with a space it is multiplication
     assert_eval_repr(&gc, closure, "(* (+ 1 2) 4)", "12");
     ck_assert_panics(&gc, closure, "(list *undefined-name)", "undefined variable: `undefined-name`");
     // Evaluated anywhere else: as a value, as a special form's operand
-    const char *msg = "*xs can't be used here: a spread can only be a function call's argument, or a rest "
+    const char *msg = "`*xs` can't be used here: a spread can only be a function call's argument, or a rest "
                       "parameter or pattern";
     ck_assert_panics(&gc, closure, "*xs", msg);
     ck_assert_panics(&gc, closure, "(define y *xs)", msg);
@@ -2478,15 +2478,15 @@ START_TEST(test_spread_errors)
     ck_assert_panics(&gc, closure, "((lambda () *xs))", msg);
     // Defining a spread
     ck_assert_panics(&gc, closure, "(define *x 1)",
-                     "define can't bind *x: a spread can only be a function call's argument, or a rest "
+                     "define can't bind `*x`: a spread can only be a function call's argument, or a rest "
                      "parameter or pattern");
     ck_assert_panics(&gc, closure, "(define-macro *m (lambda () 1))",
-                     "define-macro can't bind *m: a spread can only be a function call's argument, or a rest "
+                     "define-macro can't bind `*m`: a spread can only be a function call's argument, or a rest "
                      "parameter or pattern");
     // Special forms that take a list don't spread into it
     ck_assert_panics(&gc, closure, "(lambda *xs 1)",
-                     "lambda expects a parameter list, but got *xs: write (*xs) to collect every argument");
-    ck_assert_panics(&gc, closure, "(dict ('a 1) *xs)", "dict expects (key value) pairs, but got the spread *xs");
+                     "lambda expects a parameter list, but got `*xs`");
+    ck_assert_panics(&gc, closure, "(dict ('a 1) *xs)", "dict expects `(key value)` pairs, but got `*xs`");
     // A hand-written malformed form
     ck_assert_panics(&gc, closure, "(list (%spread))", "%spread expects exactly 1 argument, but got 0");
     ck_assert_panics(&gc, closure, "(list (%spread xs xs))", "%spread expects exactly 1 argument, but got 2");
@@ -2560,12 +2560,12 @@ START_TEST(test_spread_parameters)
     // The name's checks
     ck_assert_panics(&gc, closure, "(lambda (*true) 1)", "`true` is a literal and can't be bound");
     ck_assert_panics(&gc, closure, "(lambda (a (b *nil)) 1)", "`nil` is a literal and can't be bound");
-    ck_assert_panics(&gc, closure, "(lambda (*1) 1)", "invalid rest parameter *1: a rest parameter is a name");
+    ck_assert_panics(&gc, closure, "(lambda (*1) 1)", "a rest parameter must be a name, but got `*1`");
     ck_assert_panics(&gc, closure, "(lambda (*'x) 1)",
-                     "invalid rest parameter *(quote x): a rest parameter is a name");
+                     "a rest parameter must be a name, but got `*(quote x)`");
     ck_assert_panics(&gc, closure, "(lambda (a *a) 1)", "parameter list binds `a` more than once");
-    ck_assert_panics(&gc, closure, "(lambda (*xs y) xs)", "variadic parameter *xs must be the last parameter");
-    ck_assert_panics(&gc, closure, "(lambda ((*xs y)) xs)", "variadic parameter *xs must be the last parameter");
+    ck_assert_panics(&gc, closure, "(lambda (*xs y) xs)", "the rest parameter `*xs` must come last");
+    ck_assert_panics(&gc, closure, "(lambda ((*xs y)) xs)", "the rest parameter `*xs` must come last");
     gc_free_all(&gc);
 }
 END_TEST
@@ -2587,14 +2587,14 @@ START_TEST(test_spread_patterns)
     assert_eval_repr(&gc, closure, "(match '((1 2) 3) (((a *b) *c) (list a b c)))", "(1 (2) (3))");
     assert_eval_repr(&gc, closure, "(match '(add 1 2) (('add *args) (+ *args)))", "3");
     assert_eval_repr(&gc, closure, "(match '(1 2) ((*foo*) foo*))", "(1 2)");
-    ck_assert_panics(&gc, closure, "(match '(1 2) ((*r a) 1))", "match: variadic pattern must be last");
-    ck_assert_panics(&gc, closure, "(match '(1) ((*1) 1))", "invalid rest pattern *1: a rest pattern is a name");
+    ck_assert_panics(&gc, closure, "(match '(1 2) ((*r a) 1))", "match: a rest pattern must come last");
+    ck_assert_panics(&gc, closure, "(match '(1) ((*1) 1))", "a rest pattern must be a name, but got `*1`");
     ck_assert_panics(&gc, closure, "(match '(1) ((a *true) 1))", "`true` is a literal and can't be bound");
     ck_assert_panics(&gc, closure, "(match '(1) (*-inf 1))", "`-inf` is a literal and can't be bound");
     ck_assert_panics(&gc, closure, "(match '(1 2) ((a *a) 1))", "match pattern binds `a` more than once");
     // Checked before anything is evaluated, even in a clause never reached
     ck_assert_panics(&gc, closure, "(match (panic \"evaluated\") (_ 1) ((*2) 2))",
-                     "invalid rest pattern *2: a rest pattern is a name");
+                     "a rest pattern must be a name, but got `*2`");
     gc_free_all(&gc);
 }
 END_TEST
@@ -3100,9 +3100,9 @@ START_TEST(test_panic_with_status)
     ck_assert_panics(&gc, closure, "(panic-with-status \"oops\")",
                      "panic-with-status expects an int exit status, but got \"oops\"");
     ck_assert_panics(&gc, closure, "(panic-with-status 0 \"ok?\")",
-                     "panic-with-status exit status must be between 1 and 255, got 0");
+                     "panic-with-status expects an exit status from 1 to 255, but got 0");
     ck_assert_panics(&gc, closure, "(panic-with-status 256)",
-                     "panic-with-status exit status must be between 1 and 255, got 256");
+                     "panic-with-status expects an exit status from 1 to 255, but got 256");
     ck_assert_int_eq(panic_exit_status(), 1);
 
     // Non-string message parts are converted as in panic (#193)
@@ -3125,14 +3125,14 @@ START_TEST(test_panic_programmer_errors)
     // Undefined variables
     ck_assert_panics(&gc, closure, "nope", "undefined variable: `nope`");
     ck_assert_panics(&gc, closure, "(+ 1 nope)", "undefined variable: `nope`");
-    ck_assert_panics(&gc, closure, "(nope 1 2)", "undefined variable used as function/macro: `nope`");
+    ck_assert_panics(&gc, closure, "(nope 1 2)", "undefined variable: `nope`");
 
     // Calling something that isn't callable
     eval_string(&gc, closure, "(define five 5)");
-    ck_assert_panics(&gc, closure, "(five 1)", "not callable: 5");
-    ck_assert_panics(&gc, closure, "((car '(1 2)) 3)", "not callable: 1");
-    ck_assert_panics(&gc, closure, "(1 2)", "not callable: 1");
-    ck_assert_panics(&gc, closure, "(\"s\" 2)", "not callable: \"s\"");
+    ck_assert_panics(&gc, closure, "(five 1)", "a call expects a function, but got 5");
+    ck_assert_panics(&gc, closure, "((car '(1 2)) 3)", "a call expects a function, but got 1");
+    ck_assert_panics(&gc, closure, "(1 2)", "a call expects a function, but got 1");
+    ck_assert_panics(&gc, closure, "(\"s\" 2)", "a call expects a function, but got \"s\"");
 
     // Arity and type errors in intrinsics
     ck_assert_panics(&gc, closure, "(not)", "not expects exactly 1 argument, but got 0");
@@ -3141,28 +3141,28 @@ START_TEST(test_panic_programmer_errors)
     ck_assert_panics(&gc, closure, "(gensym 1)", "gensym expects exactly 0 arguments, but got 1");
     ck_assert_panics(&gc, closure, "(list-directory \".\" \".\")", "list-directory expects exactly 1 argument, but got 2");
     ck_assert_panics(&gc, closure, "(load-file \"a\" \"b\")", "load-file expects exactly 1 argument, but got 2");
-    ck_assert_panics(&gc, closure, "(symbol 42)", "symbol: cannot convert 42 to a symbol");
+    ck_assert_panics(&gc, closure, "(symbol 42)", "symbol expects a string or a symbol, but got 42");
     ck_assert_panics(&gc, closure, "(expand-macro-once)",
                      "expand-macro-once expects exactly 1 argument, but got 0");
-    ck_assert_panics(&gc, closure, "(load-file 42)", "load-file expects a string filename, but got 42");
+    ck_assert_panics(&gc, closure, "(load-file 42)", "load-file expects a string path, but got 42");
     ck_assert_panics(&gc, closure, "(read-file 7)", "read-file expects a string path, but got 7");
     ck_assert_panics(&gc, closure, "(write-file 7 \"x\")", "write-file expects a string path, but got 7");
     ck_assert_panics(&gc, closure, "(write-file \"f\" 7)", "write-file expects a string to write, but got 7");
     ck_assert_panics(&gc, closure, "(list-directory 7)", "list-directory expects a string path, but got 7");
     ck_assert_panics(&gc, closure, "(%eval-string)", "%eval-string expects at least 1 argument, but got 0");
     ck_assert_panics(&gc, closure, "(define-macro m 5)", "define-macro expects a function, but got 5");
-    ck_assert_panics(&gc, closure, "(lambda (*xs y) xs)", "variadic parameter *xs must be the last parameter");
-    ck_assert_panics(&gc, closure, "(lambda (1) 1)", "invalid parameter: 1");
+    ck_assert_panics(&gc, closure, "(lambda (*xs y) xs)", "the rest parameter `*xs` must come last");
+    ck_assert_panics(&gc, closure, "(lambda (1) 1)", "a parameter must be a name or a pattern, but got 1");
     // `**opts` is a read error (#295; test_parser.c), and a symbol spelled so is
     // an ordinary name
     assert_eval_repr(&gc, closure, "((lambda (a @\"**opts\") @\"**opts\") 1 2)", "2");
     ck_assert_panics(&gc, closure, "(match 3 (1 'one) (2 'two))", "match: no pattern matched 3");
-    ck_assert_panics(&gc, closure, "`(a ,@(no-such-fn))", "undefined variable used as function/macro: `no-such-fn`");
+    ck_assert_panics(&gc, closure, "`(a ,@(no-such-fn))", "undefined variable: `no-such-fn`");
 
     // %eval-string: parse errors panic, and panics inside the evaluated code propagate
     ck_assert_panics(&gc, closure, "(%eval-string \"(+ 1\")", "unclosed `(`: still open at the end of the input");
     ck_assert_panics(&gc, closure, "(%eval-string \"(panic \\\"inner\\\")\")", "inner");
-    ck_assert_panics(&gc, closure, "(%eval-string 1)", "%eval-string expects a string argument, but got 1");
+    ck_assert_panics(&gc, closure, "(%eval-string 1)", "%eval-string expects a string, but got 1");
 
     gc_free_all(&gc);
 }
@@ -3185,7 +3185,7 @@ START_TEST(test_loud_list_ops)
     ck_assert_panics(&gc, closure, "(cons 1 2)", "cons expects a list, but got 2");
     ck_assert_panics(&gc, closure, "(apply car)", "apply expects exactly 2 arguments, but got 1");
     ck_assert_panics(&gc, closure, "(apply car 5)", "apply expects a list, but got 5");
-    ck_assert_panics(&gc, closure, "(apply 5 '(1))", "apply: not callable: 5");
+    ck_assert_panics(&gc, closure, "(apply 5 '(1))", "apply expects a function, but got 5");
 
     // car/cdr of nil stay nil
     ck_assert_str_eq(eval_repr(&gc, closure, "(car nil)"), "()");
@@ -3213,14 +3213,14 @@ START_TEST(test_loud_arithmetic)
 
     // Division by zero
     ck_assert_panics(&gc, closure, "(/)", "/ expects at least 1 argument, but got 0");
-    ck_assert_panics(&gc, closure, "(/ 0)", "division by zero");
-    ck_assert_panics(&gc, closure, "(/ 0.0)", "division by zero");
+    ck_assert_panics(&gc, closure, "(/ 0)", "/ can't divide by zero");
+    ck_assert_panics(&gc, closure, "(/ 0.0)", "/ can't divide by zero");
     ck_assert_str_eq(eval_repr(&gc, closure, "(/ 4)"), "0.25");
     ck_assert_str_eq(eval_repr(&gc, closure, "(/ 2.0)"), "0.5");
     ck_assert_str_eq(eval_repr(&gc, closure, "(/ -4)"), "-0.25");
-    ck_assert_panics(&gc, closure, "(/ 1 0)", "division by zero");
-    ck_assert_panics(&gc, closure, "(/ 1.0 0.0)", "division by zero");
-    ck_assert_panics(&gc, closure, "(divmod 7 0)", "division by zero");
+    ck_assert_panics(&gc, closure, "(/ 1 0)", "/ can't divide by zero");
+    ck_assert_panics(&gc, closure, "(/ 1.0 0.0)", "/ can't divide by zero");
+    ck_assert_panics(&gc, closure, "(divmod 7 0)", "divmod can't divide by zero");
     // The least int / -1 wraps: quotient the least int, remainder 0. (x86 traps on both.)
     ck_assert_str_eq(eval_repr(&gc, closure, "(divmod -9223372036854775808 -1)"), "(-9223372036854775808 0)");
     ck_assert_str_eq(eval_repr(&gc, closure, "(divmod 7 -1)"), "(-7 0)");
@@ -3228,8 +3228,8 @@ START_TEST(test_loud_arithmetic)
     // divmod arity and types
     ck_assert_panics(&gc, closure, "(divmod 1)", "divmod expects exactly 2 arguments, but got 1");
     ck_assert_panics(&gc, closure, "(divmod 1 2 3)", "divmod expects exactly 2 arguments, but got 3");
-    ck_assert_panics(&gc, closure, "(divmod 1 2.0)", "divmod expects integers, but got 1 and 2.0");
-    ck_assert_panics(&gc, closure, "(divmod \"a\" 2)", "divmod expects integers, but got \"a\" and 2");
+    ck_assert_panics(&gc, closure, "(divmod 1 2.0)", "divmod expects ints, but got 1 and 2.0");
+    ck_assert_panics(&gc, closure, "(divmod \"a\" 2)", "divmod expects ints, but got \"a\" and 2");
 
     // Valid uses are unchanged
     ck_assert_str_eq(eval_repr(&gc, closure, "(+ 1 2 3)"), "6");
@@ -3264,7 +3264,7 @@ START_TEST(test_float_nan_panics)
     char want[200];
 #define ASSERT_NAN_PANIC(src, op, lhs, rhs)                                            \
     do {                                                                               \
-        snprintf(want, sizeof want, "%s cannot combine %s and %s%s", op, lhs, rhs, nan_msg); \
+        snprintf(want, sizeof want, "%s can't combine %s and %s%s", op, lhs, rhs, nan_msg); \
         ck_assert_panics(&gc, closure, src, want);                                     \
     } while (0)
 
@@ -3286,8 +3286,8 @@ START_TEST(test_float_nan_panics)
     // Computed operands, not just literals
     ASSERT_NAN_PANIC("(- (* 1e200 1e200) (* 1e160 1e160))", "-", "inf", "inf");
     // 0.0 / 0.0 is division by zero, checked first
-    ck_assert_panics(&gc, closure, "(/ 0.0 0.0)", "division by zero");
-    ck_assert_panics(&gc, closure, "(/ 1e309 0.0)", "division by zero");
+    ck_assert_panics(&gc, closure, "(/ 0.0 0.0)", "/ can't divide by zero");
+    ck_assert_panics(&gc, closure, "(/ 1e309 0.0)", "/ can't divide by zero");
 #undef ASSERT_NAN_PANIC
 
     // Infinity itself is allowed, and so is everything near a NaN that isn't one
@@ -3305,7 +3305,7 @@ START_TEST(test_float_nan_panics)
     ck_assert(eval_string(&gc, closure, "(= 1e309 (* 1e200 1e200))") == TRUE);
     ck_assert(eval_string(&gc, closure, "(< -1e309 -1e308)") == TRUE);
     // Float to int conversions of inf still panic
-    ck_assert_panics(&gc, closure, "(int 1e309)", "int cannot convert inf: out of range");
+    ck_assert_panics(&gc, closure, "(int 1e309)", "int can't convert inf: out of range");
 
     // Nothing reads as NaN: `nan` is a read error (#93), `inf` is a literal,
     // and float literals overflow to inf
@@ -3428,7 +3428,7 @@ START_TEST(test_float_arithmetic_never_nan)
         Value *result = NULL;
         bool panicked = eval_panics(&gc, closure, src, &result);
         if (expect_div_zero) {
-            ck_assert_msg(panicked && strcmp(panic_message(), "division by zero") == 0,
+            ck_assert_msg(panicked && strcmp(panic_message(), "/ can't divide by zero") == 0,
                           "iter %d: %s should panic with division by zero", it, src);
         } else if (expect_nan) {
             ck_assert_msg(panicked, "iter %d: %s should panic: its IEEE result is NaN", it, src);
@@ -3461,13 +3461,13 @@ START_TEST(test_no_implicit_promotion)
     GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
-    ck_assert_panics(&gc, closure, "(+ 1 2.5)", "+ cannot combine 1 and 2.5: mixed int and float");
-    ck_assert_panics(&gc, closure, "(+ 1.5 2)", "+ cannot combine 1.5 and 2: mixed int and float");
-    ck_assert_panics(&gc, closure, "(+ 1 2 3.0)", "+ cannot combine 1 and 3.0: mixed int and float");
-    ck_assert_panics(&gc, closure, "(- 5 1.0)", "- cannot combine 5 and 1.0: mixed int and float");
-    ck_assert_panics(&gc, closure, "(* 2.0 3)", "* cannot combine 2.0 and 3: mixed int and float");
-    ck_assert_panics(&gc, closure, "(/ 7 2.0)", "/ cannot combine 7 and 2.0: mixed int and float");
-    ck_assert_panics(&gc, closure, "(/ 7.0 2)", "/ cannot combine 7.0 and 2: mixed int and float");
+    ck_assert_panics(&gc, closure, "(+ 1 2.5)", "+ can't combine 1 and 2.5: mixed int and float");
+    ck_assert_panics(&gc, closure, "(+ 1.5 2)", "+ can't combine 1.5 and 2: mixed int and float");
+    ck_assert_panics(&gc, closure, "(+ 1 2 3.0)", "+ can't combine 1 and 3.0: mixed int and float");
+    ck_assert_panics(&gc, closure, "(- 5 1.0)", "- can't combine 5 and 1.0: mixed int and float");
+    ck_assert_panics(&gc, closure, "(* 2.0 3)", "* can't combine 2.0 and 3: mixed int and float");
+    ck_assert_panics(&gc, closure, "(/ 7 2.0)", "/ can't combine 7 and 2.0: mixed int and float");
+    ck_assert_panics(&gc, closure, "(/ 7.0 2)", "/ can't combine 7.0 and 2: mixed int and float");
 
     // Nullary and unary forms keep their type
     ck_assert_str_eq(eval_repr(&gc, closure, "(+)"), "0");
@@ -3534,7 +3534,7 @@ START_TEST(test_ints_differing_above_32_bits)
     ck_assert(eval_string(&gc, closure, "(< 9007199254740992 9007199254740993)") == TRUE);
     ck_assert(eval_string(&gc, closure, "(= 9007199254740992 9007199254740993)") == FALSE);
     ck_assert_panics(&gc, closure, "(< 9007199254740993 9007199254740992.0)",
-                     "< cannot compare 9007199254740993 and 9007199254740992.0: mixed int and float");
+                     "< can't compare 9007199254740993 and 9007199254740992.0: mixed int and float");
     ck_assert_str_eq(eval_repr(&gc, closure, "(match 4294967297 (1 'low) (4294967297 'whole) (_ 'none))"), "whole");
     // Equal ints hash equally however they were made
     ck_assert_str_eq(eval_repr(&gc, closure, "(get (dict (4294967297 'a) (1 'b)) (+ 4294967296 1))"), "a");
@@ -3554,9 +3554,9 @@ START_TEST(test_panic_status_is_not_truncated)
     GC_ROOT(&gc, closure);
     prelude(&gc, closure);
     ck_assert_panics(&gc, closure, "(panic-with-status 4294967297 \"x\")",
-                     "panic-with-status exit status must be between 1 and 255, got 4294967297");
+                     "panic-with-status expects an exit status from 1 to 255, but got 4294967297");
     ck_assert_panics(&gc, closure, "(panic-with-status -4294967295 \"x\")",
-                     "panic-with-status exit status must be between 1 and 255, got -4294967295");
+                     "panic-with-status expects an exit status from 1 to 255, but got -4294967295");
     gc_free_all(&gc);
 }
 END_TEST
@@ -3594,14 +3594,14 @@ START_TEST(test_div_and_mod)
         ck_assert_msg(strcmp(eval_repr(&gc, closure, src), want) == 0, "%s should be %s", src, want);
     }
 
-    ck_assert_panics(&gc, closure, "(div 7 0)", "division by zero");
-    ck_assert_panics(&gc, closure, "(mod 7 0)", "division by zero");
-    ck_assert_panics(&gc, closure, "(div 0 0)", "division by zero");
+    ck_assert_panics(&gc, closure, "(div 7 0)", "div can't divide by zero");
+    ck_assert_panics(&gc, closure, "(mod 7 0)", "mod can't divide by zero");
+    ck_assert_panics(&gc, closure, "(div 0 0)", "div can't divide by zero");
     ck_assert_panics(&gc, closure, "(div 1)", "div expects exactly 2 arguments, but got 1");
     ck_assert_panics(&gc, closure, "(mod 1 2 3)", "mod expects exactly 2 arguments, but got 3");
-    ck_assert_panics(&gc, closure, "(div 1 2.0)", "div expects integers, but got 1 and 2.0");
-    ck_assert_panics(&gc, closure, "(mod 1.0 2)", "mod expects integers, but got 1.0 and 2");
-    ck_assert_panics(&gc, closure, "(div \"a\" 0)", "div expects integers, but got \"a\" and 0");
+    ck_assert_panics(&gc, closure, "(div 1 2.0)", "div expects ints, but got 1 and 2.0");
+    ck_assert_panics(&gc, closure, "(mod 1.0 2)", "mod expects ints, but got 1.0 and 2");
+    ck_assert_panics(&gc, closure, "(div \"a\" 0)", "div expects ints, but got \"a\" and 0");
 
     gc_free_all(&gc);
 }
@@ -3637,17 +3637,17 @@ START_TEST(test_int_float_conversion)
     ck_assert_str_eq(eval_repr(&gc, closure, "(round -3.5)"), "-4");
     ck_assert_str_eq(eval_repr(&gc, closure, "(truncate -2.9)"), "-2");
     ck_assert_str_eq(eval_repr(&gc, closure, "(truncate 5)"), "5");
-    ck_assert_panics(&gc, closure, "(truncate 1e19)", "truncate cannot convert 10000000000000000000.0: out of range");
+    ck_assert_panics(&gc, closure, "(truncate 1e19)", "truncate can't convert 10000000000000000000.0: out of range");
     ck_assert_str_eq(eval_repr(&gc, closure, "(floor 7)"), "7");
-    ck_assert_panics(&gc, closure, "(floor 1e19)", "floor cannot convert 10000000000000000000.0: out of range");
+    ck_assert_panics(&gc, closure, "(floor 1e19)", "floor can't convert 10000000000000000000.0: out of range");
     ck_assert_panics(&gc, closure, "(round 'x)", "round expects a number, but got x");
     ck_assert_panics(&gc, closure, "(ceiling)", "ceiling expects exactly 1 argument, but got 0");
     ck_assert_panics(&gc, closure, "(int)", "int expects exactly 1 argument, but got 0");
     ck_assert_panics(&gc, closure, "(float 1 2)", "float expects exactly 1 argument, but got 2");
     ck_assert_panics(&gc, closure, "(int \"42\")", "int expects a number, but got \"42\"");
     ck_assert_panics(&gc, closure, "(float 'x)", "float expects a number, but got x");
-    ck_assert_panics(&gc, closure, "(int 1e300)", "int cannot convert 1e300: out of range");
-    ck_assert_panics(&gc, closure, "(int -1e19)", "int cannot convert -10000000000000000000.0: out of range");
+    ck_assert_panics(&gc, closure, "(int 1e300)", "int can't convert 1e300: out of range");
+    ck_assert_panics(&gc, closure, "(int -1e19)", "int can't convert -10000000000000000000.0: out of range");
     // An int converts to the nearest double (#398): exactly up to 2^53, then
     // ties to even.
     ck_assert_str_eq(eval_repr(&gc, closure, "(float 16777217)"), "16777217.0");
@@ -3676,7 +3676,7 @@ START_TEST(test_int_float_conversion)
             char src[64], want[128], value[64];
             snprintf(value, sizeof value, "%s", eval_repr(&gc, closure, TOO_BIG[i]));
             snprintf(src, sizeof src, "(%s %s)", FNS[f], TOO_BIG[i]);
-            snprintf(want, sizeof want, "%s cannot convert %s: out of range", FNS[f], value);
+            snprintf(want, sizeof want, "%s can't convert %s: out of range", FNS[f], value);
             ck_assert_panics(&gc, closure, src, want);
         }
     }
@@ -3703,7 +3703,7 @@ START_TEST(test_loud_comparison)
     ck_assert_panics(&gc, closure, "(< 1 \"a\")", "< expects two numbers or two strings, but got 1 and \"a\"");
     ck_assert_panics(&gc, closure, "(> \"a\" 1)", "> expects two numbers or two strings, but got \"a\" and 1");
     ck_assert_str_eq(eval_repr(&gc, closure, "(> \"b\" \"a\")"), "true");  // strings compare bytewise
-    ck_assert_panics(&gc, closure, "(< 1 2.0)", "< cannot compare 1 and 2.0: mixed int and float");
+    ck_assert_panics(&gc, closure, "(< 1 2.0)", "< can't compare 1 and 2.0: mixed int and float");
 
     // = across different types is simply false (not an error)
     ck_assert_str_eq(eval_repr(&gc, closure, "(= 1 \"a\")"), "false");
@@ -3727,7 +3727,7 @@ START_TEST(test_loud_eval_and_special_forms)
     Value *result = eval_string(&gc, closure, "()");
     ck_assert_ptr_nonnull(result);
     ck_assert(is_nil(result));
-    ck_assert_panics(&gc, closure, "(())", "not callable: ()");
+    ck_assert_panics(&gc, closure, "(())", "a call expects a function, but got ()");
 
     // Special forms
     ck_assert_panics(&gc, closure, "(quote)", "quote expects exactly 1 argument, but got 0");
@@ -3740,17 +3740,17 @@ START_TEST(test_loud_eval_and_special_forms)
     ck_assert_panics(&gc, closure, "(if)",
                      "if expects a condition, a then-branch and an optional else-branch, but got 0 arguments");
     ck_assert_panics(&gc, closure, "(if true)",
-                     "if expects a condition, a then-branch and an optional else-branch, but got 1 arguments");
+                     "if expects a condition, a then-branch and an optional else-branch, but got 1 argument");
     ck_assert_panics(&gc, closure, "(if true 1 2 3)",
                      "if expects a condition, a then-branch and an optional else-branch, but got 4 arguments");
     ck_assert_panics(&gc, closure, "(define)", "define expects exactly 2 arguments, but got 0");
     ck_assert_panics(&gc, closure, "(define x)", "define expects exactly 2 arguments, but got 1");
     ck_assert_panics(&gc, closure, "(define 5 1)", "define expects a symbol as its name, but got 5");
     ck_assert_panics(&gc, closure, "(define (f x) x)",
-                     "define expects a symbol as its name, but got (f x); to define a function, write (fn f (...) ...)");
+                     "define expects a symbol as its name, but got (f x)");
     ck_assert_panics(&gc, closure, "(define (1 2) 3)", "define expects a symbol as its name, but got (1 2)");
     ck_assert_panics(&gc, closure, "(define-macro m)", "define-macro expects exactly 2 arguments, but got 1");
-    ck_assert_panics(&gc, closure, "(lambda)", "lambda expects a parameter list");
+    ck_assert_panics(&gc, closure, "(lambda)", "lambda expects a parameter list, but got 0 arguments");
 
     // Type predicates take exactly one argument
     ck_assert_panics(&gc, closure, "(is-int)", "is-int expects exactly 1 argument, but got 0");
@@ -3769,22 +3769,22 @@ START_TEST(test_loud_call_arity)
     prelude(&gc, closure);
 
     eval_string(&gc, closure, "(define add (lambda (a b) (+ a b)))");
-    ck_assert_panics(&gc, closure, "(add 1)", "wrong number of arguments: expected 2, but got 1");
-    ck_assert_panics(&gc, closure, "(add 1 2 3)", "wrong number of arguments: expected 2, but got 3");
-    ck_assert_panics(&gc, closure, "((lambda (x) x))", "wrong number of arguments: expected 1, but got 0");
+    ck_assert_panics(&gc, closure, "(add 1)", "add expects exactly 2 arguments, but got 1");
+    ck_assert_panics(&gc, closure, "(add 1 2 3)", "add expects exactly 2 arguments, but got 3");
+    ck_assert_panics(&gc, closure, "((lambda (x) x))", "a function expects exactly 1 argument, but got 0");
     ck_assert_str_eq(eval_repr(&gc, closure, "(add 1 2)"), "3");
 
     // Variadics: a required prefix, then anything (including nothing)
     eval_string(&gc, closure, "(define rest (lambda (a *xs) xs))");
-    ck_assert_panics(&gc, closure, "(rest)", "wrong number of arguments: expected at least 1, but got 0");
+    ck_assert_panics(&gc, closure, "(rest)", "rest expects at least 1 argument, but got 0");
     ck_assert_str_eq(eval_repr(&gc, closure, "(rest 1)"), "()");
     ck_assert_str_eq(eval_repr(&gc, closure, "(rest 1 2 3)"), "(2 3)");
     ck_assert_str_eq(eval_repr(&gc, closure, "((lambda (*xs) xs))"), "()");
 
     // Destructuring
     eval_string(&gc, closure, "(define d (lambda ((a b)) (+ a b)))");
-    ck_assert_panics(&gc, closure, "(d 5)", "cannot destructure 5: expected a list");
-    ck_assert_panics(&gc, closure, "(d '(1))", "wrong number of arguments: expected 2, but got 1");
+    ck_assert_panics(&gc, closure, "(d 5)", "the pattern `(a b)` expects a list of 2 elements, but got 5");
+    ck_assert_panics(&gc, closure, "(d '(1))", "the pattern `(a b)` expects a list of 2 elements, but got (1)");
 
     gc_free_all(&gc);
 }
@@ -4547,7 +4547,7 @@ START_TEST(test_gc_panic_restores_root_depth)
     prelude(&gc, closure);
     size_t depth = gc_root_depth(&gc);
     ck_assert_panics(&gc, closure, "(+ 1 (car (list-of-nothing)))",
-                     "undefined variable used as function/macro: `list-of-nothing`");
+                     "undefined variable: `list-of-nothing`");
     ck_assert_uint_eq(gc_root_depth(&gc), depth);
     ck_assert_panics(&gc, closure,
                      "(begin (define deep (lambda (n) (if (= n 0) (panic \"bottom\") (+ 1 (deep (- n 1)))))) (deep 50))",
@@ -4817,7 +4817,7 @@ START_TEST(test_match_value_patterns)
 
     // ,@ has no meaning in a pattern
     ck_assert_panics(&gc, closure, "(match pair ((1 ,@rest) 'no) (_ 'no))",
-                     "match: ,@ is not allowed in a pattern, but got (unquote-splicing rest)");
+                     "match: `,@` isn't allowed in a pattern");
 
     gc_free_all(&gc);
 }
@@ -5309,8 +5309,8 @@ START_TEST(test_throwaway_parameters)
     assert_frame_eval("((lambda (*_) 7))", "7");
     assert_frame_eval("((lambda (_ *_) 7) 1 2)", "7");
     // Arity is still enforced
-    assert_frame_panics("((lambda (_ _) 1) 1)", "wrong number of arguments: expected 2, but got 1");
-    assert_frame_panics("((lambda (a *_) 1))", "wrong number of arguments: expected at least 1, but got 0");
+    assert_frame_panics("((lambda (_ _) 1) 1)", "a function expects exactly 2 arguments, but got 1");
+    assert_frame_panics("((lambda (a *_) 1))", "a function expects at least 1 argument, but got 0");
     // Destructuring, with _ in the pattern
     assert_frame_eval("((lambda ((_ b) _) b) '(1 2) 3)", "2");
     assert_frame_eval("((lambda ((a *_)) a) '(1 2 3))", "1");
@@ -5324,25 +5324,25 @@ END_TEST
 
 START_TEST(test_throwaway_cannot_be_read)
 {
-    const char *msg = "`_` is a throwaway and cannot be read";
+    const char *msg = "`_` is a throwaway and can't be read";
     assert_frame_panics("((lambda (_) _) 1)", msg);
     assert_frame_panics("((lambda (_ x) (+ x _)) 1 2)", msg);
     assert_frame_panics("((lambda (_) (_ 1)) 1)", msg);   // as a call head
     assert_frame_panics("_", msg);
     // A `_` can't be defined either, so there is never a global `_` to read
-    assert_frame_panics("(define _ 9)", "define cannot define `_`: it is a throwaway and cannot be read");
+    assert_frame_panics("(define _ 9)", "define can't define `_`: it is a throwaway and can't be read");
     assert_frame_panics("(define-macro _ (lambda (x) x))",
-                        "define-macro cannot define `_`: it is a throwaway and cannot be read");
-    assert_frame_panics("(fn _ (x) x)", "define cannot define `_`: it is a throwaway and cannot be read");
+                        "define-macro can't define `_`: it is a throwaway and can't be read");
+    assert_frame_panics("(fn _ (x) x)", "define can't define `_`: it is a throwaway and can't be read");
     // Other ways to read or export `_` by name
-    assert_frame_panics("(export _)", "export cannot export `_`: it is a throwaway and cannot be read");
-    assert_frame_panics("(export x _)", "export cannot export `_`: it is a throwaway and cannot be read");
-    assert_frame_panics("(import \"m.lyra\" (_))", "import cannot import `_`: it is a throwaway and cannot be read");
-    assert_frame_panics("(%eval-string \"_\")", "`_` is a throwaway and cannot be read");
+    assert_frame_panics("(export _)", "export can't export `_`: it is a throwaway and can't be read");
+    assert_frame_panics("(export x _)", "export can't export `_`: it is a throwaway and can't be read");
+    assert_frame_panics("(import \"m.lyra\" (_))", "import can't import `_`: it is a throwaway and can't be read");
+    assert_frame_panics("(%eval-string \"_\")", "`_` is a throwaway and can't be read");
     // The name is rejected before the value is evaluated (no side effects)
     assert_frame_eval("(begin (define n 0) (if false (define _ (define n 1)) 0) n)", "0");
     assert_frame_panics("(begin (define n 0) (define _ (define n 1)))",
-                        "define cannot define `_`: it is a throwaway and cannot be read");
+                        "define can't define `_`: it is a throwaway and can't be read");
     // Not evaluated, so not a read: it is a definition-time non-event
     assert_frame_eval("(begin (define f (lambda (_) _)) 3)", "3");
     assert_frame_eval("(quote (_ 1))", "(_ 1)");
@@ -5447,9 +5447,9 @@ START_TEST(test_frame_arity_mismatch_evaluates_arguments_first)
     out[fread(out, 1, sizeof out - 1, tmp)] = '\0';
     fclose(tmp);
     ck_assert(first);
-    ck_assert_str_eq(first_message, "wrong number of arguments: expected 1, but got 2");
+    ck_assert_str_eq(first_message, "a function expects exactly 1 argument, but got 2");
     ck_assert(second);
-    ck_assert_str_eq(panic_message(), "wrong number of arguments: expected at least 2, but got 1");
+    ck_assert_str_eq(panic_message(), "a function expects at least 2 arguments, but got 1");
     ck_assert_str_eq(out, "123");
     gc_free_all(&in.gc);
 }

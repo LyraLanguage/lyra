@@ -726,7 +726,8 @@ Value *intrinsic_doc(GC *gc, Closure *closure, Value *args) {
     (void)gc;
     int argc = list_length(args);
     if (argc != 1) {
-        lyra_panic("doc expects one name, as in (doc foldl), but got %d arguments", argc);
+        lyra_panic("doc expects one name, as in `(doc foldl)`, but got %d argument%s", argc,
+                   argc == 1 ? "" : "s");
     }
     Value *name = list_head(args);
     // (doc 'foldl) works too: unwrap the quote.
@@ -743,8 +744,8 @@ Value *intrinsic_doc(GC *gc, Closure *closure, Value *args) {
         return NIL;
     }
     if (name->type != TYPE_SYMBOL || !symbol_is_interned(name)) {
-        lyra_panic("doc expects a name, as in (doc foldl), but got %s",
-                   utstring_body(repr(gc, name)));
+        lyra_panic("doc expects a name, as in `(doc foldl)`, but got %s",
+                   repr_of(gc, name));
     }
     bool is_local;
     if (get_var_binding(closure, name->data.as_symbol, &is_local) == UNINITIALIZED) {
