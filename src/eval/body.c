@@ -559,7 +559,7 @@ static void add_param_names(GC *gc, Value *params, Value **names) {
 }
 
 // Push onto `*names` the names the `match` pattern `pattern` binds, as
-// intrinsics.c's walk_pattern_names reads it: value patterns (`,expr`) and
+// intrinsics_forms.c's walk_pattern_names reads it: value patterns (`,expr`) and
 // quoted literals bind nothing.
 static void add_pattern_names(GC *gc, Value *pattern, Value **names) {
     stack_guard_check();

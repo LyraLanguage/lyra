@@ -159,6 +159,9 @@ Value *intrinsic_entries(GC *gc, Closure *closure, Value *args);
 Value *intrinsic_members(GC *gc, Closure *closure, Value *args);
 Value *intrinsic_is_dict(GC *gc, Closure *closure, Value *args);
 Value *intrinsic_is_set(GC *gc, Closure *closure, Value *args);
+// The trie hash of `key`, after checking it can be a key at all. `role` is
+// "dict key" or "set member".
+uint64_t checked_hash(GC *gc, const char *name, const char *role, Value *key);
 
 // Strings (intrinsics_string.c)
 int string_compare(Value *a, Value *b);  // bytewise: -1, 0 or 1
@@ -175,6 +178,6 @@ Value *intrinsic_repr(GC *gc, Closure *closure, Value *args);
 
 // Panic if `target`, about to be bound, is a reader literal (`true`, `nil`,
 // `inf`, ...) or an interned symbol spelled like a reserved word (#93). Every
-// binding form calls it (intrinsics.c, intrinsics_module.c), and also
+// binding form calls it (intrinsics_forms.c, intrinsics_module.c), and also
 // reject_special_form_binding (eval/body.h).
 void reject_literal_binding(Value *target);
