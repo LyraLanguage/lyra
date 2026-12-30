@@ -122,7 +122,7 @@ run("REPL: survives a panic" EXPECT_STATUS 10 EXPECT_ERR_CONTAINS "panic: boom"
     STDIN "(fn ten () 10)\n(panic \"boom\")\n(exit (ten))\n")
 
 # ---- REPL multi-line input (#105) ----
-# Piped stdin; replxx prints no prompts when stdin is not a terminal, so the
+# Piped stdin; there are no prompts when stdin is not a terminal, so the
 # continuation prompt itself and Ctrl-C (a TTY-only keypress) are not
 # reachable here.
 run("REPL: a form across several lines evaluates once" EXPECT_STATUS 0 EXPECT_OUT "3"
@@ -167,15 +167,24 @@ run("REPL: an error inside an open entry is reported without waiting" EXPECT_STA
     EXPECT_ERR_CONTAINS "<stdin>:2:2: syntax error: unknown escape sequence" STDIN "(quote 1
 \"\\q\"
 ")
-run("REPL: end of input mid-entry reports the unclosed form" EXPECT_STATUS 0 EXPECT_OUT ""
+run("REPL: end of input mid-entry reports the unclosed form" EXPECT_STATUS 1 EXPECT_OUT ""
     EXPECT_ERR_CONTAINS "<stdin>:1:1: syntax error: unclosed `(`" STDIN "(+ 1
 2
 ")
-run("REPL: an unfinished entry is a parse error, not evaluated" EXPECT_STATUS 0 EXPECT_OUT "x()"
+run("REPL: an unfinished entry is a parse error, not evaluated" EXPECT_STATUS 1 EXPECT_OUT "x()"
     EXPECT_ERR_CONTAINS "<stdin>:2:1: syntax error: unclosed `(`"
     STDIN "(write \"x\")
 (list
 ")
+run("REPL: a last line without a line break is run (#452)" EXPECT_STATUS 0 EXPECT_OUT "1
+()
+2
+()"
+    STDIN "(print 1)\n(print 2)")
+run("REPL: an unfinished last line without a line break is a syntax error (#452)" EXPECT_STATUS 1 EXPECT_OUT ""
+    EXPECT_ERR_CONTAINS "<stdin>:1:1: syntax error: unclosed `(`" STDIN "(print 1")
+run("REPL: an error before the end leaves the status alone" EXPECT_STATUS 0 EXPECT_OUT "3"
+    EXPECT_ERR_CONTAINS "panic: boom" STDIN "(panic \"boom\")\n(+ 1 2)")
 
 # Non-ASCII arguments reach the program as UTF-8 (count is in bytes).
 file(WRITE "${WORK}/utf8.lyra" "(print (repr (count (car (cdr (command-line-args))))))\n")

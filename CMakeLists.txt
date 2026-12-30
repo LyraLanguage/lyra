@@ -260,17 +260,21 @@ if(LYRA_TEST_ENV)
     set_tests_properties(errors_test PROPERTIES ENVIRONMENT "${LYRA_TEST_ENV}")
 endif()
 
-# The REPL at a real prompt, through a pseudo-terminal, which Python has on
-# Unix only.
-if(UNIX)
-    find_package(Python3 COMPONENTS Interpreter)
-    if(Python3_Interpreter_FOUND)
-        add_test(NAME repl_prompt_test
-            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/repl_prompt_test.py $<TARGET_FILE:lyra>)
-        if(LYRA_TEST_ENV)
-            set_tests_properties(repl_prompt_test PROPERTIES ENVIRONMENT "${LYRA_TEST_ENV}")
-        endif()
+# The REPL as another program sees it: through a live pipe, and at a real prompt
+# through a pseudo-terminal, which Python has on Unix only.
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+    set(REPL_TESTS piped_input_test)
+    if(UNIX)
+        list(APPEND REPL_TESTS repl_prompt_test)
     endif()
+    foreach(TEST_NAME ${REPL_TESTS})
+        add_test(NAME ${TEST_NAME}
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/${TEST_NAME}.py $<TARGET_FILE:lyra>)
+        if(LYRA_TEST_ENV)
+            set_tests_properties(${TEST_NAME} PROPERTIES ENVIRONMENT "${LYRA_TEST_ENV}")
+        endif()
+    endforeach()
 endif()
 
 # Running out of memory inside utstring, utarray and uthash (#394): a probe
