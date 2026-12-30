@@ -1,5 +1,5 @@
-// Types a program defines with `type` (#409): src/builtins/intrinsics_type.c
-// and src/types/record.c.
+// Types a program defines with `type` (#409): src/builtins/intrinsics_type.c,
+// src/builtins/intrinsics_record.c and src/types/record.c.
 //
 // Covers constructors and their arity; reading a field with `get`, copying
 // with `assoc`; what `=`, dict keys, set members, `<` and printing do with and
@@ -19,7 +19,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "builtins/intrinsics_type.h"
+#include "builtins/intrinsics_record.h"
 #include "builtins/module.h"
 #include "doc/doc.h"
 #include "eval/body.h"

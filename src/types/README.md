@@ -23,7 +23,7 @@ A new type touches all of these, or they drift apart:
 ## User-defined types (record.c, #409)
 - A `TYPE_RECORD` value is one GC block, the `Value` with its `Record` (a `Variant` and the fields); a `Variant` is one constructor of a `RecordType`. The constructor function is a callable of type `CONSTRUCTOR` holding the `Variant`. None of them ever changes once it is made: `record_with_field` copies.
 - **Compare types with `record_types_same`,** never by pointer alone: two evaluation contexts that import the same module have two `RecordType`s for one type. A type is identified by its file and name (and, since a file can change between two loads, by its shape); one without a file (the REPL, `-c`) equals only itself.
-- **What a type can do is asked of `derives`,** in one place each: `records_same_case` for `=`, `value_unhashable_part` for keys, `repr_record`, and `record_order` (builtins/intrinsics_type.c). These become traits later, so don't test the flags elsewhere. A message that suggests a clause gets its text from `record_derive_hint`.
+- **What a type can do is asked of `derives`,** in one place each: `records_same_case` for `=`, `value_unhashable_part` for keys, `repr_record`, and `record_order` (builtins/intrinsics_record.c). These become traits later, so don't test the flags elsewhere. A message that suggests a clause gets its text from `record_derive_hint`.
 - **Every walk over a value continues with a record's last field in a loop,** as it does with a list's `cdr`, so that a list type written with `type` can be as long as a real list. Any other nesting recurses and hits the stack guard. A new walk must do the same.
 
 ## Dicts and sets (champ.c, #31, #33)

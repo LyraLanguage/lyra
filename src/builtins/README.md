@@ -1,6 +1,6 @@
 # builtins/: intrinsics and the prelude
 
-Every name a Lyra program starts with. `prelude.c` binds them: C intrinsics (functions and special forms) and definitions written in Lyra (`fn`, `map`, ...). The C side is split by area: `intrinsics.c` (core forms, arithmetic, lists, I/O, `match`), `intrinsics_module.c` (`import`, `export` and the module loader), `intrinsics_dict.c`, `intrinsics_type.c` (`type`, and what `get`, `assoc` and `<` do with values of such types), `intrinsics_string.c`, `intrinsics_read.c` (`read`/`read-many`, and `%source-position`, the compiler's view of where a form was written, #66) and `intrinsics_eval.c` (`%make-eval-env`/`%eval`).
+Every name a Lyra program starts with. `prelude.c` binds them: C intrinsics (functions and special forms) and definitions written in Lyra (`fn`, `map`, ...). The C side is split by area: `intrinsics.c` (core forms, arithmetic, lists, I/O, `match`), `intrinsics_module.c` (`import`, `export` and the module loader), `intrinsics_dict.c`, `intrinsics_type.c` (`type`), `intrinsics_record.c` (what `get`, `assoc` and `<` do with values of such types), `intrinsics_string.c`, `intrinsics_read.c` (`read`/`read-many`, and `%source-position`, the compiler's view of where a form was written, #66) and `intrinsics_eval.c` (`%make-eval-env`/`%eval`).
 
 What each built-in does is in its doc string ([../doc/doc_builtins.c](../doc/doc_builtins.c)) and the generated [docs/reference/](../../docs/reference/index.md). This file is about writing them.
 

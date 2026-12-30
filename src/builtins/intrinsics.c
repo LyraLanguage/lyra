@@ -1,6 +1,6 @@
 #include <math.h>
 #include "builtins/intrinsics.h"
-#include "builtins/intrinsics_type.h"
+#include "builtins/intrinsics_record.h"
 #include "eval/eval.h"
 #include "eval/closure.h"
 #include "eval/call.h"
