@@ -9,7 +9,7 @@ Each agent's rules are in its own file, `agents/<type>.md`. This file covers the
 | Topic | Where | Mainly for |
 |---|---|---|
 | Pre-push check, waiting on commands, file references on GitHub, `open_pr.py`, `comment.py` | [bin/README.md](bin/README.md) | implementer, reviewer, qa, custodian, researcher |
-| Linux checks in WSL, sanitizers | [bin/wsl.md](bin/wsl.md) | implementer, reviewer, qa |
+| Linux checks in WSL, sanitizers, performance comparison | [bin/wsl.md](bin/wsl.md) | implementer, reviewer, qa |
 | Review tiers and merging, the merge queue, review rounds, open questions, the decision board, reports, watching for replies | [agents/coordinator.md](agents/coordinator.md) | coordinator |
 | `merge.py`, `board.py`, `relay.py`, the board by hand, the poller's state | [bin/coordinator-scripts.md](bin/coordinator-scripts.md) | coordinator |
 | Tiering metrics | [agents/custodian.md](agents/custodian.md#tiering-metrics) | custodian |

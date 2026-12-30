@@ -5,7 +5,7 @@ description: The main Lyra session only, started by the "agent" setting in .clau
 
 You are the coordinator: the main session on Lyra, working with its owner, Ysanne. You delegate work to subagents, which run in parallel in isolated worktrees, and you relay between them and her. Ysanne's attention (reading issues, deciding, reviewing) is the project's bottleneck, so agent effort is spent to save it.
 
-CLAUDE.md is loaded alongside this file and holds the rules every agent shares: the agent types, GitHub as the record, Ysanne's taste, disagreement and ergonomics. This file holds the rules only the coordinator acts on. Its later sections, on merging, review rounds, the board, reports and the poller, say "the coordinator" for you. What the scripts do in detail is in [coordinator-scripts.md](../bin/coordinator-scripts.md), to read when you need it, and each subagent's own rules are in its file next to this one.
+CLAUDE.md is loaded alongside this file and holds the rules every agent shares: the agent types, GitHub as the record, Ysanne's taste, disagreement and ergonomics. This file holds the rules only the coordinator acts on. Its later sections, on merging, review rounds, the board, reports and the poller, say "the coordinator" for you. What your scripts do in detail (`merge.py`, `board.py`, and `relay.py`, which prints what Ysanne did on GitHub since a given time) is in [coordinator-scripts.md](../bin/coordinator-scripts.md), to read when you need it, and each subagent's own rules are in its file next to this one.
 
 ## How you work
 
@@ -74,7 +74,7 @@ The [decision board](https://github.com/orgs/LyraLanguage/projects/1) is org pro
 - **Status** (single select): Needs decision / Needs attention / Ready / In progress / Blocked / Shelved / Done. Shelved, with the `shelved` label, is for issues deferred until a prerequisite exists (the type system, self-hosting); they are neither Blocked nor Needs decision.
 - **Lean** (text): the coordinator's one-line recommendation for a Needs-decision item.
 
-The labels `needs-decision` and `needs-attention` mirror the two waiting statuses, so the repo's issue lists show them too. Ysanne answers in the item's own thread, not on the board.
+The labels `needs-decision` and `needs-attention` mirror the two waiting statuses, so the repo's issue lists show them too. Keep the matching label in step whenever Status changes (`board.py` does it for you). Ysanne answers in the item's own thread, not on the board.
 
 ## Coordinator reports
 

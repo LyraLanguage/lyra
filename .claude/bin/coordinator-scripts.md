@@ -19,7 +19,7 @@ gh project field-list 1 --owner LyraLanguage                          # field id
 gh project item-edit --project-id <project id> --id <item id> --field-id <Status field id> --single-select-option-id <option id>
 gh project item-edit --project-id <project id> --id <item id> --field-id <Lean field id> --text "<one-line lean>"
 ```
-(`gh project view 1 --owner LyraLanguage --format json` gives the project id.) Keep the matching label in step whenever Status changes.
+(`gh project view 1 --owner LyraLanguage --format json` gives the project id.)
 
 ## The poller's state
 
