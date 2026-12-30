@@ -313,7 +313,8 @@ START_TEST(test_order) {
     assert_panics(&in, "(< (Circle '(1)) (Circle '(2)))",
                   "< cannot compare (1) and (2): only numbers, strings and values of a type that derives `Order` "
                   "have an order");
-    assert_panics(&in, "(< (Circle 1) 2)", "< expects two numbers or two strings, but got (Circle 1) and 2");
+    assert_panics(&in, "(< (Circle 1) 2)",
+                  "< expects two numbers, two strings or two values of one type, but got (Circle 1) and 2");
     interp_free(&in);
 }
 END_TEST
@@ -360,6 +361,16 @@ START_TEST(test_malformed) {
         {"(type P (A) (deriving Hash))", "a type that derives `Hash` must derive `Eq` too, since a dict compares keys with `=`",
          "  at line 2, column 13"},
         {"(type P (A) (deriving Repr Order))", "a type that derives `Order` must derive `Eq` too, since `<=` includes `=`", NULL},
+        {"(type P (A) deriving Eq Repr)",
+         "what a type derives is written as (deriving Eq Repr), in parentheses at the end of the `type` form",
+         "  at line 2, column 13"},
+        {"(type P (A) deriving)",
+         "what a type derives is written as (deriving Eq), in parentheses at the end of the `type` form", NULL},
+        {"(type P (A) (derive Eq Hash))",
+         "what a type derives is written as (deriving Eq Hash), in parentheses at the end of the `type` form",
+         "  at line 2, column 13"},
+        {"(type P (A) (Deriving Eq))",
+         "what a type derives is written as (deriving Eq), in parentheses at the end of the `type` form", NULL},
         {"(type P (deriving Eq) (A))", "the `deriving` clause of a type must come last", "  at line 2, column 9"},
         {"(type P (A) (deriving Eq) (deriving Hash))", "the `deriving` clause of a type must come last", NULL},
     };
@@ -368,6 +379,22 @@ START_TEST(test_malformed) {
         snprintf(src, sizeof src, "(panic \"ran\")\n%s", cases[i].form);
         assert_file_panics(src, cases[i].message, cases[i].location);
     }
+}
+END_TEST
+
+START_TEST(test_a_types_name_is_undefined) {
+    // The message says what the name is, in a file, a function and at the REPL
+    assert_file_panics("(type Point (x y)) (Point 1 2)",
+                       "undefined variable used as function/macro: `Point` (it is a type, whose constructor is `x`)", NULL);
+    assert_file_panics("(define f (lambda () (list Shape))) (type Shape (Circle r) (Unit)) (f)",
+                       "undefined variable: `Shape` (it is a type, whose constructors are `Circle`, `Unit`)", NULL);
+    assert_file_panics("(Point 1 2)", "undefined variable used as function/macro: `Point`", NULL);
+    Interp in;
+    interp_init(&in);
+    assert_panics(&in, "(type T (A)) (type T (B) (C)) T", "undefined variable: `T` (it is a type, whose constructors are `B`, `C`)");
+    // Constructors may start with "deriv", unless all their fields are names to derive
+    assert_repr(&in, "(type D (derivative of) (derive) (deriv Eq x)) (get (derivative 1) 'of)", "1");
+    interp_free(&in);
 }
 END_TEST
 
@@ -606,6 +633,7 @@ static Suite *type_suite(void) {
     tcase_add_test(tc, test_printing);
     tcase_add_test(tc, test_order);
     tcase_add_test(tc, test_malformed);
+    tcase_add_test(tc, test_a_types_name_is_undefined);
     tcase_add_test(tc, test_field_types_are_kept);
     tcase_add_test(tc, test_only_at_top_level);
     tcase_add_test(tc, test_constructors_cover_the_file);

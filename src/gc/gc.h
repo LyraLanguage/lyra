@@ -8,7 +8,8 @@
 // Mark-and-sweep collector with precise roots (gc/README.md, "The
 // rooting rule"). Any allocation may run a collection, so every GC object a C
 // frame still needs after a call that may allocate must be reachable from a
-// root: the shadow stack below, or the closure passed to gc_collect.
+// root: the shadow stack below, the pending tail call (gc->pending), or the
+// closure passed to gc_collect.
 
 // Initialize the garbage collector
 void gc_init(GC *gc);
@@ -46,8 +47,8 @@ void gc_note_table(GC *gc, Closure *closure);
 // Sweep phase: free all unmarked objects
 void gc_sweep(GC *gc);
 
-// Run a full mark-and-sweep cycle. The roots are the shadow stack plus
-// `root_closure` (may be NULL).
+// Run a full mark-and-sweep cycle. The roots are the shadow stack,
+// the pending tail call and `root_closure` (may be NULL).
 void gc_collect(GC *gc, Closure *root_closure);
 
 // Clean up all GC-managed memory

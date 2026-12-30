@@ -103,6 +103,15 @@ Value *module_declared_constructor(GC *gc, Closure *defs, Value *name);
 // isn't marked.
 void module_note_pattern_name(GC *gc, Closure *defs, Value *name);
 
+// Keep `type`, which the top level `defs` defines, under its name for messages, in
+// place of an earlier one of that name.
+void module_keep_type(GC *gc, Closure *defs, RecordType *type);
+
+// What to add to the message that the variable `name`, used in `closure`, is
+// undefined: that it is a type, with its constructors, or "" if it isn't one. The
+// text lasts until the next allocation.
+const char *module_type_note(GC *gc, Closure *closure, Value *name);
+
 // module_note_definition for a type's name, which is apart from the names of
 // variables: a file can define a type `Point` and a constructor `Point`.
 void module_note_type(GC *gc, Closure *defs, Value *name);

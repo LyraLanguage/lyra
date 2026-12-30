@@ -3,6 +3,7 @@
 #include "eval/closure.h"
 #include "eval/body.h"
 #include "builtins/intrinsics.h"
+#include "builtins/module.h"
 #include "types/list.h"
 #include "types/record.h"
 #include "types/symbol.h"
@@ -315,42 +316,36 @@ Value *eval_quasiquote(GC *gc, Closure *closure, Value *expr) {
 // is continued with in the caller's closure. Intrinsic special forms (`let`, `if`,
 // `begin`, `and`, `or`, `match`, `apply`) hand their tail position back by returning
 // `eval_tail(...)` / `apply_tail(...)`, which park the next state in
-// `pending` and return the TAIL_CALL marker. Only `run` ever sees the marker:
-// every intrinsic is invoked from `run`, which consumes `pending` as soon as
-// the intrinsic returns.
+// `gc->pending` and return the TAIL_CALL marker. Only `run` ever sees the
+// marker: every intrinsic is invoked from `run`, which consumes the pending
+// call as soon as the intrinsic returns.
 //
 // GC: any allocation may collect, so `run` roots its state (closure, expr,
 // callable, args) and the callable being applied for its whole activation.
 // That also covers every intrinsic: its `closure` and `args` are run's, so
-// they and everything reachable from them stay alive while it runs. `pending`
-// is rooted by every active `run` too. Today it is written by an intrinsic's
-// last action and read back before anything can allocate, so that is only a
-// safety net, but it keeps the slot visible to a moving collector (#62). `run`
-// clears it after reading, so it never keeps a finished call's state alive.
+// they and everything reachable from them stay alive while it runs. The
+// collector marks `gc->pending` itself, so `run` doesn't root it on every
+// nested call (#415). Today it is written by an intrinsic's last action and
+// read back before anything can allocate, so that is only a safety net, but it
+// keeps the slot visible to a moving collector (#62). `run` clears it after
+// reading, so it never keeps a finished call's state alive.
 
 static Value tail_call_marker;
 #define TAIL_CALL (&tail_call_marker)
 
-static struct {
-    Closure *closure;
-    Value *expr;
-    Callable *callable;
-    Value *args;
-} pending;
-
-Value *eval_tail(Closure *closure, Value *expr) {
-    pending.closure = closure;
-    pending.expr = expr;
-    pending.callable = NULL;
-    pending.args = NULL;
+Value *eval_tail(GC *gc, Closure *closure, Value *expr) {
+    gc->pending.closure = closure;
+    gc->pending.expr = expr;
+    gc->pending.callable = NULL;
+    gc->pending.args = NULL;
     return TAIL_CALL;
 }
 
-Value *apply_tail(Closure *closure, Callable *callable, Value *args) {
-    pending.closure = closure;
-    pending.expr = NULL;
-    pending.callable = callable;
-    pending.args = args;
+Value *apply_tail(GC *gc, Closure *closure, Callable *callable, Value *args) {
+    gc->pending.closure = closure;
+    gc->pending.expr = NULL;
+    gc->pending.callable = callable;
+    gc->pending.args = args;
     return TAIL_CALL;
 }
 
@@ -366,7 +361,7 @@ Value *eval_body_tail(GC *gc, Closure *closure, Value *body) {
         body = list_tail(body);
     }
     gc_root_restore(gc, roots);
-    return eval_tail(closure, list_head(body));
+    return eval_tail(gc, closure, list_head(body));
 }
 
 // The call frame for applying `derived` to the arguments `arg_exprs`,
@@ -511,10 +506,6 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
     GC_ROOT(gc, args);
     GC_ROOT(gc, target);
     GC_ROOT(gc, frame);
-    GC_ROOT(gc, pending.closure);
-    GC_ROOT(gc, pending.expr);
-    GC_ROOT(gc, pending.callable);
-    GC_ROOT(gc, pending.args);
 
     for (;;) {
         if (callable == NULL) {
@@ -525,7 +516,8 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
                 Value *value = get_var_binding(closure, expr->data.as_symbol, &is_local);
                 if (value == NULL) {
                     note_symbol_position(expr);
-                    lyra_panic("undefined variable: `%s`", utstring_body(expr->data.as_symbol));
+                    lyra_panic("undefined variable: `%s`%s", utstring_body(expr->data.as_symbol),
+                               module_type_note(gc, closure, expr));
                 }
                 if (value == UNINITIALIZED) {
                     panic_used_before_definition(closure, expr);
@@ -569,8 +561,8 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
                                    "argument, or a rest parameter or pattern",
                                    utstring_body(repr(gc, operand)));
                     }
-                    lyra_panic("undefined variable used as function/macro: `%s`",
-                               utstring_body(head->data.as_symbol));
+                    lyra_panic("undefined variable used as function/macro: `%s`%s", utstring_body(head->data.as_symbol),
+                               module_type_note(gc, closure, head));
                 }
             } else if (head->type == TYPE_CONS) {
                 value = eval_s_expr(gc, closure, head);
@@ -657,14 +649,14 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
         if (result != TAIL_CALL) {
             RUN_RETURN(result);
         }
-        closure = pending.closure;
-        expr = pending.expr;
-        callable = pending.callable;
-        args = pending.args;
-        pending.closure = NULL;
-        pending.expr = NULL;
-        pending.callable = NULL;
-        pending.args = NULL;
+        closure = gc->pending.closure;
+        expr = gc->pending.expr;
+        callable = gc->pending.callable;
+        args = gc->pending.args;
+        gc->pending.closure = NULL;
+        gc->pending.expr = NULL;
+        gc->pending.callable = NULL;
+        gc->pending.args = NULL;
     }
 }
 

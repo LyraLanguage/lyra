@@ -77,6 +77,8 @@
 #define KEY_DEFINED_TYPE "%\0module-defined-type:"
 // Followed by a name's key: where a pattern first used it, not as a constructor
 #define KEY_PATTERN "%\0module-pattern:"
+// Followed by a type's name: its constructors, the newest type's at the REPL
+#define KEY_TYPE "%\0module-type:"
 // The types the file is known to define: a list of each one's constructors
 #define KEY_TYPES "%\0module-types"
 // The prelude's names the file's code mentions so far (module_mentions)
@@ -611,15 +613,44 @@ static bool eval_top_level_form(GC *gc, Closure *defs, Value *form, bool module_
     return definition;
 }
 
-// The type called `name` (a symbol) that the file with the top level `defs` is
-// known to define, or NULL.
-static RecordType *find_declared_type(GC *gc, Closure *defs, Value *name) {
-    Value *types = get_hidden(gc, defs, HIDDEN(KEY_TYPES));
-    for (; types != NULL && !is_nil(types); types = list_tail(types)) {
-        RecordType *type = constructor_variant(list_head(list_head(types)))->type;
-        if (symbol_eq(name, list_index(type->form, 1))) return type;
+// The hidden key `prefix` followed by the key of `name`, a symbol.
+static UT_string *prefixed_key(GC *gc, const char *prefix, size_t length, Value *name) {
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, name);
+    UT_string *key = key_of(gc, prefix, length);
+    gc_root_restore(gc, roots);
+    utstring_bincpy(key, utstring_body(name->data.as_symbol), utstring_len(name->data.as_symbol));
+    return key;
+}
+
+void module_keep_type(GC *gc, Closure *defs, RecordType *type) {
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, defs);
+    GC_ROOT(gc, type);
+    UT_string *key = prefixed_key(gc, HIDDEN(KEY_TYPE), list_index(type->form, 1));
+    GC_ROOT(gc, key);
+    set_var(gc, defs, key, type->constructors);
+    gc_root_restore(gc, roots);
+}
+
+const char *module_type_note(GC *gc, Closure *closure, Value *name) {
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, closure);
+    UT_string *key = prefixed_key(gc, HIDDEN(KEY_TYPE), name);
+    gc_root_restore(gc, roots);
+    Value *constructors = get_var(closure, key);
+    if (constructors == NULL) return "";
+    GC_ROOT(gc, constructors);
+    UT_string *note = gc_alloc_string(gc);
+    gc_root_restore(gc, roots);
+    utstring_printf(note, is_nil(list_tail(constructors)) ? " (it is a type, whose constructor is "
+                                                          : " (it is a type, whose constructors are ");
+    for (Value *c = constructors; !is_nil(c); c = list_tail(c)) {
+        utstring_printf(note, "%s`%s`", c == constructors ? "" : ", ",
+                        utstring_body(constructor_variant(list_head(c))->name->data.as_symbol));
     }
-    return NULL;
+    utstring_printf(note, ")");
+    return utstring_body(note);
 }
 
 static void reject_pattern_name(GC *gc, Closure *defs, Value *name);
@@ -686,7 +717,7 @@ static Value *load_module(GC *gc, Closure *program, Value *chain, Value *path, V
         if (get_own_var(defs, name->data.as_symbol) == NULL) {
             SrcLoc at = srcpos_of(name);
             if (at.pos != 0) srcpos_current = at;
-            if (find_declared_type(gc, defs, name) != NULL) {
+            if (get_own_var(defs, prefixed_key(gc, HIDDEN(KEY_TYPE), name)) != NULL) {
                 lyra_panic("export: `%s` is a type, and only its constructors can be exported, not its name",
                            utstring_body(name->data.as_symbol));
             }
@@ -977,13 +1008,6 @@ Value *module_declared_constructor(GC *gc, Closure *defs, Value *name) {
     return NULL;
 }
 
-// The key `prefix` followed by the key of `name`.
-static UT_string *prefixed_key(GC *gc, const char *prefix, size_t length, Value *name) {
-    UT_string *key = key_of(gc, prefix, length);
-    utstring_bincpy(key, utstring_body(name->data.as_symbol), utstring_len(name->data.as_symbol));
-    return key;
-}
-
 void module_note_pattern_name(GC *gc, Closure *defs, Value *name) {
     // What the file has defined already can't become a constructor
     if (find_binding_closure(defs, name->data.as_symbol) == defs && get_own_var(defs, name->data.as_symbol) != NULL) return;
@@ -1034,8 +1058,10 @@ static void declare_type(GC *gc, Closure *defs, Value *form, bool marked) {
     if (!marked && get_hidden(gc, defs, HIDDEN(KEY_TRACKED)) == NULL) return;
     if (module_declared_type(gc, defs, form) != NULL) return;
     size_t roots = gc_root_depth(gc);
-    Value *constructors = read_type_form(gc, form, module_file_id(gc, defs))->constructors;
-    GC_ROOT(gc, constructors);
+    RecordType *type = read_type_form(gc, form, module_file_id(gc, defs));
+    Value *constructors = type->constructors;
+    GC_ROOT(gc, constructors);  // which keep `type`
+    module_keep_type(gc, defs, type);
     Value *types = get_hidden(gc, defs, HIDDEN(KEY_TYPES));
     set_hidden(gc, defs, HIDDEN(KEY_TYPES), gc_alloc_cons_value(gc, constructors, types == NULL ? NIL : types));
     for (Value *c = constructors; !is_nil(c); c = list_tail(c)) {

@@ -785,8 +785,10 @@ bool is_special_form_name(Value *symbol) {
     // Compared by key, length included, so an uninterned symbol that prints
     // as `if` is an ordinary name
     UT_string *key = symbol->data.as_symbol;
+    if (utstring_len(key) < 2) return false;  // none is that short: this runs for every name bound
+    char first = utstring_body(key)[0];
     for (size_t i = 0; i < sizeof known_syntax / sizeof known_syntax[0]; i++) {
-        if (known_syntax[i].len == utstring_len(key) &&
+        if (known_syntax[i].name[0] == first && known_syntax[i].len == utstring_len(key) &&
             memcmp(known_syntax[i].name, utstring_body(key), known_syntax[i].len) == 0) {
             return true;
         }
@@ -1155,7 +1157,7 @@ static Value *run_forms(GC *gc, Closure *closure, Value *forms, bool tail, bool 
         } else {
             if (top_level) resolved = expand_top_level(gc, closure, resolved);
             if (tail && last) {
-                result = eval_tail(closure, resolved);  // nothing may run after this
+                result = eval_tail(gc, closure, resolved);  // nothing may run after this
             } else {
                 result = eval_s_expr(gc, closure, resolved);
             }
