@@ -133,12 +133,21 @@ static void eval_entry(GC *gc, Closure *global, EntrySource from, const char *te
     gc_root_restore(gc, roots);
 }
 
+// Whether the text classify_entry has just called invalid is cut short: it ends
+// inside a string literal. That isn't ENTRY_INCOMPLETE, since a literal can't
+// go on in another line.
+static bool ends_in_string(void) {
+    const char *kind = panic_diagnostic()->kind;
+    return kind != NULL && strcmp(kind, "unterminated-string") == 0;
+}
+
 // Read, evaluate and print until the input ends. Returns the exit status.
 static int repl(GC *gc, Closure *global) {
     LineReader reader;
     line_reader_init(&reader);
     bool typed = reader.editor != NULL;
     int status = 0;
+    bool cut_short = false;  // the last entry so far ends inside a string
     if (typed) printf("Welcome to Lyra REPL. Press Ctrl+D to exit.\n");
 
     // Typed entries each start at line 1. Piped input is one text, so its
@@ -165,13 +174,20 @@ static int repl(GC *gc, Closure *global) {
             printf("\n");
             continue;
         }
+        if (result == READ_FAILED) {
+            fflush(stdout);
+            fprintf(stderr, "Error: Could not read standard input\n");
+            status = PANIC_DEFAULT_STATUS;
+            break;
+        }
         if (result == READ_END) {
             // Mid-entry, the open form is a syntax error, as at the end of a
             // file. Piped input is a program, so it then fails like one.
             if (utstring_len(entry) > 0) {
                 panic_report();  // from classify_entry
-                if (!typed) status = PANIC_DEFAULT_STATUS;
+                cut_short = true;
             }
+            if (cut_short && !typed) status = PANIC_DEFAULT_STATUS;
             break;
         }
 
@@ -189,6 +205,7 @@ static int repl(GC *gc, Closure *global) {
 
         EntryState state = classify_entry(gc, from, text, length);
         if (state == ENTRY_INCOMPLETE) continue;
+        if (state != ENTRY_BLANK) cut_short = state == ENTRY_INVALID && ends_in_string();
 
         // The entry is finished one way or another. History keeps it whole;
         // an abandoned or unfinished entry never gets here, so it isn't kept.

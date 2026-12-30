@@ -24,6 +24,7 @@ static ReadResult read_plain_line(LineReader *reader, UT_string *line) {
     fflush(stdout);
     for (;;) {
         int c = getc(stdin);
+        if (c == EOF && ferror(stdin)) return READ_FAILED;  // `line` may be cut short
         if (c == EOF) return utstring_len(line) > 0 ? READ_LINE : READ_END;
         // A line ends at LF, CR or CRLF, as the parser counts them. CR ends it
         // at once: waiting to see whether LF follows could wait forever.

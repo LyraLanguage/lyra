@@ -9,7 +9,8 @@
 typedef enum ReadResult {
     READ_LINE,
     READ_ABANDONED,  // Ctrl-C at the prompt: drop the entry
-    READ_END         // the end of the input, or Ctrl-D at the prompt
+    READ_END,        // the end of the input, or Ctrl-D at the prompt
+    READ_FAILED      // the input can't be read
 } ReadResult;
 
 typedef struct LineReader {
