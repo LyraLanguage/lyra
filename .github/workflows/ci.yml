@@ -83,10 +83,22 @@ jobs:
           - name: Linux (CMake)
             os: ubuntu-latest
             build: cmake
-            release: true
+            config: Debug
           - name: Windows (CMake, MSVC)
             os: windows-latest
             build: cmake
+            config: Debug
+          # Some failures show only in an optimized build (#371). Release is
+          # CMake's default (MSVC /O2, GCC -O3, both with NDEBUG, which leaves
+          # Check's assertions in). Default tier only.
+          - name: Linux (CMake, Release)
+            os: ubuntu-latest
+            build: cmake
+            config: Release
+          - name: Windows (CMake, MSVC, Release)
+            os: windows-latest
+            build: cmake
+            config: Release
           # GC stress mode (src/gc/): every allocation runs a full
           # collection and freed blocks are poisoned, so a Value* that C code
           # holds unrooted across an allocating call crashes or misbehaves at
@@ -94,6 +106,7 @@ jobs:
           - name: Linux (CMake, GC stress)
             os: ubuntu-latest
             build: cmake
+            config: Debug
             cmake_flags: -DLYRA_GC_STRESS=ON
 
     env:
@@ -137,9 +150,10 @@ jobs:
 
       # Unit tests for the agent scripts in .claude/bin (check.py and its
       # siblings), on Linux and Windows since agents run them on both. Once
-      # per OS: skipped in the GC-stress job, which has nothing to add.
+      # per OS: skipped in the GC-stress and Release jobs, which have nothing
+      # to add.
       - name: Agent script tests
-        if: needs.changes.outputs.c != 'false' && matrix.build == 'cmake' && !matrix.cmake_flags
+        if: needs.changes.outputs.c != 'false' && matrix.build == 'cmake' && matrix.config == 'Debug' && !matrix.cmake_flags
         shell: bash
         run: |
           py=python3; [ "$RUNNER_OS" = "Windows" ] && py=python
@@ -162,27 +176,17 @@ jobs:
           if [ "$RUNNER_OS" = "Windows" ]; then
             cmake -S . -B build -A x64 -DLYRA_HEAVY_TESTS=ON ${{ matrix.cmake_flags }}
           else
-            cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug -DLYRA_HEAVY_TESTS=ON ${{ matrix.cmake_flags }}
+            cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ matrix.config }} -DLYRA_HEAVY_TESTS=ON ${{ matrix.cmake_flags }}
           fi
 
       - name: Build (CMake)
         if: needs.changes.outputs.c != 'false' && matrix.build == 'cmake'
-        run: cmake --build build --config Debug --parallel
+        run: cmake --build build --config ${{ matrix.config }} --parallel
 
       - name: Test (CMake)
         if: needs.changes.outputs.c != 'false' && matrix.build == 'cmake'
-        run: ctest --test-dir build -C Debug --output-on-failure -LE heavy
+        run: ctest --test-dir build -C ${{ matrix.config }} --output-on-failure -LE heavy
 
       - name: Heavy tests (CMake)
-        if: needs.changes.outputs.c != 'false' && matrix.build == 'cmake'
+        if: needs.changes.outputs.c != 'false' && matrix.build == 'cmake' && matrix.config == 'Debug'
         run: ctest --test-dir build -C Debug --output-on-failure -L heavy --no-tests=error
-
-      # Some failures show only in an optimized build (#371), so the Linux job
-      # also runs the default tier in Release (-O3 -DNDEBUG; Check's assertions
-      # don't depend on NDEBUG). Linux only, so no extra time on the slow jobs.
-      - name: Release build and test (CMake)
-        if: needs.changes.outputs.c != 'false' && matrix.release
-        run: |
-          cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release
-          cmake --build build-release --parallel
-          ctest --test-dir build-release --output-on-failure
