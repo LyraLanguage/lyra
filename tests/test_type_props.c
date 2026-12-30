@@ -294,7 +294,8 @@ static void run_properties(uint64_t seed, int rounds) {
     for (int round = 0; round < rounds; round++) {
         tree_count = 0;
         Tree *a = random_tree(4);
-        Tree *b = below(8) == 0 ? random_tree(3) : copy_changed(a, false);
+        int pick = below(8);
+        Tree *b = pick == 0 ? random_tree(3) : pick < 3 ? a : copy_changed(a, false);
         bool is_same = same(a, b);
         *(is_same ? &equal : &unequal) += 1;
         utstring_clear(&code);
