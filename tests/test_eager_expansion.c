@@ -432,9 +432,9 @@ START_TEST(test_expansions_across_a_file_do_not_add_up)
     ck_assert_msg(forms == MANY, "stopped after %d forms: %s", forms, panic_message());
 
     // What one form expands to does count, through a top-level `begin` too
-    write_file(DIR "/many.lyra", DOWN "(define-macro def (lambda (n) `(begin (define x (down ,n)))))\n(export x)\n(def 1022)\n");
+    write_file(DIR "/many.lyra", DOWN "(define-macro def (lambda (n) `(begin (define ,'x (down ,n)))))\n(export x)\n(def 1022)\n");
     ASSERT_REPR(&in, "(%eval '(begin (import \"" DIR "/many.lyra\" (x)) x) (%make-eval-env))", "done");
-    write_file(DIR "/many.lyra", DOWN "(define-macro def (lambda (n) `(begin (define x (down ,n)))))\n(export x)\n(def 1023)\n");
+    write_file(DIR "/many.lyra", DOWN "(define-macro def (lambda (n) `(begin (define ,'x (down ,n)))))\n(export x)\n(def 1023)\n");
     ASSERT_PANICS(&in, "(%eval '(import \"" DIR "/many.lyra\" (x)) (%make-eval-env))", TOO_DEEP("down"));
     ck_assert_str_eq(panic_location(), "  at " DIR "/many.lyra:4:1");
     interp_free(&in);
@@ -778,9 +778,9 @@ END_TEST
 START_TEST(test_shared_code_in_two_scopes)
 {
     // An argument used in two scopes, by a plain template: both orders
-    assert_fresh_repr(DEFINE_B "(define-macro both (lambda (e) `(list ,e ((lambda (b) ,e) " FN "))))\n(both (b 1))",
+    assert_fresh_repr(DEFINE_B "(define-macro both (lambda (e) `(list ,e ((lambda (,'b) ,e) " FN "))))\n(both (b 1))",
                       "((macro 1) (fn 1))");
-    assert_fresh_repr(DEFINE_B "(define-macro both (lambda (e) `(list ((lambda (b) ,e) " FN ") ,e)))\n(both (b 1))",
+    assert_fresh_repr(DEFINE_B "(define-macro both (lambda (e) `(list ((lambda (,'b) ,e) " FN ") ,e)))\n(both (b 1))",
                       "((fn 1) (macro 1))");
     // A constant, with the name shadowed by a parameter: whichever is first
     assert_fresh_repr(DEFINE_B DEFINE_A "(define first (a))\n(fn f (b) (a))\n(list first (f " FN ") (a))",

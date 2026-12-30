@@ -2,6 +2,7 @@
 #include "builtins/intrinsics.h"
 #include "eval/eval.h"
 #include "eval/closure.h"
+#include "eval/names.h"
 #include "eval/call.h"
 #include "eval/body.h"
 #include "builtins/module.h"
@@ -73,7 +74,7 @@ static Value *spread_binding_name(GC *gc, Value *spread, const char *what) {
     reject_literal_binding(name);
     if (name->type != TYPE_SYMBOL) {
         lyra_panic("invalid rest %s *%s: a rest %s is a name", what,
-                   utstring_body(repr(gc, name)), what);
+                   utstring_body(repr_code(gc, NULL, name)), what);
     }
     return name;
 }
@@ -83,7 +84,7 @@ static Value *spread_binding_name(GC *gc, Value *spread, const char *what) {
 static void reject_spread_name(GC *gc, const char *form, Value *name) {
     if (reader_is_spread(name)) {
         lyra_panic("%s can't bind *%s: a spread can only be a function call's argument, or a "
-                   "rest parameter or pattern", form, utstring_body(repr(gc, spread_operand(name))));
+                   "rest parameter or pattern", form, utstring_body(repr_code(gc, NULL, spread_operand(name))));
     }
 }
 
@@ -106,7 +107,7 @@ Value *process_params(GC *gc, Value *params) {
     for (Value *p = params; !is_nil(p); p = list_tail(p)) {
         // Defensive check: p must be a cons to call list_head
         if (p->type != TYPE_CONS) {
-            lyra_panic("improper parameter list: %s", utstring_body(repr(gc, params)));
+            lyra_panic("improper parameter list: %s", utstring_body(repr_code(gc, NULL, params)));
         }
 
         Value *param = list_head(p);
@@ -121,7 +122,7 @@ Value *process_params(GC *gc, Value *params) {
             Value *name = spread_binding_name(gc, param, "parameter");
             if (!is_nil(list_tail(p))) {
                 lyra_panic("variadic parameter *%s must be the last parameter",
-                           utstring_body(repr(gc, name)));
+                           utstring_body(repr_code(gc, NULL, name)));
             }
             // The marker shares the symbol's key, an uninterned one's serial included
             Value *variadic_marker = make_variadic_marker(gc, name->data.as_symbol);
@@ -145,7 +146,7 @@ Value *process_params(GC *gc, Value *params) {
             list_push(gc, param, &processed_params);
         } else {
             reject_literal_binding(param);
-            lyra_panic("invalid parameter: %s", utstring_body(repr(gc, param)));
+            lyra_panic("invalid parameter: %s", utstring_body(repr_code(gc, NULL, param)));
         }
     }
 
@@ -229,7 +230,7 @@ Value *intrinsic_lambda(GC *gc, Closure *closure, Value *args) {
 
     if (reader_is_spread(list_head(args))) {
         // `(lambda *xs ...)` would otherwise be the two parameters `%spread` and `xs`
-        const char *name = utstring_body(repr(gc, spread_operand(list_head(args))));
+        const char *name = utstring_body(repr_code(gc, NULL, spread_operand(list_head(args))));
         lyra_panic("lambda expects a parameter list, but got *%s: write (*%s) to collect every argument",
                    name, name);
     }
@@ -272,7 +273,7 @@ LYRA_NORETURN static void panic_let_expects(GC *gc, const char *what, Value *for
     note_position(form);
     bool spread = reader_is_spread(form) && list_length(form) == 2;
     lyra_panic("let expects %s, but got %s%s", what, spread ? "*" : "",
-               utstring_body(repr(gc, spread ? spread_operand(form) : form)));
+               utstring_body(repr_code(gc, NULL, spread ? spread_operand(form) : form)));
 }
 
 void check_let_args(GC *gc, Value *args) {
@@ -418,9 +419,9 @@ Value *check_define_args(GC *gc, Value *args) {
         // (define (f x) ...) is Scheme's function shorthand; point at `fn`.
         if (name->type == TYPE_CONS && list_head(name)->type == TYPE_SYMBOL) {
             lyra_panic("define expects a symbol as its name, but got %s; to define a function, write (fn %s (...) ...)",
-                       utstring_body(repr(gc, name)), utstring_body(list_head(name)->data.as_symbol));
+                       utstring_body(repr_code(gc, NULL, name)), utstring_body(list_head(name)->data.as_symbol));
         }
-        lyra_panic("define expects a symbol as its name, but got %s", utstring_body(repr(gc, name)));
+        lyra_panic("define expects a symbol as its name, but got %s", utstring_body(repr_code(gc, NULL, name)));
     }
     reject_throwaway_name("define", "define", list_head(args));
     return list_head(args);
@@ -433,7 +434,7 @@ Value *check_define_macro_args(GC *gc, Value *args) {
     reject_spread_name(gc, "define-macro", list_head(args));
     if (list_head(args)->type != TYPE_SYMBOL) {
         lyra_panic("define-macro expects a symbol as its name, but got %s",
-                   utstring_body(repr(gc, list_head(args))));
+                   utstring_body(repr_code(gc, NULL, list_head(args))));
     }
     reject_throwaway_name("define-macro", "define", list_head(args));
     return list_head(args);
@@ -968,15 +969,16 @@ Value *intrinsic_unique(GC *gc, Closure *closure, Value *args) {
 
 // (expand-macro-once form) / (expand-macro form): expand without evaluating.
 // The macro head is resolved in the caller's closure. Non-macro forms,
-// including special forms, come back unchanged.
+// including special forms, come back unchanged. The names that templates wrote
+// come back as plain symbols where that means the same (name_plain_code).
 Value *intrinsic_expand_macro_once(GC *gc, Closure *closure, Value *args) {
     expect_arity("expand-macro-once", args, 1);
-    return macroexpand_1(gc, closure, list_head(args), NULL);
+    return name_plain_code(gc, closure, macroexpand_1(gc, closure, list_head(args), NULL));
 }
 
 Value *intrinsic_expand_macro(GC *gc, Closure *closure, Value *args) {
     expect_arity("expand-macro", args, 1);
-    return macroexpand(gc, closure, list_head(args), NULL);
+    return name_plain_code(gc, closure, macroexpand(gc, closure, list_head(args), NULL));
 }
 
 // Type predicates
@@ -1627,7 +1629,7 @@ Value *intrinsic_match(GC *gc, Closure *closure, Value *args) {
 
         // Each clause should be a list: (pattern body...)
         if (clause->type != TYPE_CONS || is_nil(clause)) {
-            lyra_panic("match: invalid clause %s (expected a list)", utstring_body(repr(gc, clause)));
+            lyra_panic("match: invalid clause %s (expected a list)", utstring_body(repr_code(gc, NULL, clause)));
         }
 
         // Extract pattern - it's the first element of the clause
@@ -1741,7 +1743,7 @@ static bool pattern_matches_impl(GC *gc, Closure *closure, Value *pattern, Value
     if (unquote_kind != NULL) {
         if (strcmp(unquote_kind, "unquote-splicing") == 0) {
             lyra_panic("match: ,@ is not allowed in a pattern, but got %s",
-                       utstring_body(repr(gc, pattern)));
+                       utstring_body(repr_code(gc, NULL, pattern)));
         }
         if (list_length(pattern) != 2) {
             lyra_panic("unquote expects exactly 1 argument, but got %d", list_length(pattern) - 1);

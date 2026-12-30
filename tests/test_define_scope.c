@@ -139,9 +139,9 @@ START_TEST(test_case1_body_redefinition_is_an_error)
                         "`a` is defined twice in one body (first at line 1, column 20): "
                         "a body can define a name only once");
     // A macro that expands to the second definition is seen too
-    assert_fresh_panics("(begin (define-macro def-a (lambda () `(define a 2))) "
+    assert_fresh_panics("(begin (define-macro def-a (lambda () `(define ,'a 2))) "
                         "       (lambda () (define a 1) (def-a)))",
-                        "`a` is defined twice in one body (first at line 1, column 81): "
+                        "`a` is defined twice in one body (first at line 1, column 83): "
                         "a body can define a name only once");
 }
 END_TEST

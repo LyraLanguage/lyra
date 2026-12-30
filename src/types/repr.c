@@ -10,6 +10,7 @@
 #include "types/list.h"
 #include "types/symbol.h"
 #include "types/champ.h"
+#include "eval/names.h"
 #include "panic/stack_guard.h"
 #include "reader/parser.h"
 
@@ -226,6 +227,8 @@ static UT_string *repr_internal(Value *val, UT_string *out) {
                     utstring_printf(out, "@");
                     repr_string(name, out);
                 }
+            } else if (name_tag(val->data.as_symbol) != NAME_PLAIN) {
+                name_repr(val->data.as_symbol, out);
             } else {
                 repr_uninterned(val->data.as_symbol, out);
             }

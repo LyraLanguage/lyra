@@ -8,6 +8,7 @@
 #include "panic/panic.h"
 #include "types/srcpos.h"
 #include "reader/parser.h"
+#include "eval/names.h"
 
 // Enable debug output with -DDEBUG_MACRO
 #ifdef DEBUG_MACRO
@@ -34,6 +35,11 @@ void panic_macro_in_local(Callable *macro) {
     lyra_panic("`%s` is a %s, which can only be called by name, not through a local variable: "
                "macros are expanded at compile time, not applied at run time",
                name, kind);
+}
+
+// Compared by key, so an uninterned name matches only itself (symbol.h).
+bool is_macro_own_name(Callable *macro, Value *symbol) {
+    return macro->name != NULL && name_is(symbol->data.as_symbol, macro->name);
 }
 
 Value *spread_operand(Value *form) {
@@ -151,7 +157,7 @@ void assign_args(GC *gc, Closure *closure, Value *params, Value *args) {
     gc_root_restore(gc, roots);
 }
 
-Value *expand_derived_macro(GC *gc, Callable *macro, Value *form) {
+Value *expand_derived_macro(GC *gc, Closure *closure, Callable *macro, Value *form) {
     // The macro body runs lexically: in a fresh child of the closure captured
     // where the macro was defined, not the caller's. `macro` keeps its
     // closure, parameters and body alive, and `form` its arguments.
@@ -179,8 +185,12 @@ Value *expand_derived_macro(GC *gc, Callable *macro, Value *form) {
                                      callable->local_count);
     GC_ROOT(gc, new_closure);
 
-    // Evaluate the body to get the expansion (`macro` keeps `callable` alive)
+    // Evaluate the body to get the expansion (`macro` keeps `callable` alive).
+    // The names its templates write are marked with this use (names.h).
+    MacroUse saved_use = macro_use_current;
+    macro_use_current = macro_use_open(closure);
     Value *expansion = eval_lambda_body(gc, new_closure, callable, false);
+    macro_use_current = saved_use;
     srcpos_expanding = saved_expanding;
     if (expansion != NULL) {
         expansion = srcpos_stamp_expansion(gc, expansion, fallback);
@@ -211,7 +221,7 @@ Value *expand_derived_macro(GC *gc, Callable *macro, Value *form) {
     return expansion;
 }
 
-Value *expand_one_level(GC *gc, Callable *macro, Value *form, ExpansionDepth *depth) {
+Value *expand_one_level(GC *gc, Closure *closure, Callable *macro, Value *form, ExpansionDepth *depth) {
     SrcLoc at = srcpos_of(form);
     if (at.pos != 0 && (at.expansion == 0 || depth->call.pos == 0)) depth->call = at;
     if (depth->levels >= EXPANSION_DEPTH_MAX) {
@@ -221,7 +231,7 @@ Value *expand_one_level(GC *gc, Callable *macro, Value *form, ExpansionDepth *de
                    macro->name != NULL ? utstring_body(macro->name) : "?", EXPANSION_DEPTH_MAX);
     }
     depth->levels++;
-    return expand_derived_macro(gc, macro, form);
+    return expand_derived_macro(gc, closure, macro, form);
 }
 
 // macroexpand_1 for a form that came out of `*depth` expansions.
@@ -253,7 +263,7 @@ static Value *expand_step(GC *gc, Closure *closure, Value *form, ExpansionDepth 
         return form;
     }
 
-    Value *expansion = expand_one_level(gc, macro, form, depth);
+    Value *expansion = expand_one_level(gc, closure, macro, form, depth);
     if (expansion != NULL && expanded != NULL) {
         *expanded = true;
     }

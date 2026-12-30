@@ -49,6 +49,14 @@ Value *get_var(Closure *closure, UT_string *key);
 // tell "used before its definition" from "undefined".
 Value *get_var_binding(Closure *closure, UT_string *key, bool *is_local);
 
+// Where the tagged `key` (a name from a macro's template, eval/names.h), used
+// in `closure`, is looked up: moves `*closure` there and returns the key to
+// find, a view of the same bytes. A pinned name goes to its module. A marked
+// one stays if something here binds it, and otherwise goes to the module its
+// template is in. get_var, get_var_binding and find_binding_closure do this
+// themselves for such a key.
+UT_string name_locate(Closure **closure, const UT_string *key);
+
 // The closure in `closure`'s chain that binds `key` (the innermost), or NULL.
 Closure *find_binding_closure(Closure *closure, UT_string *key);
 

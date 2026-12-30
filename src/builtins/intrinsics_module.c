@@ -40,6 +40,7 @@
 #include "eval/call.h"
 #include "eval/body.h"
 #include "eval/closure.h"
+#include "eval/names.h"
 #include "panic/panic.h"
 #include "panic/stack_guard.h"
 #include "platform/platform_file.h"
@@ -291,6 +292,7 @@ void module_set_entry_file(GC *gc, Closure *root, const char *path) {
     GC_ROOT(gc, normalized);
     normalized = normalize_path(gc, "", path);
     set_hidden(gc, root, HIDDEN(KEY_FILE), normalized);
+    name_module_set_file(root, string_body(normalized));
     set_hidden(gc, root, HIDDEN(KEY_ID), module_id(gc, normalized));
     gc_root_restore(gc, roots);
 }
@@ -319,6 +321,7 @@ static Closure *make_definitions_frame(GC *gc, Closure *root) {
     GC_ROOT(gc, root);
     Closure *defs = make_closure(gc, root);
     GC_ROOT(gc, defs);
+    name_module_new(defs);
     set_hidden(gc, defs, HIDDEN(KEY_TOP_LEVEL), TRUE);
     gc_root_restore(gc, roots);
     return defs;
@@ -511,18 +514,18 @@ static bool is_import_form(Closure *closure, Value *form) {
 // A file run directly that uses `export` must be a module (#122, Q19'
 // (a)): `form`, a top-level non-definition, makes it a script, so that is
 // an error, reported at `form`.
-LYRA_NORETURN static void panic_export_in_script(GC *gc, Value *form) {
+LYRA_NORETURN static void panic_export_in_script(GC *gc, Closure *closure, Value *form) {
     SrcLoc at = srcpos_of(form);
     if (at.pos != 0) srcpos_current = at;
     lyra_panic("export: this file exports names, so it is a module, but this is not a definition: %s",
-               utstring_body(repr(gc, form)));
+               utstring_body(repr_code(gc, closure, form)));
 }
 
 // The entry file's top-level non-definition `form` is about to run: the
 // file is a script. Panics if it has exported names; otherwise remembers
 // the first such form, for an `export` that comes later.
 static void note_script_form(GC *gc, Closure *root, Value *form) {
-    if (get_hidden(gc, root, HIDDEN(KEY_EXPORTED)) != NULL) panic_export_in_script(gc, form);
+    if (get_hidden(gc, root, HIDDEN(KEY_EXPORTED)) != NULL) panic_export_in_script(gc, root, form);
     if (get_hidden(gc, root, HIDDEN(KEY_FIRST_CODE)) == NULL) set_hidden(gc, root, HIDDEN(KEY_FIRST_CODE), form);
 }
 
@@ -600,7 +603,7 @@ static bool eval_top_level_form(GC *gc, Closure *defs, Value *form, bool module_
         }
         lyra_panic("a module may contain only definitions (define, define-macro, fn, export, import) at its "
                    "top level, but got %s",
-                   utstring_body(repr(gc, resolved)));
+                   utstring_body(repr_code(gc, defs, resolved)));
     }
     gc_root_restore(gc, roots);
     return definition;
@@ -646,6 +649,7 @@ static Value *load_module(GC *gc, Closure *program, Value *chain, Value *path, V
     own_chain = list_reverse(gc, own_chain);
     program_env = make_eval_env(gc, program);
     set_hidden(gc, defs, HIDDEN(KEY_FILE), path);
+    name_module_set_file(defs, string_body(path));
     set_hidden(gc, defs, HIDDEN(KEY_ID), id);
     set_hidden(gc, defs, HIDDEN(KEY_CHAIN), own_chain);
     set_hidden(gc, defs, HIDDEN(KEY_PROGRAM), program_env);
@@ -653,6 +657,9 @@ static Value *load_module(GC *gc, Closure *program, Value *chain, Value *path, V
     module_track_definitions(gc, defs);  // a name may be defined once (#121)
 
     SrcLoc saved = srcpos_current;
+    // What the file runs is its own code, even if a transformer asked for it
+    MacroUse saved_use = macro_use_current;
+    macro_use_current = (MacroUse){0, 0};
     // Literal top-level imports first (module_hoist_imports), so every
     // definition sees them; then the other forms, in order.
     forms = module_hoist_imports(gc, defs, forms);
@@ -669,11 +676,17 @@ static Value *load_module(GC *gc, Closure *program, Value *chain, Value *path, V
         if (get_own_var(defs, name->data.as_symbol) == NULL) {
             SrcLoc at = srcpos_of(name);
             if (at.pos != 0) srcpos_current = at;
-            lyra_panic("export: `%s` is not defined in \"%s\"", utstring_body(name->data.as_symbol),
-                       string_body(path));
+            const char *text = utstring_body(name->data.as_symbol);
+            if (name_has_private(defs, name->data.as_symbol)) {
+                lyra_panic("export: `%s` is not defined in \"%s\": a macro's template defines a `%s` there, but "
+                           "only for that use of the macro; in the template, write ,'%s to define it for the file",
+                           text, string_body(path), text, text);
+            }
+            lyra_panic("export: `%s` is not defined in \"%s\"", text, string_body(path));
         }
     }
     srcpos_current = saved;
+    macro_use_current = saved_use;
 
     // Registered only now that it has loaded completely
     entry = gc_alloc_cons_value(gc, frame_env, NIL);
@@ -723,11 +736,15 @@ static void import_names(GC *gc, TopLevel *top, Value *path, Value *names, const
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, id);
     GC_ROOT(gc, module_env);
+    // The module exports `f` even when a template's `f` asks for it, which
+    // binds that name for this use of the macro only
+    Value *datums = name_datum_all(gc, names);
+    GC_ROOT(gc, datums);
     id = module_id(gc, path);
     module_env = load_module(gc, top->program, top->chain, path, id, library);
     Closure *module_defs = module_env->data.as_eval_env;
     Value *exports = get_hidden(gc, module_defs, HIDDEN(KEY_EXPORTS));
-    for (Value *rest = names; !is_nil(rest); rest = list_tail(rest)) {
+    for (Value *rest = datums; !is_nil(rest); rest = list_tail(rest)) {
         Value *name = list_head(rest);
         if (!symbol_list_contains(exports, name)) {
             SrcLoc at = srcpos_of(name);
@@ -739,9 +756,9 @@ static void import_names(GC *gc, TopLevel *top, Value *path, Value *names, const
     for (Value *rest = names; !is_nil(rest); rest = list_tail(rest)) {
         module_note_definition(gc, top->defs, list_head(rest));
     }
-    for (; !is_nil(names); names = list_tail(names)) {
-        Value *name = list_head(names);
-        set_var(gc, top->defs, name->data.as_symbol, get_own_var(module_defs, name->data.as_symbol));
+    for (; !is_nil(names); names = list_tail(names), datums = list_tail(datums)) {
+        set_var(gc, top->defs, list_head(names)->data.as_symbol,
+                get_own_var(module_defs, list_head(datums)->data.as_symbol));
     }
     gc_root_restore(gc, roots);
 }
@@ -758,21 +775,21 @@ Value *intrinsic_import(GC *gc, Closure *closure, Value *args) {
     Value *names = list_index(args, 1);
     if (spec->type != TYPE_STRING && spec->type != TYPE_SYMBOL) {
         lyra_panic("import expects a file path string or a library name, as " IMPORT_USAGE ", but got %s",
-                   utstring_body(repr(gc, spec)));
+                   utstring_body(repr_code(gc, NULL, spec)));
     }
     if (names->type != TYPE_CONS) {
         lyra_panic("import expects a list of names to import, as " IMPORT_USAGE ", but got %s",
-                   utstring_body(repr(gc, names)));
+                   utstring_body(repr_code(gc, NULL, names)));
     }
     for (Value *rest = names; !is_nil(rest); rest = list_tail(rest)) {
         if (rest->type != TYPE_CONS) {
-            lyra_panic("import expects a list of names to import, but got %s", utstring_body(repr(gc, names)));
+            lyra_panic("import expects a list of names to import, but got %s", utstring_body(repr_code(gc, NULL, names)));
         }
         Value *name = list_head(rest);
         reject_literal_binding(name);  // import binds each name (#93)
         reject_special_form_binding(name);
         if (name->type != TYPE_SYMBOL) {
-            lyra_panic("import expects symbols to import, but got %s", utstring_body(repr(gc, name)));
+            lyra_panic("import expects symbols to import, but got %s", utstring_body(repr_code(gc, NULL, name)));
         }
         if (is_throwaway_param(name)) {
             lyra_panic("import cannot import `_`: it is a throwaway and cannot be read");
@@ -805,7 +822,10 @@ Value *intrinsic_import(GC *gc, Closure *closure, Value *args) {
         dir = top.file != NULL ? dir_of(gc, string_body(top.file)) : string_value(gc, "");
         path = normalize_path(gc, string_body(dir), text);
     } else {
-        // A library: `lib/NAME.lyra` beside the program's entry file
+        // A library: `lib/NAME.lyra` beside the program's entry file. It names
+        // a file, so a template's name for it is the plain one
+        spec = name_datum(gc, spec);
+        GC_ROOT(gc, spec);
         if (!symbol_is_interned(spec)) {
             // Its key is `name NUL serial`, which the path would be cut at
             lyra_panic("import: an uninterned symbol (from `gensym` or `unique`) cannot name a library, "
@@ -831,10 +851,16 @@ Value *intrinsic_export(GC *gc, Closure *closure, Value *args) {
         reject_literal_binding(name);  // nothing can define it, so say why (#93)
         reject_special_form_binding(name);
         if (name->type != TYPE_SYMBOL) {
-            lyra_panic("export expects symbols, but got %s", utstring_body(repr(gc, name)));
+            lyra_panic("export expects symbols, but got %s", utstring_body(repr_code(gc, NULL, name)));
         }
         if (is_throwaway_param(name)) {
             lyra_panic("export cannot export `_`: it is a throwaway and cannot be read");
+        }
+        if (name_tag(name->data.as_symbol) != NAME_PLAIN) {
+            const char *text = utstring_body(name->data.as_symbol);
+            if (name->pos != 0) srcpos_current = srcpos_of(name);
+            lyra_panic("export: this `%s` is a macro's template's own, private to that use of the macro; "
+                       "in the template, write ,'%s for the one of the file the macro is used in", text, text);
         }
     }
     TopLevel top;
@@ -846,7 +872,7 @@ Value *intrinsic_export(GC *gc, Closure *closure, Value *args) {
         // noted for one that comes later (note_script_form). The REPL, `-c`
         // and contexts never note one, so there it stays a no-op.
         Value *code = get_hidden(gc, top.program, HIDDEN(KEY_FIRST_CODE));
-        if (code != NULL) panic_export_in_script(gc, code);
+        if (code != NULL) panic_export_in_script(gc, closure, code);
         set_hidden(gc, top.program, HIDDEN(KEY_EXPORTED), TRUE);
         return NIL;
     }
@@ -912,11 +938,13 @@ void module_set_mentions(GC *gc, Closure *defs, Value *names) {
 // Declare `name`, which a form of `defs`' file defines. A name that nothing
 // can define is left for that form to report when it is reached. `marked`:
 // `defs` is known to be marked (module_track_definitions). If not, that is
-// looked up last, since usually the name is bound already.
+// looked up last, since usually the name is bound already. A name that a
+// template defines for itself is declared in any top level: nothing else can
+// use it, and the other forms of the same expansion may, before it is defined.
 static void declare_name(GC *gc, Closure *defs, Value *name, bool marked) {
     if (name->type != TYPE_SYMBOL || is_throwaway_param(name) || is_special_form_name(name)) return;
     if (find_binding_closure(defs, name->data.as_symbol) == defs) return;
-    if (!marked) {
+    if (!marked && name_tag(name->data.as_symbol) == NAME_PLAIN) {
         if (get_hidden(gc, defs, HIDDEN(KEY_TRACKED)) == NULL) return;
         reject_mentioned(gc, defs, name);  // not visible until now
     }
@@ -926,7 +954,8 @@ static void declare_name(GC *gc, Closure *defs, Value *name, bool marked) {
 // Whether the symbol `head` means the prelude's `fn` in `defs`, the one
 // prelude macro that defines a name. Another one must be added here.
 static bool is_prelude_fn(Closure *defs, Value *head) {
-    return symbol_is(head, "fn") && find_binding_closure(defs, head->data.as_symbol)->parent == NULL;
+    return strcmp(utstring_body(head->data.as_symbol), "fn") == 0 &&
+           find_binding_closure(defs, head->data.as_symbol)->parent == NULL;
 }
 
 // Declare what `form` visibly defines. Expands nothing: a transformer is
@@ -975,6 +1004,7 @@ void module_declare_file(GC *gc, Closure *defs, Value *forms) {
 }
 
 void module_track_definitions(GC *gc, Closure *defs) {
+    name_module_set_tracked(defs);
     set_hidden(gc, defs, HIDDEN(KEY_TRACKED), TRUE);
     set_hidden(gc, defs, HIDDEN(KEY_MENTIONED), NIL);
 }

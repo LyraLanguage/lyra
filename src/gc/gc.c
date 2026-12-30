@@ -8,6 +8,7 @@
 #include "types/boolean.h"
 #include "builtins/intrinsics.h"
 #include "eval/closure.h"
+#include "eval/names.h"
 #include "gc/gc_stats.h"
 
 // A Value's source position (types/srcpos.h, #66) lives in padding on 64-bit
@@ -178,7 +179,7 @@ Value *gc_alloc_cons_value(GC *gc, Value *car, Value *cdr) {
 Closure *gc_alloc_closure(GC *gc, size_t capacity) {
     // Zeroed by the allocator: no parent, no table, no slots in use
     Closure *closure = gc_alloc_block(gc, sizeof(Closure) + capacity * sizeof(Binding), GC_CLOSURE);
-    closure->capacity = capacity;
+    closure->capacity = (uint32_t)capacity;
     return closure;
 }
 
@@ -247,6 +248,13 @@ static void push_root_slot(GC *gc, void **slot) {
     push_object(gc, p);
 }
 
+// Push the modules that the tags of a name from a macro's template refer to by
+// number (eval/names.h).
+static void push_name_homes(GC *gc, const UT_string *key) {
+    UT_string view = *key;
+    for (; name_tag(&view) != NAME_PLAIN; view = name_untag(&view)) push_object(gc, name_home(&view));
+}
+
 // Push every object `obj` directly references. This is the one place that
 // knows each heap type's layout: a new GC object type needs a case here.
 static void gc_trace(GC *gc, void *obj, GCObjectType type) {
@@ -260,6 +268,7 @@ static void gc_trace(GC *gc, void *obj, GCObjectType type) {
                 case TYPE_SYMBOL:
                 case TYPE_VARIADIC_MARKER:  // a `*name` parameter; holds its name like a symbol
                     push_object(gc, value->data.as_symbol);
+                    if (name_tag(value->data.as_symbol) != NAME_PLAIN) push_name_homes(gc, value->data.as_symbol);
                     break;
                 case TYPE_FUNCTION:
                 case TYPE_MACRO:

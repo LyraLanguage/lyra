@@ -1,6 +1,6 @@
 # eval/: the evaluator
 
-`eval.c` is the evaluator (`run`), `call.c` binds arguments and expands macros, `body.c` expands top-level forms before they run and runs bodies and top-level forms (where `define` is allowed), `closure.c` is environment frames. The special forms themselves are intrinsics in [../builtins/](../builtins/README.md).
+`eval.c` is the evaluator (`run`), `call.c` binds arguments and expands macros, `body.c` expands top-level forms before they run and runs bodies and top-level forms (where `define` is allowed), `closure.c` is environment frames, `names.c` is what a name in a macro's template means. The special forms themselves are intrinsics in [../builtins/](../builtins/README.md).
 
 ## Proper tail calls are a guarantee
 Lyra guarantees proper tail calls, as Scheme does (#48). It's a semantic promise every backend must keep: a loop written as recursion runs in constant C stack. Don't break it to simplify something.
@@ -28,6 +28,18 @@ Lyra guarantees proper tail calls, as Scheme does (#48). It's a semantic promise
   - It doesn't stop a transformer that loops itself, or one that doubles its arguments at each step and runs out of memory first. On a small stack, expansions that nest can reach the stack guard first.
 - **Code used twice is expanded twice.** A macro that puts its argument into its expansion twice makes two copies of everything in it, so nesting such macros costs exponential time and memory.
 - **Expansion scope:** the transformer runs in a child of the macro's *definition-site* closure; the expansion is evaluated in the caller's closure. `macroexpand_1`/`macroexpand` (call.h) expand only derived macros, only at the head.
+
+## Names in templates (#405)
+A name written in a macro's template means what it means where the template is written, and one the template binds is private to that use of the macro. [names.h](names.h) has the representation: a tag at the end of the symbol's key. A name stays a symbol, so code stays lists.
+- **`qq_template` marks**, while a transformer runs (`macro_use_current`), every symbol the template writes with the template's module and the use of the macro. A template in a function belongs to that function's module. Not marked: special forms' names, `_`, `%spread`, and what is inside a `quote` in the template (`Template.quoted`, by depth: an unquote can lead back out). Outside a transformer a template gives plain symbols.
+- **The walker resolves**, since it knows the scopes. A marked name that the same use of the macro binds stays, as a variable of its own: every binding is by key, so nothing else is needed. Any other is replaced by a **pinned** name (`walk_name`), whose lookup goes straight to its module, or is an error if nothing there binds it. **A walker case for a new kind of name must do the same:** `walk` a name that is used, leave one that is bound, and `name_datum_all` one that is data, as `quote` does. An intrinsic that takes a name as data (`import`'s, `export`'s) must handle a tagged one.
+- **Lookups accept tagged keys.** `get_var`, `get_var_binding` and `find_binding_closure` go through `name_locate`; `get_own_var`, `set_var` and the rest take the key as it is. So a definition a template makes for itself is bound under its marked key.
+- **Tell a macro or function by its binding, not by a name's spelling** (`symbol_is` is false for a template's `fn`), and a macro's own name with `is_macro_own_name`.
+- **The prelude's names are pinned to the prelude,** whichever module the template is in, so they are equal. In the REPL and contexts, which may define such a name later, they are pinned to the module instead (`name_pin`).
+- **Every top level declares the names a template defines for itself** (`declare_name`), so the rest of the template can use one before its definition. One that a nested macro call defines isn't known until that call is expanded, as for plain names (#400, Q1).
+- **Numbers, not addresses,** make up the tags: modules in the order they are made, uses per file. Nothing in a key may depend on the run, or the compiler's output would.
+- **To show code to people, use `repr_code`,** not `repr`: it prints a template's names plainly unless that could mislead.
+- User-defined types (#409): a constructor's name in a `match` pattern is a name that is used, so it needs `walk_name`.
 
 ## Static block scope for `define` (#121)
 `body.h` states the rules; how the code keeps them:

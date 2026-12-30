@@ -34,13 +34,13 @@ size_t count_param_slots(Value *params);
 Closure *bind_args(GC *gc, Closure *parent, Value *params, Value *args, size_t extra_slots);
 
 // Run derived macro `macro`'s body against the (unevaluated) arguments of
-// the call `form` in a child of its definition closure and return the
+// the call `form`, written in `closure`, in a child of its definition closure and return the
 // expansion, without evaluating it. If `form` has a source position, the
 // expansion gets an expansion record (types/srcpos.h), the transformer runs
 // with it as srcpos_expanding, and the expansion's unpositioned lists and
 // symbols are replaced by copies positioned at the call (srcpos_stamp_expansion).
 // Doesn't count towards the limit: expand_one_level does.
-Value *expand_derived_macro(GC *gc, Callable *macro, Value *form);
+Value *expand_derived_macro(GC *gc, Closure *closure, Callable *macro, Value *form);
 
 // How deep macro expansion may go (#370). An expansion that never ends always
 // goes ever deeper, along a chain at one position or nested in itself.
@@ -56,7 +56,7 @@ typedef struct ExpansionDepth {
 
 // expand_derived_macro for a call that came out of `*depth` expansions, which
 // becomes the expansion's own depth. Panics at EXPANSION_DEPTH_MAX.
-Value *expand_one_level(GC *gc, Callable *macro, Value *form, ExpansionDepth *depth);
+Value *expand_one_level(GC *gc, Closure *closure, Callable *macro, Value *form, ExpansionDepth *depth);
 
 // Expand `form` one step if its head is a symbol bound (in `closure`) to a
 // derived macro. Anything else -- atoms, nil, non-macro heads, intrinsic
@@ -81,3 +81,8 @@ LYRA_NORETURN void panic_macro_as_value(const char *prefix, Callable *macro);
 // `(define f (k))` in a body, then `(f 3)` (#341), it looks like a call by
 // name.
 LYRA_NORETURN void panic_macro_in_local(Callable *macro);
+
+// Whether `symbol` is the name `macro` was defined under (Callable.name), or
+// that name as a template wrote it (eval/names.h). A macro reached through an
+// alias is a run-time value (#120).
+bool is_macro_own_name(Callable *macro, Value *symbol);

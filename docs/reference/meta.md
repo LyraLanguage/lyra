@@ -18,7 +18,7 @@ Fresh symbols for hygienic macros, macro expansion, reading and evaluating code 
 
 A fresh uninterned symbol, for names a macro introduces.
 
-Prints as `<unique G__0 3>`, `<unique G__1 4>`, ... (see [`repr`](conversion.md#repr)), but its identity makes it unique, not its name: typing `'G__0` gives a different symbol. Use it in macro templates for any binding the caller didn't supply, so it can't capture or collide with the caller's names.
+Prints as `<unique G__0 3>`, `<unique G__1 4>`, ... (see [`repr`](conversion.md#repr)), but its identity makes it unique, not its name: typing `'G__0` gives a different symbol. Use it for a variable in code that a macro builds with [`list`](lists.md#list) or [`cons`](lists.md#cons), so it can't capture or collide with the caller's names. A [`quasiquote`](quoting.md#quasiquote) template doesn't need it: the names it binds are private already (see [`define-macro`](definitions.md#define-macro)).
 
 <a id="unique"></a>
 
@@ -49,6 +49,8 @@ Expand the macro call `form` one step, without evaluating it.
 
 After `(define-macro twice (lambda (x) (list '+ x x)))`, `(expand-macro-once '(twice 3))` is `(+ 3 3)`. Only macros written in Lyra expand: special forms, function calls and atoms come back unchanged. `form` is an ordinary argument, so quote it. It always expands afresh with the macro's current definition, and never changes how `form` itself would evaluate.
 
+A name written in the macro's template is shown as a plain symbol unless that could mislead. Then it says where it comes from: `<name helper "m/chk.lyra">` is that file's own `helper`, `<name + prelude>` the built-in [`+`](arithmetic.md#plus), `<name helper>` one defined at the REPL, and `<name t 3>` a name private to the file's third use of a macro.
+
 <a id="expand-macro"></a>
 
 ## `expand-macro`
@@ -61,7 +63,7 @@ After `(define-macro twice (lambda (x) (list '+ x x)))`, `(expand-macro-once '(t
 
 Expand `form` repeatedly at its head until the head is no longer a macro.
 
-Only the head is ever expanded: subforms are never touched, so a macro call nested inside the result stays unexpanded. Like [`expand-macro-once`](#expand-macro-once), special forms, calls and atoms come back unchanged, and it always uses the macros' current definitions. Panics if `form` is still a macro call after 1024 expansions.
+Only the head is ever expanded: subforms are never touched, so a macro call nested inside the result stays unexpanded. Like [`expand-macro-once`](#expand-macro-once), special forms, calls and atoms come back unchanged, a template's names are shown the same way, and it always uses the macros' current definitions. Panics if `form` is still a macro call after 1024 expansions.
 
 <a id="read"></a>
 

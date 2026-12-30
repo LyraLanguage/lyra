@@ -15,6 +15,7 @@ void panic_push(PanicHandler *handler, GC *gc) {
     handler->root_depth = gc ? gc_root_depth(gc) : 0;
     handler->saved_loc = srcpos_current;
     handler->saved_expanding = srcpos_expanding;
+    handler->saved_use = macro_use_current;
     ExecContext *ctx = exec_context_current();
     handler->prev = ctx->panic_innermost;
     ctx->panic_innermost = handler;
@@ -85,6 +86,7 @@ LYRA_NORETURN static void panic_raise(int status) {
     // Likewise the position state the skipped frames would have restored
     srcpos_current = handler->saved_loc;
     srcpos_expanding = handler->saved_expanding;
+    macro_use_current = handler->saved_use;
     longjmp(handler->env, 1);
 }
 

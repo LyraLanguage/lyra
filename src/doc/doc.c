@@ -12,6 +12,7 @@
 #include "types/list.h"
 #include "types/string.h"
 #include "types/symbol.h"
+#include "eval/names.h"
 
 #define WRAP_WIDTH 80
 
@@ -257,11 +258,12 @@ static NameList all_names(Closure *closure) {
     for (Closure *frame = closure; frame != NULL; frame = frame->parent) {
         for (size_t i = 0; i < frame->count; i++) {
             UT_string *key = frame->slots[i].key;
-            if (doc_is_internal(utstring_body(key))) continue;
+            if (doc_is_internal(utstring_body(key)) || name_tag(key) != NAME_PLAIN) continue;
             names_add(&list, utstring_body(key), utstring_len(key));
         }
         for (Variable *v = frame->defs; v != NULL; v = v->hh.next) {
-            if (doc_is_internal(utstring_body(v->key))) continue;
+            // Nor a name that a macro's template defined for itself
+            if (doc_is_internal(utstring_body(v->key)) || name_tag(v->key) != NAME_PLAIN) continue;
             names_add(&list, utstring_body(v->key), utstring_len(v->key));
         }
     }
@@ -741,6 +743,11 @@ Value *intrinsic_doc(GC *gc, Closure *closure, Value *args) {
         doc_print(out, closure, literal);
         fflush(out);
         return NIL;
+    }
+    if (name->type == TYPE_SYMBOL && name_tag(name->data.as_symbol) != NAME_PLAIN) {
+        // A template's name: documented where the template is
+        name_locate(&closure, name->data.as_symbol);
+        name = name_datum(gc, name);
     }
     if (name->type != TYPE_SYMBOL || !symbol_is_interned(name)) {
         lyra_panic("doc expects a name, as in (doc foldl), but got %s",

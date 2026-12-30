@@ -1,0 +1,587 @@
+// What a name in a macro's template means (src/eval/names.h, #231, #405): a
+// free one means what it means where the template is written, and one the
+// template binds or defines is private to that use of the macro.
+//
+// Covers the cases of the #231 research (each at the REPL and as a file's
+// code), nested templates, `quote`, body-level definitions, definitions
+// at a top level, `import` and `export` written in a template, printing
+// (`expand-macro` and error messages), `=`, numbering, and modules that are
+// collected.
+#include <check.h>
+#include <stdbool.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#ifdef _WIN32
+#include <direct.h>
+#define make_dir(path) _mkdir(path)
+#define remove_dir(path) _rmdir(path)
+#else
+#include <sys/stat.h>
+#include <unistd.h>
+#define make_dir(path) mkdir(path, 0755)
+#define remove_dir(path) rmdir(path)
+#endif
+#include "builtins/module.h"
+#include "eval/body.h"
+#include "eval/closure.h"
+#include "eval/names.h"
+#include "gc/gc.h"
+#include "panic/panic.h"
+#include "reader/parser.h"
+#include "types/list.h"
+#include "types/repr.h"
+#include "types/symbol.h"
+#include "types/value.h"
+#include "test_support.h"
+
+// ---- The modules the cases import --------------------------------------------
+
+#define DIR "tplt_names"
+
+static const struct { const char *path, *code; } files[] = {
+    {DIR "/base.lyra",
+     "(export triple swap-args)\n"
+     "(define triple (lambda (x) (* 3 x)))\n"
+     "(define pair-up (lambda (a b) (list 'pair a b)))\n"
+     "(define-macro swap-args (lambda (a b) `(let ((t ,a)) (pair-up ,b t))))\n"},
+    {DIR "/chk.lyra",
+     "(export my-assert when-ok sq-list my-or use-imp deep count-up def-with-aux inc quoted-list named-list)\n"
+     "(import \"base.lyra\" (triple swap-args))\n"
+     "(define helper (lambda (x) (list 'helped x)))\n"
+     "(define-macro my-assert (lambda (e) `(helper ,e)))\n"
+     "(define-macro when-ok (lambda (c b) `(%inner ,c ,b)))\n"
+     "(define-macro %inner (lambda (c b) `(if ,c (helper ,b) nil)))\n"
+     "(define-macro sq-list (lambda (*xs) `(list ,@(map (lambda (x) `(helper ,x)) xs))))\n"
+     "(define-macro my-or (lambda (a b) `(let ((t ,a)) (if t t ,b))))\n"
+     "(define-macro use-imp (lambda (x) `(triple ,x)))\n"
+     "(define-macro deep (lambda (a b) `(swap-args ,a (helper ,b))))\n"
+     "(define-macro count-up (lambda (n) `(let ((t ,n)) (list t (my-or false t)))))\n"
+     "(define aux (lambda () 'the-modules))\n"
+     "(define-macro def-with-aux (lambda (n)\n"
+     "  `(begin (define ,n (lambda () (aux))) (define aux (lambda () 'mine)))))\n"
+     "(define-macro inc (lambda (x) `(+ ,x 1)))\n"
+     "(define-macro quoted-list (lambda (x) (list 'helper x)))\n"
+     "(define-macro named-list (lambda (x) (cons `helper (cons x nil))))\n"},
+    {DIR "/gen.lyra",
+     "(export gen-call)\n"
+     "(define secret (lambda (x) (list 'secret x tag)))\n"
+     "(define tag 'gen)\n"
+     "(define gen-call (lambda (x) `(secret (list ,x tag))))\n"},
+    {DIR "/re.lyra", "(import \"chk.lyra\" (my-assert))\n(export my-assert)\n"},
+    {DIR "/hidden.lyra",
+     "(define-macro defzz (lambda () `(define zz 1)))\n(defzz)\n(export zz)\n"},
+    {DIR "/exports.lyra", "(define-macro ex (lambda () `(begin (define zz 1) (export zz))))\n(ex)\n"},
+    {DIR "/not-def.lyra", "(define-macro show (lambda (x) `(helper ,x)))\n(define helper list)\n(show 1)\n"},
+};
+
+static void write_files(void) {
+    make_dir(DIR);
+    for (size_t i = 0; i < sizeof files / sizeof files[0]; i++) {
+        FILE *file = fopen(files[i].path, "wb");
+        ck_assert_msg(file != NULL, "could not create %s", files[i].path);
+        fputs(files[i].code, file);
+        fclose(file);
+    }
+}
+
+static void remove_files(void) {
+    for (size_t i = 0; i < sizeof files / sizeof files[0]; i++) remove(files[i].path);
+    remove_dir(DIR);
+}
+
+// ---- Running a case ------------------------------------------------------------
+
+typedef struct Interp {
+    GC gc;
+    Closure *global;
+} Interp;
+
+static void interp_init(Interp *in) {
+    gc_init(&in->gc);
+    in->global = module_new_program(&in->gc);
+    GC_ROOT(&in->gc, in->global);
+}
+
+// Evaluate the forms of `src`, as a file's code or as entered at the REPL,
+// and return the last value.
+static Value *run_forms(Interp *in, const char *src, bool as_file) {
+    ParseSource ps;
+    parse_source_init(&ps, src, strlen(src));
+    Value *forms = NIL, *result = NIL;
+    size_t roots = gc_root_depth(&in->gc);
+    GC_ROOT(&in->gc, forms);
+    for (;;) {
+        ParseStatus status;
+        Value *form = parse_next(&in->gc, &ps, &status, false);
+        if (status == PARSE_EOF) break;
+        ck_assert_msg(status == PARSE_OK, "parse failed: %s", src);
+        forms = gc_alloc_cons_value(&in->gc, form, forms);
+    }
+    forms = list_reverse(&in->gc, forms);
+    if (as_file) {
+        forms = module_hoist_imports(&in->gc, in->global, forms);
+        module_track_definitions(&in->gc, in->global);
+        module_declare_file(&in->gc, in->global, forms);
+    }
+    for (; !is_nil(forms); forms = list_tail(forms)) {
+        result = eval_top_level(&in->gc, in->global, list_head(forms));
+    }
+    gc_root_restore(&in->gc, roots);
+    return result;
+}
+
+// What `src` gives in a new interpreter: its last value's repr, or
+// "panic: " and the message.
+static const char *outcome(const char *src, bool as_file) {
+    static char text[1200];
+    Interp in;
+    interp_init(&in);
+    PanicHandler handler;
+    panic_push(&handler, &in.gc);
+    if (setjmp(handler.env) == 0) {
+        Value *value = run_forms(&in, src, as_file);
+        snprintf(text, sizeof text, "%s", utstring_body(repr(&in.gc, value)));
+        panic_pop(&handler);
+    } else {
+        snprintf(text, sizeof text, "panic: %s", panic_message());
+    }
+    gc_free_all(&in.gc);
+    return text;
+}
+
+typedef struct Case {
+    const char *src, *expected;
+} Case;
+
+static void check_case(const Case *c, bool as_file) {
+    const char *got = outcome(c->src, as_file);
+    ck_assert_msg(strcmp(got, c->expected) == 0, "%s (%s)\n  gave     %s\n  expected %s", c->src,
+                  as_file ? "file" : "REPL", got, c->expected);
+}
+
+#define CHECK_CASES(cases)                                          \
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases)[0]; i++) { \
+        check_case(&(cases)[i], false);                             \
+        check_case(&(cases)[i], true);                              \
+    }
+
+#define CHK "(import \"" DIR "/chk.lyra\" "
+#define UNBOUND(name)                                                                                            \
+    "panic: undefined variable: `" name "`: a name in a macro's template means what it means where the template " \
+    "is written, and no `" name "` is defined there; for one where the macro is used, write ,'" name
+#define PRIVATE(what, name)                                                                                  \
+    "panic: " what ": `" name "`: a macro's template defines a `" name "` here, but only for that use of the " \
+    "macro; in the template, write ,'" name " to define it for the code around"
+
+// ---- Free names ----------------------------------------------------------------
+
+START_TEST(test_free_names_mean_what_they_mean_in_the_macros_module)
+{
+    static const Case cases[] = {
+        // A private function, a private macro, one the module imports
+        {CHK "(my-assert)) (my-assert 1)", "(helped 1)"},
+        {CHK "(when-ok)) (when-ok true 2)", "(helped 2)"},
+        {CHK "(use-imp)) (use-imp 5)", "15"},
+        // The caller has its own, at the top level or as a local
+        {CHK "(my-assert)) (define helper (lambda (x) 'HIJACKED)) (my-assert 1)", "(helped 1)"},
+        {CHK "(my-assert)) (let ((helper 5)) (my-assert helper))", "(helped 5)"},
+        {CHK "(sq-list)) (let ((list (lambda (*x) 'HIJACKED)) (map 1)) (sq-list 1 2))", "((helped 1) (helped 2))"},
+        {CHK "(sq-list)) (define list 1) (define cons 5) (sq-list 1 2)", "((helped 1) (helped 2))"},
+        {"(define-macro my-cond (lambda (*cs)\n"
+         "  (if (is-nil cs) `(panic \"no clause matched\")\n"
+         "    `(if ,(car (car cs)) ,(car (cdr (car cs))) (my-cond ,@(cdr cs))))))\n"
+         "(fn f (panic) (my-cond (false 1)))\n"
+         "(f (lambda (m) 'HIJACKED))", "panic: no clause matched"},
+        {"(define-macro m (lambda (x) `(map car ,x))) (fn f (map car) (m '((1) (2)))) (f 1 2)", "(1 2)"},
+        // Three modules, all using `t`
+        {CHK "(deep)) (define t 'my-t) (deep t t)", "(pair (helped my-t) my-t)"},
+        // A name belongs where its template is written, not where the macro is
+        {"(import \"" DIR "/gen.lyra\" (gen-call)) (define tag 'user)\n"
+         "(define-macro m (lambda (x) `(list ,(gen-call x) tag))) (m 1)", "((secret (1 gen) gen) user)"},
+        {"(import \"" DIR "/re.lyra\" (my-assert)) (my-assert 3)", "(helped 3)"},
+        // The macro's own file: a definition further down, or a macro
+        {"(define-macro m (lambda () `(later 1))) (define later (lambda (x) (list x))) (m)", "(1)"},
+        {"(define-macro a (lambda (x) `(b ,x))) (define-macro b (lambda (x) `(+ ,x 1))) (a 1)", "2"},
+        // As an argument, in `dict`, in `match`
+        {"(define hid 3) (define-macro d (lambda (v) `(dict ('k (list ,v hid))))) (let ((hid 1)) (get (d hid) 'k))",
+         "(1 3)"},
+        {"(define-macro kind (lambda (e) `(match ,e (('add a b) (+ a b)) ((x *rest) (list x rest)) (_ 'other))))\n"
+         "(let ((list 1) (+ 2)) (cons (kind '(add 1 2)) (cons (kind '(z 1 2)) (cons (kind 4) nil))))",
+         "(3 (z (1 2)) other)"},
+        {"(define five 5) (define-macro is-five (lambda (e) `(match ,e (,(list 'unquote `five) 'yes) (_ 'no))))\n"
+         "(let ((five 6)) (is-five 5))", "yes"},
+        // A macro that expands to a name
+        {"(define hid 3) (define-macro h (lambda () `hid)) (let ((hid 1)) (list hid (h)))", "(1 3)"},
+        // Spreads, in calls and as rest parameters
+        {"(define xs '(1 2)) (define-macro m (lambda () `(list *xs 3))) (let ((xs 9)) (m))", "(1 2 3)"},
+        {"(define-macro m (lambda () `(lambda (a *xs) (list a xs)))) ((m) 1 2 3)", "(1 (2 3))"},
+    };
+    CHECK_CASES(cases);
+}
+END_TEST
+
+START_TEST(test_unbound_template_name_is_an_error_at_expansion)
+{
+    static const Case cases[] = {
+        {"(define-macro m (lambda (x) `(helprr ,x))) (m 1)", UNBOUND("helprr")},
+        {"(define-macro m (lambda (x) `(list ,x one))) (m 1)", UNBOUND("one")},
+        // The caller's own name doesn't count, and `,'one` asks for it
+        {"(define-macro m (lambda (x) `(list ,x one))) (let ((one 1)) (m 1))", UNBOUND("one")},
+        {"(define-macro m (lambda (x) `(list ,x ,'one))) (let ((one 1)) (m 2))", "(2 1)"},
+        // At expansion: even in code that never runs
+        {"(define-macro m (lambda () `helprr)) (define f (lambda () (m)))", UNBOUND("helprr")},
+        {"(define-macro m (lambda () `helprr)) (if false (m) 1)", UNBOUND("helprr")},
+        // The transformer's own locals aren't there when the expansion runs
+        {"(define-macro m (lambda (x) `(+ x 1))) (m 1)", UNBOUND("x")},
+        // Not a template, so it is the caller's
+        {CHK "(quoted-list)) (quoted-list 1)", "panic: undefined variable used as function/macro: `helper`"},
+        {CHK "(quoted-list)) (define helper list) (quoted-list 1)", "(1)"},
+        // How to name a private function without a template
+        {CHK "(named-list)) (define helper 5) (named-list helper)", "(helped 5)"},
+    };
+    CHECK_CASES(cases);
+}
+END_TEST
+
+// Special forms, `_`, spreads and quoted data are written as they are.
+START_TEST(test_exempt_names)
+{
+    static const Case cases[] = {
+        {"(define-macro q (lambda (x) `(list 'tag '(p q) (quote ,x)))) (q r)", "(tag (p q) r)"},
+        {"(define-macro q (lambda (x) `(list 'tag (quote ,x)))) (= (q r) '(tag r))", "true"},
+        // A name passed through two macros is data again once it is quoted
+        {"(define-macro q (lambda (x) `(quote ,x))) (define-macro m (lambda () `(q (a (b c))))) (= (m) '(a (b c)))",
+         "true"},
+        {"(define-macro m (lambda () `(lambda (_ *_) 1))) ((m) 1 2)", "1"},
+        {"(define-macro is-let (lambda (f) (= (car f) 'let))) (define-macro ask (lambda () `(is-let (let () 1)))) (ask)",
+         "true"},
+        // An unquote inside a `quote` is evaluated as code, and what it leads
+        // to in an inner template is code too
+        {"(define-macro def-q (lambda (n) `(define-macro ,n (lambda (x) `(list ',x 'x)))))\n"
+         "(def-q q2) (= (q2 (a b)) '((a b) x))", "true"},
+        {"(define-macro m (lambda () `(list '(a `(b ,c))))) (= (m) '((a `(b ,c))))", "true"},
+        // `doc` and other names that aren't variables
+        {"(define-macro m (lambda () `(quote (define if _)))) (= (m) '(define if _))", "true"},
+    };
+    CHECK_CASES(cases);
+}
+END_TEST
+
+// ---- Names a template binds ----------------------------------------------------
+
+START_TEST(test_bound_names_are_private_to_the_use)
+{
+    static const Case cases[] = {
+        {CHK "(my-or)) (let ((t 7)) (my-or false t))", "7"},
+        {CHK "(my-or)) (let ((t 7)) (my-or false (my-or false (my-or nil t))))", "7"},
+        {CHK "(count-up)) (count-up 4)", "(4 4)"},
+        {"(define-macro m (lambda (e) `((lambda (x) (list x ,e)) 1))) (let ((x 2)) (m x))", "(1 2)"},
+        {"(define-macro m (lambda (e) `(match 1 (x (list x ,e))))) (let ((x 2)) (m x))", "(1 2)"},
+        {"(define-macro m (lambda (e) `(let (((a *b) '(1 2 3))) (list a b ,e)))) (let ((a 7) (b 8)) (m (+ a b)))",
+         "(1 (2 3) 15)"},
+        {"(define-macro m (lambda (e) `((lambda () (define x 1) (list x ,e))))) (let ((x 2)) (m x))", "(1 2)"},
+        // One of the prelude's names, bound by the template
+        {"(define-macro m (lambda (x) `((lambda (list) (cons ,x list)) nil))) (m (list 1 2))", "((1 2))"},
+        // The caller can't see them...
+        {"(define-macro m (lambda (e) `(let ((secret 1)) ,e))) (m secret)", "panic: undefined variable: `secret`: a macro's "
+         "template defines a `secret` here, but only for that use of the macro; in the template, write ,'secret to "
+         "define it for the code around"},
+        // ...unless the template says so
+        {"(define-macro aif (lambda (c then) `(let ((,'it ,c)) (if ,'it ,then nil)))) (aif (+ 1 2) (* it 10))", "30"},
+        // In one template, one name twice is one name
+        {"(define-macro m (lambda () `(lambda (x x) 1))) (m)", "panic: parameter list binds `x` more than once"},
+        {"(define-macro m (lambda (n) `(lambda (x ,n) (list x ,n)))) ((m x) 1 2)", "(1 2)"},
+        // Closures keep theirs, over a recursion through one expansion
+        {"(define-macro my-or (lambda (a b) `(let ((t ,a)) (if t t ,b))))\n"
+         "(fn f (n t) (if (= n 0) t (my-or false (f (- n 1) (+ t 1))))) (f 5 0)", "5"},
+        // `gensym` still does the same
+        {"(define-macro m (lambda (a b) (define g (gensym)) `(let ((,g ,a)) (if ,g ,g ,b)))) (m false 3)", "3"},
+    };
+    CHECK_CASES(cases);
+}
+END_TEST
+
+START_TEST(test_macro_defining_macros)
+{
+    static const Case cases[] = {
+        {"(define-macro def-adder (lambda (name n) `(define-macro ,name (lambda (x) `(let ((t ,,n)) (+ t ,x))))))\n"
+         "(def-adder add5 5) (let ((t 100) (+ 1)) (add5 t))", "105"},
+        // Each use of the outer macro defines its own `t`, which the inner
+        // macro's template refers to
+        {"(define-macro defconst (lambda (name val) `(begin (define t ,val) (define-macro ,name (lambda () `t)))))\n"
+         "(defconst foo 42) (defconst bar 37) (let ((t 1)) (list (foo) (bar)))", "(42 37)"},
+        {"(define-macro def-id (lambda (name) `(define-macro ,name (lambda (e) `(let ((x ,e)) x)))))\n"
+         "(def-id id) (let ((x 3)) (id (id x)))", "3"},
+        // A macro that a template defines for itself
+        {"(define-macro m (lambda (n) `(begin (define-macro two (lambda (x) `(list ,x ,x))) (define ,n (two 1)))))\n"
+         "(m a) (m b) (list a b)", "((1 1) (1 1))"},
+        // A function that a macro defines, whose template is only data
+        {"(define-macro mk (lambda (n) `(define ,n (lambda (x) `(list ,x foo))))) (mk f)\n"
+         "(list (f 1) (= (f 1) '(list 1 foo)))", "((list 1 foo) true)"},
+        // ...and the same function, called to build an expansion
+        {"(define-macro mk (lambda (n) `(define ,n (lambda (x) `(cons ,x nil))))) (mk f)\n"
+         "(define-macro m (lambda () (f 1))) (let ((cons 5)) (m))", "(1)"},
+    };
+    CHECK_CASES(cases);
+}
+END_TEST
+
+// ---- Names a template defines ---------------------------------------------------
+
+START_TEST(test_top_level_definitions_are_private_to_the_use)
+{
+    static const Case cases[] = {
+        {"(define-macro def (lambda (n v) `(define ,n ,v))) (def q 1) q", "1"},
+        {"(define-macro def (lambda (n v) `(begin (define hidden ,v) (define ,n (lambda () hidden)))))\n"
+         "(def a 1) (def b 2) (list (a) (b))", "(1 2)"},
+        // Used by the template before it is defined, whether or not the
+        // macro's module has one of that name
+        {CHK "(def-with-aux)) (def-with-aux go) (go)", "mine"},
+        {"(define-macro def (lambda (n) `(begin (define ,n (lambda () (later))) (define later (lambda () 1)))))\n"
+         "(def go) (go)", "1"},
+        {"(define-macro def (lambda (n) `(begin (fn ,n () (later)) (fn later () 1)))) (def go) (go)", "1"},
+        {"(define-macro defzz (lambda (v) `(define zz ,v))) (defzz 5) zz", PRIVATE("undefined variable", "zz")},
+        {"(define-macro deff (lambda () `(fn f () 1))) (deff) (f)",
+         PRIVATE("undefined variable used as function/macro", "f")},
+        {"(define-macro defzz (lambda (v) `(define ,'zz ,v))) (defzz 5) zz", "5"},
+        // In a body
+        {"(define-macro defzz (lambda (v) `(define zz ,v))) ((lambda () (defzz 5) (defzz 6) 7))", "7"},
+        {"(define-macro defzz (lambda (v) `(define zz ,v))) ((lambda () (defzz 5) zz))",
+         PRIVATE("undefined variable", "zz")},
+        {"(define-macro defzz (lambda (v) `(define zz ,v))) (define zz 1) (defzz 5) zz", "1"},
+        // A prelude name: the caller's code above and below means the built-in
+        {"(define before (map car '((1)))) (define-macro m (lambda () `(define map 5))) (m) (map car '((1)))", "(1)"},
+    };
+    CHECK_CASES(cases);
+}
+END_TEST
+
+START_TEST(test_import_and_export_in_a_template)
+{
+    static const Case cases[] = {
+        {"(define-macro imp (lambda () `(import \"" DIR "/chk.lyra\" (my-assert)))) (imp) (my-assert 1)",
+         PRIVATE("undefined variable used as function/macro", "my-assert")},
+        {"(define-macro imp (lambda () `(import \"" DIR "/chk.lyra\" (,'my-assert)))) (imp) (my-assert 1)", "(helped 1)"},
+        {"(define-macro imp (lambda (n) `(import \"" DIR "/chk.lyra\" (,n)))) (imp my-assert) (my-assert 1)", "(helped 1)"},
+        // The rest of the template sees it
+        {"(define-macro imp (lambda (n) `(begin (import \"" DIR "/chk.lyra\" (my-assert)) (define ,n (my-assert 1)))))\n"
+         "(imp x) x", "(helped 1)"},
+        {"(define-macro imp (lambda () `(import \"" DIR "/chk.lyra\" (nope)))) (imp)",
+         "panic: import: \"" DIR "/chk.lyra\" does not export `nope` (it exports `my-assert`, `when-ok`, `sq-list`, "
+         "`my-or`, `use-imp`, `deep`, `count-up`, `def-with-aux`, `inc`, `quoted-list`, `named-list`)"},
+        {"(import \"" DIR "/exports.lyra\" (zz))",
+         "panic: export: this `zz` is a macro's template's own, private to that use of the macro; in the template, "
+         "write ,'zz for the one of the file the macro is used in"},
+        {"(import \"" DIR "/hidden.lyra\" (zz))",
+         "panic: export: `zz` is not defined in \"" DIR "/hidden.lyra\": a macro's template defines a `zz` there, but "
+         "only for that use of the macro; in the template, write ,'zz to define it for the file"},
+    };
+    CHECK_CASES(cases);
+}
+END_TEST
+
+// A template's use of a built-in counts as the file's (#400, Q1), so that
+// name can't be defined by a macro call further down.
+START_TEST(test_template_mentions_a_built_in)
+{
+    static const Case in_file = {
+        "(define-macro m (lambda (x) `(map car ,x))) (define-macro def (lambda (n) `(define ,n 5)))\n"
+        "(m '((1))) (def map)",
+        "panic: `map` is defined by a macro here, but code above already uses the built-in one (first at line 1, "
+        "column 31): move this definition above it"};
+    check_case(&in_file, true);
+    // Another module's template is that module's affair
+    static const Case other = {
+        CHK "(inc)) (define-macro def (lambda (n) `(define ,n 5))) (define two (inc 1)) (def +) (list two +)", "(2 5)"};
+    check_case(&other, true);
+    // The REPL may define it later, for code expanded before too
+    static const Case repl = {
+        "(define-macro m (lambda (x) `(+ ,x 1))) (define f (lambda () (m 1))) (define + -) (list (f) (m 1))", "(0 0)"};
+    check_case(&repl, false);
+}
+END_TEST
+
+// ---- As data, and printed -------------------------------------------------------
+
+START_TEST(test_names_as_data)
+{
+    static const Case cases[] = {
+        // Not equal to the plain symbol (Q9); its text is
+        {"(define-macro is-map (lambda (f) `(list ,(= (car f) 'map) ,(= (string (car f)) \"map\"))))\n"
+         "(define-macro ask (lambda () `(is-map (map car nil)))) (list (is-map (map car nil)) (ask))",
+         "((true true) (false true))"},
+        {"(define-macro my-for (lambda (x in xs body) (if (= in 'in) `(map (lambda (,x) ,body) ,xs) (panic \"no\"))))\n"
+         "(define-macro incs (lambda (xs) `(my-for y ,'in ,xs (+ y 1)))) (incs '(1 2))", "(2 3)"},
+        {"(define-macro my-for (lambda (x in xs body) (if (= in 'in) `(map (lambda (,x) ,body) ,xs) (panic (repr in)))))\n"
+         "(define-macro incs (lambda (xs) `(my-for y in ,xs (+ y 1)))) (incs '(1 2))", "panic: <name in 1>"},
+        // Outside a transformer a template gives plain symbols
+        {"(= `(a b) '(a b))", "true"},
+        {"(define f (lambda (x) `(a ,x))) (= (f 'b) '(a b))", "true"},
+    };
+    CHECK_CASES(cases);
+}
+END_TEST
+
+START_TEST(test_printing)
+{
+    static const Case cases[] = {
+        {CHK "(inc)) (expand-macro '(inc 5))", "(+ 5 1)"},
+        {CHK "(inc)) (= (expand-macro '(inc 5)) '(+ 5 1))", "true"},
+        // The plain name means something else here
+        {CHK "(inc)) (let ((+ -)) (expand-macro '(inc 5)))", "(<name + prelude> 5 1)"},
+        {CHK "(my-assert)) (expand-macro '(my-assert 1))", "(<name helper \"" DIR "/chk.lyra\"> 1)"},
+        {CHK "(my-assert)) (define helper 1) (expand-macro '(my-assert helper))",
+         "(<name helper \"" DIR "/chk.lyra\"> helper)"},
+        {"(define-macro m (lambda () `(helper))) (define helper list) (let ((helper 1)) (expand-macro '(m)))",
+         "(<name helper>)"},
+        // Two names spelled the same
+        {CHK "(my-or)) (expand-macro '(my-or a b))", "(let ((t a)) (if t t b))"},
+        {CHK "(my-or)) (expand-macro '(my-or a t))", "(let ((<name t 1> a)) (if <name t 1> <name t 1> t))"},
+        // It defines nothing that the caller can use
+        {"(define-macro defzz (lambda (v) `(define zz ,v))) (expand-macro '(defzz 5))", "(define <name zz 1> 5)"},
+        {"(define-macro defs (lambda (v) `(begin (fn f () g) (define g ,v)))) (expand-macro '(defs 5))",
+         "(begin (fn <name f 1> () <name g 1>) (define <name g 1> 5))"},
+        // Evaluating the result means the same as the call
+        {CHK "(my-assert)) (define helper 5) (%eval (expand-macro '(my-assert helper)) (%make-eval-env))",
+         "panic: undefined variable: `helper`"},
+        {CHK "(my-assert)) (%eval (expand-macro '(my-assert 1)) (%make-eval-env))", "(helped 1)"},
+        // Messages that show an expansion
+        {"(import \"" DIR "/not-def.lyra\" (x))",
+         "panic: a module may contain only definitions (define, define-macro, fn, export, import) at its top level, but "
+         "got (helper 1)"},
+        {"(define-macro m (lambda () `(let (x) 1))) (m)", "panic: let expects each binding to be (name value), but got x"},
+        {"(define-macro m (lambda () `(define (f x) 1))) (m)",
+         "panic: define expects a symbol as its name, but got (f x); to define a function, write (fn f (...) ...)"},
+        {"(define-macro m (lambda () `(match 1 (2 1) y))) (m)", "panic: match: invalid clause y (expected a list)"},
+        {"(define-macro m (lambda () `(lambda (x 5) 1))) (m)", "panic: invalid parameter: 5"},
+    };
+    CHECK_CASES(cases);
+}
+END_TEST
+
+// ---- Keys, numbers and the collector ---------------------------------------------
+
+// Every name in `form`, printed.
+static void describe(Value *form, UT_string *out) {
+    if (form->type == TYPE_SYMBOL) {
+        repr_append(form, out);
+        utstring_printf(out, " ");
+    }
+    for (; form->type == TYPE_CONS && !is_nil(form); form = list_tail(form)) describe(list_head(form), out);
+}
+
+// Two interpreters expanding the same program get the same names, and two uses
+// of a macro get equal ones for the module's own function.
+START_TEST(test_expanded_names_are_stable)
+{
+    char text[2][300];
+    for (int run = 0; run < 2; run++) {
+        Interp in;
+        interp_init(&in);
+        run_forms(&in, CHK "(deep)) (define t 1)", true);
+        Value *form = parse(&in.gc, "(deep t (deep 1 2))");
+        GC_ROOT(&in.gc, form);
+        Value *expanded = expand_expression(&in.gc, in.global, form);
+        GC_ROOT(&in.gc, expanded);
+        UT_string *out = gc_alloc_string(&in.gc);
+        describe(expanded, out);
+        snprintf(text[run], sizeof text[run], "%s", utstring_body(out));
+
+        // (let ((t t)) (pair-up (helper ...) t)): the function of another
+        // use is the same name
+        Value *again = expand_expression(&in.gc, in.global, form);
+        Value *first = list_head(list_index(expanded, 2));
+        Value *second = list_head(list_index(again, 2));
+        ck_assert_int_eq(name_tag(first->data.as_symbol), NAME_PINNED);
+        ck_assert(symbol_eq(first, second));
+        // and the variable isn't
+        ck_assert(!symbol_eq(list_head(list_head(list_index(expanded, 1))), list_head(list_head(list_index(again, 1)))));
+        gc_free_all(&in.gc);
+    }
+    ck_assert_str_eq(text[0], text[1]);
+}
+END_TEST
+
+// A name that left its context keeps the module it means alive.
+START_TEST(test_name_keeps_its_module)
+{
+    Interp in;
+    interp_init(&in);
+    run_forms(&in,
+              "(define make (lambda ()\n"
+              "  (%eval '(begin (define helper (lambda (x) (list 'helped x)))\n"
+              "                 (define-macro m (lambda (x) `(helper ,x)))\n"
+              "                 (let ((helper 1)) (expand-macro '(m 5)))) (%make-eval-env))))\n"
+              "(define form (make))", false);
+    for (int i = 0; i < 3; i++) gc_collect(&in.gc, NULL);
+    ck_assert_str_eq(utstring_body(repr(&in.gc, run_forms(&in, "form", false))), "(<name helper> 5)");
+    ck_assert_str_eq(utstring_body(repr(&in.gc, run_forms(&in, "(%eval form (%make-eval-env))", false))), "(helped 5)");
+    gc_free_all(&in.gc);
+}
+END_TEST
+
+// A tag is never seen in a key that has none.
+START_TEST(test_ordinary_keys_have_no_tag)
+{
+    Interp in;
+    interp_init(&in);
+    const char *sources[] = {
+        "(symbol \"\")", "'x", "(symbol \"\x01\")", "(symbol \"abcdefghijklmnopqrstuvwxyz\x01\")",
+        "(symbol \"abcdefghijklmnopqrstuvwxyz\x02\")", "(gensym)", "(unique \"abc\x02\")", "(unique \"\")", "missing",
+    };
+    for (size_t i = 0; i < sizeof sources / sizeof sources[0]; i++) {
+        Value *sym = run_forms(&in, sources[i], false);
+        ck_assert_msg(name_tag(sym->data.as_symbol) == NAME_PLAIN, "%s", sources[i]);
+    }
+    gc_free_all(&in.gc);
+}
+END_TEST
+
+// A panic in a transformer leaves none running: templates give plain symbols.
+START_TEST(test_panic_ends_the_use)
+{
+    Interp in;
+    interp_init(&in);
+    PanicHandler handler;
+    panic_push(&handler, &in.gc);
+    if (setjmp(handler.env) == 0) {
+        run_forms(&in, "(define-macro m (lambda () (panic \"stop\"))) (m)", false);
+        ck_abort_msg("expected a panic");
+    }
+    ck_assert_uint_eq(macro_use_current.file, 0);
+    ck_assert_str_eq(utstring_body(repr(&in.gc, run_forms(&in, "(= `(a) '(a))", false))), "true");
+    gc_free_all(&in.gc);
+}
+END_TEST
+
+static Suite *template_names_suite(void)
+{
+    Suite *s = suite_create("TemplateNames");
+    TCase *tc = tcase_create("Core");
+    tcase_add_checked_fixture(tc, write_files, remove_files);
+    tcase_add_test(tc, test_free_names_mean_what_they_mean_in_the_macros_module);
+    tcase_add_test(tc, test_unbound_template_name_is_an_error_at_expansion);
+    tcase_add_test(tc, test_exempt_names);
+    tcase_add_test(tc, test_bound_names_are_private_to_the_use);
+    tcase_add_test(tc, test_macro_defining_macros);
+    tcase_add_test(tc, test_top_level_definitions_are_private_to_the_use);
+    tcase_add_test(tc, test_import_and_export_in_a_template);
+    tcase_add_test(tc, test_template_mentions_a_built_in);
+    tcase_add_test(tc, test_names_as_data);
+    tcase_add_test(tc, test_printing);
+    tcase_add_test(tc, test_expanded_names_are_stable);
+    tcase_add_test(tc, test_name_keeps_its_module);
+    tcase_add_test(tc, test_ordinary_keys_have_no_tag);
+    tcase_add_test(tc, test_panic_ends_the_use);
+    suite_add_tcase(s, tc);
+    return s;
+}
+
+int main(int argc, char **argv)
+{
+    SRunner *sr = srunner_create(template_names_suite());
+    int failed = run_test_tier(sr, argc, argv);
+    srunner_free(sr);
+    return failed == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+}

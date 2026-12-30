@@ -41,6 +41,7 @@
 #include "types/value.h"
 #include "panic/exec_context.h"  // PANIC_DEFAULT_STATUS; the panic state lives there
 #include "types/srcpos.h"
+#include "eval/names.h"
 
 #if defined(_MSC_VER)
 #define LYRA_NORETURN __declspec(noreturn)
@@ -67,6 +68,7 @@ typedef struct PanicHandler {
     // have restored them.
     SrcLoc saved_loc;
     uint32_t saved_expanding;
+    MacroUse saved_use;  // macro_use_current (eval/names.h), likewise
 } PanicHandler;
 
 // Install `handler` as the innermost panic handler. A panic that reaches it
