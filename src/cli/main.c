@@ -43,7 +43,7 @@ static bool repl_eval(GC *gc, Closure *global, Value *ast) {
         printf("%s\n", utstring_body(repr(gc, result)));
     }
     panic_pop(&handler);
-    return true;
+    return result != NULL;
 }
 
 // The continuation prompt for an entry still open after `length` bytes at
@@ -116,38 +116,40 @@ static Value *parse_all(GC *gc, ParseSource *src) {
 
 // Evaluate every form of a complete entry, printing each result. Its
 // literal imports go first (module_hoist_imports: each entry is a unit). A
-// panic abandons the rest of the entry, as it would in a file.
-static void eval_entry(GC *gc, Closure *global, EntrySource from, const char *text, size_t length) {
+// panic abandons the rest of the entry, as it would in a file, and gives false.
+static bool eval_entry(GC *gc, Closure *global, EntrySource from, const char *text, size_t length) {
     // Its own source, so that a function defined here still shows its line later
     from.id = srcpos_add_source(srcpos_source_name(from.id), text, length, from.line);
     ParseSource src;
     entry_source_init(&src, from, text, length);
     Value *forms = parse_all(gc, &src);
-    if (forms == NULL) return;  // classify_entry let only complete entries through
+    if (forms == NULL) return false;  // classify_entry let only complete entries through
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, forms);
     forms = module_hoist_imports(gc, global, forms);
-    for (; !is_nil(forms); forms = list_tail(forms)) {
-        if (!repl_eval(gc, global, list_head(forms))) break;
+    bool ok = true;
+    for (; ok && !is_nil(forms); forms = list_tail(forms)) {
+        ok = repl_eval(gc, global, list_head(forms));
     }
     gc_root_restore(gc, roots);
+    return ok;
 }
 
-// Whether the text classify_entry has just called invalid is cut short: it ends
-// inside a string literal. That isn't ENTRY_INCOMPLETE, since a literal can't
-// go on in another line.
-static bool ends_in_string(void) {
-    const char *kind = panic_diagnostic()->kind;
-    return kind != NULL && strcmp(kind, "unterminated-string") == 0;
-}
-
-// Read, evaluate and print until the input ends. Returns the exit status.
+// Read, evaluate and print until the input ends, or, if it is piped, until the
+// first error. Returns the exit status.
 static int repl(GC *gc, Closure *global) {
     LineReader reader;
     line_reader_init(&reader);
     bool typed = reader.editor != NULL;
     int status = 0;
-    bool cut_short = false;  // the last entry so far ends inside a string
+    // Piped input is a program, so it stops and fails at an error like one in a
+    // file (#456 Q1). At the prompt, the user sees the error and goes on.
+#ifdef LYRA_REPL_KEEPS_GOING  // the tests' build of this loop (CMakeLists.txt)
+    bool keeps_going = true;
+#else
+    bool keeps_going = typed;
+#endif
+
     if (typed) printf("Welcome to Lyra REPL. Press Ctrl+D to exit.\n");
 
     // Typed entries each start at line 1. Piped input is one text, so its
@@ -181,13 +183,11 @@ static int repl(GC *gc, Closure *global) {
             break;
         }
         if (result == READ_END) {
-            // Mid-entry, the open form is a syntax error, as at the end of a
-            // file. Piped input is a program, so it then fails like one.
+            // Mid-entry, the open form is a syntax error, as at the end of a file
             if (utstring_len(entry) > 0) {
                 panic_report();  // from classify_entry
-                cut_short = true;
+                if (!typed) status = PANIC_DEFAULT_STATUS;
             }
-            if (cut_short && !typed) status = PANIC_DEFAULT_STATUS;
             break;
         }
 
@@ -205,15 +205,22 @@ static int repl(GC *gc, Closure *global) {
 
         EntryState state = classify_entry(gc, from, text, length);
         if (state == ENTRY_INCOMPLETE) continue;
-        if (state != ENTRY_BLANK) cut_short = state == ENTRY_INVALID && ends_in_string();
 
         // The entry is finished one way or another. History keeps it whole;
         // an abandoned or unfinished entry never gets here, so it isn't kept.
         if (typed && state != ENTRY_BLANK) line_editor_add_history(reader.editor, text, length);
+        bool ok = true;
+        int failure = PANIC_DEFAULT_STATUS;
         if (state == ENTRY_INVALID) {
             panic_report();
+            ok = false;
         } else if (state == ENTRY_READY) {
-            eval_entry(gc, global, from, text, length);
+            ok = eval_entry(gc, global, from, text, length);
+            failure = panic_exit_status();
+        }
+        if (!ok && !keeps_going) {
+            status = failure;
+            break;
         }
         utstring_clear(entry);
 

@@ -130,6 +130,9 @@ def errors(repl):
     repl.type(")\r")
     repl.expect("<repl>:1:1: syntax error: unmatched `\\)`: there is no open `\\(` for it to close")
     repl.expect(PROMPT)
+    repl.type('(import "nowhere.lyra" (x))\r')
+    repl.expect("panic: [^\n]*nowhere.lyra")
+    repl.expect(PROMPT)
     repl.type("(exit 7)\r")
     repl.ends(7)
 
@@ -226,6 +229,8 @@ def dumb_terminal(repl):
     repl.expect(r"\.\.\. ")
     repl.type("2)\n")
     repl.expect(r"\n3\r\n> ")
+    repl.type("(car 5)\n")  # still a prompt, so an error doesn't end it
+    repl.expect(r"but got 5[^>]*> ")
     repl.type(CTRL_D)
     repl.ends(0)
 

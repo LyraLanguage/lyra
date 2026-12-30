@@ -1,9 +1,10 @@
 # The exact text of every error, in one file (#443): expected.txt, so that a
 # change of wording or format shows up in review. Run by ctest as
-#   cmake -DLYRA=<path to lyra> -DWORK=<scratch dir> -P errors_test.cmake
+#   cmake -DLYRA=<path to lyra> -DLYRA_KEEPS_GOING=<path to lyra_keeps_going>
+#         -DWORK=<scratch dir> -P errors_test.cmake
 #
-# Each *.lyra here is piped into the REPL, which goes on after an error, so one
-# file holds many. Each files/*.lyra is run as a program of its own, for errors
+# Each *.lyra here is piped into the REPL, in the build that goes on after an
+# error (CMakeLists.txt), so one file holds many. Each files/*.lyra is run as a program of its own, for errors
 # that need a file. A new error gets a line at the end of the file it belongs
 # to. After a change, look at the difference between expected.txt and the file
 # the failure names, and copy that over expected.txt.
@@ -14,11 +15,13 @@ set(actual "")
 # Append what lyra wrote to stderr, under a heading.
 function(record title)
     cmake_parse_arguments(R "" "STDIN" "ARGS" ${ARGN})
+    set(program "${LYRA}")
     set(input_args)
     if(DEFINED R_STDIN)
+        set(program "${LYRA_KEEPS_GOING}")
         set(input_args INPUT_FILE "${HERE}/${R_STDIN}")
     endif()
-    execute_process(COMMAND "${LYRA}" ${R_ARGS} WORKING_DIRECTORY "${HERE}/files"
+    execute_process(COMMAND "${program}" ${R_ARGS} WORKING_DIRECTORY "${HERE}/files"
                     RESULT_VARIABLE status OUTPUT_QUIET ERROR_VARIABLE err ENCODING UTF-8 ${input_args})
     string(REPLACE "\r\n" "\n" err "${err}")
     set(actual "${actual}==== ${title} (exit status ${status})\n${err}\n" PARENT_SCOPE)
