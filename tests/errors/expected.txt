@@ -167,6 +167,53 @@
 <stdin>:21:10: syntax error: unknown escape sequence in a string literal: `\` followed by byte 0xC3
   hint: the escapes are `\n`, `\t`, `\r`, `\\`, `\"` and `\0`
 
+==== lyra < types.lyra (exit status 0)
+<stdin>:2:1: panic: type expects a name and one or more constructors, as in (type Point (Point x y))
+<stdin>:3:1: panic: the type `P` has no constructors: give it one or more, as in (type Point (Point x y))
+<stdin>:4:7: panic: type expects a symbol as a type's name, but got (P a)
+<stdin>:5:7: panic: a type can't be called `_`: it is a throwaway and cannot be read
+<stdin>:6:7: panic: `if` is a special form and can't be bound
+<stdin>:7:1: panic: `true` is a literal and can't be bound
+<stdin>:8:9: panic: a constructor is written as a list, even one with no fields: (None)
+<stdin>:9:9: panic: type expects each constructor as a list of its name and its fields, as in (type Point (Point x y)), but got 5
+<stdin>:10:10: panic: type expects a symbol as a constructor's name, but got (A)
+<stdin>:11:10: panic: a constructor can't be called `_`: it is a throwaway and cannot be read
+<stdin>:12:18: panic: the type `P` has two constructors called `A`
+<stdin>:13:15: panic: the constructor `A` has two fields called `x`
+<stdin>:14:12: panic: a field can't be called `_`: it is a throwaway and cannot be read
+<stdin>:15:12: panic: a field is a name or a pair (name Type), but got 1
+<stdin>:17:6: panic: a field is a name or a pair (name Type), but got (x Int 3)
+<stdin>:18:13: panic: deriving expects one or more of Eq, Hash, Repr and Order, but got (deriving)
+<stdin>:19:26: panic: deriving expects one or more of Eq, Hash, Repr and Order, but got Show
+<stdin>:20:26: panic: deriving lists `Eq` twice
+<stdin>:21:13: panic: a type that derives `Hash` must derive `Eq` too, since a dict compares keys with `=`
+<stdin>:22:13: panic: a type that derives `Order` must derive `Eq` too, since `<=` includes `=`
+<stdin>:23:13: panic: what a type derives is written as (deriving Eq Repr), in parentheses at the end of the `type` form
+<stdin>:24:13: panic: what a type derives is written as (deriving Eq Hash), in parentheses at the end of the `type` form
+<stdin>:25:9: panic: the `deriving` clause of a type must come last
+<stdin>:26:10: panic: type is only allowed at the top level of a file or the REPL, or in a `begin` there, not inside a function or an expression
+<stdin>:31:1: panic: Circle expects 1 argument (radius), but got 0
+<stdin>:32:1: panic: Rect expects 2 arguments (width height), but got 3
+<stdin>:33:1: panic: Unit expects no arguments, but got 1
+<stdin>:34:1: panic: undefined variable: `Shape` (it is a type, whose constructors are `Circle`, `Rect`, `Unit`)
+<stdin>:35:1: panic: undefined variable used as function/macro: `Shape` (it is a type, whose constructors are `Circle`, `Rect`, `Unit`)
+<stdin>:37:1: panic: undefined variable: `Color` (it is a type, whose constructor is `Red`)
+<stdin>:39:1: panic: get: `Circle` has no field `width` (it has `radius`)
+<stdin>:40:1: panic: assoc: `Rect` has no field `radius` (it has `width`, `height`)
+<stdin>:41:1: panic: get: `Unit` has no field `x` (it has no fields)
+<stdin>:42:1: panic: get expects the name of a field of `Circle`, a symbol, but got 0
+<stdin>:43:1: panic: get takes a default only for a dict: a `Shape` has the fields its type declares, and no others
+<stdin>:44:1: panic: keys expects a dict, but got (Circle 1)
+<stdin>:46:1: panic: two `Plain` values can't be compared, since their type doesn't derive `Eq`: add `(deriving Eq)` to the end of its `type` form
+<stdin>:47:1: panic: set: a `Shape` can't be a set member, since its type doesn't derive `Hash`: add `Hash` to its `deriving` clause
+<stdin>:48:1: panic: dict: a `Plain` can't be a dict key, since its type doesn't derive `Hash`: add `(deriving Eq Hash)` to the end of its `type` form
+<stdin>:49:1: panic: set: <Wrap> can't be a set member, since it contains a `Plain`, whose type doesn't derive `Hash`: add `(deriving Eq Hash)` to the end of its `type` form
+<stdin>:50:1: panic: < cannot compare two `Shape` values, since their type doesn't derive `Order`: add `Order` to its `deriving` clause
+<stdin>:51:1: panic: < cannot compare <Wrap> and (Circle 1): they are of different types
+<stdin>:52:1: panic: < cannot compare 1 and 1.5: mixed int and float
+<stdin>:53:1: panic: < cannot compare 1 and "a": they are of different types
+<stdin>:54:1: panic: < cannot compare (1) and (2): only numbers, strings and values of a type that derives `Order` have an order
+
 ==== lyra < values.lyra (exit status 0)
 <stdin>:2:1: panic: + expects numbers, but got "a"
 <stdin>:3:1: panic: + cannot combine 1 and 2.0: mixed int and float
@@ -216,6 +263,9 @@
 <stdin>:47:1: panic: union expects at least 1 argument, but got 0
 <stdin>:48:1: panic: union expects a set, but got 5
 
+==== lyra constructor-defined-twice.lyra (exit status 1)
+constructor-defined-twice.lyra:2:10: panic: `A` is defined twice at the top level (first at constructor-defined-twice.lyra:1:10); only the REPL allows redefinition
+
 ==== lyra defined-twice.lyra (exit status 1)
 defined-twice.lyra:2:5: panic: `helper` is defined twice at the top level (first at defined-twice.lyra:1:5); only the REPL allows redefinition
 
@@ -247,6 +297,9 @@ mod/panics.lyra:3:3: panic: * expects numbers, but got "two"
 mod/syntax-error.lyra:2:13: syntax error: unmatched `)`: there is no open `(` for it to close
   imported at import-syntax-error.lyra:1:1
 
+==== lyra import-type-exported.lyra (exit status 1)
+mod/type-exported.lyra:1:9: panic: export: `T` is a type, and only its constructors can be exported, not its name
+
 ==== lyra import-undefined-export.lyra (exit status 1)
 mod/undefined-export.lyra:1:9: panic: export: `x` is not defined in "mod/undefined-export.lyra"
 
@@ -271,6 +324,12 @@ nothing-after-quote.lyra:2:9: syntax error: `'` has no expression after it
 
 ==== lyra nul-byte.lyra (exit status 1)
 nul-byte.lyra:2:9: syntax error: NUL byte outside a string literal
+
+==== lyra type-defined-twice.lyra (exit status 1)
+type-defined-twice.lyra:2:7: panic: the type `T` is defined twice at the top level (first at type-defined-twice.lyra:1:7); only the REPL allows redefinition
+
+==== lyra type-malformed.lyra (exit status 1)
+type-malformed.lyra:2:14: panic: the constructor `A` has two fields called `x`
 
 ==== lyra unclosed-before-form.lyra (exit status 1)
 unclosed-before-form.lyra:1:1: syntax error: unclosed `(`: still open at line 5, which starts a new form at column 1
