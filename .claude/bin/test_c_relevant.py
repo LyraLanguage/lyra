@@ -62,6 +62,7 @@ class CRelevant(unittest.TestCase):
     def test_relevant_paths_build(self):
         for p in ["src/eval/eval.c", "tests/test_gc.c", "CMakeLists.txt", "vcpkg.json",
                   ".github/workflows/ci.yml", "docs/reference/io.md", "lib/x.lyra", "a/b.lyra",
+                  "examples/life/session.txt",
                   ".claude/bin/check.py", "bench/bench.c", "external/vcpkg"]:
             self.assertEqual(gate([p]), "true", p)
 

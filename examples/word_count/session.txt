@@ -1,0 +1,10 @@
+$ lyra word_count.lyra house.txt
+55 words, 14 different
+that    ########## 10
+the     ########## 10
+built   #### 4
+house   #### 4
+is      #### 4
+jack    #### 4
+this    #### 4
+in      ### 3

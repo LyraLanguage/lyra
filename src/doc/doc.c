@@ -10,6 +10,7 @@
 #include "platform/platform_file.h"
 #include "types/repr.h"
 #include "types/list.h"
+#include "types/record.h"
 #include "types/string.h"
 #include "types/symbol.h"
 
@@ -177,6 +178,7 @@ bool doc_lookup(Closure *closure, const char *name, DocEntry *entry) {
 
     switch (callable->type) {
         case INTRINSIC_FUNCTION:
+        case CONSTRUCTOR:
         case DERIVED_FUNCTION: entry->kind = DOC_FUNCTION; break;
         case INTRINSIC_MACRO: entry->kind = DOC_SPECIAL_FORM; break;
         case DERIVED_MACRO: entry->kind = DOC_MACRO; break;
@@ -186,6 +188,16 @@ bool doc_lookup(Closure *closure, const char *name, DocEntry *entry) {
         entry->signature = dup_bytes(utstring_body(s), utstring_len(s));
     } else if (callable->type == DERIVED_FUNCTION || callable->type == DERIVED_MACRO) {
         entry->signature = derived_signature(name, callable->data.as_derived.params);
+    } else if (callable->type == CONSTRUCTOR) {
+        Variant *variant = callable->data.as_constructor;
+        entry->signature = derived_signature(name, variant->field_names);
+        if (callable->doc == NULL) {
+            UT_string s;
+            utstring_init(&s);
+            utstring_printf(&s, "A constructor of the type `%s`.", utstring_body(variant->type->name));
+            entry->doc = dup_bytes(utstring_body(&s), utstring_len(&s));
+            utstring_done(&s);
+        }
     }
     if (callable->doc != NULL && callable->doc->type == TYPE_STRING) {
         UT_string *s = callable->doc->data.as_string;

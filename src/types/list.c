@@ -65,16 +65,6 @@ Value *list_tail(Value *list) {
     return list->data.as_cons->cdr;
 }
 
-Value *list_pop(Value **list) {
-    if (is_nil(*list)) {
-        return NIL;
-    }
-
-    Value *first = (*list)->data.as_cons->car;
-    *list = (*list)->data.as_cons->cdr;
-    return first;
-}
-
 void list_push(GC *gc, Value *item, Value **list) {
     *list = list_append(gc, item, *list);
 }
@@ -88,6 +78,11 @@ Value *list_drop(Value *list, int n) {
 
     return result;
 }
+
+typedef struct ListWithEnd {
+    Value *list;
+    Value *end;
+} ListWithEnd;
 
 // Internal helper: shallow copy up to max_items elements (or all if max_items < 0)
 // Builds list in single forward pass for O(n) performance
@@ -190,30 +185,4 @@ Value *list_reverse(GC *gc, Value *list) {
 
     gc_root_restore(gc, roots);
     return result;
-}
-
-Value *list_map(GC *gc, Value *(*func)(Value *item), Value *list) {
-    Value *copy = list_copy(gc, list);
-
-    for (Value **item = &copy->data.as_cons->car; !is_nil(copy); copy = list_tail(copy), item = &copy->data.as_cons->car) {
-        *item = func(*item);
-    }
-
-    return copy;
-}
-
-Value *list_fold(GC *gc, Value *(*func)(GC *gc, Value *accumulator, Value *item), Value *list, Value *start) {
-    Value *accumulator = start;
-    Value *current = list;
-    size_t roots = gc_root_depth(gc);
-    GC_ROOT(gc, accumulator);
-    GC_ROOT(gc, current);
-
-    while(!is_nil(current)) {
-        accumulator = func(gc, accumulator, list_head(current));
-        current = list_tail(current);
-    }
-
-    gc_root_restore(gc, roots);
-    return accumulator;
 }

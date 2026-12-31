@@ -10,12 +10,12 @@ Every built-in name: special forms, functions, macros, values and literals. From
 - [Quoting and templates](quoting.md): Code as data: [`quote`](quoting.md#quote), and [`quasiquote`](quoting.md#quasiquote) templates with [`unquote`](quoting.md#unquote) holes.
 - [Booleans and logic](logic.md): Truth values, the short-circuiting [`and`](logic.md#and) and [`or`](logic.md#or), and [`not`](logic.md#not). Only [`false`](logic.md#false) and [`nil`](lists.md#nil) are falsy; everything else, including `0` and `""`, is truthy.
 - [Arithmetic](arithmetic.md): Integer and float arithmetic. Operands must all be ints or all floats: there is no implicit conversion, so use [`float`](conversion.md#float) or [`int`](conversion.md#int) to convert. Ints are 64-bit, from -9223372036854775808 to 9223372036854775807, and wrap around on overflow. Floats are 64-bit (IEEE 754 double precision) and never NaN: an operation whose result would be NaN, such as [`inf`](arithmetic.md#inf) minus [`inf`](arithmetic.md#inf), panics. Infinities are allowed.
-- [Equality and comparison](comparison.md): [`=`](comparison.md#eq) compares any two values; [`<`](comparison.md#lt), [`<=`](comparison.md#lt-eq), [`>`](comparison.md#gt) and [`>=`](comparison.md#gt-eq) order two numbers of the same type or two strings.
+- [Equality and comparison](comparison.md): [`=`](comparison.md#eq) compares any two values; [`<`](comparison.md#lt), [`<=`](comparison.md#lt-eq), [`>`](comparison.md#gt) and [`>=`](comparison.md#gt-eq) order two numbers of the same type, two strings, or two values of a type that derives `Order`.
 - [Conversion](conversion.md): Turning one type into another. Conversions are named after the type they produce.
 - [Type predicates](predicates.md): Asking what type a value is. Each takes one value and returns [`true`](logic.md#true) or [`false`](logic.md#false).
 - [Lists](lists.md): Immutable linked lists, and the functions that build, take apart and walk them. [`nil`](lists.md#nil) (`()`) is the empty list.
 - [Calling functions](functions.md): Calling a function on a computed list of arguments, and recursion helpers.
-- [Dicts and sets](dicts.md): Persistent (immutable) hash maps and sets: every operation returns a new value and leaves its arguments unchanged. Keys and members must have total equality, so functions and macros (also nested inside a list) are rejected. Floats are fine, since they are never NaN; `0.0` and `-0.0` are the same key, and `1` and `1.0` are different keys.
+- [Dicts and sets](dicts.md): Persistent (immutable) hash maps and sets: every operation returns a new value and leaves its arguments unchanged. Keys and members must have total equality, so functions and macros (also nested inside a list) are rejected, and so are values of a type that doesn't derive `Hash` (see [`type`](definitions.md#type)). Floats are fine, since they are never NaN; `0.0` and `-0.0` are the same key, and `1` and `1.0` are different keys.
 - [Strings](strings.md): UTF-8 text addressed by byte offset. There is no character type: a byte is an int 0-255. Failures that aren't type errors return [`missing`](dicts.md#missing) instead of panicking. See also [`count`](lists.md#count), [`string`](conversion.md#string), [`repr`](conversion.md#repr) and [`<`](comparison.md#lt).
 - [Symbols, macros and evaluation](meta.md): Fresh symbols for hygienic macros, macro expansion, reading and evaluating code at run time, and looking documentation up.
 - [Input and output](io.md): Printing to stdout, and reading and writing whole files.
@@ -127,6 +127,7 @@ Every built-in name: special forms, functions, macros, values and literals. From
 | [`symbol`](conversion.md#symbol) | function | The interned symbol named by the string `name`; a symbol passes through. |
 | [`true`](logic.md#true) | literal | The boolean true. |
 | [`truncate`](conversion.md#truncate) | function | Convert a number to an int, rounding toward zero. Same as [`int`](conversion.md#int). |
+| [`type`](definitions.md#type) | special form | Define a type: its constructors, the fields each holds, and what the type can do. |
 | [`union`](dicts.md#union) | function | The set of members in any of the sets. |
 | [`unique`](meta.md#unique) | function | A fresh uninterned symbol equal only to itself, with an optional print name. |
 | [`unquote`](quoting.md#unquote) | special form | In a [`quasiquote`](quoting.md#quasiquote) template, a hole filled with the value of `expr`. `,expr` is shorthand. |

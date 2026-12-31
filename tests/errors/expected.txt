@@ -223,7 +223,7 @@ defined-twice.lyra:2:5: panic: `helper` is defined twice at the top level (first
 export-in-script.lyra:3:1: panic: export: this file exports names, so it is a module, but this is not a definition: (print x)
 
 ==== lyra import-code.lyra (exit status 1)
-mod/code.lyra:3:1: panic: a module may contain only definitions (define, define-macro, fn, export, import) at its top level, but got (print x)
+mod/code.lyra:3:1: panic: a module may contain only definitions (define, define-macro, fn, type, export, import) at its top level, but got (print x)
 
 ==== lyra import-cycle.lyra (exit status 1)
 mod/cycle.lyra:1:1: panic: import cycle: import-cycle.lyra -> mod/cycle.lyra -> import-cycle.lyra
