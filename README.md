@@ -125,3 +125,7 @@ GitHub Actions (`.github/workflows/ci.yml`) builds Lyra and runs both test tiers
 ## Contributing
 
 Run `python .claude/bin/check.py` before pushing: it builds, runs both test builds (normal and GC stress), and checks that `docs/reference/` is up to date. Most work on Lyra is done by Claude agents under a coordinator; [CLAUDE.md](CLAUDE.md) and [.claude/](.claude/README.md) describe that workflow. Claude Code started in the repo's root directory runs as that coordinator ([.claude/agents/coordinator.md](.claude/agents/coordinator.md)); `claude --agent claude` starts a plain session instead.
+
+## License
+
+Lyra is licensed under the [Apache License 2.0 with the LLVM exception](LICENSE) (`Apache-2.0 WITH LLVM-exception`). The exception means that programs you compile with Lyra don't have to carry its notice, even where they embed parts of Lyra. Contributions come in under the same license unless you state otherwise (section 5 of Apache 2.0).
