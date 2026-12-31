@@ -315,7 +315,7 @@ START_TEST(test_module_top_level_only_definitions)
     Interp in; interp_init(&in);
     run(&in, "(import \"modt_top/ok.lyra\" (a b c d m))");
     ASSERT_REPR(&in, "(list a b c (d) m)", "(1 2 3 4 5)");
-    const char *msg = "a module may contain only definitions (define, define-macro, fn, export, import) at its "
+    const char *msg = "a module may contain only definitions (define, define-macro, fn, type, export, import) at its "
                       "top level, but got ";
     char expected[256];
     snprintf(expected, sizeof expected, "%s(print \"hi\")", msg);
@@ -347,7 +347,7 @@ START_TEST(test_import_export_only_at_top_level)
     // In a module, a function body's export is caught as a non-definition
     // first; an export nested in a definition's value runs at the top level.
     ASSERT_PANICS(&in, "(import \"modt_scope/m.lyra\" (x))",
-                  "a module may contain only definitions (define, define-macro, fn, export, import) at its "
+                  "a module may contain only definitions (define, define-macro, fn, type, export, import) at its "
                   "top level, but got (f)");
     run(&in, "(import \"modt_scope/fn.lyra\" (x))");
     ASSERT_REPR(&in, "x", "1");

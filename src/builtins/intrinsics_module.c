@@ -34,6 +34,7 @@
 // See builtins/README.md, "Modules", for the rules.
 
 #include "builtins/intrinsics.h"
+#include "builtins/intrinsics_type.h"
 #include "builtins/module.h"
 #include "builtins/prelude.h"
 #include "eval/eval.h"
@@ -72,6 +73,12 @@
 #define KEY_TRACKED "%\0module-tracked"
 // Followed by a name's key: where a tracked top level first defined it
 #define KEY_DEFINED "%\0module-defined:"
+// The same for a type's name
+#define KEY_DEFINED_TYPE "%\0module-defined-type:"
+// Followed by a type's name: its constructors, the newest type's at the REPL
+#define KEY_TYPE "%\0module-type:"
+// The types the file is known to define: a list of each one's constructors
+#define KEY_TYPES "%\0module-types"
 // The prelude's names the file's code mentions so far (module_mentions)
 #define KEY_MENTIONED "%\0module-mentioned"
 #define HIDDEN(key) key, sizeof(key) - 1
@@ -560,7 +567,7 @@ static bool is_undefined_yet(Closure *closure, Value *form) {
 
 // What a file is decides how it runs (#122, Q20 (d)): a file whose top
 // level is only definitions is a module, anything else makes it a script.
-// A definition is `define`, `define-macro`, `export` or `import`, a macro
+// A definition is `define`, `define-macro`, `type`, `export` or `import`, a macro
 // call that expands to one (`fn`), or a `begin` whose forms are each
 // definitions (taken one by one, as if written at the top level).
 //
@@ -578,8 +585,8 @@ static bool eval_top_level_form(GC *gc, Closure *defs, Value *form, bool module_
     FormKind kind = resolve_form(gc, defs, form, true, &resolved);
     module_declare_form(gc, defs, resolved);  // a macro call's are only known now
     Value *bound = head_binding(defs, resolved);
-    if (kind == FORM_DEFINE || kind == FORM_DEFINE_MACRO || is_special_form(bound, &intrinsic_export) ||
-        is_special_form(bound, &intrinsic_import)) {
+    if (kind == FORM_DEFINE || kind == FORM_DEFINE_MACRO || kind == FORM_TYPE ||
+        is_special_form(bound, &intrinsic_export) || is_special_form(bound, &intrinsic_import)) {
         eval_top_level(gc, defs, resolved);
     } else if (kind == FORM_BEGIN) {
         for (Value *rest = list_tail(resolved); !is_nil(rest); rest = list_tail(rest)) {
@@ -596,12 +603,52 @@ static bool eval_top_level_form(GC *gc, Closure *defs, Value *form, bool module_
             // Likely a macro that expands to definitions, defined below
             panic_used_before_definition(defs, list_head(resolved));
         }
-        lyra_panic("a module may contain only definitions (define, define-macro, fn, export, import) at its "
+        lyra_panic("a module may contain only definitions (define, define-macro, fn, type, export, import) at its "
                    "top level, but got %s",
                    utstring_body(repr(gc, resolved)));
     }
     gc_root_restore(gc, roots);
     return definition;
+}
+
+// The hidden key `prefix` followed by the key of `name`, a symbol.
+static UT_string *prefixed_key(GC *gc, const char *prefix, size_t length, Value *name) {
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, name);
+    UT_string *key = key_of(gc, prefix, length);
+    gc_root_restore(gc, roots);
+    utstring_bincpy(key, utstring_body(name->data.as_symbol), utstring_len(name->data.as_symbol));
+    return key;
+}
+
+void module_keep_type(GC *gc, Closure *defs, RecordType *type) {
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, defs);
+    GC_ROOT(gc, type);
+    UT_string *key = prefixed_key(gc, HIDDEN(KEY_TYPE), list_index(type->form, 1));
+    GC_ROOT(gc, key);
+    set_var(gc, defs, key, type->constructors);
+    gc_root_restore(gc, roots);
+}
+
+const char *module_type_note(GC *gc, Closure *closure, Value *name) {
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, closure);
+    UT_string *key = prefixed_key(gc, HIDDEN(KEY_TYPE), name);
+    gc_root_restore(gc, roots);
+    Value *constructors = get_var(closure, key);
+    if (constructors == NULL) return "";
+    GC_ROOT(gc, constructors);
+    UT_string *note = gc_alloc_string(gc);
+    gc_root_restore(gc, roots);
+    utstring_printf(note, is_nil(list_tail(constructors)) ? " (it is a type, whose constructor is "
+                                                          : " (it is a type, whose constructors are ");
+    for (Value *c = constructors; !is_nil(c); c = list_tail(c)) {
+        utstring_printf(note, "%s`%s`", c == constructors ? "" : ", ",
+                        utstring_body(constructor_variant(list_head(c))->name->data.as_symbol));
+    }
+    utstring_printf(note, ")");
+    return utstring_body(note);
 }
 
 // Load the module at `path` (normalized) whose identity is `id`, unless
@@ -666,6 +713,10 @@ static Value *load_module(GC *gc, Closure *program, Value *chain, Value *path, V
         if (get_own_var(defs, name->data.as_symbol) == NULL) {
             SrcLoc at = srcpos_of(name);
             if (at.pos != 0) srcpos_current = at;
+            if (get_own_var(defs, prefixed_key(gc, HIDDEN(KEY_TYPE), name)) != NULL) {
+                lyra_panic("export: `%s` is a type, and only its constructors can be exported, not its name",
+                           utstring_body(name->data.as_symbol));
+            }
             lyra_panic("export: `%s` is not defined in \"%s\"", utstring_body(name->data.as_symbol),
                        string_body(path));
         }
@@ -926,6 +977,40 @@ static bool is_prelude_fn(Closure *defs, Value *head) {
     return symbol_is(head, "fn") && find_binding_closure(defs, head->data.as_symbol)->parent == NULL;
 }
 
+RecordType *module_declared_type(GC *gc, Closure *defs, Value *form) {
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, form);
+    Value *types = get_hidden(gc, defs, HIDDEN(KEY_TYPES));
+    gc_root_restore(gc, roots);
+    for (; types != NULL && !is_nil(types); types = list_tail(types)) {
+        RecordType *type = constructor_variant(list_head(list_head(types)))->type;
+        if (type->form == form) return type;
+    }
+    return NULL;
+}
+
+Value *module_file_id(GC *gc, Closure *defs) {
+    return get_hidden(gc, defs, HIDDEN(KEY_ID));
+}
+
+// Read the type that `form`, a `type` form of `defs`' file, defines, keep it
+// (module_declared_type), and declare its constructors.
+static void declare_type(GC *gc, Closure *defs, Value *form, bool marked) {
+    if (!marked && get_hidden(gc, defs, HIDDEN(KEY_TRACKED)) == NULL) return;
+    if (module_declared_type(gc, defs, form) != NULL) return;
+    size_t roots = gc_root_depth(gc);
+    RecordType *type = read_type_form(gc, form, module_file_id(gc, defs));
+    Value *constructors = type->constructors;
+    GC_ROOT(gc, constructors);  // which keep `type`
+    module_keep_type(gc, defs, type);
+    Value *types = get_hidden(gc, defs, HIDDEN(KEY_TYPES));
+    set_hidden(gc, defs, HIDDEN(KEY_TYPES), gc_alloc_cons_value(gc, constructors, types == NULL ? NIL : types));
+    for (Value *c = constructors; !is_nil(c); c = list_tail(c)) {
+        declare_name(gc, defs, constructor_variant(list_head(c))->name, marked);
+    }
+    gc_root_restore(gc, roots);
+}
+
 // Declare what `form` visibly defines. Expands nothing: a transformer is
 // user code, which must not run ahead of the forms before it, and even
 // `fn`'s would report a malformed call too early.
@@ -933,9 +1018,13 @@ static void declare_form(GC *gc, Closure *defs, Value *form, bool marked) {
     stack_guard_check();  // recursion follows `begin` nesting
     if (form->type != TYPE_CONS || is_nil(form)) return;
     Value *args = list_tail(form);
-    if (args->type != TYPE_CONS || is_nil(args)) return;
     Value *bound = head_binding(defs, form);  // NULL if the file defines the head itself
     if (bound == NULL || bound->type != TYPE_MACRO) return;
+    if (is_special_form(bound, &intrinsic_type)) {
+        declare_type(gc, defs, form, marked);
+        return;
+    }
+    if (args->type != TYPE_CONS || is_nil(args)) return;
     if (is_special_form(bound, &intrinsic_begin)) {
         for (; args->type == TYPE_CONS && !is_nil(args); args = list_tail(args)) {
             declare_form(gc, defs, list_head(args), marked);
@@ -976,12 +1065,14 @@ void module_track_definitions(GC *gc, Closure *defs) {
     set_hidden(gc, defs, HIDDEN(KEY_MENTIONED), NIL);
 }
 
-void module_note_definition(GC *gc, Closure *defs, Value *name) {
+// Record that `defs` defines `name` under the hidden key `prefix` followed by the
+// name, or panic if it does already, calling it `what` ("" or "the type ").
+static void note_defined(GC *gc, Closure *defs, Value *name, const char *prefix, size_t length, const char *what) {
     if (get_hidden(gc, defs, HIDDEN(KEY_TRACKED)) == NULL) return;
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, defs);
     GC_ROOT(gc, name);
-    UT_string *key = key_of(gc, HIDDEN(KEY_DEFINED));
+    UT_string *key = key_of(gc, prefix, length);
     GC_ROOT(gc, key);
     UT_string *name_key = name->data.as_symbol;
     utstring_bincpy(key, utstring_body(name_key), utstring_len(name_key));
@@ -992,11 +1083,19 @@ void module_note_definition(GC *gc, Closure *defs, Value *name) {
         SrcLoc again_at = srcpos_of(name);
         if (again_at.pos != 0) srcpos_current = again_at;
         // utstring_body stops at an uninterned name's NUL: the print name
-        lyra_panic("`%s` is defined twice at the top level%s; only the REPL allows redefinition",
+        lyra_panic("%s`%s` is defined twice at the top level%s; only the REPL allows redefinition", what,
                    utstring_body(name_key), where);
     }
     set_var(gc, defs, key, name);
     gc_root_restore(gc, roots);
+}
+
+void module_note_definition(GC *gc, Closure *defs, Value *name) {
+    note_defined(gc, defs, name, HIDDEN(KEY_DEFINED), "");
+}
+
+void module_note_type(GC *gc, Closure *defs, Value *name) {
+    note_defined(gc, defs, name, HIDDEN(KEY_DEFINED_TYPE), "the type ");
 }
 
 // ---- Running a file directly ----------------------------------------------

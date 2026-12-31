@@ -4,7 +4,7 @@
 
 [Reference index](index.md)
 
-[`=`](#eq) compares any two values; [`<`](#lt), [`<=`](#lt-eq), [`>`](#gt) and [`>=`](#gt-eq) order two numbers of the same type or two strings.
+[`=`](#eq) compares any two values; [`<`](#lt), [`<=`](#lt-eq), [`>`](#gt) and [`>=`](#gt-eq) order two numbers of the same type, two strings, or two values of a type that derives `Order`.
 
 <a id="eq"></a>
 
@@ -18,7 +18,7 @@
 
 [`true`](logic.md#true) if `a` and `b` are equal.
 
-Values of different types are never equal: `(= 1 1.0)` is [`false`](logic.md#false). Numbers, strings and booleans compare by value, interned symbols by name, uninterned symbols ([`gensym`](meta.md#gensym), [`unique`](meta.md#unique)) by identity. Lists compare structurally, dicts and sets by contents (regardless of insertion order). A function or macro equals only itself. Exactly two arguments. [`match`](definitions.md#match) uses the same equality.
+Values of different types are never equal: `(= 1 1.0)` is [`false`](logic.md#false). Numbers, strings and booleans compare by value, interned symbols by name, uninterned symbols ([`gensym`](meta.md#gensym), [`unique`](meta.md#unique)) by identity. Lists compare structurally, dicts and sets by contents (regardless of insertion order). A function or macro equals only itself. Values of a type defined with [`type`](definitions.md#type) compare by constructor and fields if the type derives `Eq`; if it doesn't, comparing two of them panics. Exactly two arguments. [`match`](definitions.md#match) uses the same equality.
 
 <a id="lt"></a>
 
@@ -32,7 +32,7 @@ Values of different types are never equal: `(= 1 1.0)` is [`false`](logic.md#fal
 
 [`true`](logic.md#true) if `a` is less than `b`.
 
-Takes two ints, two floats, or two strings (compared bytewise, not by locale). Mixing types panics. Exactly two arguments.
+Takes two ints, two floats, or two strings (compared bytewise, not by locale), or two values of a type that derives `Order` (see [`type`](definitions.md#type)). Mixing types panics. Exactly two arguments.
 
 <a id="lt-eq"></a>
 

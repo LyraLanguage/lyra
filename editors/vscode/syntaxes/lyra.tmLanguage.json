@@ -88,7 +88,7 @@
     },
     {
       "name": "keyword.control.lyra",
-      "match": "(?<=\\()(?:unquote-splicing|define-macro|quasiquote|unquote|define|export|import|lambda|begin|match|quote|and|let|fn|if|or)(?=[ \\t\\n\\x0B\\f\\r()\"#;]|$)"
+      "match": "(?<=\\()(?:unquote-splicing|define-macro|quasiquote|unquote|define|export|import|lambda|begin|match|quote|type|and|let|fn|if|or)(?=[ \\t\\n\\x0B\\f\\r()\"#;]|$)"
     },
     {
       "name": "entity.name.function.builtin.lyra",

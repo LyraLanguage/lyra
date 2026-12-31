@@ -138,7 +138,7 @@
 			<key>name</key>
 			<string>keyword.control.lyra</string>
 			<key>match</key>
-			<string>(?&lt;=\()(?:unquote-splicing|define-macro|quasiquote|unquote|define|export|import|lambda|begin|match|quote|and|let|fn|if|or)(?=[ \t\n\x0B\f\r()"#;]|$)</string>
+			<string>(?&lt;=\()(?:unquote-splicing|define-macro|quasiquote|unquote|define|export|import|lambda|begin|match|quote|type|and|let|fn|if|or)(?=[ \t\n\x0B\f\r()"#;]|$)</string>
 		</dict>
 		<dict>
 			<key>name</key>

@@ -15,7 +15,7 @@
     table))
 
 (defconst lyra-font-lock-keywords
-  `((,(concat "(" (regexp-opt '("unquote-splicing" "define-macro" "quasiquote" "unquote" "define" "export" "import" "lambda" "begin" "match" "quote" "and" "let" "fn" "if" "or") t) "\\_>") 1 font-lock-keyword-face)
+  `((,(concat "(" (regexp-opt '("unquote-splicing" "define-macro" "quasiquote" "unquote" "define" "export" "import" "lambda" "begin" "match" "quote" "type" "and" "let" "fn" "if" "or") t) "\\_>") 1 font-lock-keyword-face)
     (,(concat "(" (regexp-opt '("command-line-args" "expand-macro-once" "panic-with-status" "is-special-form" "list-directory" "expand-macro" "intersection" "is-function" "starts-with" "difference" "from-bytes" "is-boolean" "set-remove" "write-file" "ends-with" "is-string" "is-symbol" "load-file" "parse-int" "read-file" "read-many" "contains" "is-float" "is-macro" "truncate" "ceiling" "entries" "is-dict" "is-list" "members" "reverse" "set-add" "dissoc" "divmod" "filter" "gensym" "is-int" "is-nil" "is-set" "string" "symbol" "unique" "values" "apply" "assoc" "bytes" "count" "float" "floor" "foldl" "foldr" "panic" "print" "round" "slice" "union" "write" "byte" "cons" "dict" "exit" "find" "join" "keys" "list" "read" "repr" "car" "cdr" "div" "doc" "get" "int" "map" "mod" "not" "set" "<=" ">=" "*" "+" "-" "/" "<" "=" ">") t) "\\_>") 1 font-lock-builtin-face)
     (,(regexp-opt '("false" "-inf" "true" "inf" "nil" "missing") 'symbols) . font-lock-constant-face)
     ("\\_<-?\\(?:0x[0-9a-fA-F]+\\(?:_[0-9a-fA-F]+\\)*\\|0o[0-7]+\\(?:_[0-7]+\\)*\\|0b[01]+\\(?:_[01]+\\)*\\|[0-9]+\\(?:_[0-9]+\\)*\\(?:\\.\\(?:[0-9]+\\(?:_[0-9]+\\)*\\)?\\(?:[eE][+-]?[0-9]+\\(?:_[0-9]+\\)*\\)?\\|[eE][+-]?[0-9]+\\(?:_[0-9]+\\)*\\)\\|0\\|[1-9][0-9]*\\(?:_[0-9]+\\)*\\)\\_>" (0 'font-lock-number-face))
@@ -26,7 +26,7 @@
 (defun lyra-indent-function (_indent-point state)
   "Indent a later line of a body form two columns; nil for any other list."
   (goto-char (1+ (elt state 1)))
-  (when (looking-at (concat (regexp-opt '("begin" "define" "define-macro" "fn" "lambda" "let" "match") t) "\\_>"))
+  (when (looking-at (concat (regexp-opt '("begin" "define" "define-macro" "fn" "lambda" "let" "match" "type") t) "\\_>"))
     (goto-char (elt state 1))
     (+ lisp-body-indent (current-column))))
 
