@@ -20,9 +20,11 @@
 //   dict/set tag, the count, then the wrapping sum of a separate hash per
 //            entry (key and value, or member): order-independent, since equal
 //            dicts can hold their entries in different orders
+//   record   tag, the type's name, the case's index, the number of fields, then
+//            each field in order (a value of a user-defined type, record.h)
 //
-// Functions and macros have no total equality and no hash. Neither
-// does a list or dict that contains one anywhere (a dict through its values;
+// Functions, macros and values of a type that doesn't derive Hash have no hash.
+// Neither does a list or dict that contains one anywhere (a dict through its values;
 // keys and set members were checked on the way in).
 
 #include <stdint.h>
@@ -31,6 +33,6 @@
 // The hash of `v`, which must be hashable (value_unhashable_part(v) == NULL).
 uint64_t value_hash(Value *v);
 
-// The first part of `v` (possibly `v` itself) that has no total equality,
+// The first part of `v` (possibly `v` itself) that can't be hashed,
 // or NULL if `v` can be a dict key or set member.
 Value *value_unhashable_part(Value *v);

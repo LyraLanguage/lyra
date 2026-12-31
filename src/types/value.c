@@ -3,6 +3,7 @@
 #include "types/list.h"
 #include "types/symbol.h"
 #include "types/champ.h"
+#include "types/record.h"
 #include "panic/stack_guard.h"
 #include <string.h>
 #include <math.h>
@@ -13,12 +14,14 @@
 // Atoms: numbers by value, strings by contents, interned symbols by name,
 // uninterned symbols by identity (symbol_eq). Lists compare element by
 // element, recursively. Dicts and sets compare by contents, regardless of
-// insertion order. Functions, macros and evaluation
+// insertion order. Values of a user-defined type (types/record.h) compare by
+// type, case and fields if the type derives Eq, and panic if not. Functions, macros and evaluation
 // contexts are equal only to themselves.
 //
 // value_hash (value_hash.c) must agree: a == b implies hash(a) == hash(b).
 bool values_equal(Value *a, Value *b) {
     stack_guard_check();
+again:
     // Walk list spines iteratively so long lists don't grow the C stack
     while (a->type == TYPE_CONS && b->type == TYPE_CONS) {
         if (is_nil(a) || is_nil(b)) {
@@ -54,6 +57,20 @@ bool values_equal(Value *a, Value *b) {
         case TYPE_DICT:
         case TYPE_SET:
             return champ_equal(a->data.as_champ, b->data.as_champ);
+        case TYPE_RECORD: {
+            if (!records_same_case(a, b)) return false;
+            // The last field continues the loop, like a list's tail, so a
+            // chain nested there doesn't grow the C stack either
+            Record *ra = a->data.as_record, *rb = b->data.as_record;
+            size_t count = ra->variant->field_count;
+            if (count == 0) return true;
+            for (size_t i = 0; i + 1 < count; i++) {
+                if (!values_equal(ra->fields[i], rb->fields[i])) return false;
+            }
+            a = ra->fields[count - 1];
+            b = rb->fields[count - 1];
+            goto again;
+        }
         default:
             // Functions, macros, evaluation contexts: identity
             return a == b;

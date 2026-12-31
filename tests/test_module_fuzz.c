@@ -752,7 +752,7 @@ static bool model_run_form(int j, const Form *f, int index, const char *display,
         }
         return model_import(f, display, chain, depth + 1, bound, nbound);
     case FK_NONDEF:
-        FAIL("a module may contain only definitions (define, define-macro, fn, export, import) at its top level, "
+        FAIL("a module may contain only definitions (define, define-macro, fn, type, export, import) at its top level, "
              "but got (write \"N%d\")",
              j);
     case FK_PANIC:
