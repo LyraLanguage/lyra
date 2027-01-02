@@ -49,7 +49,8 @@ FILE *platform_fopen_regular_utf8(const char *path, PlatformFileKind *kind);
 char *platform_canonical_path(const char *path);
 
 // Length of a UTF-8 byte order mark (EF BB BF) at the start of `data`, or 0.
-// Source files (the main script, load-file and so imported modules) skip one
-// leading BOM, since Windows tools such as Notepad and PowerShell's `>` write
-// it; strings given to `read` and -c code are not source files and keep it.
+// Source files (the main script, load-file and so imported modules) and piped
+// input skip one leading BOM, since Windows tools such as Notepad and
+// PowerShell's `>` write it; strings given to `read`, -c code and entries typed
+// at the prompt keep it.
 size_t source_bom_length(const char *data, size_t length);
