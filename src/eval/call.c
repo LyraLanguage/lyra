@@ -171,7 +171,7 @@ void assign_args(GC *gc, Closure *closure, Value *params, Value *args, const cha
     gc_root_restore(gc, roots);
 }
 
-Value *expand_derived_macro(GC *gc, Callable *macro, Value *form, Value **returned) {
+Value *expand_derived_macro(GC *gc, Callable *macro, Value *form, uint32_t *record) {
     // The macro body runs lexically: in a fresh child of the closure captured
     // where the macro was defined, not the caller's. `macro` keeps its
     // closure, parameters and body alive, and `form` its arguments.
@@ -195,6 +195,8 @@ Value *expand_derived_macro(GC *gc, Callable *macro, Value *form, Value **return
         srcpos_expanding = fallback.expansion;
     }
 
+    *record = fallback.expansion;
+
     Closure *new_closure = bind_args(gc, callable->closure, callable->params, list_tail(form),
                                      callable->local_count,
                                      macro->name != NULL ? utstring_body(macro->name) : "a macro");
@@ -203,8 +205,6 @@ Value *expand_derived_macro(GC *gc, Callable *macro, Value *form, Value **return
     // Evaluate the body to get the expansion (`macro` keeps `callable` alive)
     Value *expansion = eval_lambda_body(gc, new_closure, callable, false);
     srcpos_expanding = saved_expanding;
-    Value *result = expansion;
-    GC_ROOT(gc, result);  // the caller compares it: it must outlive the copying
     if (expansion != NULL) {
         expansion = srcpos_stamp_expansion(gc, expansion, fallback);
     }
@@ -231,11 +231,56 @@ Value *expand_derived_macro(GC *gc, Callable *macro, Value *form, Value **return
 #endif
 
     gc_root_restore(gc, roots);
-    if (returned != NULL) *returned = result;
     return expansion;
 }
 
-Value *macroexpand_1(GC *gc, Closure *closure, Value *form, bool *expanded) {
+// Whether a call at `at` is the first of a new run (ExpansionDepth): one the
+// user wrote in the arguments of the current run's call, so after it in the
+// same source. A call no template wrote that isn't there comes from a macro's
+// quoted code, and belongs to the run like a template's.
+static bool starts_run(const ExpansionDepth *depth, SrcLoc at) {
+    if (depth->levels == 0) return true;
+    if (at.pos == 0) return false;
+    if (depth->call.pos == 0) return true;
+    return at.expansion == 0 && at.source == depth->call.source && at.pos > depth->call.pos;
+}
+
+// Reported at the first call of the longest run, the innermost if several are.
+LYRA_NORETURN static void panic_expansion_too_deep(const ExpansionDepth *depth) {
+    SrcExpansion first;
+    bool known = srcpos_expansion(depth->run_levels >= depth->longest_levels ? depth->run : depth->longest, &first);
+    if (known && first.call_site.pos != 0) srcpos_current = first.call_site;
+    lyra_panic_with_hint("a macro that calls itself must stop by testing its arguments, "
+                         "because it expands before the code runs",
+                         "`%s` is still expanding after %d levels", known ? first.name : "?", EXPANSION_DEPTH_MAX);
+}
+
+Value *expand_one_level(GC *gc, Callable *macro, Value *form, ExpansionDepth *depth) {
+    if (depth->levels >= EXPANSION_DEPTH_MAX) panic_expansion_too_deep(depth);
+    SrcLoc at = srcpos_of(form);
+    bool new_run = starts_run(depth, at);
+    uint32_t unpositioned = 0;
+    if (new_run && at.pos == 0) {  // expand_derived_macro opens no record for it
+        unpositioned = srcpos_open_expansion(macro->name != NULL ? utstring_body(macro->name) : "?", at);
+    }
+    uint32_t record;
+    Value *expansion = expand_derived_macro(gc, macro, form, &record);
+    if (new_run) {
+        if (depth->run_levels >= depth->longest_levels) {
+            depth->longest = depth->run;
+            depth->longest_levels = depth->run_levels;
+        }
+        depth->run = record != 0 ? record : unpositioned;
+        depth->run_levels = 0;
+        depth->call = at;
+    }
+    depth->run_levels++;
+    depth->levels++;
+    return expansion;
+}
+
+// macroexpand_1 for a form that came out of `*depth` expansions.
+static Value *expand_step(GC *gc, Closure *closure, Value *form, ExpansionDepth *depth, bool *expanded) {
     if (expanded != NULL) {
         *expanded = false;
     }
@@ -263,21 +308,27 @@ Value *macroexpand_1(GC *gc, Closure *closure, Value *form, bool *expanded) {
         return form;
     }
 
-    Value *expansion = expand_derived_macro(gc, macro, form, NULL);
+    Value *expansion = expand_one_level(gc, macro, form, depth);
     if (expansion != NULL && expanded != NULL) {
         *expanded = true;
     }
     return expansion;
 }
 
+Value *macroexpand_1(GC *gc, Closure *closure, Value *form, bool *expanded) {
+    ExpansionDepth depth = {0};
+    return expand_step(gc, closure, form, &depth, expanded);
+}
+
 Value *macroexpand(GC *gc, Closure *closure, Value *form, bool *expanded) {
+    ExpansionDepth depth = {0};
     bool any = false;
     bool step = true;
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, closure);
     GC_ROOT(gc, form);
     while (step && form != NULL) {
-        form = macroexpand_1(gc, closure, form, &step);
+        form = expand_step(gc, closure, form, &depth, &step);
         any = any || step;
     }
     gc_root_restore(gc, roots);
