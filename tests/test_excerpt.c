@@ -366,7 +366,9 @@ static void check_random_lines(uint64_t seed, int rounds) {
         const Piece *line[MAX_PIECES + 1];
         size_t n = 0, line_number = 1, column = 1, spot_bytes = 0;
         for (uint32_t before = rng_below(4); before > 0; before--, line_number++) {
-            n += (size_t)snprintf(text + n, 16, "%s%s", rng_below(2) ? " " : "(a)", breaks[rng_below(3)]);
+            // Drawn one by one: C doesn't say in which order arguments are evaluated
+            const char *form = rng_below(2) ? " " : "(a)";
+            n += (size_t)snprintf(text + n, 16, "%s%s", form, breaks[rng_below(3)]);
         }
         // The indentation isn't shown
         for (uint32_t spaces = rng_below(4); spaces > 0; spaces--, column++) text[n++] = rng_below(2) ? ' ' : '\t';
@@ -422,7 +424,10 @@ static void check_random_lines(uint64_t seed, int rounds) {
             }
             if (used != length || cut_right != (i < count) || i < spot || (i == spot && i < count)) continue;
             size_t dots = cut_left ? 3 : 0;
-            if (right - left + dots + (cut_right ? 3 : 0) > 100) continue;
+            // As much as fits in 100 columns, but for a wide character at each cut. The
+            // spot is kept in the middle, so near the end of the line half of that will do.
+            size_t total = right - left + dots + (cut_right ? 3 : 0);
+            if (total > 100 || total < (cut_right ? 95 : cut_left ? 48 : 0)) continue;
             size_t carets = (to < right || !cut_right ? to : right) - from;
             found = varies ? d.underline_width == 0
                            : d.underline_start == dots + from - left && d.underline_width == carets;
