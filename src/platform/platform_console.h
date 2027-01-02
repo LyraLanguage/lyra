@@ -25,3 +25,11 @@ void platform_console_restore(void);
 // out of memory would hang, still holding it (#394). The process still aborts.
 // Does nothing elsewhere.
 void platform_no_abort_dialog(void);
+
+// Whether standard input is a terminal someone types at. On Windows that is a
+// console: `NUL` is not one, though the C library's isatty says so.
+bool platform_input_is_terminal(void);
+
+// Hands standard input over byte for byte. Text mode on Windows would
+// translate CRLF and end the input at a Ctrl-Z byte. Does nothing elsewhere.
+void platform_input_use_binary(void);
