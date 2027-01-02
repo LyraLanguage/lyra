@@ -17,8 +17,8 @@ LYRA_NORETURN static void panic_argument_count(Variant *variant, int given) {
     snprintf(text, sizeof text, "%s", utstring_body(&fields));
     utstring_done(&fields);  // the panic wouldn't
     const char *name = utstring_body(variant->name->data.as_symbol);
-    if (variant->field_count == 0) lyra_panic("%s expects no arguments, but got %d", name, given);
-    lyra_panic("%s expects %zu argument%s (%s), but got %d", name, variant->field_count,
+    if (variant->field_count == 0) lyra_panic("%s expects exactly 0 arguments, but got %d", name, given);
+    lyra_panic("%s expects exactly %zu argument%s (%s), but got %d", name, variant->field_count,
                variant->field_count == 1 ? "" : "s", text, given);
 }
 
@@ -93,8 +93,9 @@ bool records_same_case(Value *a, Value *b) {
     if (!record_types_same(va->type, vb->type)) return false;
     if (!(va->type->derives & DERIVE_EQ)) {
         char hint[DERIVE_HINT_SIZE];
-        lyra_panic("two `%s` values can't be compared, since their type doesn't derive `Eq`: %s",
-                   record_type_name(a), record_derive_hint(va->type, DERIVE_EQ, hint));
+        lyra_panic_with_hint(record_derive_hint(va->type, DERIVE_EQ, hint),
+                             "two `%s` values can't be compared, since their type doesn't derive `Eq`",
+                             record_type_name(a));
     }
     return va->index == vb->index;
 }
@@ -119,7 +120,8 @@ const char *record_derive_hint(const RecordType *type, unsigned wanted, char out
     }
     // A type that derives nothing has no clause: an empty one is an error
     snprintf(out, DERIVE_HINT_SIZE,
-             type->derives == 0 ? "add `(deriving %s)` to the end of its `type` form" : "add `%s` to its `deriving` clause",
+             type->derives == 0 ? "add `(deriving %s)` to the end of that type's `type` form"
+                                : "add `%s` to that type's `deriving` clause",
              names);
     return out;
 }

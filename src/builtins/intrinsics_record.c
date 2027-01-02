@@ -24,7 +24,7 @@ static size_t expect_field(GC *gc, const char *caller, Value *record, Value *nam
     const Variant *variant = record->data.as_record->variant;
     if (name->type != TYPE_SYMBOL) {
         lyra_panic("%s expects the name of a field of `%s`, a symbol, but got %s", caller, name_text(variant->name),
-                   utstring_body(repr(gc, name)));
+                   repr_of(gc, name));
     }
     size_t index;
     if (variant_find_field(variant, name, &index)) return index;
@@ -53,10 +53,9 @@ Value *record_assoc(GC *gc, Value *record, Value *name, Value *value) {
 
 LYRA_NORETURN static void panic_no_order(GC *gc, const char *name, Value *a, Value *b, const char *why) {
     GC_ROOT(gc, b);  // the panic drops the roots
-    UT_string *a_repr = repr(gc, a);
+    UT_string *a_repr = repr_short(gc, a);
     GC_ROOT(gc, a_repr);
-    UT_string *b_repr = repr(gc, b);
-    lyra_panic("%s cannot compare %s and %s: %s", name, utstring_body(a_repr), utstring_body(b_repr), why);
+    lyra_panic("%s can't compare %s and %s: %s", name, utstring_body(a_repr), repr_of(gc, b), why);
 }
 
 int record_order(GC *gc, const char *name, Value *a, Value *b) {
@@ -83,8 +82,9 @@ int record_order(GC *gc, const char *name, Value *a, Value *b) {
         if (!record_types_same(type, rb->variant->type)) panic_no_order(gc, name, a, b, "they are of different types");
         if (!(type->derives & DERIVE_ORDER)) {
             char hint[DERIVE_HINT_SIZE];
-            lyra_panic("%s cannot compare two `%s` values, since their type doesn't derive `Order`: %s", name,
-                       record_type_name(a), record_derive_hint(type, DERIVE_EQ | DERIVE_ORDER, hint));
+            lyra_panic_with_hint(record_derive_hint(type, DERIVE_EQ | DERIVE_ORDER, hint),
+                                 "%s can't compare two `%s` values, since their type doesn't derive `Order`", name,
+                                 record_type_name(a));
         }
         if (ra->variant->index != rb->variant->index) return ra->variant->index < rb->variant->index ? -1 : 1;
         size_t count = ra->variant->field_count;

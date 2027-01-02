@@ -34,6 +34,7 @@
 // See builtins/README.md, "Modules", for the rules.
 
 #include "builtins/intrinsics.h"
+#include "builtins/intrinsics_args.h"
 #include "builtins/intrinsics_type.h"
 #include "builtins/module.h"
 #include "builtins/prelude.h"
@@ -421,10 +422,10 @@ LYRA_NORETURN static void panic_cycle(GC *gc, Value *chain, Value *id, Value *pa
     // led there.
     while (!values_equal(list_head(list_head(chain)), id)) chain = list_tail(chain);
     for (; !is_nil(chain); chain = list_tail(chain)) {
-        utstring_printf(text, "%s -> ", string_body(list_index(list_head(chain), 1)));
+        utstring_printf(text, "\"%s\" -> ", string_body(list_index(list_head(chain), 1)));
     }
-    utstring_printf(text, "%s", string_body(path));
-    lyra_panic("import cycle: %s", utstring_body(text));
+    utstring_printf(text, "\"%s\"", string_body(path));
+    lyra_panic("import: files can't import each other in a cycle: %s", utstring_body(text));
 }
 
 static Value *read_module_file(GC *gc, Value *path, const char *library) {
@@ -517,8 +518,8 @@ static bool is_import_form(Closure *closure, Value *form) {
 LYRA_NORETURN static void panic_export_in_script(GC *gc, Value *form) {
     SrcLoc at = srcpos_of(form);
     if (at.pos != 0) srcpos_current = at;
-    lyra_panic("export: this file exports names, so it is a module, but this is not a definition: %s",
-               utstring_body(repr(gc, form)));
+    lyra_panic("export: a file that exports names is a module, which may contain only definitions, but got %s",
+               repr_of(gc, form));
 }
 
 // The entry file's top-level non-definition `form` is about to run: the
@@ -599,9 +600,9 @@ static bool eval_top_level_form(GC *gc, Closure *defs, Value *form, bool module_
             // Likely a macro that expands to definitions, defined below
             panic_used_before_definition(defs, list_head(resolved));
         }
-        lyra_panic("a module may contain only definitions (define, define-macro, fn, type, export, import) at its "
+        lyra_panic("a module may contain only definitions (`define`, `define-macro`, `fn`, `type`, `export`, `import`) at its "
                    "top level, but got %s",
-                   utstring_body(repr(gc, resolved)));
+                   repr_of(gc, resolved));
     }
     gc_root_restore(gc, roots);
     return definition;
@@ -794,36 +795,36 @@ static void import_names(GC *gc, TopLevel *top, Value *path, Value *names, const
     gc_root_restore(gc, roots);
 }
 
-#define IMPORT_USAGE "(import \"file.lyra\" (name ...)) or (import library (name ...))"
+#define IMPORT_USAGE "write `(import \"file.lyra\" (name ...))` or `(import library (name ...))`"
 
 Value *intrinsic_import(GC *gc, Closure *closure, Value *args) {
     // (import "path.lyra" (name ...)) or (import library (name ...))
     if (list_length(args) != 2) {
-        lyra_panic("import expects a module and a list of names, as " IMPORT_USAGE ", but got %d arguments",
-                   list_length(args));
+        lyra_panic_with_hint(IMPORT_USAGE, "import expects a module and a list of names, but got %d %s",
+                             list_length(args), plural_args(list_length(args)));
     }
     Value *spec = list_index(args, 0);
     Value *names = list_index(args, 1);
     if (spec->type != TYPE_STRING && spec->type != TYPE_SYMBOL) {
-        lyra_panic("import expects a file path string or a library name, as " IMPORT_USAGE ", but got %s",
-                   utstring_body(repr(gc, spec)));
+        lyra_panic_with_hint(IMPORT_USAGE, "import expects a file path string or a library name, but got %s",
+                   repr_of(gc, spec));
     }
     if (names->type != TYPE_CONS) {
-        lyra_panic("import expects a list of names to import, as " IMPORT_USAGE ", but got %s",
-                   utstring_body(repr(gc, names)));
+        lyra_panic_with_hint(IMPORT_USAGE, "import expects a list of names to import, but got %s",
+                   repr_of(gc, names));
     }
     for (Value *rest = names; !is_nil(rest); rest = list_tail(rest)) {
         if (rest->type != TYPE_CONS) {
-            lyra_panic("import expects a list of names to import, but got %s", utstring_body(repr(gc, names)));
+            lyra_panic("import expects a list of names to import, but got %s", repr_of(gc, names));
         }
         Value *name = list_head(rest);
         reject_literal_binding(name);  // import binds each name (#93)
         reject_special_form_binding(name);
         if (name->type != TYPE_SYMBOL) {
-            lyra_panic("import expects symbols to import, but got %s", utstring_body(repr(gc, name)));
+            lyra_panic("import expects symbols to import, but got %s", repr_of(gc, name));
         }
         if (is_throwaway_param(name)) {
-            lyra_panic("import cannot import `_`: it is a throwaway and cannot be read");
+            lyra_panic("import can't import `_`: it is a throwaway and can't be read");
         }
         if (symbol_list_contains(list_tail(rest), name)) {
             lyra_panic("import: `%s` is listed twice", utstring_body(name->data.as_symbol));
@@ -845,7 +846,7 @@ Value *intrinsic_import(GC *gc, Closure *closure, Value *args) {
         // A file, relative to the importing file's directory
         const char *text = string_body(spec);
         if (memchr(text, 0, utstring_len(spec->data.as_string)) != NULL) {
-            lyra_panic("import: a path cannot contain a NUL byte");
+            lyra_panic("import: a path can't contain a NUL byte");
         }
         if (text[0] == '\0') {
             lyra_panic("import expects a file path, but got an empty string");
@@ -856,8 +857,9 @@ Value *intrinsic_import(GC *gc, Closure *closure, Value *args) {
         // A library: `lib/NAME.lyra` beside the program's entry file
         if (!symbol_is_interned(spec)) {
             // Its key is `name NUL serial`, which the path would be cut at
-            lyra_panic("import: an uninterned symbol (from `gensym` or `unique`) cannot name a library, "
-                       "because it has no spelling to find a file by; use an ordinary symbol or a path string");
+            lyra_panic_with_hint("use an ordinary symbol or a path string",
+                                 "import: an uninterned symbol (from `gensym` or `unique`) can't name a library, "
+                                 "because it has no spelling to find a file by");
         }
         library = utstring_body(spec->data.as_symbol);
         Value *entry = get_hidden(gc, top.program, HIDDEN(KEY_FILE));
@@ -879,10 +881,10 @@ Value *intrinsic_export(GC *gc, Closure *closure, Value *args) {
         reject_literal_binding(name);  // nothing can define it, so say why (#93)
         reject_special_form_binding(name);
         if (name->type != TYPE_SYMBOL) {
-            lyra_panic("export expects symbols, but got %s", utstring_body(repr(gc, name)));
+            lyra_panic("export expects symbols, but got %s", repr_of(gc, name));
         }
         if (is_throwaway_param(name)) {
-            lyra_panic("export cannot export `_`: it is a throwaway and cannot be read");
+            lyra_panic("export can't export `_`: it is a throwaway and can't be read");
         }
     }
     TopLevel top;
@@ -944,9 +946,9 @@ static void reject_mentioned(GC *gc, Closure *defs, Value *name) {
     char where[300];
     srcpos_format_first(where, sizeof where, first);
     if (name->pos != 0) srcpos_current = srcpos_of(name);
-    lyra_panic("`%s` is defined by a macro here, but code above already uses the built-in one%s: "
-               "move this definition above it",
-               utstring_body(name->data.as_symbol), where);
+    lyra_panic_with_hint("move this definition above that code",
+                         "`%s` is defined by a macro here, but code above already uses the built-in one%s",
+                         utstring_body(name->data.as_symbol), where);
 }
 
 Value *module_mentions(GC *gc, Closure *defs) {
@@ -1037,9 +1039,9 @@ static void reject_pattern_name(GC *gc, Closure *defs, Value *name) {
     char where[300];
     srcpos_format_first(where, sizeof where, first);
     if (name->pos != 0) srcpos_current = srcpos_of(name);
-    lyra_panic("`%s` becomes a constructor only here, but a pattern above already uses the name%s: "
-               "move this definition above it",
-               utstring_body(name->data.as_symbol), where);
+    lyra_panic_with_hint("move this definition above that pattern",
+                         "`%s` becomes a constructor only here, but a pattern above already uses the name%s",
+                         utstring_body(name->data.as_symbol), where);
 }
 
 Value *module_file_id(GC *gc, Closure *defs) {
@@ -1169,11 +1171,26 @@ void module_finish_entry(GC *gc, Closure *root, bool is_module) {
     if (main_value == NULL) {
         return;  // loading it was the point (it has been checked)
     }
+    // No form is being evaluated, so an error about `main` itself is at its definition
+    SrcLoc saved_loc = srcpos_current;
+    Value *name = get_hidden(gc, root, HIDDEN(KEY_DEFINED "main"));
+    if (name != NULL && name->pos != 0) srcpos_current = srcpos_of(name);
     if (main_value->type != TYPE_FUNCTION) {
-        lyra_panic("main must be a function to be run, but it is %s", utstring_body(repr(gc, main_value)));
+        lyra_panic("`main` must be a function, but it is %s", repr_of(gc, main_value));
+    }
+    Callable *function = main_value->data.as_function;
+    if (function->type == DERIVED_FUNCTION) {
+        bool at_least;
+        int expected = count_params(function->data.as_derived.params, &at_least);
+        if (expected > 0) {
+            lyra_panic_with_hint("`(command-line-args)` gives the program's arguments",
+                                 "`main` is called without arguments, but it expects %s%d",
+                                 at_least ? "at least " : "", expected);
+        }
     }
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, main_value);
     call(gc, root, main_value->data.as_function, NIL);  // its value is ignored
     gc_root_restore(gc, roots);
+    srcpos_current = saved_loc;
 }

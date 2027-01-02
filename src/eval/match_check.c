@@ -172,8 +172,8 @@ typedef struct Search {
 static void add_work(Search *search, size_t amount) {
     search->work += amount;
     if (search->work > MAX_WORK) {
-        lyra_panic("the patterns of this `match` combine in too many ways to check whether it misses a case: "
-                   "add a clause for `_`");
+        lyra_panic_with_hint("add a clause for `_`",
+                             "match: the patterns combine in too many ways to check whether a case is missed");
     }
 }
 
@@ -422,14 +422,16 @@ static void append_pattern(GC *gc, UT_string *out, Value *pattern) {
 }
 
 // The first constructor in the normal pattern `pattern` that the name of doesn't
-// mean in the `match`, or NULL. `*hint` then says what to do about it.
-static Value *unusable_constructor(GC *gc, Value *pattern, ConstructorNameCheck check, void *ctx, const char **hint) {
+// mean in the `match`, or NULL. `*problem` then says why, and `*fix` what to do about
+// it.
+static Value *unusable_constructor(GC *gc, Value *pattern, ConstructorNameCheck check, void *ctx,
+                                   const char **problem, const char **fix) {
     stack_guard_check();
     PatternKind kind = kind_of(pattern);
-    if (kind == MATCHES_VARIANT && (*hint = check(gc, list_head(pattern), ctx)) != NULL) return list_head(pattern);
+    if (kind == MATCHES_VARIANT && (*problem = check(gc, list_head(pattern), ctx, fix)) != NULL) return list_head(pattern);
     if (kind == MATCHES_ANY || kind == MATCHES_LITERAL) return NULL;
     for (Value *p = list_tail(pattern); !is_nil(p); p = list_tail(p)) {
-        Value *found = unusable_constructor(gc, list_head(p), check, ctx, hint);
+        Value *found = unusable_constructor(gc, list_head(p), check, ctx, problem, fix);
         if (found != NULL) return found;
     }
     return NULL;
@@ -466,12 +468,13 @@ void check_match_covers(GC *gc, Value *clauses, ConstructorNameCheck check, void
         UT_string *text = gc_alloc_string(gc);
         GC_ROOT(gc, text);
         append_pattern(gc, text, list_head(missed));
-        const char *hint = NULL;
-        Value *unusable = unusable_constructor(gc, list_head(missed), check, ctx, &hint);
-        if (unusable != NULL) {
-            lyra_panic("this `match` can miss %s, but %s, or add a clause for `_`", utstring_body(text), hint);
+        const char *problem = NULL, *fix = NULL;
+        if (unusable_constructor(gc, list_head(missed), check, ctx, &problem, &fix) != NULL) {
+            char hint[REPR_SHORT_MAX + 100];
+            snprintf(hint, sizeof hint, "%s, or add a clause for `_`", fix);
+            lyra_panic_with_hint(hint, "match can miss `%s`, but %s", utstring_body(text), problem);
         }
-        lyra_panic("this `match` can miss %s: add a clause for it, or one for `_`", utstring_body(text));
+        lyra_panic_with_hint("add a clause for it, or one for `_`", "match can miss `%s`", utstring_body(text));
     }
     gc_root_restore(gc, roots);
 }

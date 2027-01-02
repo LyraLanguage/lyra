@@ -67,18 +67,42 @@ size_t count_param_slots(Value *params) {
     return count;
 }
 
-Closure *bind_args(GC *gc, Closure *parent, Value *params, Value *args, size_t extra_slots) {
+Closure *bind_args(GC *gc, Closure *parent, Value *params, Value *args, size_t extra_slots, const char *callee) {
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, params);
     GC_ROOT(gc, args);
     Closure *frame = make_frame(gc, parent, count_param_slots(params) + extra_slots);
     GC_ROOT(gc, frame);
-    assign_args(gc, frame, params, args);
+    assign_args(gc, frame, params, args, callee);
     gc_root_restore(gc, roots);
     return frame;
 }
 
-void assign_args(GC *gc, Closure *closure, Value *params, Value *args) {
+int count_params(Value *params, bool *at_least) {
+    int count = 0;
+    *at_least = false;
+    for (Value *p = params; !is_nil(p); p = list_tail(p)) {
+        if (list_head(p)->type == TYPE_VARIADIC_MARKER) {
+            *at_least = true;
+        } else {
+            count++;
+        }
+    }
+    return count;
+}
+
+LYRA_NORETURN static void panic_pattern_mismatch(GC *gc, Value *pattern, Value *value) {
+    bool at_least;
+    int expected = count_params(pattern, &at_least);
+    // The panic drops these roots (gc/README.md)
+    GC_ROOT(gc, value);
+    UT_string *written = repr_short(gc, pattern);
+    GC_ROOT(gc, written);
+    lyra_panic("the pattern `%s` expects a list of %s%d element%s, but got %s", utstring_body(written),
+               at_least ? "at least " : "", expected, expected == 1 ? "" : "s", repr_of(gc, value));
+}
+
+void assign_args(GC *gc, Closure *closure, Value *params, Value *args, const char *callee) {
     // Bind parameters to arguments (unevaluated!)
     Value *args_iter = args;
 
@@ -93,15 +117,7 @@ void assign_args(GC *gc, Closure *closure, Value *params, Value *args) {
     }
 #endif
 
-    bool has_variadic = false;
-    int expected = 0;
-    for (Value *p = params; !is_nil(p); p = list_tail(p)) {
-        if (list_head(p)->type == TYPE_VARIADIC_MARKER) {
-            has_variadic = true;
-        } else {
-            expected++;
-        }
-    }
+    Value *all_params = params;  // `params` moves on below
 
     // set_var allocates. `params` and `args_iter` walk lists that `args` and
     // the callable keep alive, but they are rooted too, like any local used
@@ -109,6 +125,7 @@ void assign_args(GC *gc, Closure *closure, Value *params, Value *args) {
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, closure);
     GC_ROOT(gc, params);
+    GC_ROOT(gc, all_params);
     GC_ROOT(gc, args);
     GC_ROOT(gc, args_iter);
 
@@ -119,9 +136,9 @@ void assign_args(GC *gc, Closure *closure, Value *params, Value *args) {
             // Destructuring assignment
             Value *sub_args = list_head(args_iter);
             if (sub_args->type != TYPE_CONS) {
-                lyra_panic("cannot destructure %s: expected a list", utstring_body(repr(gc, sub_args)));
+                panic_pattern_mismatch(gc, param, sub_args);
             }
-            assign_args(gc, closure, param, sub_args);
+            assign_args(gc, closure, param, sub_args, NULL);
         } else if (param->type == TYPE_VARIADIC_MARKER) {
             // Variadic assignment: takes whatever is left (possibly nothing)
             if (!is_throwaway_param(param)) {
@@ -145,8 +162,11 @@ void assign_args(GC *gc, Closure *closure, Value *params, Value *args) {
     // Anything left over (or a variadic taking the rest) means the counts
     // didn't line up.
     if (!is_nil(params) || !is_nil(args_iter)) {
-        lyra_panic("wrong number of arguments: expected %s%d, but got %d",
-                   has_variadic ? "at least " : "", expected, list_length(args));
+        if (callee == NULL) panic_pattern_mismatch(gc, all_params, args);
+        bool at_least;
+        int expected = count_params(all_params, &at_least);
+        lyra_panic("%s expects %s %d argument%s, but got %d", callee, at_least ? "at least" : "exactly",
+                   expected, expected == 1 ? "" : "s", list_length(args));
     }
     gc_root_restore(gc, roots);
 }
@@ -176,7 +196,8 @@ Value *expand_derived_macro(GC *gc, Callable *macro, Value *form, Value **return
     }
 
     Closure *new_closure = bind_args(gc, callable->closure, callable->params, list_tail(form),
-                                     callable->local_count);
+                                     callable->local_count,
+                                     macro->name != NULL ? utstring_body(macro->name) : "a macro");
     GC_ROOT(gc, new_closure);
 
     // Evaluate the body to get the expansion (`macro` keeps `callable` alive)
