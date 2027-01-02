@@ -10,7 +10,8 @@
 # The functions here also run in script mode (tests/worktree_vcpkg_test.cmake).
 
 set(LYRA_VCPKG_TOOLCHAIN scripts/buildsystems/vcpkg.cmake)
-# Written last into a vcpkg_installed directory: the key of what is in it.
+# The key of what a vcpkg_installed directory holds. Written only once it is
+# complete, and removed before anything changes the libraries.
 set(LYRA_VCPKG_STAMP lyra-key)
 
 # Sets `out` to the shared .git directory if `source` is a linked worktree, and
@@ -51,30 +52,37 @@ function(lyra_vcpkg_restore key installed cache out)
     if(stamp STREQUAL key)
         set(${out} TRUE PARENT_SCOPE)
     elseif(IS_DIRECTORY "${cache}/${key}")
+        # The old key first: stopping halfway must leave none.
+        file(REMOVE "${installed}/${LYRA_VCPKG_STAMP}")
         file(REMOVE_RECURSE "${installed}")
-        file(COPY "${cache}/${key}/" DESTINATION "${installed}")
+        file(COPY "${cache}/${key}/" DESTINATION "${installed}"
+            PATTERN "${LYRA_VCPKG_STAMP}" EXCLUDE)
         file(WRITE "${installed}/${LYRA_VCPKG_STAMP}" "${key}")
         set(${out} TRUE PARENT_SCOPE)
     else()
-        # An install that fails halfway must not leave the old key behind.
-        file(REMOVE "${installed}/${LYRA_VCPKG_STAMP}")
         set(${out} FALSE PARENT_SCOPE)
     endif()
 endfunction()
 
 # Records that vcpkg installed `key` into `installed`, and copies it to `cache`.
+# Failing to copy only warns: the libraries are installed.
 function(lyra_vcpkg_save key installed cache)
-    file(WRITE "${installed}/${LYRA_VCPKG_STAMP}" "${key}")
-    if(IS_DIRECTORY "${cache}/${key}")
-        return()
+    if(NOT IS_DIRECTORY "${cache}/${key}")
+        # Copy aside, then rename, so no build sees half a copy. If another build
+        # saved the same key meanwhile, the rename fails and theirs stays.
+        string(RANDOM LENGTH 8 suffix)
+        set(partial "${cache}/${key}.partial-${suffix}")
+        # Not file(COPY), whose failure would stop the configure.
+        execute_process(COMMAND "${CMAKE_COMMAND}" -E copy_directory "${installed}" "${partial}"
+            RESULT_VARIABLE result ERROR_QUIET)
+        if(result EQUAL 0)
+            file(RENAME "${partial}" "${cache}/${key}" RESULT result)
+        else()
+            message(WARNING "Could not save the vcpkg libraries for reuse in ${cache}")
+        endif()
+        file(REMOVE_RECURSE "${partial}")
     endif()
-    # Copy aside, then rename, so no build sees half a copy. If another build
-    # saved the same key meanwhile, the rename fails and theirs stays.
-    string(RANDOM LENGTH 8 suffix)
-    set(partial "${cache}/${key}.partial-${suffix}")
-    file(COPY "${installed}/" DESTINATION "${partial}")
-    file(RENAME "${partial}" "${cache}/${key}" RESULT result)
-    file(REMOVE_RECURSE "${partial}")
+    file(WRITE "${installed}/${LYRA_VCPKG_STAMP}" "${key}")
 endfunction()
 
 # Call before project(). Chooses the default toolchain file, and in a worktree
@@ -82,6 +90,7 @@ endfunction()
 # the libraries can be reused.
 macro(lyra_vcpkg_before_project)
     set(LYRA_VCPKG_KEY "")
+    set(lyra_reused FALSE)
     # An OFF that an earlier run stored is ours, not the caller's: decide again.
     if(DEFINED CACHE{LYRA_VCPKG_TURNED_OFF})
         unset(VCPKG_MANIFEST_INSTALL CACHE)
@@ -104,6 +113,10 @@ macro(lyra_vcpkg_before_project)
     endif()
     if(lyra_main_vcpkg)
         lyra_vcpkg_reuse("${lyra_main_vcpkg}" "${lyra_git_dir}/lyra-vcpkg")
+    endif()
+    # Otherwise vcpkg may change the libraries, with reuse off too.
+    if(NOT lyra_reused)
+        file(REMOVE "${CMAKE_BINARY_DIR}/vcpkg_installed/${LYRA_VCPKG_STAMP}")
     endif()
 endmacro()
 

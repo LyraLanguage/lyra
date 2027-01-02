@@ -48,18 +48,27 @@ lyra_vcpkg_restore(${one} "${WORK}/first" "${cache}" got)
 expect("empty cache" "${got}" FALSE)
 file(WRITE "${WORK}/first/lib/one.lib" "1")
 lyra_vcpkg_save(${one} "${WORK}/first" "${cache}")
+# Only a finished build directory has a key, so that a copy that stops halfway
+# can't pass for one.
+if(EXISTS "${cache}/${one}/${LYRA_VCPKG_STAMP}")
+    message(FATAL_ERROR "the cache entry holds a key")
+endif()
+
+# A cache that can't be written doesn't fail the configure.
+file(WRITE "${WORK}/not-a-directory" "")
+file(WRITE "${WORK}/uncached/lib/one.lib" "1")
+lyra_vcpkg_save(${one} "${WORK}/uncached" "${WORK}/not-a-directory")
+file(READ "${WORK}/uncached/${LYRA_VCPKG_STAMP}" got)
+expect("key without a cache" "${got}" "${one}")
 
 lyra_vcpkg_restore(${one} "${WORK}/second" "${cache}" got)
 expect("same key" "${got}" TRUE)
 file(READ "${WORK}/second/lib/one.lib" got)
 expect("copied library" "${got}" "1")
 
-# vcpkg.json changed under an existing build: install, and forget the old key
+# vcpkg.json changed under an existing build: install
 lyra_vcpkg_restore(${two} "${WORK}/second" "${cache}" got)
 expect("other key" "${got}" FALSE)
-if(EXISTS "${WORK}/second/${LYRA_VCPKG_STAMP}")
-    message(FATAL_ERROR "a stale key survived the mismatch")
-endif()
 file(REMOVE "${WORK}/second/lib/one.lib")
 file(WRITE "${WORK}/second/lib/two.lib" "2")
 lyra_vcpkg_save(${two} "${WORK}/second" "${cache}")
@@ -89,7 +98,11 @@ set(VCPKG_INSTALLED_DIR "${CMAKE_BINARY_DIR}/vcpkg_installed" CACHE PATH "")
 cmake_dependent_option(VCPKG_MANIFEST_INSTALL "" ON "TRUE" OFF)
 if(VCPKG_MANIFEST_INSTALL)
     file(WRITE "${CMAKE_BINARY_DIR}/installed-now" "")
-    file(WRITE "${VCPKG_INSTALLED_DIR}/lib/a.lib" "")
+    file(READ "${CMAKE_SOURCE_DIR}/vcpkg.json" manifest)
+    file(WRITE "${VCPKG_INSTALLED_DIR}/lib/a.lib" "${manifest}")
+    if(manifest MATCHES "broken")
+        message(FATAL_ERROR "the install fails halfway")
+    endif()
 endif()
 ]=])
 foreach(args "init;-q" "add;." "-c;user.name=t;-c;user.email=t@t;commit;-qm;t")
@@ -127,3 +140,23 @@ file(WRITE "${tree}/vcpkg.json" "{\"dependencies\": []}")
 configure("vcpkg.json changed" b2 "${shared}" TRUE)
 configure("new build after the change" b3 "${shared}" FALSE)
 configure("reuse turned off" b3 off TRUE)
+
+# What vcpkg installs with reuse off isn't what the old key names.
+file(WRITE "${tree}/vcpkg.json" "{}")
+configure("changed with reuse off" b3 off TRUE)
+file(WRITE "${tree}/vcpkg.json" "{\"dependencies\": []}")
+configure("changed back, reuse on" b3 "${shared}" FALSE)
+file(READ "${WORK}/b3/vcpkg_installed/lib/a.lib" got)
+expect("libraries after changing back" "${got}" "{\"dependencies\": []}")
+
+file(WRITE "${tree}/vcpkg.json" "broken")
+execute_process(COMMAND "${CMAKE_COMMAND}" -E env "LYRA_VCPKG_CACHE=${shared}"
+        "${CMAKE_COMMAND}" -S "${tree}" -B "${WORK}/b3"
+    OUTPUT_QUIET ERROR_QUIET RESULT_VARIABLE result)
+if(result EQUAL 0)
+    message(FATAL_ERROR "the broken install passed")
+endif()
+file(WRITE "${tree}/vcpkg.json" "{\"dependencies\": []}")
+configure("changed back after a failed install" b3 "${shared}" FALSE)
+file(READ "${WORK}/b3/vcpkg_installed/lib/a.lib" got)
+expect("libraries after a failed install" "${got}" "{\"dependencies\": []}")

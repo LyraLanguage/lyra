@@ -45,7 +45,7 @@ To stop before pushing: `git merge --abort` (if already committed, just don't pu
 
 On the committed merge, before pushing:
 - `python .claude/bin/check.py`, always (5 to 10 minutes: run it in the background).
-- If `git diff --name-only origin/main...HEAD` or a conflicting file touches the C build (`src/`, `tests/`, `bench/`, `CMakeLists.txt`, `vcpkg.json`), also `python .claude/bin/check.py --linux --skip gc`. If WSL isn't available, say so in your report.
+- If `git diff --name-only origin/main...HEAD` or a conflicting file touches the C build (`src/`, `tests/`, `bench/`, `cmake/`, `CMakeLists.txt`, `vcpkg.json`), also `python .claude/bin/check.py --linux --skip gc`. If WSL isn't available, say so in your report.
 
 If only `check.py`'s branch check fails, because `main` moved meanwhile, push anyway: the merge queue tests the PR with the newest `main`.
 
