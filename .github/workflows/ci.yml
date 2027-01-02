@@ -190,3 +190,15 @@ jobs:
       - name: Heavy tests (CMake)
         if: needs.changes.outputs.c != 'false' && matrix.build == 'cmake' && matrix.config == 'Debug'
         run: ctest --test-dir build -C Debug --output-on-failure -L heavy --no-tests=error
+
+      # The editor colouring rules against the reader of the lyra just built
+      # (editors/README.md). Once per OS, in the jobs that run the script tests.
+      - name: Editor colouring against the reader
+        if: needs.changes.outputs.c != 'false' && matrix.build == 'cmake' && matrix.config == 'Debug' && !matrix.cmake_flags
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            python -B editors/compare.py build/Debug/lyra.exe
+          else
+            python3 -B editors/compare.py build/lyra
+          fi

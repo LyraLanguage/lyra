@@ -14,12 +14,46 @@
     (dolist (c '(?| ?\[ ?\] ??)) (modify-syntax-entry c "_" table))
     table))
 
+(defvar lyra--type-face nil
+  "The face of the head `lyra-font-lock-type-head' found.")
+
+(defun lyra--type-form-p (open)
+  "Whether the list that starts at OPEN is a `type' form."
+  (and open (save-excursion (goto-char open) (looking-at "(type\\_>"))))
+
+(defun lyra--type-head-face (open head)
+  "The face for HEAD, the head of the list that starts at OPEN, if a `type'
+form gives it one: a constructor, `deriving', or a field's name."
+  (save-excursion
+    (let* ((state (syntax-ppss open))
+           (around (reverse (nth 9 state))))
+      (goto-char open)
+      (cond
+       ;; In a string or a comment; or in the first column, where a new form
+       ;; starts even if the one before was left open
+       ((or (nth 8 state) (bolp)) nil)
+       ((lyra--type-form-p (car around))
+        (cond ((memq (char-before) '(?\' ?` ?, ?@)) nil)
+              ((equal head "deriving") 'font-lock-keyword-face)
+              (t 'font-lock-function-name-face)))
+       ((lyra--type-form-p (cadr around)) 'default)))))
+
+(defun lyra-font-lock-type-head (limit)
+  "Find the next head, before LIMIT, that a `type' form gives a face."
+  (let (face)
+    (while (and (not face)
+                (re-search-forward "(\\s *\\(\\(?:\\sw\\|\\s_\\)+\\)" limit t))
+      (setq face (save-match-data
+                   (lyra--type-head-face (match-beginning 0) (match-string-no-properties 1)))))
+    (setq lyra--type-face face)))
+
 (defconst lyra-font-lock-keywords
-  `((,(concat "(" (regexp-opt '("unquote-splicing" "define-macro" "quasiquote" "unquote" "define" "export" "import" "lambda" "begin" "match" "quote" "type" "and" "let" "fn" "if" "or") t) "\\_>") 1 font-lock-keyword-face)
+  `((lyra-font-lock-type-head (1 lyra--type-face))
+    (,(concat "(" (regexp-opt '("unquote-splicing" "define-macro" "quasiquote" "unquote" "define" "export" "import" "lambda" "begin" "match" "quote" "type" "and" "let" "fn" "if" "or") t) "\\_>") 1 font-lock-keyword-face)
     (,(concat "(" (regexp-opt '("command-line-args" "expand-macro-once" "panic-with-status" "is-special-form" "list-directory" "expand-macro" "intersection" "is-function" "starts-with" "difference" "from-bytes" "is-boolean" "set-remove" "write-file" "ends-with" "is-string" "is-symbol" "load-file" "parse-int" "read-file" "read-many" "contains" "is-float" "is-macro" "truncate" "ceiling" "entries" "is-dict" "is-list" "members" "reverse" "set-add" "dissoc" "divmod" "filter" "gensym" "is-int" "is-nil" "is-set" "string" "symbol" "unique" "values" "apply" "assoc" "bytes" "count" "float" "floor" "foldl" "foldr" "panic" "print" "round" "slice" "union" "write" "byte" "cons" "dict" "exit" "find" "join" "keys" "list" "read" "repr" "car" "cdr" "div" "doc" "get" "int" "map" "mod" "not" "set" "<=" ">=" "*" "+" "-" "/" "<" "=" ">") t) "\\_>") 1 font-lock-builtin-face)
     (,(regexp-opt '("false" "-inf" "true" "inf" "nil" "missing") 'symbols) . font-lock-constant-face)
     ("\\_<-?\\(?:0x[0-9a-fA-F]+\\(?:_[0-9a-fA-F]+\\)*\\|0o[0-7]+\\(?:_[0-7]+\\)*\\|0b[01]+\\(?:_[01]+\\)*\\|[0-9]+\\(?:_[0-9]+\\)*\\(?:\\.\\(?:[0-9]+\\(?:_[0-9]+\\)*\\)?\\(?:[eE][+-]?[0-9]+\\(?:_[0-9]+\\)*\\)?\\|[eE][+-]?[0-9]+\\(?:_[0-9]+\\)*\\)\\|0\\|[1-9][0-9]*\\(?:_[0-9]+\\)*\\)\\_>" (0 'font-lock-number-face))
-    (,(concat "(" (regexp-opt '("define" "define-macro" "fn")) " +\\(\\(?:\\sw\\|\\s_\\)+\\)")
+    (,(concat "(" (regexp-opt '("define" "define-macro" "fn" "type")) " +\\(\\(?:\\sw\\|\\s_\\)+\\)")
      1 font-lock-function-name-face)
     ("\\(?:\\_<-?[0-9]\\(?:\\sw\\|\\s_\\)*\\|\\_<<[A-Za-z]\\(?:\\sw\\|\\s_\\)*\\|\\_<\\*\\*\\(?:\\sw\\|\\s_\\)*\\|\\_<nan\\_>\\|\\_<\\*[(\"]\\|;.*\\)" . font-lock-warning-face)))
 

@@ -7,7 +7,8 @@ file in the repo, with `read-many` in the given lyra, and with the grammar.
 Where the reader reads the text, the grammar must give the same tokens and mark
 no error. Where it can't, the grammar must mark an error, unless all that is
 wrong is how the parentheses and prefixes nest, which it doesn't check.
-Standard library only: `scan` runs the grammar, which has only `match` rules.
+Standard library only: `scan` runs the grammar, which has `match` rules and
+`begin`/`end` regions.
 
 This covers the grammar alone. The Vim and Emacs files say the same rules in
 their own languages and are checked by hand (editors/README.md).
@@ -27,24 +28,52 @@ ROOT = os.path.dirname(generate.EDITORS)
 
 # ------------------------------------------------------- running the grammar
 
-def scan(grammar, line):
+def scan(grammar, line, stack=None):
     """(scope, text) for each stretch of `line` the grammar matches, the way a
-    TextMate engine does: the rule matching earliest wins, the first on a tie."""
+    TextMate engine does: the match earliest in the line wins; on a tie the end
+    of the region we are in, then the first rule. `stack` holds the regions that
+    are open, the innermost last, and is carried from one line to the next."""
+    stack = [] if stack is None else stack
+
     def rules(patterns):
         for p in patterns:
             if "include" in p:
-                yield from rules(grammar["repository"][p["include"][1:]]["patterns"])
+                # One rule, or a list of them
+                found = grammar["repository"][p["include"][1:]]
+                yield from rules([found] if "match" in found or "begin" in found else found["patterns"])
             else:
                 yield p
 
+    def first(patterns, pos, end, region=None):
+        """The (match, rule) that wins from `pos` on; the rule is None for the
+        end of `region`, which alone may match nothing."""
+        best = None
+        if region:
+            m = re.compile(region["end"]).search(line[:end], pos)
+            if m:
+                best = (m, None)
+        for rule in rules(patterns):
+            m = re.compile(rule.get("match") or rule["begin"]).search(line[:end], pos)
+            if m and m.end() > m.start() and (best is None or m.start() < best[0].start()):
+                best = (m, rule)
+        return best
+
+    def captured(captures, m):
+        for group, capture in sorted(captures.items()):
+            start, stop = m.span(int(group))
+            if start == stop:  # a group that matched nothing, or not at all
+                continue
+            inner = list(run(capture["patterns"], start, stop)) if "patterns" in capture else []
+            # An inner rule that only says "symbol" keeps the outer name
+            if inner and inner[0][0] != "meta.symbol.lyra":
+                yield from inner
+            else:
+                yield capture["name"], line[start:stop]
+
     def run(patterns, pos, end):
-        compiled = [(re.compile(p["match"]), p) for p in rules(patterns)]
+        """Inside a capture, where there are only `match` rules."""
         while pos < end:
-            best = None
-            for regex, rule in compiled:
-                m = regex.search(line[:end], pos)
-                if m and m.end() > m.start() and (best is None or m.start() < best[0].start()):
-                    best = (m, rule)
+            best = first(patterns, pos, end)
             if best is None:
                 return
             m, rule = best
@@ -52,25 +81,35 @@ def scan(grammar, line):
                 # Captured escapes colour part of a token, not a token of their own
                 yield rule["name"], m.group()
             else:
-                for group, capture in sorted(rule["captures"].items()):
-                    start, stop = m.span(int(group))
-                    inner = list(run(capture["patterns"], start, stop)) if "patterns" in capture else []
-                    # An inner rule that only says "symbol" keeps the outer name
-                    if inner and inner[0][0] != "meta.symbol.lyra":
-                        yield from inner
-                    else:
-                        yield capture["name"], line[start:stop]
+                yield from captured(rule["captures"], m)
             pos = m.end()
 
-    return list(run(grammar["patterns"], 0, len(line)))
+    found, pos = [], 0
+    while True:
+        region = stack[-1] if stack else None
+        best = first((region or grammar)["patterns"], pos, len(line), region)
+        if best is None:
+            return found
+        m, rule = best
+        if rule is None:
+            found += captured(region["endCaptures"], m)
+            stack.pop()
+        elif "begin" in rule:
+            found += captured(rule["beginCaptures"], m)
+            stack.append(rule)
+        elif "name" in rule:
+            found.append((rule["name"], m.group()))
+        else:
+            found += captured(rule["captures"], m)
+        pos = m.end()
 
 
 def grammar_tokens(grammar, text):
     """The reader-level kind of each token the grammar sees, or None if it marks
     an error anywhere."""
-    tokens = []
+    tokens, stack = [], []
     for line in re.split("\r\n|\r|\n", text):
-        for scope, found in scan(grammar, line):
+        for scope, found in scan(grammar, line, stack):
             if scope.startswith("invalid") or (scope.startswith(("string", "variable.other")) and
                                                bad_escape(found)):
                 return None
@@ -190,12 +229,16 @@ CASES = [
     "<function>", "<a", "< <= << <- a<b <1",
     "# (broken \"", "## doc", "a#b", "; no", "x ; no", '"#;"', "()", "( )", "(\n)", "[a] {b} a|b \\a",
     "a\rb", "a\r\nb", "# c\r1", "(if a b c)", "( if a)", "(missing)", "é λ-x?",
+    "(type Shape (Circle radius) (Rect (width Float) height) (Unit) (deriving Eq Repr))",
+    "(type T\n  (A (xs (List (Pair Int)))) # )\n  ;\n  (B))\n(car x)", "(type T (A x)\n(define y 1)",
+    "`(type ,name ,@(f x) (,c (v ,t)) '(q) *more)", "(type)", "(type )", "(type (A) (B))", "(type T ())",
+    "(type T (true) (nan) (5) (*(x)) (deriving))", "(type\n  T (A \")\"))", "(type*x (y))",
 ]
 
 PIECES = [
     "(", ")", " ", " ", " ", "\n", "'", "`", ",", ",@", "*", "**", "@", '@"', '"', "\\", "\\n", "\\q", "#", ";",
     "a", "x?", "-", "+", "<", "=", ".", "_", "0", "1", "9", "0x", "0b", "e", "E", "F", "true", "false", "nil",
-    "inf", "-inf", "nan", "if", "fn", "define", "car", "missing", "é", "[", "|",
+    "inf", "-inf", "nan", "if", "fn", "define", "car", "missing", "é", "[", "|", "(type ", "(deriving ", "\n(",
 ]
 
 

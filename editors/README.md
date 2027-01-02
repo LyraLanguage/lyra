@@ -32,13 +32,16 @@ Preferences > Browse Packages, then copy the folder `editors/sublime` there as `
 
 ## What gets coloured
 
-Comments, strings, numbers, literals, quotes and spreads, text the reader would reject, the name in a definition, and built-in names at the head of a list. The files know only the built-in names: your own functions and macros stay uncoloured.
+Comments, strings, numbers, literals, quotes and spreads, text the reader would reject, the name in a definition, and built-in names at the head of a list. The files know only the built-in names: calls of your own functions, macros and constructors stay uncoloured.
+
+In a `type` form, the type's name and each constructor's are definitions, coloured like the name after `define` or `fn`, and `deriving` is a keyword. The names after `deriving`, the fields and their types stay as they are elsewhere. Only this definition of a constructor is coloured: where it is used, in a call or a pattern, nothing on the page tells it from any other function, and Lyra has no rule that one starts with a capital letter.
 
 Built-in names come in two colours. Keywords shape the program (`define`, `fn`, `if`, `let`, `match`, `and`, `or`, `quote`, `import`, ...). Everything else reads as a function, `set`, `list` and `dict` alike, whether or not the interpreter makes it a special form (`READS_AS_CALL` in `generate.py`). In the TextMate grammar they have the scope of a function's name, since JetBrains' default themes don't colour `support.function`; so a definition's name and a built-in look the same. JetBrains' themes leave operators, `'` and `*` among them, mostly plain.
 
 Where they differ from the reader:
 - An integer too large for 64 bits, and a NUL inside `@"..."`, aren't shown as errors.
 - Parentheses that don't balance, and a quote with nothing after it, aren't marked.
+- A constructor written on a different line from its `(` isn't coloured, nor is a type's name on a different line from `type`. A `(` in the first column ends a `type` form for colouring, so that one left unclosed while you type doesn't colour what follows.
 - Emacs colours `@"..."` as a string, shows a string with a bad escape as an ordinary one, colours everything after an unclosed string as string up to the next quote, and can be misled by a `'`, `` ` ``, `,` or `\` in the middle of a name.
 - Emacs doesn't colour a number or a literal written straight after `*` or `,@`.
 - Vim's indentation counts parentheses inside `#` comments, so an unbalanced one there can shift the lines after it.
@@ -51,6 +54,6 @@ python editors/generate.py                              # write the files
 python editors/compare.py build-check/Debug/lyra.exe    # the grammar against the reader
 ```
 
-`check.py`'s `editors` step runs both (`--check` for the first). `compare.py` covers the TextMate grammar only: after a change to how the Vim or Emacs file lexes, try it in that editor.
+`check.py`'s `editors` step runs both (`--check` for the first), and CI runs both too, on Linux and Windows. `compare.py` covers the TextMate grammar only: after a change to how the Vim or Emacs file lexes, try it in that editor.
 
 The indentation list is `BODY_FORMS` in `generate.py`: the doc table doesn't say which forms have a body.
