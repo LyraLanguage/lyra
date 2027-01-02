@@ -18,6 +18,16 @@ static const char *name_text(Value *symbol) {
 
 // ---- Fields ---------------------------------------------------------------------
 
+void panic_no_field(GC *gc, const char *caller, Value *record, Value *name) {
+    const Variant *variant = record->data.as_record->variant;
+    UT_string *fields = gc_alloc_string(gc);
+    for (Value *f = variant->field_names; !is_nil(f); f = list_tail(f)) {
+        utstring_printf(fields, "%s`%s`", utstring_len(fields) ? ", " : "it has ", name_text(list_head(f)));
+    }
+    lyra_panic("%s%s`%s` has no field `%s` (%s)", caller != NULL ? caller : "", caller != NULL ? ": " : "",
+               name_text(variant->name), name_text(name), utstring_len(fields) ? utstring_body(fields) : "it has no fields");
+}
+
 // The index of the field of `record` that `name` names, for the built-in
 // `caller`. Panics if there is none.
 static size_t expect_field(GC *gc, const char *caller, Value *record, Value *name) {
@@ -27,13 +37,8 @@ static size_t expect_field(GC *gc, const char *caller, Value *record, Value *nam
                    repr_of(gc, name));
     }
     size_t index;
-    if (variant_find_field(variant, name, &index)) return index;
-    UT_string *fields = gc_alloc_string(gc);
-    for (Value *f = variant->field_names; !is_nil(f); f = list_tail(f)) {
-        utstring_printf(fields, "%s`%s`", utstring_len(fields) ? ", " : "it has ", name_text(list_head(f)));
-    }
-    lyra_panic("%s: `%s` has no field `%s` (%s)", caller, name_text(variant->name), name_text(name),
-               utstring_len(fields) ? utstring_body(fields) : "it has no fields");
+    if (!variant_find_field(variant, name, &index)) panic_no_field(gc, caller, record, name);
+    return index;
 }
 
 Value *record_get(GC *gc, Value *record, Value *args) {

@@ -144,6 +144,12 @@ static bool is_delimiter(int c) {
            c == '"' || c == '#' || c == ';';
 }
 
+// Whether `c` (a peek result) ends a name: a delimiter, or the dot before a
+// field (#479). A number's dot is its own (lex_number).
+static bool ends_name(int c) {
+    return c == '.' || is_delimiter(c);
+}
+
 // The words that read as something other than a symbol (#93): the literals
 // true, false, nil, inf and -inf (parse_atom), and nan, which is a read error
 // (next_token) because Lyra has no NaN (#255).
@@ -164,8 +170,9 @@ static bool token_is(const Token *tok, const char *word) {
 // exactly these bytes, and parse_atom keeps it a symbol.
 bool reader_symbol_name_is_bare(const char *name, size_t len) {
     if (len == 0 || reader_is_reserved_word(name, len)) return false;
+    if (len == 1 && name[0] == '.') return true;
     for (size_t i = 0; i < len; i++) {
-        if (is_delimiter((unsigned char)name[i])) return false;
+        if (ends_name((unsigned char)name[i])) return false;
     }
     unsigned char c = (unsigned char)name[0];
     int next = len > 1 ? (unsigned char)name[1] : LEX_EOF;
@@ -176,15 +183,26 @@ bool reader_symbol_name_is_bare(const char *name, size_t len) {
     return true;  // `@"` can't start it: `"` is a delimiter
 }
 
-bool reader_is_spread(Value *v) {
+// Whether `v` is a list whose head is the interned symbol of these `len` bytes.
+static bool is_headed_by(Value *v, const char *name, size_t len) {
     if (v->type != TYPE_CONS || is_nil(v)) return false;
     Value *head = list_head(v);
     if (head->type != TYPE_SYMBOL) return false;
     // An uninterned key is longer than its name (symbol.h), so a key of
     // exactly these bytes is the interned symbol.
     UT_string *key = head->data.as_symbol;
-    size_t len = sizeof READER_SPREAD_HEAD - 1;
-    return utstring_len(key) == len && memcmp(utstring_body(key), READER_SPREAD_HEAD, len) == 0;
+    return utstring_len(key) == len && memcmp(utstring_body(key), name, len) == 0;
+}
+
+bool reader_is_spread(Value *v) {
+    return is_headed_by(v, READER_SPREAD_HEAD, sizeof READER_SPREAD_HEAD - 1);
+}
+
+bool reader_is_field_read(Value *v) {
+    if (!is_headed_by(v, READER_FIELD_HEAD, sizeof READER_FIELD_HEAD - 1)) return false;
+    Value *last = v;
+    while (!is_nil(list_tail(last))) last = list_tail(last);
+    return last != v && list_head(last)->type == TYPE_SYMBOL;
 }
 
 // Whether the token starting at the lexer's position begins with a prefix
@@ -445,22 +463,109 @@ static Token lex_number(Lexer* lex) {
     return make_token(TOKEN_NUMBER, buffer, start_line, start_col);
 }
 
-// Lex a symbol/identifier
-static Token lex_symbol(Lexer* lex) {
+// Lex the bytes up to the next one that `ends`, as a symbol token.
+static Token lex_until(Lexer *lex, bool (*ends)(int c)) {
     size_t start_line = lex->line;
     size_t start_col = lex->column;
 
     UT_string *buffer;
     utstring_new(buffer);
-
-    // Symbols can contain letters, digits, and special chars like +, -, *, /, etc.
-    // A NUL ends the symbol, so that next_token reports it: symbol names never
-    // contain NUL (see symbol.h), `#` or `;` (is_delimiter).
-    while (!is_delimiter(peek(lex))) {
+    while (!ends(peek(lex))) {
         advance_into(lex, buffer);
     }
 
     return make_token(TOKEN_SYMBOL, buffer, start_line, start_col);
+}
+
+// Lex a symbol/identifier. Symbols can contain letters, digits, and special
+// chars like +, -, *, /, etc. A NUL ends the symbol, so that next_token reports
+// it: symbol names never contain NUL (see symbol.h), `#` or `;` (is_delimiter).
+static Token lex_symbol(Lexer* lex) {
+    return lex_until(lex, ends_name);
+}
+
+// The whole of a token that is an error anyway, dots included.
+static Token lex_to_delimiter(Lexer *lex) {
+    return lex_until(lex, is_delimiter);
+}
+
+// How many of the `len` bytes at `text` a diagnostic quotes: all, or so many that
+// "..." still fits in EXCERPT_MAX, without cutting a UTF-8 sequence in half.
+static int excerpt_length(const char *text, size_t len) {
+    if (len <= EXCERPT_MAX) return (int)len;
+    int shown = EXCERPT_MAX - 3;
+    while (shown > 1 && ((unsigned char)text[shown] & 0xC0) == 0x80) shown--;
+    return shown;
+}
+
+// Report a number without a digit before its dot, `.5` or `-.5` (#479).
+static Token bare_fraction_error(Lexer *lex) {
+    Token tok = lex_to_delimiter(lex);
+    const char *text = utstring_body(tok.value);
+    char excerpt[NUMBER_ECHO_SIZE];
+    token_excerpt(text, excerpt);
+    syntax_error(lex, "malformed-number", tok.line, tok.column, utstring_len(tok.value),
+                 "malformed number literal `%s`", excerpt);
+    // What was meant, unless the rest is wrong too
+    const char *fraction = strchr(text, '.');
+    UT_string meant;
+    utstring_init(&meant);
+    utstring_printf(&meant, "%s0%s", text[0] == '-' ? "-" : "", fraction);
+    char reason[256];
+    if (number_shape_error(utstring_body(&meant), reason, sizeof reason) == NULL) {
+        token_excerpt(utstring_body(&meant), excerpt);
+        error_hint(lex, "a number has a digit before its dot: write `%s`", excerpt);
+    } else {
+        error_hint(lex, "%s", NUMBER_SHAPE_HINT);
+    }
+    utstring_done(&meant);
+    free_token(&tok);
+    return make_token(TOKEN_ERROR, NULL, tok.line, tok.column);
+}
+
+#define FIELD_HINT "a dot joins a value and the name of its field, as in `point.x`"
+
+// Lex `.name`, a dot directly followed by the name of a field (#479). The name
+// is the token's text, one column after the token's position. The lexer is at
+// the dot.
+static Token lex_field(Lexer *lex) {
+    size_t line = lex->line;
+    size_t col = lex->column;
+    advance(lex);
+    int c = peek(lex);
+    if (is_delimiter(c)) {
+        syntax_error(lex, "misplaced-dot", line, col, 1, "`.` expects the name of a field right after it");
+        error_hint(lex, FIELD_HINT);
+        return make_token(TOKEN_ERROR, NULL, line, col);
+    }
+    if (c == '.') {
+        while (peek(lex) == '.') advance(lex);
+        syntax_error(lex, "misplaced-dot", line, col, lex->column - col, "two dots in a row aren't allowed");
+        error_hint(lex, FIELD_HINT);
+        return make_token(TOKEN_ERROR, NULL, line, col);
+    }
+    Token tok = lex_symbol(lex);
+    const char *name = utstring_body(tok.value);
+    size_t len = utstring_len(tok.value);
+    if (name[0] == '@' && len == 1 && peek(lex) == '"') {
+        syntax_error(lex, "field-name", line, col + 1, 2, "a field name after a dot can't be written as `@\"...\"`");
+        error_hint(lex, "`a.b` is short for `(. a b)`, so write `(. a @\"...\")`");
+    } else if (ascii_is_digit(c)) {
+        syntax_error(lex, "field-name", line, col + 1, len, "a field name can't start with a digit");
+    } else if (reader_is_reserved_word(name, len)) {
+        syntax_error(lex, "field-name", line, col + 1, len, "`%s` is reserved, so it can't be a field name", name);
+    } else if (!reader_symbol_name_is_bare(name, len)) {
+        int shown = excerpt_length(name, len);
+        syntax_error(lex, "field-name", line, col + 1, len, "`%.*s%s` can't be a field name after a dot", shown, name,
+                     shown < (int)len ? "..." : "");
+        error_hint(lex, "`a.b` is short for `(. a b)`, where the name can be written in any way");
+    } else {
+        tok.type = TOKEN_FIELD;
+        tok.column = col;
+        return tok;
+    }
+    free_token(&tok);
+    return make_token(TOKEN_ERROR, NULL, line, col);
 }
 
 // Get next token
@@ -513,14 +618,9 @@ static Token next_token(Lexer* lex) {
         // a value that has no source form, `<function>` or `<unique G__0 3>`,
         // so pasting one back in is an error, never a symbol. `<`, `<=`,
         // `<<` and `<-` are unaffected.
-        Token tok = lex_symbol(lex);
+        Token tok = lex_to_delimiter(lex);
         const char *text = utstring_body(tok.value);
-        int shown = (int)utstring_len(tok.value);
-        if (shown > EXCERPT_MAX) {
-            shown = EXCERPT_MAX - 3;
-            // Don't cut a UTF-8 sequence in half
-            while (shown > 1 && ((unsigned char)text[shown] & 0xC0) == 0x80) shown--;
-        }
+        int shown = excerpt_length(text, utstring_len(tok.value));
         syntax_error(lex, "printed-value", line, col, utstring_len(tok.value),
                      "`%.*s%s` is a printed value that can't be read back", shown, text, shown < (int)utstring_len(tok.value) ? "..." : "");
         error_hint(lex, "functions, macros, unique symbols and other values with no source form print as "
@@ -532,6 +632,20 @@ static Token next_token(Lexer* lex) {
     // Number: starts with digit or negative sign followed by digit
     if (ascii_is_digit(c) || (c == '-' && is_digit_at(lex, 1))) {
         return lex_number(lex);
+    }
+
+    if (is_digit_at(lex, c == '-' || c == '+' ? 2 : 1) && peek_at(lex, c == '-' || c == '+' ? 1 : 0) == '.') {
+        return bare_fraction_error(lex);
+    }
+
+    if (c == '.') {
+        // A dot and more of the token is a field, `.x`. Alone, it is the symbol
+        // `.`, the name of the form that reads one: `(. point x)`
+        if (!is_delimiter(peek_at(lex, 1))) return lex_field(lex);
+        UT_string *dot;
+        utstring_new(dot);
+        advance_into(lex, dot);
+        return make_token(TOKEN_SYMBOL, dot, line, col);
     }
 
     if (c == '\'') {
@@ -593,16 +707,11 @@ static Token next_token(Lexer* lex) {
         // named-argument forwarding perhaps (#73), so it is an error rather
         // than a spread of a spread.
         if (peek_at(lex, 1) == '*') {
-            Token tok = lex_symbol(lex);
+            Token tok = lex_to_delimiter(lex);
             const char *text = utstring_body(tok.value);
             size_t len = utstring_len(tok.value);
             const char *name = len > 2 ? text + 2 : "rest";
-            int shown = (int)strlen(name);
-            if (shown > EXCERPT_MAX) {
-                shown = EXCERPT_MAX - 3;
-                // Don't cut a UTF-8 sequence in half
-                while (shown > 1 && ((unsigned char)name[shown] & 0xC0) == 0x80) shown--;
-            }
+            int shown = excerpt_length(name, strlen(name));
             syntax_error(lex, "reserved-star", line, col, len, "`**` is reserved");
             error_hint(lex, "write a rest parameter or a spread with one star, as `*%.*s%s`",
                        shown, name, shown < (int)strlen(name) ? "..." : "");
@@ -856,6 +965,71 @@ static Value *wrap_form(GC *gc, Lexer *lex, char *head, Value *expr, size_t line
     return result;
 }
 
+// Read the fields directly after a form, `.b.c`: the list (. value b c). Without
+// a `value` (NULL), one field, `.b`, which is (. b). The list and its `.` are at
+// the first dot, and every name at itself, so an error about a field underlines
+// just that, and one about `value` only `value`. The lexer is at the dot, past
+// `field`, the first field, if that has been read.
+static Value *parse_fields(GC *gc, Lexer *lex, Value *value, Token *field) {
+    Token tok = field != NULL ? *field : lex_field(lex);
+    size_t line = tok.line, column = tok.column;
+    Value *result = NULL;
+    Value *end = NULL;
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, value);
+    GC_ROOT(gc, result);  // keeps `end` alive
+    Value *dot = symbol_from_char(gc, READER_FIELD_HEAD);
+    stamp(lex, dot, line, column);
+    result = end = gc_alloc_cons_value(gc, dot, NIL);
+    stamp(lex, result, line, column);
+    if (value != NULL) {
+        Value *cell = gc_alloc_cons_value(gc, value, NIL);
+        SrcLoc loc = srcpos_of(value);
+        if (loc.pos != 0) srcpos_set(cell, loc);
+        end->data.as_cons->cdr = cell;
+        end = cell;
+    }
+    for (;;) {
+        if (tok.type == TOKEN_ERROR) break;
+        UT_string *name = gc_alloc_string(gc);
+        utstring_concat(name, tok.value);
+        free_token(&tok);
+        Value *symbol = make_symbol(gc, name);
+        stamp(lex, symbol, tok.line, tok.column + 1);
+        Value *cell = gc_alloc_cons_value(gc, symbol, NIL);
+        stamp(lex, cell, tok.line, tok.column + 1);
+        end->data.as_cons->cdr = cell;
+        end = cell;
+        if (peek(lex) != '.') break;
+        if (value == NULL) {
+            // (. a b) would be `a.b`
+            size_t dot_line = lex->line, dot_column = lex->column;
+            Token rest = lex_to_delimiter(lex);
+            syntax_error(lex, "nested-field-function", dot_line, dot_column, utstring_len(rest.value),
+                         "a function that reads a field, such as `.x`, reads only one");
+            error_hint(lex, "for a field of a field, write `(lambda (value) value.x.y)`");
+            free_token(&rest);
+            tok = make_token(TOKEN_ERROR, NULL, dot_line, dot_column);
+            break;
+        }
+        tok = lex_field(lex);
+    }
+    gc_root_restore(gc, roots);
+    return tok.type == TOKEN_ERROR ? NULL : result;
+}
+
+// `value`, just read from `current`, with the fields directly after it.
+static Value *with_fields(GC *gc, Lexer *lex, Value *value, const Token *current) {
+    if (value == NULL || peek(lex) != '.') return value;
+    const char *literal = current->type == TOKEN_SYMBOL ? value_literal_name(value) : NULL;
+    if (literal != NULL) {
+        syntax_error(lex, "literal-field", current->line, current->column, strlen(literal),
+                     "`%s` is a literal and has no fields", literal);
+        return NULL;
+    }
+    return parse_fields(gc, lex, value, NULL);
+}
+
 static Value* parse_expr_level(GC *gc, Lexer *lex, Token *current);
 
 // Parse a single expression, counting the nesting level for the diagnostic
@@ -884,7 +1058,10 @@ static Value* parse_expr_level(GC *gc, Lexer *lex, Token *current) {
 
     if (current->type == TOKEN_LPAREN) {
         free_token(current);
-        return parse_list(gc, lex, current->line, current->column);
+        return with_fields(gc, lex, parse_list(gc, lex, current->line, current->column), current);
+    }
+    if (current->type == TOKEN_FIELD) {
+        return parse_fields(gc, lex, NULL, current);
     }
 
     char *wrapper = NULL;
@@ -920,7 +1097,7 @@ static Value* parse_expr_level(GC *gc, Lexer *lex, Token *current) {
         return wrap_form(gc, lex, wrapper, expr, current->line, current->column);
     }
 
-    Value* val = parse_atom(gc, lex, current);
+    Value* val = with_fields(gc, lex, parse_atom(gc, lex, current), current);
     free_token(current);
     return val;
 }
@@ -1007,6 +1184,11 @@ static bool pass_token(Lexer *lex, int *opens, bool *prefix) {
         advance(lex);
         return true;
     }
+    if (c == '.') {
+        advance(lex);
+        while (!ends_name(peek(lex))) advance(lex);
+        return true;
+    }
     if (c == '\'' || c == '`' || c == ',') {
         *prefix = true;
         advance(lex);
@@ -1023,7 +1205,8 @@ static bool pass_token(Lexer *lex, int *opens, bool *prefix) {
         c = '"';
     }
     if (c != '"') {
-        while (!is_delimiter(peek(lex))) advance(lex);
+        bool number = ascii_is_digit(c) || (c == '-' && is_digit_at(lex, 1));
+        while (number ? !is_delimiter(peek(lex)) : !ends_name(peek(lex))) advance(lex);
         return true;
     }
     advance(lex);
@@ -1044,6 +1227,9 @@ bool reader_form_span(const char *text, size_t length, size_t start, size_t line
     lex.column = column;
     size_t depth = 0;
     if (start >= length || ascii_is_space(peek(&lex)) || peek(&lex) == '#' || peek(&lex) == ')') return false;
+    // The fields after it are part of a field read, which starts at its first
+    // dot (parse_fields), and of what is after a prefix: `'a.b` quotes them all
+    bool has_fields = peek(&lex) == '.';
     for (;;) {
         skip_whitespace(&lex);
         if (peek(&lex) == LEX_EOF) return false;
@@ -1054,7 +1240,8 @@ bool reader_form_span(const char *text, size_t length, size_t start, size_t line
         if (on_first_line) span->first_line_size = lex.pos - start;
         if (opens < 0 && depth == 0) return false;
         depth = opens > 0 ? depth + 1 : opens < 0 ? depth - 1 : depth;
-        if (depth == 0 && !prefix) break;
+        if (depth == 0 && prefix) has_fields = true;
+        if (depth == 0 && !prefix && !(has_fields && peek(&lex) == '.')) break;
     }
     span->end_line = lex.line;
     span->end_column = lex.column;

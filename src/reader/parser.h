@@ -20,6 +20,7 @@ typedef enum TokenType {
     TOKEN_UNQUOTE_COMMA,             // ,
     TOKEN_UNQUOTE_SPLICING_COMMA_AT, // ,@
     TOKEN_SPREAD,                    // * at the start of a token, before more of it (#295)
+    TOKEN_FIELD,                     // .name, a dot directly before the name of a field (#479)
     TOKEN_EOF,
     TOKEN_ERROR
 } TokenType;
@@ -153,3 +154,12 @@ bool reader_symbol_name_is_bare(const char *name, size_t len);
 // Whether `v` is a spread form: a list headed by the interned symbol
 // `%spread`. Cheap (no strlen), since every call argument is checked.
 bool reader_is_spread(Value *v);
+
+// A field read (#479): the reader reads `a.b.c` as `(. a b c)`, and `.b` as
+// `(. b)`, a function that reads field `b`. Alone, `.` is a symbol, the name of
+// that special form.
+#define READER_FIELD_HEAD "."
+
+// Whether `v` is a field read: a list headed by the interned symbol `.` that ends
+// in a name. `(. 1)` isn't one, but a list whose first element is the symbol.
+bool reader_is_field_read(Value *v);

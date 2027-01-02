@@ -88,7 +88,7 @@
 		</dict>
 		<dict>
 			<key>match</key>
-			<string>(?&lt;=\()(define|define-macro|fn)[ \t]+((?!\*(?:[^ \t\n\x0B\f\r()"#;]|[("])|nan(?=[ \t\n\x0B\f\r()"#;]|$)|@"|[',`])[^ \t\n\x0B\f\r()"#;]+)</string>
+			<string>(?&lt;=\()(define|define-macro|fn)[ \t]+((?!\*(?:[^ \t\n\x0B\f\r()"#;]|[("])|nan(?=[ \t\n\x0B\f\r()"#;]|$)|@"|[',`])[^ \t\n\x0B\f\r()"#;.]+(?=[ \t\n\x0B\f\r()"#;]|$))</string>
 			<key>captures</key>
 			<dict>
 				<key>1</key>
@@ -132,13 +132,13 @@
 			<key>name</key>
 			<string>invalid.illegal.reserved.lyra</string>
 			<key>match</key>
-			<string>\*(?=[("])|\*\*[^ \t\n\x0B\f\r()"#;]*|nan(?=[ \t\n\x0B\f\r()"#;]|$)</string>
+			<string>\*(?=[("])|\*\*[^ \t\n\x0B\f\r()"#;]*|nan(?:\.|(?=[ \t\n\x0B\f\r()"#;]|$))</string>
 		</dict>
 		<dict>
 			<key>name</key>
 			<string>keyword.control.lyra</string>
 			<key>match</key>
-			<string>(?&lt;=\()(?:unquote-splicing|define-macro|quasiquote|unquote|define|export|import|lambda|begin|match|quote|type|and|let|fn|if|or)(?=[ \t\n\x0B\f\r()"#;]|$)</string>
+			<string>(?&lt;=\()(?:unquote-splicing|define-macro|quasiquote|unquote|define|export|import|lambda|begin|match|quote|type|and|let|fn|if|or|\.)(?=[ \t\n\x0B\f\r()"#;]|$)</string>
 		</dict>
 		<dict>
 			<key>name</key>
@@ -173,7 +173,7 @@
 					<key>name</key>
 					<string>invalid.illegal.number.lyra</string>
 					<key>match</key>
-					<string>-?[0-9][^ \t\n\x0B\f\r()"#;]*</string>
+					<string>-?[0-9][^ \t\n\x0B\f\r()"#;]*|[-+]?\.[0-9][^ \t\n\x0B\f\r()"#;]*</string>
 				</dict>
 				<dict>
 					<key>name</key>
@@ -195,9 +195,80 @@
 				</dict>
 				<dict>
 					<key>name</key>
+					<string>invalid.illegal.field.lyra</string>
+					<key>match</key>
+					<string>(?:false|-inf|true|inf|nil)\.[^ \t\n\x0B\f\r()"#;]*</string>
+				</dict>
+				<dict>
+					<key>match</key>
+					<string>([^ \t\n\x0B\f\r()"#;.]+)((?:\.(?!-?[0-9]|&lt;[A-Za-z]|[,'`]|\*[^ \t\n\x0B\f\r()"#;.]|@"|(?:false|-inf|true|inf|nil|nan)(?:\.|(?=[ \t\n\x0B\f\r()"#;]|$)))[^ \t\n\x0B\f\r()"#;.]+)+)(?=[ \t\n\x0B\f\r()"#;]|$)</string>
+					<key>captures</key>
+					<dict>
+						<key>1</key>
+						<dict>
+							<key>name</key>
+							<string>meta.symbol.lyra</string>
+						</dict>
+						<key>2</key>
+						<dict>
+							<key>name</key>
+							<string>entity.other.attribute-name.lyra</string>
+							<key>patterns</key>
+							<array>
+								<dict>
+									<key>name</key>
+									<string>entity.other.attribute-name.field.lyra</string>
+									<key>match</key>
+									<string>\.[^ \t\n\x0B\f\r()"#;.]+</string>
+								</dict>
+							</array>
+						</dict>
+					</dict>
+				</dict>
+				<dict>
+					<key>match</key>
+					<string>(?&lt;=[)"])((?:\.(?!-?[0-9]|&lt;[A-Za-z]|[,'`]|\*[^ \t\n\x0B\f\r()"#;.]|@"|(?:false|-inf|true|inf|nil|nan)(?:\.|(?=[ \t\n\x0B\f\r()"#;]|$)))[^ \t\n\x0B\f\r()"#;.]+)+)(?=[ \t\n\x0B\f\r()"#;]|$)</string>
+					<key>captures</key>
+					<dict>
+						<key>1</key>
+						<dict>
+							<key>name</key>
+							<string>entity.other.attribute-name.lyra</string>
+							<key>patterns</key>
+							<array>
+								<dict>
+									<key>name</key>
+									<string>entity.other.attribute-name.field.lyra</string>
+									<key>match</key>
+									<string>\.[^ \t\n\x0B\f\r()"#;.]+</string>
+								</dict>
+							</array>
+						</dict>
+					</dict>
+				</dict>
+				<dict>
+					<key>name</key>
+					<string>invalid.illegal.field.lyra</string>
+					<key>match</key>
+					<string>[^ \t\n\x0B\f\r()"#;.]+\.[^ \t\n\x0B\f\r()"#;]*|(?&lt;=[)"])\.[^ \t\n\x0B\f\r()"#;]*</string>
+				</dict>
+				<dict>
+					<key>name</key>
+					<string>entity.other.attribute-name.function.lyra</string>
+					<key>match</key>
+					<string>\.(?!-?[0-9]|&lt;[A-Za-z]|[,'`]|\*[^ \t\n\x0B\f\r()"#;.]|@"|(?:false|-inf|true|inf|nil|nan)(?:\.|(?=[ \t\n\x0B\f\r()"#;]|$)))[^ \t\n\x0B\f\r()"#;.]+(?=[ \t\n\x0B\f\r()"#;]|$)</string>
+				</dict>
+				<dict>
+					<key>name</key>
+					<string>invalid.illegal.field.lyra</string>
+					<key>match</key>
+					<string>\.[^ \t\n\x0B\f\r()"#;]+</string>
+				</dict>
+				<dict>
+					<key>name</key>
 					<string>meta.symbol.lyra</string>
 					<key>match</key>
-					<string>[^ \t\n\x0B\f\r()"#;]+</string>
+					<string>\.|[^ \t\n\x0B\f\r()"#;.]+</string>
 				</dict>
 			</array>
 		</dict>

@@ -38,7 +38,8 @@ typedef enum CallableType{
     INTRINSIC_MACRO,
     DERIVED_FUNCTION,
     DERIVED_MACRO,
-    CONSTRUCTOR  // a function: makes a value of a user-defined type (types/record.h)
+    CONSTRUCTOR, // a function: makes a value of a user-defined type (types/record.h)
+    FIELD_READER // a function: reads a field of one, as `.x` does (builtins/intrinsics_field.h)
 } CallableType;
 
 // Object types for GC (so we know how to trace and free them properly)
@@ -217,6 +218,7 @@ struct Callable {
         Intrinsic as_intrinsic;
         Derived as_derived;
         Variant *as_constructor;  // whose values it makes
+        Value *as_field;  // the name of the field it reads, a symbol
     } data;
 };
 

@@ -99,7 +99,7 @@ A field is a name or a pair `(name Type)`, and the two can be mixed: `(Circle (r
 
 [`match`](#match) takes values apart, with patterns that look like the calls: `(match s ((Circle r) r) ((Rect w h) w))`.
 
-Values can't be changed, and have only the fields declared. `(get p 'x)` reads a field and `(assoc p 'x 10)` gives a copy with another value in it; both panic if the value's constructor has no such field. A type with one field is still a type of its own: a `(Money 3)` is never equal to `3`, and never prints as `3`.
+Values can't be changed, and have only the fields declared. `p.x` (see [`.`](#dot)) reads a field and `(assoc p 'x 10)` gives a copy with another value in it; both panic if the value's constructor has no such field. A type with one field is still a type of its own: a `(Money 3)` is never equal to `3`, and never prints as `3`.
 
 The last clause may be `(deriving ...)`, which asks for any of these:
 
@@ -113,6 +113,29 @@ Each applies to the fields too: [`=`](comparison.md#eq) on a type that derives `
 A `type` form must stand at the top level of a file, the REPL or `-c` code, or in a [`begin`](#begin) there; anywhere else it is an error when that code is expanded. It is a definition, so a module may contain it, and its constructors are names like any other: a file defines each once, can use it in a function above the `type` form, and exports it to be imported. A module that doesn't export a constructor keeps to itself how its values are made. The type's own name is not a variable, so it isn't exported and may be the same as a constructor's or a function's, but a file can't define two types of one name. A malformed `type` form stops the file before any of it runs.
 
 A type is identified by its file and its name. Defining a type again at the REPL makes a new type: values of the old one are not equal to its values, and a [`match`](#match) in a function defined before still means the old one. Returns [`nil`](lists.md#nil).
+
+<a id="dot"></a>
+
+## `.`
+
+*special form*
+
+```lisp
+(. value field *fields)
+(. field)
+```
+
+Read a field of a value of a type made with [`type`](#type): `p.x` is `(. p x)`.
+
+After `(type Point (Point x y))` and `(define p (Point 1 2))`, `p.x` is `1`. `a.b.c` is `(. a b c)`: field `b` of `a`, then field `c` of that. A dot can also come right after a list or a string, as in `(f x).y`. It panics if the value has no such field or isn't of a type made with [`type`](#type): to read a key of a dict, use [`get`](dicts.md#get).
+
+`.x`, without a value before the dot, is `(. x)`: a function that reads field `x`. With `points` a list of points, `(map .x points)` is the list of their `x`s. It reads one field, so `.x.y` is a syntax error.
+
+The field is a name, not an expression: it isn't evaluated. It goes right after the dot, without a space. What is not a field is a syntax error: `a.`, `a..b`, `x.1` and `.5` (write `0.5`). So no name can have a dot in it, and defining one, as in `(define a.b 1)`, panics. `(symbol "a.b")` still makes such a symbol, written `@"a.b"`.
+
+A `'` or `,` before `a.b` is for all of it: `'a.b` is the list `(. a b)`. In a macro's template, `,p.x` therefore reads a field while the macro is expanded. To read it when the code runs, write `(. ,p x)`.
+
+A call can't start with a field read yet, as in `(p.x 1)`. To call a function that is in a field, write `((.x p) 1)`.
 
 <a id="let"></a>
 

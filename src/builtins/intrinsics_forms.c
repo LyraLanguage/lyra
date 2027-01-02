@@ -4,6 +4,7 @@
 
 #include "builtins/intrinsics.h"
 #include "builtins/intrinsics_args.h"
+#include "builtins/intrinsics_field.h"
 #include "builtins/module.h"
 #include "eval/eval.h"
 #include "eval/closure.h"
@@ -278,20 +279,22 @@ void check_let_args(GC *gc, Value *args) {
         lyra_panic("let expects a list of bindings, but got 0 arguments");
     }
     Value *bindings = list_head(args);
-    if (bindings->type != TYPE_CONS || reader_is_spread(bindings)) {
+    if (bindings->type != TYPE_CONS || reader_is_spread(bindings) || reader_is_field_read(bindings)) {
         panic_let_expects(gc, "a list of bindings", bindings);
     }
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, args);
     for (Value *b = bindings; !is_nil(b); b = list_tail(b)) {
         Value *binding = list_head(b);
-        if (binding->type != TYPE_CONS || reader_is_spread(binding) || list_length(binding) != 2) {
+        if (binding->type != TYPE_CONS || reader_is_spread(binding) || reader_is_field_read(binding) ||
+            list_length(binding) != 2) {
             panic_let_expects(gc, "each binding to be `(name value)`", binding);
         }
         SrcLoc saved = srcpos_current;
         note_position(binding);
         Value *name = list_head(binding);
         reject_literal_binding(name);
+        reject_field_binding(name);
         reject_spread_name(gc, "let", name);
         if (name->type == TYPE_CONS) {
             // A destructuring pattern, as in a parameter list
@@ -408,6 +411,7 @@ static void reject_throwaway_name(const char *form, const char *verb, Value *nam
 Value *check_define_args(GC *gc, Value *args) {
     // (define name value)
     expect_arity("define", args, 2);
+    reject_field_binding(list_head(args));
     reject_literal_binding(list_head(args));
     reject_special_form_binding(list_head(args));
     reject_spread_name(gc, "define", list_head(args));
@@ -428,6 +432,7 @@ Value *check_define_args(GC *gc, Value *args) {
 
 Value *check_define_macro_args(GC *gc, Value *args) {
     expect_arity("define-macro", args, 2);
+    reject_field_binding(list_head(args));
     reject_literal_binding(list_head(args));
     reject_special_form_binding(list_head(args));
     reject_spread_name(gc, "define-macro", list_head(args));
@@ -968,7 +973,7 @@ Value *intrinsic_dict(GC *gc, Closure *closure, Value *args) {
             lyra_panic("dict expects `(key value)` pairs, but got `*%s`",
                        repr_of(gc, spread_operand(pair)));
         }
-        if (pair->type != TYPE_CONS || list_length(pair) != 2) {
+        if (pair->type != TYPE_CONS || reader_is_field_read(pair) || list_length(pair) != 2) {
             lyra_panic("dict expects `(key value)` pairs, but got %s", repr_of(gc, pair));
         }
         key = eval_checked(gc, closure, "dict", list_index(pair, 0));

@@ -1,6 +1,7 @@
 #include "builtins/prelude.h"
 #include "eval/closure.h"
 #include "builtins/intrinsics.h"
+#include "builtins/intrinsics_field.h"
 #include "builtins/intrinsics_type.h"
 #include "types/boolean.h"
 #include "types/list.h"
@@ -79,6 +80,7 @@ void prelude(GC *gc, Closure *closure) {
     define_intrinsic_macro(gc, closure, "define", &intrinsic_define);
     define_intrinsic_macro(gc, closure, "define-macro", &intrinsic_define_macro);
     define_intrinsic_macro(gc, closure, "type", &intrinsic_type);  // user-defined types (#409)
+    define_intrinsic_macro(gc, closure, ".", &intrinsic_field);  // reads a field: `p.x` is (. p x)
     define_intrinsic_macro(gc, closure, "begin", &intrinsic_begin);
     define_intrinsic_macro(gc, closure, "import", &intrinsic_import);  // modules (#122)
     define_intrinsic_macro(gc, closure, "export", &intrinsic_export);

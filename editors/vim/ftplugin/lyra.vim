@@ -3,7 +3,7 @@ if exists("b:did_ftplugin") | finish | endif
 let b:did_ftplugin = 1
 setlocal lisp autoindent expandtab
 setlocal commentstring=#\ %s comments=:##,:#
-setlocal iskeyword=33,36-38,42-43,45-58,60-90,92,94,95,97-126,128-255
+setlocal iskeyword=33,36-38,42-43,45,47-58,60-90,92,94,95,97-126,128-255
 " lispwords: a later line of these forms is indented two columns
 setlocal lispwords=begin,define,define-macro,fn,lambda,let,match,type
 let b:undo_ftplugin = "setlocal lisp< autoindent< expandtab< commentstring< comments< iskeyword< lispwords<"

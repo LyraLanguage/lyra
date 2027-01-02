@@ -32,7 +32,7 @@ Preferences > Browse Packages, then copy the folder `editors/sublime` there as `
 
 ## What gets coloured
 
-Comments, strings, numbers, literals, quotes and spreads, text the reader would reject, the name in a definition, and built-in names at the head of a list. The files know only the built-in names: your own functions and macros stay uncoloured.
+Comments, strings, numbers, literals, quotes and spreads, the fields in `a.b` and `.b`, text the reader would reject, the name in a definition, and built-in names at the head of a list. The files know only the built-in names: your own functions and macros stay uncoloured.
 
 Built-in names come in two colours. Keywords shape the program (`define`, `fn`, `if`, `let`, `match`, `and`, `or`, `quote`, `import`, ...). Everything else reads as a function, `set`, `list` and `dict` alike, whether or not the interpreter makes it a special form (`READS_AS_CALL` in `generate.py`). In the TextMate grammar they have the scope of a function's name, since JetBrains' default themes don't colour `support.function`; so a definition's name and a built-in look the same. JetBrains' themes leave operators, `'` and `*` among them, mostly plain.
 
@@ -41,6 +41,7 @@ Where they differ from the reader:
 - Parentheses that don't balance, and a quote with nothing after it, aren't marked.
 - Emacs colours `@"..."` as a string, shows a string with a bad escape as an ordinary one, colours everything after an unclosed string as string up to the next quote, and can be misled by a `'`, `` ` ``, `,` or `\` in the middle of a name.
 - Emacs doesn't colour a number or a literal written straight after `*` or `,@`.
+- Emacs marks only some misplaced dots (`a.`, `a..b`, `.5`), not the other fields the reader refuses, such as `a.1` or `.a.b`.
 - Vim's indentation counts parentheses inside `#` comments, so an unbalanced one there can shift the lines after it.
 - In Vim and Emacs, a lone CR inside a file with other line endings doesn't end a comment.
 

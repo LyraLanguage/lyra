@@ -6,6 +6,7 @@
 #include "eval/closure.h"
 #include "eval/match_check.h"
 #include "builtins/intrinsics.h"
+#include "builtins/intrinsics_field.h"
 #include "builtins/intrinsics_type.h"
 #include "builtins/module.h"
 #include "panic/panic.h"
@@ -537,6 +538,7 @@ static void add_binder(GC *gc, Value *name, Value **names) {
         if (list_length(name) != 2) return;  // malformed: reported when it is evaluated
         name = list_index(name, 1);
     }
+    reject_field_binding(name);
     if (name->type != TYPE_SYMBOL) return;
     reject_special_form_binding(name);
     *names = gc_alloc_cons_value(gc, name, *names);
@@ -547,6 +549,7 @@ static void add_binder(GC *gc, Value *name, Value **names) {
 // `lambda`'s to report when it is evaluated.
 static void add_param_names(GC *gc, Value *params, Value **names) {
     stack_guard_check();
+    reject_field_binding(params);  // `(lambda (a.b) ...)`: not a list pattern
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, params);
     for (; params->type == TYPE_CONS && !is_nil(params); params = list_tail(params)) {
@@ -652,6 +655,7 @@ static Value *walk_pattern(GC *gc, Closure *closure, Scan *scope, Value *pattern
     stack_guard_check();
     if (pattern->type == TYPE_SYMBOL) reject_constructor_binding(gc, closure, scope, pattern);
     if (pattern->type != TYPE_CONS || is_nil(pattern)) return pattern;
+    reject_field_binding(pattern);
     Value *head = list_head(pattern);
     if (symbol_is(head, "unquote")) {
         return list_length(pattern) == 2 ? walk_from(gc, closure, scope, pattern, list_tail(pattern)) : pattern;
@@ -731,6 +735,7 @@ typedef enum SyntaxKind {
     SYNTAX_LAMBDA,       // (lambda params body...): a body, in a scope with the parameters
     SYNTAX_LET,          // (let ((name value) ...) body...): the values, then a body in a scope with the names
     SYNTAX_MATCH,        // (match expr (pattern body...) ...): value patterns, then each clause's body
+    SYNTAX_FIELD,        // (. value field ...): the value; (. field): nothing
     SYNTAX_DICT,         // (dict (key value) ...): both halves of each pair
     SYNTAX_DEFINE,       // not at a body's or file's top level: left alone, it panics when it runs
     SYNTAX_DEFINE_MACRO, // not at a top level: an error now (Q2)
@@ -751,6 +756,7 @@ static const struct {
     SPECIAL_FORM("let", intrinsic_let, SYNTAX_LET),
     SPECIAL_FORM("match", intrinsic_match, SYNTAX_MATCH),
     SPECIAL_FORM("dict", intrinsic_dict, SYNTAX_DICT),
+    SPECIAL_FORM(READER_FIELD_HEAD, intrinsic_field, SYNTAX_FIELD),
     SPECIAL_FORM("define", intrinsic_define, SYNTAX_DEFINE),
     SPECIAL_FORM("define-macro", intrinsic_define_macro, SYNTAX_DEFINE_MACRO),
     SPECIAL_FORM("type", intrinsic_type, SYNTAX_TYPE),
@@ -790,8 +796,8 @@ bool is_special_form_name(Value *symbol) {
     // Compared by key, length included, so an uninterned symbol that prints
     // as `if` is an ordinary name
     UT_string *key = symbol->data.as_symbol;
-    if (utstring_len(key) < 2) return false;  // none is that short: this runs for every name bound
     char first = utstring_body(key)[0];
+    if (utstring_len(key) < 2) return first == '.';  // the only one that short: this runs for every name bound
     for (size_t i = 0; i < sizeof known_syntax / sizeof known_syntax[0]; i++) {
         if (known_syntax[i].name[0] == first && known_syntax[i].len == utstring_len(key) &&
             memcmp(known_syntax[i].name, utstring_body(key), known_syntax[i].len) == 0) {
@@ -910,6 +916,10 @@ LYRA_NOINLINE static Value *walk_let(GC *gc, Closure *closure, Scan *scope, Valu
 // pattern names a constructor.
 LYRA_NOINLINE static Value *walk_clause(GC *gc, Closure *closure, Scan *scope, Value *clause, bool *has_constructor) {
     if (clause->type != TYPE_CONS || is_nil(clause)) return clause;
+    if (reader_is_field_read(clause)) {
+        if (clause->pos != 0) srcpos_current = srcpos_of(clause);
+        lyra_panic("match expects each clause to be `(pattern body ...)`, but got %s", repr_of(gc, clause));
+    }
     Value *names = NIL;
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, clause);
@@ -977,6 +987,7 @@ LYRA_NOINLINE static Value *walk_dict(GC *gc, Closure *closure, Scan *scope, Val
     rebuild_root(gc, &rb);
     for (Value *c = args; c->type == TYPE_CONS && !is_nil(c); c = list_tail(c)) {
         Value *pair = list_head(c);
+        if (reader_is_field_read(pair)) continue;  // not a pair: `dict` reports it
         rebuild_set(gc, &rb, c, walk_from(gc, closure, scope, pair, pair));
     }
     gc_root_restore(gc, roots);
@@ -1002,6 +1013,12 @@ static Value *walk_special_form(GC *gc, Closure *closure, Scan *scope, Callable 
             return args != NULL ? walk_match(gc, closure, scope, form, args) : form;
         case SYNTAX_DICT:
             return args != NULL ? walk_dict(gc, closure, scope, form, args) : form;
+        case SYNTAX_FIELD: {
+            check_field_read(gc, form);
+            if (is_nil(list_tail(args))) return form;
+            Value *value = walk(gc, closure, scope, list_head(args));
+            return with_item(gc, form, args, value);
+        }
         case SYNTAX_EXPRESSIONS:
             return args != NULL ? walk_from(gc, closure, scope, form, args) : form;
         case SYNTAX_DEFINE_MACRO:
@@ -1048,6 +1065,7 @@ LYRA_NOINLINE static HeadKind expand_head(GC *gc, Closure *closure, Scan *scope,
         if (head->type != TYPE_SYMBOL) {
             // Any other head is an error when it runs (a call expects a function)
             if (head->type == TYPE_CONS) kind = HEAD_EXPRESSION;
+            if (reader_is_field_read(head) && list_length(head) > 2) panic_field_call(gc, *form);
             break;
         }
         if (symbol_is(head, "quote")) break;
@@ -1088,7 +1106,13 @@ LYRA_NOINLINE static HeadKind expand_head(GC *gc, Closure *closure, Scan *scope,
 // misplaced `define-macro`) is reported there, with the expansions it came
 // from.
 static Value *walk(GC *gc, Closure *closure, Scan *scope, Value *form) {
-    if (form->type == TYPE_SYMBOL) note_mention(gc, closure, scope, form);
+    if (form->type == TYPE_SYMBOL) {
+        if (symbol_is(form, READER_FIELD_HEAD)) {
+            note_name_position(form);
+            lyra_panic_with_hint("a field read has no spaces around its dot, as in `point.x`", "`.` has no value of its own");
+        }
+        note_mention(gc, closure, scope, form);
+    }
     if (form->type != TYPE_CONS || is_nil(form)) return form;
     stack_guard_check();  // recursion follows the code's nesting
     SrcLoc saved = srcpos_current;

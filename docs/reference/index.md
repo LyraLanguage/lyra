@@ -30,6 +30,7 @@ Every built-in name: special forms, functions, macros, values and literals. From
 | [`+`](arithmetic.md#plus) | function | Sum of the numbers. `(+)` is `0`. |
 | [`-`](arithmetic.md#minus) | function | Subtract the rest of the numbers from `x`, or negate `x` if it is alone. |
 | [`-inf`](arithmetic.md#-inf) | literal | Negative infinity, a float. |
+| [`.`](definitions.md#dot) | special form | Read a field of a value of a type made with [`type`](definitions.md#type): `p.x` is `(. p x)`. |
 | [`/`](arithmetic.md#slash) | function | Divide `x` by the rest of the numbers, always giving a float; alone, the reciprocal `1/x`. |
 | [`<`](comparison.md#lt) | function | [`true`](logic.md#true) if `a` is less than `b`. |
 | [`<=`](comparison.md#lt-eq) | function | [`true`](logic.md#true) if `a` is less than or equal to `b`. |

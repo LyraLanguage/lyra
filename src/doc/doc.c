@@ -179,6 +179,7 @@ bool doc_lookup(Closure *closure, const char *name, DocEntry *entry) {
     switch (callable->type) {
         case INTRINSIC_FUNCTION:
         case CONSTRUCTOR:
+        case FIELD_READER:
         case DERIVED_FUNCTION: entry->kind = DOC_FUNCTION; break;
         case INTRINSIC_MACRO: entry->kind = DOC_SPECIAL_FORM; break;
         case DERIVED_MACRO: entry->kind = DOC_MACRO; break;
@@ -198,6 +199,15 @@ bool doc_lookup(Closure *closure, const char *name, DocEntry *entry) {
             entry->doc = dup_bytes(utstring_body(&s), utstring_len(&s));
             utstring_done(&s);
         }
+    } else if (callable->type == FIELD_READER) {
+        UT_string s;
+        utstring_init(&s);
+        utstring_printf(&s, "(%s value)", name);
+        entry->signature = dup_bytes(utstring_body(&s), utstring_len(&s));
+        utstring_clear(&s);
+        utstring_printf(&s, "Read the field `%s` of a value.", utstring_body(callable->data.as_field->data.as_symbol));
+        entry->doc = dup_bytes(utstring_body(&s), utstring_len(&s));
+        utstring_done(&s);
     }
     if (callable->doc != NULL && callable->doc->type == TYPE_STRING) {
         UT_string *s = callable->doc->data.as_string;

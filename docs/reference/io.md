@@ -88,5 +88,5 @@ On failure it prints a message to stdout and returns [`nil`](lists.md#nil); pref
 
 A list of the names of the entries in the directory `path`.
 
-Excludes `.` and `..`. Order depends on the operating system. On failure it prints a message to stdout and returns [`nil`](lists.md#nil).
+Excludes `./` and `../`. Order depends on the operating system. On failure it prints a message to stdout and returns [`nil`](lists.md#nil).
 

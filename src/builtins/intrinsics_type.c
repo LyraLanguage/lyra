@@ -6,6 +6,7 @@
 #include "builtins/intrinsics_type.h"
 #include <string.h>
 #include "builtins/intrinsics.h"
+#include "builtins/intrinsics_field.h"
 #include "builtins/module.h"
 #include "eval/body.h"
 #include "eval/call.h"
@@ -46,6 +47,7 @@ static void check_defined_name(GC *gc, Value *name, const char *what) {
     char expects[120];
     at_form(name);
     reject_literal_binding(name);
+    reject_field_binding(name);
     reject_special_form_binding(name);
     if (name->type != TYPE_SYMBOL) {
         snprintf(expects, sizeof expects, "type expects a symbol as %s's name", what);
@@ -66,10 +68,12 @@ static bool symbols_contain(Value *symbols, Value *symbol) {
 static Value *check_field(GC *gc, Value *field) {
     static const char expects[] = "a field must be a name or a pair `(name Type)`";
     Value *name = field;
+    reject_field_binding(field);
     if (field->type == TYPE_CONS) {
         // `'x`, `,x` and `*x` read as pairs too
         if (!is_list_form(field) || list_length(field) != 2) panic_at(gc, field, expects, NULL);
         name = list_head(field);
+        reject_field_binding(name);
         if (symbol_is(name, "quote") || symbol_is(name, "quasiquote") || symbol_is(name, "unquote") ||
             symbol_is(name, "unquote-splicing")) {
             panic_at(gc, field, expects, NULL);
@@ -79,6 +83,7 @@ static Value *check_field(GC *gc, Value *field) {
     reject_literal_binding(name);
     if (name->type != TYPE_SYMBOL) panic_at(gc, field, expects, NULL);
     if (is_throwaway_param(name)) lyra_panic("a field can't be called `_`: it is a throwaway and can't be read");
+    if (symbol_is(name, READER_FIELD_HEAD)) lyra_panic("a field can't be called `.`: that is the form that reads a field");
     return name;
 }
 
@@ -165,6 +170,7 @@ static unsigned read_deriving(GC *gc, Value *clause) {
 // caller). `type->constructors` is kept latest first meanwhile.
 static void add_constructor(GC *gc, RecordType *type, Value *clause, size_t index) {
     at_form(type->form);
+    reject_field_binding(clause);
     if (!is_list_form(clause)) {
         static const char expects[] = "type expects each constructor as a list of its name and its fields";
         if (clause->type != TYPE_SYMBOL) panic_at(gc, clause, expects, TYPE_HINT);

@@ -24,6 +24,12 @@ Value *eval_body_tail(GC *gc, Closure *closure, Value *body);
 // Fill in the template of a `(quasiquote template)` form.
 Value *eval_quasiquote(GC *gc, Closure *closure, Value *expr);
 
+// Report what follows at `name`, a name in the form being evaluated, if it has a
+// position and was written there: in that form, or in the use of a macro that
+// built it. The rest are quoted symbols a macro put there, and reporting one at
+// its place in the macro would hide the use.
+void note_name_in_form(Value *name);
+
 // Panic because `symbol`, which `closure` sees as UNINITIALIZED (closure.h),
 // is used before its `define` has run, at the symbol's position.
 LYRA_NORETURN void panic_used_before_definition(Closure *closure, Value *symbol);

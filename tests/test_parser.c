@@ -1032,7 +1032,7 @@ START_TEST(test_parse_reserved_literals)
     ck_assert_uint_eq(srcpos_column(srcpos_of(v).pos), 3);
     // Only the exact words: everything else stays a symbol
     const char *symbols[] = {"True", "TRUE", "truex", "xtrue", "nil?", "-nil", "-true", "infinity",
-                             "+inf", "-nan", "nan2", "inf.0", "Inf", "NaN", "@nil", "nil-list"};
+                             "+inf", "-nan", "nan2", "inf0", "Inf", "NaN", "@nil", "nil-list"};
     for (size_t i = 0; i < sizeof symbols / sizeof *symbols; i++) {
         v = parse(&gc, symbols[i]);
         ck_assert_msg(v != NULL && v->type == TYPE_SYMBOL, "%s", symbols[i]);

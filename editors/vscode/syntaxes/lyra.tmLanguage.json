@@ -55,7 +55,7 @@
       }
     },
     {
-      "match": "(?<=\\()(define|define-macro|fn)[ \\t]+((?!\\*(?:[^ \\t\\n\\x0B\\f\\r()\"#;]|[(\"])|nan(?=[ \\t\\n\\x0B\\f\\r()\"#;]|$)|@\"|[',`])[^ \\t\\n\\x0B\\f\\r()\"#;]+)",
+      "match": "(?<=\\()(define|define-macro|fn)[ \\t]+((?!\\*(?:[^ \\t\\n\\x0B\\f\\r()\"#;]|[(\"])|nan(?=[ \\t\\n\\x0B\\f\\r()\"#;]|$)|@\"|[',`])[^ \\t\\n\\x0B\\f\\r()\"#;.]+(?=[ \\t\\n\\x0B\\f\\r()\"#;]|$))",
       "captures": {
         "1": {
           "name": "keyword.control.lyra"
@@ -84,11 +84,11 @@
     },
     {
       "name": "invalid.illegal.reserved.lyra",
-      "match": "\\*(?=[(\"])|\\*\\*[^ \\t\\n\\x0B\\f\\r()\"#;]*|nan(?=[ \\t\\n\\x0B\\f\\r()\"#;]|$)"
+      "match": "\\*(?=[(\"])|\\*\\*[^ \\t\\n\\x0B\\f\\r()\"#;]*|nan(?:\\.|(?=[ \\t\\n\\x0B\\f\\r()\"#;]|$))"
     },
     {
       "name": "keyword.control.lyra",
-      "match": "(?<=\\()(?:unquote-splicing|define-macro|quasiquote|unquote|define|export|import|lambda|begin|match|quote|type|and|let|fn|if|or)(?=[ \\t\\n\\x0B\\f\\r()\"#;]|$)"
+      "match": "(?<=\\()(?:unquote-splicing|define-macro|quasiquote|unquote|define|export|import|lambda|begin|match|quote|type|and|let|fn|if|or|\\.)(?=[ \\t\\n\\x0B\\f\\r()\"#;]|$)"
     },
     {
       "name": "entity.name.function.builtin.lyra",
@@ -111,7 +111,7 @@
         },
         {
           "name": "invalid.illegal.number.lyra",
-          "match": "-?[0-9][^ \\t\\n\\x0B\\f\\r()\"#;]*"
+          "match": "-?[0-9][^ \\t\\n\\x0B\\f\\r()\"#;]*|[-+]?\\.[0-9][^ \\t\\n\\x0B\\f\\r()\"#;]*"
         },
         {
           "name": "invalid.illegal.unreadable.lyra",
@@ -126,8 +126,55 @@
           "match": "(?:false|-inf|true|inf|nil)(?=[ \\t\\n\\x0B\\f\\r()\"#;]|$)"
         },
         {
+          "name": "invalid.illegal.field.lyra",
+          "match": "(?:false|-inf|true|inf|nil)\\.[^ \\t\\n\\x0B\\f\\r()\"#;]*"
+        },
+        {
+          "match": "([^ \\t\\n\\x0B\\f\\r()\"#;.]+)((?:\\.(?!-?[0-9]|<[A-Za-z]|[,'`]|\\*[^ \\t\\n\\x0B\\f\\r()\"#;.]|@\"|(?:false|-inf|true|inf|nil|nan)(?:\\.|(?=[ \\t\\n\\x0B\\f\\r()\"#;]|$)))[^ \\t\\n\\x0B\\f\\r()\"#;.]+)+)(?=[ \\t\\n\\x0B\\f\\r()\"#;]|$)",
+          "captures": {
+            "1": {
+              "name": "meta.symbol.lyra"
+            },
+            "2": {
+              "name": "entity.other.attribute-name.lyra",
+              "patterns": [
+                {
+                  "name": "entity.other.attribute-name.field.lyra",
+                  "match": "\\.[^ \\t\\n\\x0B\\f\\r()\"#;.]+"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "match": "(?<=[)\"])((?:\\.(?!-?[0-9]|<[A-Za-z]|[,'`]|\\*[^ \\t\\n\\x0B\\f\\r()\"#;.]|@\"|(?:false|-inf|true|inf|nil|nan)(?:\\.|(?=[ \\t\\n\\x0B\\f\\r()\"#;]|$)))[^ \\t\\n\\x0B\\f\\r()\"#;.]+)+)(?=[ \\t\\n\\x0B\\f\\r()\"#;]|$)",
+          "captures": {
+            "1": {
+              "name": "entity.other.attribute-name.lyra",
+              "patterns": [
+                {
+                  "name": "entity.other.attribute-name.field.lyra",
+                  "match": "\\.[^ \\t\\n\\x0B\\f\\r()\"#;.]+"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "invalid.illegal.field.lyra",
+          "match": "[^ \\t\\n\\x0B\\f\\r()\"#;.]+\\.[^ \\t\\n\\x0B\\f\\r()\"#;]*|(?<=[)\"])\\.[^ \\t\\n\\x0B\\f\\r()\"#;]*"
+        },
+        {
+          "name": "entity.other.attribute-name.function.lyra",
+          "match": "\\.(?!-?[0-9]|<[A-Za-z]|[,'`]|\\*[^ \\t\\n\\x0B\\f\\r()\"#;.]|@\"|(?:false|-inf|true|inf|nil|nan)(?:\\.|(?=[ \\t\\n\\x0B\\f\\r()\"#;]|$)))[^ \\t\\n\\x0B\\f\\r()\"#;.]+(?=[ \\t\\n\\x0B\\f\\r()\"#;]|$)"
+        },
+        {
+          "name": "invalid.illegal.field.lyra",
+          "match": "\\.[^ \\t\\n\\x0B\\f\\r()\"#;]+"
+        },
+        {
           "name": "meta.symbol.lyra",
-          "match": "[^ \\t\\n\\x0B\\f\\r()\"#;]+"
+          "match": "\\.|[^ \\t\\n\\x0B\\f\\r()\"#;.]+"
         }
       ]
     }

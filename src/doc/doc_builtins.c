@@ -169,7 +169,7 @@ const BuiltinDoc builtin_docs[] = {
      "\n"
      "`match` takes values apart, with patterns that look like the calls: `(match s ((Circle r) r) ((Rect w h) w))`.\n"
      "\n"
-     "Values can't be changed, and have only the fields declared. `(get p 'x)` reads a field and "
+     "Values can't be changed, and have only the fields declared. `p.x` (see `.`) reads a field and "
      "`(assoc p 'x 10)` gives a copy with another value in it; both panic if the value's "
      "constructor has no such field. A type with one field is still a type of its own: a `(Money "
      "3)` is never equal to `3`, and never prints as `3`.\n"
@@ -200,6 +200,27 @@ const BuiltinDoc builtin_docs[] = {
      "A type is identified by its file and its name. Defining a type again at the REPL makes a new "
      "type: values of the old one are not equal to its values, and a `match` in a function defined "
      "before still means the old one. Returns `nil`."},
+    {".", "definitions", DOC_SPECIAL_FORM, "(. value field *fields)\n(. field)",
+     "Read a field of a value of a type made with `type`: `p.x` is `(. p x)`.\n"
+     "\n"
+     "After `(type Point (Point x y))` and `(define p (Point 1 2))`, `p.x` is `1`. `a.b.c` is `(. a b c)`: "
+     "field `b` of `a`, then field `c` of that. A dot can also come right after a list or a string, as in "
+     "`(f x).y`. It panics if the value has no such field or isn't of a type made with `type`: to read "
+     "a key of a dict, use `get`.\n"
+     "\n"
+     "`.x`, without a value before the dot, is `(. x)`: a function that reads field `x`. With `points` a "
+     "list of points, `(map .x points)` is the list of their `x`s. It reads one field, so `.x.y` is a syntax error.\n"
+     "\n"
+     "The field is a name, not an expression: it isn't evaluated. It goes right after the dot, without a "
+     "space. What is not a field is a syntax error: `a.`, `a..b`, `x.1` and `.5` (write `0.5`). So no name can "
+     "have a dot in it, and defining one, as in `(define a.b 1)`, panics. `(symbol \"a.b\")` still makes such "
+     "a symbol, written `@\"a.b\"`.\n"
+     "\n"
+     "A `'` or `,` before `a.b` is for all of it: `'a.b` is the list `(. a b)`. In a macro's template, `,p.x` "
+     "therefore reads a field while the macro is expanded. To read it when the code runs, write `(. ,p x)`.\n"
+     "\n"
+     "A call can't start with a field read yet, as in `(p.x 1)`. To call a function that is in a field, write "
+     "`((.x p) 1)`."},
     {"let", "definitions", DOC_SPECIAL_FORM, "(let (*bindings) *body)",
      "Bind local names, then evaluate a body: `(let ((x 1) (y 2)) (+ x y))` is `3`.\n"
      "\n"
@@ -557,7 +578,7 @@ const BuiltinDoc builtin_docs[] = {
      "\n"
      "`missing` is distinct from a stored `nil`. Not for sets: use `contains` to test membership.\n"
      "\n"
-     "If `d` is a value of a type defined with `type`, `(get d 'x)` reads its field `x`. A field the "
+     "If `d` is a value of a type defined with `type`, `(get d 'x)` reads its field `x`, as `d.x` does (see `.`). A field the "
      "value doesn't have panics, and a `default` isn't allowed, since the type says which fields there "
      "are."},
     {"assoc", "dicts", DOC_FUNCTION, "(assoc d key value)",
@@ -706,7 +727,7 @@ const BuiltinDoc builtin_docs[] = {
     {"list-directory", "io", DOC_FUNCTION, "(list-directory path)",
      "A list of the names of the entries in the directory `path`.\n"
      "\n"
-     "Excludes `.` and `..`. Order depends on the operating system. On failure it prints a message to "
+     "Excludes `./` and `../`. Order depends on the operating system. On failure it prints a message to "
      "stdout and returns `nil`."},
 
     // ---- Errors and the process -----------------------------------------------

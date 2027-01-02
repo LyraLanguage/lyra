@@ -3,6 +3,7 @@
 #include "eval/closure.h"
 #include "eval/body.h"
 #include "builtins/intrinsics.h"
+#include "builtins/intrinsics_field.h"
 #include "builtins/module.h"
 #include "types/list.h"
 #include "types/record.h"
@@ -449,10 +450,8 @@ static void note_symbol_position(Value *symbol) {
     if (symbol->pos != 0) srcpos_current = srcpos_of(symbol);
 }
 
-// Whether the head `name` of the call being evaluated was written in that call,
-// or in the use of a macro that built it. The rest are quoted symbols a macro put
-// there, and reporting one at its place in the macro would hide the use.
-static bool is_written_in_call(Value *name) {
+// The question note_name_in_form (eval.h) asks.
+static bool is_written_in_form(Value *name) {
     SrcLoc at = srcpos_of(name);
     SrcLoc form = srcpos_current;
     if (at.expansion == form.expansion && at.source == form.source) return true;
@@ -462,6 +461,10 @@ static bool is_written_in_call(Value *name) {
         if (is_inside_form(at, form)) return true;
     }
     return false;
+}
+
+void note_name_in_form(Value *name) {
+    if (is_written_in_form(name)) note_symbol_position(name);
 }
 
 // `_` is a throwaway: it binds nothing, so evaluating it (as a value or as a
@@ -592,7 +595,7 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
                                    "argument, or a rest parameter or pattern",
                                    repr_of(gc, operand));
                     }
-                    if (is_written_in_call(head)) note_symbol_position(head);
+                    note_name_in_form(head);
                     lyra_panic("undefined variable: `%s`%s", utstring_body(head->data.as_symbol),
                                module_type_note(gc, closure, head));
                 }
@@ -674,6 +677,9 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
                 break;
             case CONSTRUCTOR:
                 result = make_record(gc, target->data.as_constructor, args);
+                break;
+            case FIELD_READER:
+                result = apply_field_reader(gc, target->data.as_field, args);
                 break;
             default:
                 lyra_panic("internal error: unknown callable type %d", target->type);

@@ -82,3 +82,14 @@ Color
 (type P (A x true))
 (type P (nil))
 (type P (A) (deriving Eq true))
+# Fields (#479)
+(type Point (Point x y))
+(Point 1 2).z
+(+ 1 (Point 1 2).x.y)
+(map .z (list (Point 1 2)))
+(.x (Point 1 2) 3)
+(dict ('x 1)).x
+(undefined.x)
+(print undefined.x)
+(define-macro field (lambda (e name) `(. ,e ,name)))
+(field (Point 1 2) zz)
