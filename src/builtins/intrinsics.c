@@ -86,13 +86,13 @@ Value *intrinsic_unique(GC *gc, Closure *closure, Value *args) {
     }
     Value *name = list_head(args);
     if (name->type != TYPE_SYMBOL && name->type != TYPE_STRING) {
-        lyra_panic("unique expects a symbol or string name, but got %s", utstring_body(repr(gc, name)));
+        lyra_panic("unique expects a symbol or string name, but got %s", repr_of(gc, name));
     }
     // Symbol names never contain NUL (symbol.h), so a string name with one is
     // rejected, as `symbol` does, rather than silently truncated.
     if (name->type == TYPE_STRING &&
         memchr(utstring_body(name->data.as_string), 0, utstring_len(name->data.as_string))) {
-        lyra_panic("unique: a symbol name cannot contain a NUL byte");
+        lyra_panic("unique: a symbol name can't contain a NUL byte");
     }
     // Same field either way; for a symbol, utstring_body stops at an
     // uninterned key's NUL, giving its print name
@@ -194,7 +194,7 @@ Value *intrinsic_symbol(GC *gc, Closure *closure, Value *args) {
     switch (arg->type) {
         case TYPE_STRING:
             if (memchr(utstring_body(arg->data.as_string), 0, utstring_len(arg->data.as_string))) {
-                lyra_panic("symbol: a symbol name cannot contain a NUL byte");
+                lyra_panic("symbol: a symbol name can't contain a NUL byte");
             }
             utstring_concat(sym, arg->data.as_string);
             break;
@@ -202,7 +202,7 @@ Value *intrinsic_symbol(GC *gc, Closure *closure, Value *args) {
             // Symbol to symbol is identity
             return arg;
         default:
-            lyra_panic("symbol: cannot convert %s to a symbol", utstring_body(repr(gc, arg)));
+            lyra_panic("symbol expects a string or a symbol, but got %s", repr_of(gc, arg));
     }
 
     return make_symbol(gc, sym);

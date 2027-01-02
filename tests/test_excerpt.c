@@ -104,6 +104,8 @@ START_TEST(test_widths_that_vary)
         "\xF0\x9F\x87\xB3\xF0\x9F\x87\xB1",                                  // a flag
         "\xF0\x9F\x8F\xB4\xF3\xA0\x81\xA7\xF3\xA0\x81\xBF",                  // a flag made with tags
         "\xE0\xA4\x95\xE0\xA4\xBF", "\xE0\xA4\x95\xE0\xA5\x8D\xE0\xA4\xB7",  // Devanagari syllables
+        "\xEF\xBD\xB6\xEF\xBE\x9E",                                          // half-width katakana GA
+        "\xE1\x84\x80\xED\x9E\xB0",                                          // an old Hangul syllable
     };
     for (size_t i = 0; i < sizeof sequences / sizeof sequences[0]; i++) {
         char text[64], expected[80];

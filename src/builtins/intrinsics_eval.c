@@ -65,7 +65,7 @@ Value *intrinsic_eval(GC *gc, Closure *closure, Value *args) {
     Value *form = list_index(args, 0);
     Value *env = list_index(args, 1);
     if (env->type != TYPE_EVAL_ENV) {
-        lyra_panic("%%eval expects an evaluation context, but got %s", utstring_body(repr(gc, env)));
+        lyra_panic("%%eval expects an evaluation context, but got %s", repr_of(gc, env));
     }
     // In tail position, like a function body: the evaluator carries on with
     // `form` in the context's closure, without growing the C stack.
@@ -91,7 +91,7 @@ Value *intrinsic_apply(GC *gc, Closure *closure, Value *args) {
         panic_macro_as_value("apply: ", fn->data.as_macro);
     }
 
-    lyra_panic("apply: not callable: %s", utstring_body(repr(gc, fn)));
+    lyra_panic("apply expects a function, but got %s", repr_of(gc, fn));
 }
 
 // (expand-macro-once form) / (expand-macro form): expand without evaluating.
@@ -117,14 +117,14 @@ Value *intrinsic_eval_string(GC *gc, Closure *closure, Value *args) {
 
     Value *code_val = list_index(args, 0);
     if (code_val->type != TYPE_STRING) {
-        panic_expected(gc, "%eval-string", "a string argument", code_val);
+        panic_expected(gc, "%eval-string", "a string", code_val);
     }
     uint16_t source_id = 0;
     if (list_length(args) >= 2) {
         Value *name_val = list_index(args, 1);
         if (name_val->type != TYPE_STRING) {
-            lyra_panic("%%eval-string expects a string source name, but got %s",
-                       utstring_body(repr(gc, name_val)));
+            lyra_panic("%%eval-string expects a string as the source name, but got %s",
+                       repr_of(gc, name_val));
         }
         // utstring_body stops at a NUL; a path can't contain one anyway
         source_id = srcpos_source_id(utstring_body(name_val->data.as_string));

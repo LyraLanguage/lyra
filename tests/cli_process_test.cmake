@@ -85,9 +85,9 @@ run("exit with a code" EXPECT_STATUS 7 EXPECT_OUT "" ARGS -c "(exit 7)")
 run("exit stops evaluation, keeps earlier output" EXPECT_STATUS 3 EXPECT_OUT "a"
     ARGS -c "(begin (write \"a\") (exit 3) (write \"b\"))")
 run("exit with a status whose low 32 bits are 0 does not report success (#398)" EXPECT_STATUS 1
-    EXPECT_ERR_CONTAINS "exit status must be between" ARGS -c "(exit 4294967296)")
+    EXPECT_ERR_CONTAINS "exit expects an exit status from" ARGS -c "(exit 4294967296)")
 run("exit ends a file's run" EXPECT_STATUS 4 EXPECT_OUT "x" ARGS -c "(begin (write \"x\") (exit 4))")
-run("exit with a non-int panics" EXPECT_STATUS 1 EXPECT_ERR_CONTAINS "exit expects an int exit code, but got \"1\""
+run("exit with a non-int panics" EXPECT_STATUS 1 EXPECT_ERR_CONTAINS "exit expects an int exit status, but got \"1\""
     ARGS -c "(exit \"1\")")
 
 # ---- panics keep their statuses ----
@@ -489,11 +489,11 @@ run("file: imports are relative to the importing file, libraries to lib/ beside 
 file(WRITE "${WORK}/modapp/top.lyra" "(export x)\n(define x 1)\n\n  (print x)\n")
 file(WRITE "${WORK}/modapp/use-top.lyra" "(import \"top.lyra\" (x))\n")
 run("file: a module's non-definition is reported at its position" EXPECT_STATUS 1
-    EXPECT_ERR_CONTAINS "modapp/top.lyra:4:3: panic: a module may contain only definitions (define, define-macro, fn, type, export, import) at its top level, but got (print x)" ARGS modapp/use-top.lyra)
+    EXPECT_ERR_CONTAINS "modapp/top.lyra:4:3: panic: a module may contain only definitions (`define`, `define-macro`, `fn`, `type`, `export`, `import`) at its top level, but got (print x)" ARGS modapp/use-top.lyra)
 file(WRITE "${WORK}/modapp/cyc-main.lyra" "(import \"cyc-mod.lyra\" (m))\n")
 file(WRITE "${WORK}/modapp/cyc-mod.lyra" "(import \"cyc-main.lyra\" (z))\n(export m)\n(define m 1)\n")
 run("file: importing the entry file back is a cycle" EXPECT_STATUS 1
-    EXPECT_ERR_CONTAINS "panic: import cycle: modapp/cyc-main.lyra -> modapp/cyc-mod.lyra -> modapp/cyc-main.lyra" ARGS modapp/cyc-main.lyra)
+    EXPECT_ERR_CONTAINS "panic: import: files can't import each other in a cycle: \"modapp/cyc-main.lyra\" -> \"modapp/cyc-mod.lyra\" -> \"modapp/cyc-main.lyra\"" ARGS modapp/cyc-main.lyra)
 # ---- a file's content decides its kind: module or script (#122, Q20 (d)) ----
 file(MAKE_DIRECTORY "${WORK}/kinds")
 file(WRITE "${WORK}/kinds/with-main.lyra" "(export twice)\n(define twice (lambda (x) (* 2 x)))\n(fn main () (begin (print \"main ran: \" (twice 21)) 99))\n")
@@ -506,19 +506,19 @@ run("file: a panic in main exits as any panic" EXPECT_STATUS 1
     EXPECT_ERR_CONTAINS "panic: car expects a list, but got 5" ARGS kinds/main-panics.lyra)
 file(WRITE "${WORK}/kinds/main-args.lyra" "(fn main (x) x)\n")
 run("file: main is called with no arguments" EXPECT_STATUS 1
-    EXPECT_ERR_CONTAINS "panic: wrong number of arguments: expected 1, but got 0" ARGS kinds/main-args.lyra)
+    EXPECT_ERR_CONTAINS "panic: `main` is called without arguments, but it expects 1" ARGS kinds/main-args.lyra)
 file(WRITE "${WORK}/kinds/main-value.lyra" "(define main 5)\n")
 run("file: a main that isn't a function is an error" EXPECT_STATUS 1
-    EXPECT_ERR_CONTAINS "panic: main must be a function to be run, but it is 5" ARGS kinds/main-value.lyra)
+    EXPECT_ERR_CONTAINS "panic: `main` must be a function, but it is 5" ARGS kinds/main-value.lyra)
 file(WRITE "${WORK}/kinds/script.lyra" "(fn main () (print \"main ran\"))\n(print \"script ran\")\n")
 run("file: a script runs top to bottom and its main is not called" EXPECT_STATUS 0
     EXPECT_OUT "script ran" ARGS kinds/script.lyra)
 file(WRITE "${WORK}/kinds/export-then-code.lyra" "(export f)\n(define f 1)\n\n(print \"should not run\")\n")
 run("file: a file that exports and has a non-definition is an error, before the code runs" EXPECT_STATUS 1
-    EXPECT_OUT "" EXPECT_ERR_CONTAINS "kinds/export-then-code.lyra:4:1: panic: export: this file exports names, so it is a module, but this is not a definition: (print \"should not run\")" ARGS kinds/export-then-code.lyra)
+    EXPECT_OUT "" EXPECT_ERR_CONTAINS "kinds/export-then-code.lyra:4:1: panic: export: a file that exports names is a module, which may contain only definitions, but got (print \"should not run\")" ARGS kinds/export-then-code.lyra)
 file(WRITE "${WORK}/kinds/code-then-export.lyra" "(print \"ran first\")\n(define f 1)\n(export f)\n")
 run("file: a non-definition before export is the same error" EXPECT_STATUS 1
-    EXPECT_OUT "ran first" EXPECT_ERR_CONTAINS "kinds/code-then-export.lyra:1:1: panic: export: this file exports names, so it is a module, but this is not a definition: (print \"ran first\")" ARGS kinds/code-then-export.lyra)
+    EXPECT_OUT "ran first" EXPECT_ERR_CONTAINS "kinds/code-then-export.lyra:1:1: panic: export: a file that exports names is a module, which may contain only definitions, but got (print \"ran first\")" ARGS kinds/code-then-export.lyra)
 run("-c: export does nothing alongside other code" EXPECT_STATUS 0 EXPECT_OUT "ok" ARGS -c "(export x) (print \"ok\")")
 run("REPL: export does nothing alongside other code" EXPECT_STATUS 0 EXPECT_OUT "()\nok\n()" STDIN "(export x)\n(print \"ok\")\n")
 file(WRITE "${WORK}/kinds/macro-script.lyra" "(define-macro show (lambda (x) `(print ,x)))\n(show \"expression ran\")\n(fn main () (print \"main ran\"))\n")
@@ -526,7 +526,7 @@ run("file: a macro that expands to an expression makes the file a script" EXPECT
     EXPECT_OUT "expression ran" ARGS kinds/macro-script.lyra)
 file(WRITE "${WORK}/kinds/import-script.lyra" "(import \"macro-script.lyra\" (main))\n")
 run("file: importing a script is an error" EXPECT_STATUS 1
-    EXPECT_ERR_CONTAINS "panic: a module may contain only definitions (define, define-macro, fn, type, export, import) at its top level, but got (print \"expression ran\")" ARGS kinds/import-script.lyra)
+    EXPECT_ERR_CONTAINS "panic: a module may contain only definitions (`define`, `define-macro`, `fn`, `type`, `export`, `import`) at its top level, but got (print \"expression ran\")" ARGS kinds/import-script.lyra)
 file(WRITE "${WORK}/kinds/macro-defs.lyra" "(define-macro defs (lambda (a b) `(begin (define ,a 1) (define ,b 2))))\n(defs p q)\n(fn main () (print (+ p q)))\n")
 run("file: a macro that expands to definitions keeps the file a module" EXPECT_STATUS 0
     EXPECT_OUT "3" ARGS kinds/macro-defs.lyra)
@@ -550,7 +550,7 @@ run("hoist: a missing module fails before the script prints" EXPECT_STATUS 1 EXP
 file(WRITE "${WORK}/kinds/before-cycle.lyra" "(print \"before\")\n(import \"cycle-back.lyra\" (y))\n")
 file(WRITE "${WORK}/kinds/cycle-back.lyra" "(export y)\n(import \"before-cycle.lyra\" (z))\n(define y 1)\n")
 run("hoist: an import cycle fails before the script prints" EXPECT_STATUS 1 EXPECT_OUT ""
-    EXPECT_ERR_CONTAINS "panic: import cycle: kinds/before-cycle.lyra -> kinds/cycle-back.lyra -> kinds/before-cycle.lyra" ARGS kinds/before-cycle.lyra)
+    EXPECT_ERR_CONTAINS "panic: import: files can't import each other in a cycle: \"kinds/before-cycle.lyra\" -> \"kinds/cycle-back.lyra\" -> \"kinds/before-cycle.lyra\"" ARGS kinds/before-cycle.lyra)
 file(WRITE "${WORK}/kinds/before-unexported.lyra" "(print \"before\")\n(import \"hoist-lib.lyra\" (secret))\n")
 run("hoist: an unexported name fails before the script prints" EXPECT_STATUS 1 EXPECT_OUT ""
     EXPECT_ERR_CONTAINS "secret" ARGS kinds/before-unexported.lyra)
@@ -613,7 +613,7 @@ run("file: a built-in name the file defines later is an error" EXPECT_STATUS 1 E
     EXPECT_ERR_CONTAINS "too-early.lyra:2:9: panic: `reverse` is used before its definition: a definition in a file covers the whole file, so the built-in one isn't visible here" ARGS too-early.lyra)
 file(WRITE "${WORK}/macro-late.lyra" "(define-macro def (lambda (n v) `(define ,n ,v)))\n(fn f () (reverse '(1 2)))\n(def reverse (lambda (l) 42))\n(print (f))\n")
 run("file: a macro can't define a built-in name that code above uses" EXPECT_STATUS 1 EXPECT_OUT ""
-    EXPECT_ERR_CONTAINS "macro-late.lyra:3:6: panic: `reverse` is defined by a macro here, but code above already uses the built-in one (first at macro-late.lyra:2:11): move this definition above it" ARGS macro-late.lyra)
+    EXPECT_ERR_CONTAINS "macro-late.lyra:3:6: panic: `reverse` is defined by a macro here, but code above already uses the built-in one (first at macro-late.lyra:2:11)" ARGS macro-late.lyra)
 run("-c: a definition covers all of the code" EXPECT_STATUS 1 EXPECT_OUT ""
     EXPECT_ERR_CONTAINS "`reverse` is used before its definition" ARGS -c "(print (reverse '(1 2))) (define reverse 1)")
 run("REPL: a built-in name works until it is redefined, also within one entry" EXPECT_STATUS 0

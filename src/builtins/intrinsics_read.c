@@ -32,7 +32,7 @@ static Value *expect_source(GC *gc, const char *name, Value *args) {
     }
     Value *v = list_head(args);
     if (v->type != TYPE_STRING) {
-        lyra_panic("%s expects a string, but got %s", name, utstring_body(repr(gc, v)));
+        lyra_panic("%s expects a string, but got %s", name, repr_of(gc, v));
     }
     return v;
 }

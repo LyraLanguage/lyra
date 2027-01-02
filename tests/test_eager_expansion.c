@@ -134,7 +134,7 @@ static void assert_fresh_panics(const char *src, const char *msg) {
 
 #define BAD "bad was expanded"
 #define DEFINE_MACRO_NOT_HERE "define-macro is " DEFINE_MACRO_PLACE
-#define LATER(name) "`" name "` is a macro defined after this code was expanded: define macros before using them"
+#define LATER(name) "`" name "` is a macro defined after this code was expanded"
 
 // ---- When a call is expanded -------------------------------------------------
 
@@ -184,7 +184,7 @@ START_TEST(test_expansion_errors_are_positioned)
     // (line 1 is the `panic` call in bad's transformer, defined in interp_init)
     ck_assert_str_eq(panic_location(), "  at <string>:1:32\n  while expanding `bad` at <string>:2:11");
     // A malformed call of a prelude macro inside a function
-    ASSERT_PANICS(&in, "(fn g ()\n  (fn))", "wrong number of arguments: expected at least 2, but got 0");
+    ASSERT_PANICS(&in, "(fn g ()\n  (fn))", "fn expects at least 2 arguments, but got 0");
     ck_assert_str_eq(panic_location(), "  at <string>:2:3\n  while expanding `fn` at <string>:2:3");
     interp_free(&in);
 }
@@ -966,26 +966,26 @@ END_TEST
 START_TEST(test_let_checks_its_syntax_when_expanded)
 {
     static const struct { const char *let, *message, *location; } cases[] = {
-        {"(let)", "let expects a list of bindings", "  at <string>:2:3"},
+        {"(let)", "let expects a list of bindings, but got 0 arguments", "  at <string>:2:3"},
         {"(let 5 1)", "let expects a list of bindings, but got 5", "  at <string>:2:8"},
         {"(let x 1)", "let expects a list of bindings, but got x", "  at <string>:2:8"},
-        {"(let *x 1)", "let expects a list of bindings, but got *x", "  at <string>:2:8"},
-        {"(let (x 1) x)", "let expects each binding to be (name value), but got x", "  at <string>:2:9"},
-        {"(let ((a 1) 5) a)", "let expects each binding to be (name value), but got 5", "  at <string>:2:15"},
-        {"(let ((a 1) ()) a)", "let expects each binding to be (name value), but got ()", "  at <string>:2:3"},
-        {"(let ((a 1) (x)) x)", "let expects each binding to be (name value), but got (x)", "  at <string>:2:15"},
-        {"(let ((x 1 2)) x)", "let expects each binding to be (name value), but got (x 1 2)",
+        {"(let *x 1)", "let expects a list of bindings, but got `*x`", "  at <string>:2:8"},
+        {"(let (x 1) x)", "let expects each binding to be `(name value)`, but got x", "  at <string>:2:9"},
+        {"(let ((a 1) 5) a)", "let expects each binding to be `(name value)`, but got 5", "  at <string>:2:15"},
+        {"(let ((a 1) ()) a)", "let expects each binding to be `(name value)`, but got ()", "  at <string>:2:3"},
+        {"(let ((a 1) (x)) x)", "let expects each binding to be `(name value)`, but got (x)", "  at <string>:2:15"},
+        {"(let ((x 1 2)) x)", "let expects each binding to be `(name value)`, but got (x 1 2)",
          "  at <string>:2:9"},
-        {"(let ((5 1)) 1)", "let expects each binding to be (name value), but got (5 1)", "  at <string>:2:9"},
-        {"(let (*xs) 1)", "let expects each binding to be (name value), but got *xs", "  at <string>:2:9"},
+        {"(let ((5 1)) 1)", "let expects each binding to be `(name value)`, but got (5 1)", "  at <string>:2:9"},
+        {"(let (*xs) 1)", "let expects each binding to be `(name value)`, but got `*xs`", "  at <string>:2:9"},
         {"(let ((*xs '(1 2))) xs)",
-         "let can't bind *xs: a spread can only be a function call's argument, or a rest parameter or pattern",
+         "let can't bind `*xs`: a spread can only be a function call's argument, or a rest parameter or pattern",
          "  at <string>:2:9"},
         {"(let ((true 1)) 1)", "`true` is a literal and can't be bound", "  at <string>:2:9"},
         {"(let ((@\"nan\" 1)) 1)", "`nan` is reserved and can't be bound: Lyra has no NaN", "  at <string>:2:9"},
         // In a destructuring pattern
-        {"(let (((a 5) '(1 2))) a)", "invalid parameter: 5", "  at <string>:2:9"},
-        {"(let (((a *r b) '(1 2))) a)", "variadic parameter *r must be the last parameter", "  at <string>:2:9"},
+        {"(let (((a 5) '(1 2))) a)", "a parameter must be a name or a pattern, but got 5", "  at <string>:2:9"},
+        {"(let (((a *r b) '(1 2))) a)", "the rest parameter `*r` must come last", "  at <string>:2:9"},
         {"(let (((a @\"nil\") '(1 2))) a)", "`nil` is a literal and can't be bound", "  at <string>:2:9"},
         // Repeated names are reported at the second
         {"(let ((x 1) (x 2)) x)", "let binds `x` more than once", "  at <string>:2:16"},
@@ -993,7 +993,7 @@ START_TEST(test_let_checks_its_syntax_when_expanded)
         {"(let (((x x) '(1 2))) x)", "let binds `x` more than once", "  at <string>:2:13"},
         // The body and the values are expanded too
         {"(let ((x (bad))) x)", BAD, NULL},
-        {"(let () (let ((x 1 2)) x))", "let expects each binding to be (name value), but got (x 1 2)",
+        {"(let () (let ((x 1 2)) x))", "let expects each binding to be `(name value)`, but got (x 1 2)",
          "  at <string>:2:17"},
     };
     for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
@@ -1010,7 +1010,7 @@ START_TEST(test_let_checks_its_syntax_when_expanded)
     }
     // A `let` a macro builds, from code without positions
     assert_fresh_panics("(define-macro m (lambda () (list 'let (list (list 'x)) 'x))) (fn f () (m))",
-                        "let expects each binding to be (name value), but got (x)");
+                        "let expects each binding to be `(name value)`, but got (x)");
 }
 END_TEST
 
@@ -1025,9 +1025,9 @@ START_TEST(test_let_evaluation)
     assert_fresh_repr("(let (((a (b *c)) '(1 (2 3 4))) (_ 5) (_ 6) (d 7)) (list a b c d))", "(1 2 (3 4) 7)");
     assert_fresh_repr("(let (((a *_) '(1 2 3))) a)", "1");
     assert_fresh_panics("(let ((_ (panic \"evaluated\"))) 1)", "evaluated");
-    assert_fresh_panics("(let ((_ 1)) _)", "`_` is a throwaway and cannot be read");
-    assert_fresh_panics("(let (((a b) '(1))) a)", "wrong number of arguments: expected 2, but got 1");
-    assert_fresh_panics("(let (((a b) 5)) a)", "cannot destructure 5: expected a list");
+    assert_fresh_panics("(let ((_ 1)) _)", "`_` is a throwaway and can't be read");
+    assert_fresh_panics("(let (((a b) '(1))) a)", "the pattern `(a b)` expects a list of 2 elements, but got (1)");
+    assert_fresh_panics("(let (((a b) 5)) a)", "the pattern `(a b)` expects a list of 2 elements, but got 5");
     // Each evaluation has its own variables
     assert_fresh_repr("(map (map '(1 2 3) (lambda (n) (let ((x n)) (lambda () x)))) (lambda (f) (f)))", "(1 2 3)");
     // An uninterned name is a variable of its own
@@ -1068,8 +1068,7 @@ START_TEST(test_let_is_sequential)
     // any of the names
     assert_fresh_repr("(define-macro twice (lambda (x) `(* 2 ,x))) (let ((x 1) (y (twice x)) (z (twice y))) z)", "4");
     assert_fresh_panics("(fn f () (let ((x 1) (y 2)) (define x 3) y))",
-                        "`x` is defined in a body where it is already a variable of the `let`: "
-                        "give the definition another name");
+                        "`x` is defined in a body where it is already a variable of the `let`");
     // `expand-macro` shows it as written
     assert_fresh_repr("(expand-macro '(let ((x 1) (y x)) y))", "(let ((x 1) (y x)) y)");
 
@@ -1079,7 +1078,7 @@ START_TEST(test_let_is_sequential)
         {"(let ((x 5)\n      (y x)\n      (z y))\n  (car z))", "car expects a list, but got 5",
          "  at <string>:4:3"},
         {"(let ((x 5)\n      (y zz))\n  y)", "undefined variable: `zz`", "  at <string>:2:10"},
-        {"(list\n (let ((x 5)\n       ((a b) x))\n  a))", "cannot destructure 5: expected a list",
+        {"(list\n (let ((x 5)\n       ((a b) x))\n  a))", "the pattern `(a b)` expects a list of 2 elements, but got 5",
          "  at <string>:2:2"},
     };
     for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {

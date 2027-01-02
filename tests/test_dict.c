@@ -649,11 +649,11 @@ START_TEST(test_dict_bad_arguments)
 {
     Interp in;
     interp_init(&in);
-    ck_assert_panics(&in, "(dict 5)", "dict expects (key value) pairs, but got 5");
-    ck_assert_panics(&in, "(dict ('a 1 2))", "dict expects (key value) pairs, but got ((quote a) 1 2)");
+    ck_assert_panics(&in, "(dict 5)", "dict expects `(key value)` pairs, but got 5");
+    ck_assert_panics(&in, "(dict ('a 1 2))", "dict expects `(key value)` pairs, but got ((quote a) 1 2)");
     ck_assert_panics(&in, "(get '(a) 'a)", "get expects a dict, but got (a)");
     ck_assert_panics(&in, "(get (set 'a) 'a)", "get expects a dict, but got (set 'a)");
-    ck_assert_panics(&in, "(get (dict))", "get expects a dict, a key and an optional default, but got 1 arguments");
+    ck_assert_panics(&in, "(get (dict))", "get expects a dict, a key and an optional default, but got 1 argument");
     ck_assert_panics(&in, "(assoc (dict) 'a)", "assoc expects exactly 3 arguments, but got 2");
     ck_assert_panics(&in, "(count 5)", "count expects a dict, set, list or string, but got 5");
     ck_assert_panics(&in, "(set-add (dict) 1)", "set-add expects a set, but got (dict)");
