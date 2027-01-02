@@ -156,7 +156,7 @@ const BuiltinDoc builtin_docs[] = {
      "and calls whose head is a local name (a parameter, a `let` or `match` variable, or a name "
      "defined in the body), which are calls of that local. A macro can't be applied at run time: call "
      "it by its own name. `apply` on a macro panics, and so does calling one through a function "
-     "parameter, a `let` binding or a `match` variable, whatever its name (`(map twice xs)` panics), "
+     "parameter, a `let` binding or a `match` variable, whatever its name (`(map xs twice)` panics), "
      "or through a `define` under another name (an alias). An imported macro is called by its own "
      "name and works like any other."},
     {"type", "definitions", DOC_SPECIAL_FORM, "(type name *constructors)\n(type name *constructors (deriving *names))",
@@ -165,7 +165,7 @@ const BuiltinDoc builtin_docs[] = {
      "`(type Point (Point x y))` defines the type `Point` with one constructor, also called "
      "`Point`, and `(type Shape (Circle radius) (Rect width height))` a type with two. A "
      "constructor is a function that takes a value for each field, in order: `(Point 1 2)`, `(map "
-     "Circle '(1 2))`. One with no fields is called with no arguments: after `(type Light (Red) "
+     "'(1 2) Circle)`. One with no fields is called with no arguments: after `(type Light (Red) "
      "(Green))`, `(Red)` is a value and `Red` is the function.\n"
      "\n"
      "A field is a name or a pair `(name Type)`, and the two can be mixed: `(Circle (radius "
@@ -521,21 +521,21 @@ const BuiltinDoc builtin_docs[] = {
     {"map", "lists", DOC_FUNCTION, NULL,
      "A list of `(f item)` for each item of `lst`, in order.\n"
      "\n"
-     "`(map (lambda (x) (* x 2)) '(1 2 3))` is `(2 4 6)`. Takes exactly one list."},
+     "`(map '(1 2 3) (lambda (x) (* x 2)))` is `(2 4 6)`. Takes exactly one list."},
     {"filter", "lists", DOC_FUNCTION, NULL,
      "The items of `lst` for which `(f item)` is truthy, in order.\n"
      "\n"
-     "`(filter (lambda (x) (> x 1)) '(1 2 3))` is `(2 3)`."},
+     "`(filter '(1 2 3) (lambda (x) (> x 1)))` is `(2 3)`."},
     {"foldl", "lists", DOC_FUNCTION, NULL,
      "Reduce `lst` from the left: `(f (f (f acc x1) x2) x3)`.\n"
      "\n"
-     "`f` takes the accumulator first, then an item. `(foldl + 0 '(1 2 3))` is `6`, and "
-     "`(foldl - 0 '(1 2))` is `-3`. Runs in constant stack space (tail recursive)."},
+     "`f` takes the accumulator first, then an item. `(foldl '(1 2 3) + 0)` is `6`, and "
+     "`(foldl '(1 2) - 0)` is `-3`. Runs in constant stack space (tail recursive)."},
     {"foldr", "lists", DOC_FUNCTION, NULL,
      "Reduce `lst` from the right: `(f x1 (f x2 (f x3 acc)))`.\n"
      "\n"
      "`f` takes an item first, then the accumulator, the reverse of `foldl`'s `f`. The list comes "
-     "last, as in `foldl`: `(foldr cons nil '(1 2 3))` is `(1 2 3)`. Runs in constant stack space: it "
+     "first, as in `foldl`: `(foldr '(1 2 3) cons nil)` is `(1 2 3)`. Runs in constant stack space: it "
      "folds over a reversed copy of `lst`."},
 
     // ---- Calling functions ----------------------------------------------------

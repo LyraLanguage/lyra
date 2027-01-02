@@ -10,6 +10,6 @@
         total
         (pass (- k 1)
               (+ total
-                 (foldl + 0 (map (lambda (x) (* x 2))
-                                 (filter (lambda (x) (< x 1000)) xs))))))))
+                 (foldl (map (filter xs (lambda (x) (< x 1000)))
+                                 (lambda (x) (* x 2))) + 0))))))
 (print (string (pass 40 0)))

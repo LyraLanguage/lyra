@@ -1,6 +1,7 @@
 #include "builtins/prelude.h"
 #include "eval/closure.h"
 #include "builtins/intrinsics.h"
+#include "builtins/intrinsics_args.h"
 #include "builtins/intrinsics_type.h"
 #include "types/boolean.h"
 #include "types/list.h"
@@ -61,6 +62,95 @@ static Value *prelude_eval(GC *gc, Closure *closure, const char *code) {
     if (status != PARSE_OK) lyra_panic_unreadable(NULL);
     gc_root_restore(gc, roots);
     return eval_top_level(gc, closure, form);
+}
+
+// (refuse name what v): panic that `name` expects `what`, but got `v`. For the
+// list functions written in Lyra below; no program can name it.
+static Value *intrinsic_refuse(GC *gc, Closure *closure, Value *args) {
+    (void)closure;
+    // `name` and `what` are strings, from the prelude's own calls
+    panic_expected(gc, utstring_body(list_index(args, 0)->data.as_string),
+                   utstring_body(list_index(args, 1)->data.as_string), list_index(args, 2));
+}
+
+// Bind in `to` what `name` is bound to in `from`
+static void copy_binding(GC *gc, Closure *from, Closure *to, char *name) {
+    UT_string *key = gc_alloc_string(gc);
+    utstring_printf(key, "%s", name);
+    define_intrinsic_value(gc, to, name, get_own_var(from, key));
+}
+
+// `foldl`, `reverse`, `foldr`, `map` and `filter`. The list comes first in all
+// but `reverse`, which has nothing else (#478). Each checks it before using it,
+// so that a call with the function first complains by the name the user wrote,
+// not as `car` or `cdr` further in. (`is-list` is true for nil.) They are
+// defined in a frame of their own, under `closure`, which keeps their helpers
+// out of every program's sight, and then bound in `closure` like any other.
+// Each checks once and calls the helpers, so that no check is paid twice.
+static void define_list_functions(GC *gc, Closure *closure) {
+    size_t roots = gc_root_depth(gc);
+    Closure *own = make_closure(gc, closure);
+    GC_ROOT(gc, own);
+    define_intrinsic_function(gc, own, "refuse", &intrinsic_refuse);
+    // What the loops call for each element, so that finding one there costs
+    // what it would without `own` in between
+    char *per_element[] = {"is-nil", "car", "cdr", "cons"};
+    for (size_t i = 0; i < sizeof per_element / sizeof per_element[0]; i++) {
+        copy_binding(gc, closure, own, per_element[i]);
+    }
+
+    // foldl's loop
+    prelude_eval(gc, own,
+        "(fn walk (lst f acc) "
+        "  (if (is-nil lst) "
+        "    acc "
+        "    (walk (cdr lst) f (f acc (car lst)))))"
+    );
+
+    prelude_eval(gc, own, "(fn push (acc item) (cons item acc))");
+
+    prelude_eval(gc, own,
+        "(fn foldl (lst f acc) "
+        "  (if (is-list lst)"
+        "    (walk lst f acc)"
+        "    (refuse \"foldl\" \"a list as its first argument\" lst)))"
+    );
+
+    prelude_eval(gc, own,
+        "(fn reverse (lst)"
+        "  (if (is-list lst)"
+        "    (walk lst push nil)"
+        "    (refuse \"reverse\" \"a list\" lst)))"
+    );
+
+    // foldr is foldl over the reversed list, so it runs in constant stack
+    // (#278); f still applies to the last element first, as (f elem acc).
+    prelude_eval(gc, own,
+        "(fn foldr (lst f acc) "
+        "  (if (is-list lst)"
+        "    (walk (walk lst push nil) (lambda (a item) (f item a)) acc)"
+        "    (refuse \"foldr\" \"a list as its first argument\" lst)))"
+    );
+
+    prelude_eval(gc, own,
+        "(fn map (lst f) "
+        "  (if (is-list lst)"
+        "    (walk (walk lst (lambda (acc item) (cons (f item) acc)) nil) push nil)"
+        "    (refuse \"map\" \"a list as its first argument\" lst)))"
+    );
+
+    prelude_eval(gc, own,
+        "(fn filter (lst f)"
+        "  (if (is-list lst)"
+        "    (walk (walk lst (lambda (acc item) (if (f item) (cons item acc) acc)) nil) push nil)"
+        "    (refuse \"filter\" \"a list as its first argument\" lst)))"
+    );
+
+    char *names[] = {"foldl", "reverse", "foldr", "map", "filter"};
+    for (size_t i = 0; i < sizeof names / sizeof names[0]; i++) {
+        copy_binding(gc, own, closure, names[i]);
+    }
+    gc_root_restore(gc, roots);
 }
 
 void prelude(GC *gc, Closure *closure) {
@@ -210,34 +300,7 @@ void prelude(GC *gc, Closure *closure) {
         "  `(define ,name ((lambda () (define ,name (lambda ,params ,@body)) ,name)))))"
     );
 
-    prelude_eval(gc, closure,
-        "(fn foldl (f acc lst) "
-        "  (if (is-nil lst) "
-        "    acc "
-        "    (foldl f (f acc (car lst)) (cdr lst))))"
-    );
-
-    prelude_eval(gc, closure,
-        "(fn reverse (lst)"
-        "  (foldl (lambda (acc item) (cons item acc)) nil lst))"
-    );
-
-    // foldr is foldl over the reversed list, so it runs in constant stack
-    // (#278); f still applies to the last element first, as (f elem acc).
-    prelude_eval(gc, closure,
-        "(fn foldr (f acc lst) "
-        "  (foldl (lambda (a item) (f item a)) acc (reverse lst)))"
-    );
-
-    prelude_eval(gc, closure,
-        "(fn map (f lst) "
-        "  (reverse (foldl (lambda (acc item) (cons (f item) acc)) nil lst)))"
-    );
-
-    prelude_eval(gc, closure,
-        "(fn filter (f lst)"
-        "  (reverse (foldl (lambda (acc item) (if (f item) (cons item acc) acc)) nil lst)))"
-    );
+    define_list_functions(gc, closure);
 
     // Last: copy the builtin docs (doc_builtins.c) onto everything above.
     doc_attach_builtins(gc, closure);

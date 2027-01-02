@@ -48,10 +48,10 @@ static const Workload workloads[] = {
     },
     {
         "map",
-        "(map (lambda (x) (+ x 1)) xs) over an N-element list",
+        "(map xs (lambda (x) (+ x 1))) over an N-element list",
         "(begin (define build (lambda (n acc) (if (= n 0) acc (build (- n 1) (cons n acc)))))"
         "       (define xs (build %d nil)))",
-        "(map (lambda (x) (+ x 1)) xs)",
+        "(map xs (lambda (x) (+ x 1)))",
     },
 };
 

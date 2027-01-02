@@ -60,4 +60,4 @@
 (fn f)
 (define (関数関数関数関数関数関数関数関数関数関数関数関数関数関数関数関数関数 a) a)
 (define-macro while (lambda (c *body) `(if ,c (begin ,@body (while ,c ,@body)) nil)))
-(fn f (x) (while (< x 3) (map (fn g (y) y) nil)))
+(fn f (x) (while (< x 3) (map nil (fn g (y) y))))

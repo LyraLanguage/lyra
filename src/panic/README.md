@@ -53,7 +53,7 @@ Lyra's error model is **panic** for programmer errors and, later, ok/err **resul
 ## Writing a message
 Every message, a panic's or the parser's, follows these (#106 Q8):
 1. Lowercase, one line, no final period.
-2. Start with the name of the function or form that complains: `import: "mod" is a directory, not a file`. That name is written bare, like the word it is. A function's own name comes from the `define` that made it, so `(map two '(1))` complains as `two`; without one it is the name the user calls it by, else `a function`. Never name something the user didn't write. If no function or form complains, start with the thing that is wrong: ``the pattern `(a b)` expects ...``, `` `x` is used before its definition ``.
+2. Start with the name of the function or form that complains: `import: "mod" is a directory, not a file`. That name is written bare, like the word it is. A function's own name comes from the `define` that made it, so `(map '(1) two)` complains as `two`; without one it is the name the user calls it by, else `a function`. Never name something the user didn't write. If no function or form complains, start with the thing that is wrong: ``the pattern `(a b)` expects ...``, `` `x` is used before its definition ``.
 3. For a bad argument, `<name> expects <what>, but got <repr>`: `car expects a list, but got 5`, `car expects exactly 1 argument, but got 0`.
 4. Any other name, and code, in backticks: ``undefined variable: `x` ``. File paths in `"..."`. Values through `repr_of` (types/repr.h), which cuts long ones; with two values, root the first (`panic_with_reprs`).
 5. Never the position of the error: the first line has it. Another place may be named (`(first at m.lyra:3:5)`).

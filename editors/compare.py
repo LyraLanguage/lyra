@@ -140,17 +140,17 @@ def expand(tokens):
 # Prints one line for each text: "error", or its forms' tokens
 PROGRAM = r"""
 (define concat (lambda (lists)
-  (foldr (lambda (front back) (foldr cons back front)) nil lists)))
+  (foldr lists (lambda (front back) (foldr front cons back)) nil)))
 (define tokens (lambda (x)
   (if (is-nil x) (list "nil")
-  (if (is-list x) (concat (list (list "(") (concat (map tokens x)) (list ")")))
+  (if (is-list x) (concat (list (list "(") (concat (map x tokens)) (list ")")))
   (if (is-string x) (list "string")
   (if (is-symbol x) (list "symbol")
   (if (is-boolean x) (list "boolean")
       (list "number"))))))))
 (define show (lambda (text)
   (let ((forms (read-many text)))
-    (print (if (= forms missing) "error" (join (concat (map tokens forms)) " "))))))
+    (print (if (= forms missing) "error" (join (concat (map forms tokens)) " "))))))
 """
 
 

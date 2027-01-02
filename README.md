@@ -13,7 +13,7 @@ Save this as `taste.lyra` in the repository root (the `import` loads the example
 
 (define words '(apple pear apple fig pear apple))
 (define counts
-  (foldl (lambda (d w) (assoc d w (+ 1 (get d w 0)))) (dict) words))
+  (foldl words (lambda (d w) (assoc d w (+ 1 (get d w 0)))) (dict)))
 (print "apples: " (get counts 'apple) ", figs: " (get counts 'fig))
 
 (fn sum-squares (n acc)

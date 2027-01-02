@@ -92,7 +92,7 @@
 (fn evaluate (tree)
   (match tree
     ((operator *operands)
-     (apply (get operations operator) (map evaluate operands)))
+     (apply (get operations operator) (map operands evaluate)))
     (number number)))
 
 (match (cdr (command-line-args))

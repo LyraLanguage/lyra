@@ -29,5 +29,5 @@
    (let ((text (read-file path)))
      (if (is-nil text) (panic "can't read " path))
      (play-all new-game
-               (filter (lambda (line) (not (= line ""))) (split text "\n")))))
+               (filter (split text "\n") (lambda (line) (not (= line "")))))))
   (_ (print "usage: lyra adventure.lyra FILE")))

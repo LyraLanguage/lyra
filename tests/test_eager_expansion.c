@@ -1259,7 +1259,7 @@ START_TEST(test_let_evaluation)
     assert_fresh_panics("(let (((a b) '(1))) a)", "the pattern `(a b)` expects a list of 2 elements, but got (1)");
     assert_fresh_panics("(let (((a b) 5)) a)", "the pattern `(a b)` expects a list of 2 elements, but got 5");
     // Each evaluation has its own variables
-    assert_fresh_repr("(map (lambda (f) (f)) (map (lambda (n) (let ((x n)) (lambda () x))) '(1 2 3)))", "(1 2 3)");
+    assert_fresh_repr("(map (map '(1 2 3) (lambda (n) (let ((x n)) (lambda () x)))) (lambda (f) (f)))", "(1 2 3)");
     // An uninterned name is a variable of its own
     assert_fresh_repr("(define-macro m (lambda (e) (define g (gensym)) `(let ((,g 1)) (+ ,g ,e))))\n"
                       "(let ((G__0 10)) (m G__0))",

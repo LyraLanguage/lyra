@@ -15,27 +15,27 @@
 (fn parse-world (picture)
   (fn add-row ((world row) line)
     (let ((is-live (lambda (column) (= (slice line column (+ column 1)) "#")))
-          (columns (filter is-live (range 0 (count line))))
-          (cells (map (lambda (column) (list row column)) columns)))
+          (columns (filter (range 0 (count line)) is-live))
+          (cells (map columns (lambda (column) (list row column)))))
       (list (union world (set *cells)) (+ row 1))))
-  (car (foldl add-row (list (set) 0) picture)))
+  (car (foldl picture add-row (list (set) 0))))
 
 (define directions '((-1 -1) (-1 0) (-1 1)
                      ( 0 -1)        ( 0 1)
                      ( 1 -1) ( 1 0) ( 1 1)))
 
 (fn neighbours ((row column))
-  (map (lambda ((down right)) (list (+ row down) (+ column right)))
-       directions))
+  (map directions
+       (lambda ((down right)) (list (+ row down) (+ column right)))))
 
 ## A dict from each square near a live cell to its number of live neighbours.
 ## Every live cell adds one to each of the eight squares around it.
 (fn neighbour-counts (world)
   (fn add-one (counts square)
     (assoc counts square (+ 1 (get counts square 0))))
-  (foldl (lambda (counts cell) (foldl add-one counts (neighbours cell)))
-         (dict)
-         (members world)))
+  (foldl (members world)
+         (lambda (counts cell) (foldl (neighbours cell) add-one counts))
+         (dict)))
 
 (fn next-generation (world)
   (let ((counts (neighbour-counts world))
@@ -44,7 +44,7 @@
                        (3 true)
                        (2 (contains world square))
                        (_ false))))
-        (cells (filter will-live (keys counts))))
+        (cells (filter (keys counts) will-live)))
     (set *cells)))
 
 ## Print the squares of `world` from (0 0) to (size-1 size-1).
@@ -52,8 +52,8 @@
   (fn square (row column)
     (if (contains world (list row column)) "#" "."))
   (fn show-row (row)
-    (print (join (map (lambda (column) (square row column)) (range 0 size)) " ")))
-  (map show-row (range 0 size)))
+    (print (join (map (range 0 size) (lambda (column) (square row column))) " ")))
+  (map (range 0 size) show-row))
 
 ## Show `world` and the `generations` after it.
 (fn run (world generation generations)

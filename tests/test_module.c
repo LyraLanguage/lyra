@@ -284,7 +284,7 @@ START_TEST(test_export_undefined_is_error)
     dir("modt_undef");
     write_file("modt_undef/m.lyra", "(export a missing-one)\n(define a 1)\n");
     write_file("modt_undef/prelude.lyra", "(export map)\n");
-    write_file("modt_undef/shadow.lyra", "(export map)\n(define map (lambda (f l) \"mine\"))\n");
+    write_file("modt_undef/shadow.lyra", "(export map)\n(define map (lambda (l f) \"mine\"))\n");
     Interp in; interp_init(&in);
     ASSERT_PANICS(&in, "(import \"modt_undef/m.lyra\" (a))",
                   "export: `missing-one` is not defined in \"modt_undef/m.lyra\"");
@@ -508,9 +508,9 @@ START_TEST(test_one_prelude_shared)
     ASSERT_REPR(&in, "(list map (= (%eval 'map f) m-map) (= (%eval 'map (%make-eval-env)) m-map))",
                 "(7 true true)");
     // Prelude functions and macros used from everywhere
-    run(&in, "(%eval '(fn sum (l) (foldl + 0 (map (lambda (x) (let ((y x)) y)) l))) f)");
+    run(&in, "(%eval '(fn sum (l) (foldl (map l (lambda (x) (let ((y x)) y))) + 0)) f)");
     ASSERT_REPR(&in, "(%eval '(sum '(1 2 3)) f)", "6");
-    ASSERT_REPR(&in, "(m-map (lambda (x) (let ((y (* x x))) y)) '(1 2 3))", "(1 4 9)");
+    ASSERT_REPR(&in, "(m-map '(1 2 3) (lambda (x) (let ((y (* x x))) y)))", "(1 4 9)");
 
     // Each frame is a child of the one root, and nothing was written into it
     ck_assert_ptr_eq(env_of(run(&in, "e"))->parent, root);
@@ -519,7 +519,7 @@ START_TEST(test_one_prelude_shared)
     ck_assert_ptr_ne(defined_in(run(&in, "m-id")), in.global);
     gc_collect(&in.gc, in.global);
     assert_unchanged(&before, root);
-    ASSERT_REPR(&in, "(list (m-map (lambda (x) (+ x 1)) '(1 2)) (%eval '(map car '((1) (2))) f))", "((2 3) (1 2))");
+    ASSERT_REPR(&in, "(list (m-map '(1 2) (lambda (x) (+ x 1))) (%eval '(map '((1) (2)) car) f))", "((2 3) (1 2))");
     free(before.keys);
     free(before.values);
     interp_free(&in);
@@ -530,38 +530,42 @@ END_TEST
 // Every program shares the prelude's code (#346). A module or a context that
 // shadows the prelude's macros, and the functions their transformers use,
 // changes nothing for the prelude or for the next module, whichever loads
-// first: expanding code never writes into it (#355).
+// first: expanding code never writes into it (#355). The prelude's list
+// functions look `is-list` up in its root, so a shadow that answers false
+// would make them panic if it reached them.
 START_TEST(test_shadowed_prelude_macros_stay_in_module)
 {
     dir("modt_shadow");
     write_file("modt_shadow/a.lyra",
                "(export a-result)\n"
-               "(define map (lambda (f l) 'a-map))\n"
+               "(define map (lambda (l f) 'a-map))\n"
                "(define car (lambda (l) 'a-car))\n"
+               "(define is-list (lambda (l) false))\n"
                "(define-macro fn (lambda (*xs) '(define a-fn 'a-fn)))\n"
                "(fn ignored (x) x)\n"
-               "(define a-result (list a-fn (map car '((1)))\n"
-               "                       (filter (lambda (x) (> x 1)) '(1 2 3)) (foldr cons nil '(1 2))))\n");
+               "(define a-result (list a-fn (map '((1)) car)\n"
+               "                       (filter '(1 2 3) (lambda (x) (> x 1))) (foldr '(1 2) cons nil)))\n");
     write_file("modt_shadow/b.lyra",
                "(export b-result)\n"
                "(fn sq (x) (let ((y (* x x))) y))\n"
-               "(define b-result (list (map sq '(1 2 3)) (let ((p 1) (q 2)) (+ p q))\n"
-               "                       (filter (lambda (x) (> x 1)) '(1 2 3))))\n");
+               "(define b-result (list (map '(1 2 3) sq) (let ((p 1) (q 2)) (+ p q))\n"
+               "                       (filter '(1 2 3) (lambda (x) (> x 1)))))\n");
     Interp in; interp_init(&in);
     run(&in, "(import \"modt_shadow/a.lyra\" (a-result))");
     ASSERT_REPR(&in, "a-result", "(a-fn a-map (2 3) (1 2))");
     run(&in, "(import \"modt_shadow/b.lyra\" (b-result))");
     ASSERT_REPR(&in, "b-result", "((1 4 9) 3 (2 3))");
-    ASSERT_REPR(&in, "(let ((x 5)) (map (lambda (y) (let ((z (+ y x))) z)) '(1 2)))", "(6 7)");
+    ASSERT_REPR(&in, "(let ((x 5)) (map '(1 2) (lambda (y) (let ((z (+ y x))) z))))", "(6 7)");
     run(&in, "(fn twice (x) (* 2 x))");
     ASSERT_REPR(&in, "(twice 4)", "8");
     // A context that shadows them, then a fresh one
     run(&in, "(define e (%make-eval-env))");
     run(&in, "(%eval '(define-macro fn (lambda (*xs) ''e-fn)) e)");
-    run(&in, "(%eval '(define map (lambda (f l) 'e-map)) e)");
-    ASSERT_REPR(&in, "(%eval '(list (fn x () 1) (map car '((1))) (foldr cons nil '(1 2))) e)",
+    run(&in, "(%eval '(define map (lambda (l f) 'e-map)) e)");
+    run(&in, "(%eval '(define is-list (lambda (l) false)) e)");
+    ASSERT_REPR(&in, "(%eval '(list (fn x () 1) (map '((1)) car) (foldr '(1 2) cons nil)) e)",
                 "(e-fn e-map (1 2))");
-    ASSERT_REPR(&in, "(%eval '(let ((x 1)) (map (lambda (y) (+ x y)) '(1 2))) (%make-eval-env))", "(2 3)");
+    ASSERT_REPR(&in, "(%eval '(let ((x 1)) (map '(1 2) (lambda (y) (+ x y)))) (%make-eval-env))", "(2 3)");
     interp_free(&in);
     cleanup();
 }
@@ -585,11 +589,11 @@ START_TEST(test_macro_panics_leave_shared_prelude_usable)
                "(define-macro a (lambda () '(b)))\n"
                "(define-macro b (lambda () '(a)))\n"
                "(fn k () f)\n"
-               "(fn via-map () (map f '(1 2)))\n"
+               "(fn via-map () (map '(1 2) f))\n"
                "(fn via-local () (define f (k)) (f 3))\n");
     write_file("modt_mpanic/cyclic.lyra",
                "(import \"m.lyra\" (a))\n(import \"m.lyra\" (b))\n(export g)\n(fn g () (let ((x 1)) (a)))\n");
-    const char *prelude_works = "(let ((n 1)) (map (lambda (x) (+ x n)) (filter (lambda (x) (> x 1)) (list 1 2 3))))";
+    const char *prelude_works = "(let ((n 1)) (map (filter (list 1 2 3) (lambda (x) (> x 1))) (lambda (x) (+ x n))))";
     char in_context[256];
     snprintf(in_context, sizeof in_context, "(%%eval '%s e)", prelude_works);
 
@@ -604,9 +608,9 @@ START_TEST(test_macro_panics_leave_shared_prelude_usable)
     // panic comes after the prelude's code already ran for the others
     ASSERT_PANICS(&in, "(via-map)", THROUGH_LOCAL("f"));
     ASSERT_PANICS(&in, "(via-local)", THROUGH_LOCAL("f"));
-    ASSERT_PANICS(&in, "(map f '(1 2))", THROUGH_LOCAL("f"));
+    ASSERT_PANICS(&in, "(map '(1 2) f)", THROUGH_LOCAL("f"));
     ASSERT_PANICS(&in, "(%eval '(via-local) e)", THROUGH_LOCAL("f"));
-    ASSERT_PANICS(&in, "(%eval '(map f (list 1 2)) e)", THROUGH_LOCAL("f"));
+    ASSERT_PANICS(&in, "(%eval '(map (list 1 2) f) e)", THROUGH_LOCAL("f"));
     ASSERT_REPR(&in, prelude_works, "(3 4)");
     ASSERT_REPR(&in, in_context, "(3 4)");
 
@@ -931,7 +935,7 @@ START_TEST(test_import_export_literals)
     Interp in; interp_init(&in);
     run(&in, "(import \"modt_lit/vals.lyra\" (flags truthy))");
     ASSERT_REPR(&in, "flags", "(true false () inf -inf)");
-    ASSERT_REPR(&in, "(map truthy (list true false nil 0))", "(yes no no yes)");
+    ASSERT_REPR(&in, "(map (list true false nil 0) truthy)", "(yes no no yes)");
     // Importing a literal, or a symbol spelled like one, is refused before loading
     ASSERT_PANICS(&in, "(import \"modt_lit/vals.lyra\" (true))", "`true` is a literal and can't be bound");
     ASSERT_PANICS(&in, "(import \"modt_lit/vals.lyra\" (flags nil))", "`nil` is a literal and can't be bound");

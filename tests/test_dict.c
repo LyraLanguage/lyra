@@ -718,7 +718,7 @@ START_TEST(test_dict_listing)
     ck_assert_str_eq(run_repr(&in, "(members (set))"), "()");
     // Rebuilding from entries gives an equal dict
     ck_assert(run_true(&in,
-        "(= d (foldl (lambda (acc e) (assoc acc (car e) (car (cdr e)))) (dict) (entries d)))"));
+        "(= d (foldl (entries d) (lambda (acc e) (assoc acc (car e) (car (cdr e)))) (dict)))"));
     interp_free(&in);
 }
 END_TEST

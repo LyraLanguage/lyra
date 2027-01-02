@@ -181,7 +181,7 @@
     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   hint: to define a function, write `(fn 関数関数関数関数関数関数関数関数関数関数関数関数関... (...) ...)`
 <stdin>:63:11: panic: `while` is still expanding after 1024 levels
-    (fn f (x) (while (< x 3) (map (fn g (y) y) nil)))
+    (fn f (x) (while (< x 3) (map nil (fn g (y) y))))
               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   hint: a macro that calls itself must stop by testing its arguments, because it expands before the code runs
 
@@ -245,7 +245,7 @@
     (_ 1)
      ^
 <stdin>:23:1: panic: `if` is a special form, which can only be called by name, not through a local variable: macros are expanded at compile time, not applied at run time
-    (map if '(1))
+    (map '(1) if)
     ^^^^^^^^^^^^^
 <stdin>:24:1: panic: apply: `let` is a special form, which can only be called by name: macros are expanded at compile time, not applied at run time
     (apply let '())
@@ -372,7 +372,7 @@
     (let ((f (lambda (x) x))) (f))
                               ^^^
 <stdin>:73:1: panic: two expects exactly 2 arguments, but got 1
-    (map two '(1))
+    (map '(1) two)
     ^^^^^^^^^^^^^^
 <stdin>:74:1: panic: the pattern `(a b)` expects a list of 2 elements, but got (1)
     (let (((a b) '(1))) a)
@@ -384,10 +384,10 @@
     (car "0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 ...
     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 <stdin>:79:1: panic: a function expects exactly 2 arguments, but got 1
-    (map (lambda (x y) x) '(1))
+    (map '(1) (lambda (x y) x))
     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
 <stdin>:80:1: panic: a function expects exactly 1 argument, but got 2
-    (foldl (lambda (x) x) 0 '(1))
+    (foldl '(1) (lambda (x) x) 0)
     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 <stdin>:81:1: panic: a function expects exactly 1 argument, but got 0
     (apply (lambda (x) x) '())
@@ -811,11 +811,11 @@
 <stdin>:22:1: panic: cdr expects a list, but got 5
     (cdr 5)
     ^^^^^^^
-<stdin>:23:1: panic: car expects a list, but got 5
+<stdin>:23:1: panic: reverse expects a list, but got 5
     (reverse 5)
     ^^^^^^^^^^^
-<stdin>:24:1: panic: car expects a list, but got 5
-    (foldl + 0 5)
+<stdin>:24:1: panic: foldl expects a list as its first argument, but got 5
+    (foldl 5 + 0)
     ^^^^^^^^^^^^^
 <stdin>:25:1: panic: join expects a list, but got 5
     (join 5 "a")
@@ -891,6 +891,18 @@
     ^^^^^^^^^^^^^^^^^
 <stdin>:49:17: panic: car expects a list, but got 5
     (print "❤️" (car 5))
+<stdin>:50:1: panic: map expects a list as its first argument, but got <intrinsic>
+    (map car (list (list 1)))
+    ^^^^^^^^^^^^^^^^^^^^^^^^^
+<stdin>:51:1: panic: filter expects a list as its first argument, but got <intrinsic>
+    (filter is-int nil)
+    ^^^^^^^^^^^^^^^^^^^
+<stdin>:52:1: panic: foldl expects a list as its first argument, but got <intrinsic>
+    (foldl + 0 (list 1 2))
+    ^^^^^^^^^^^^^^^^^^^^^^
+<stdin>:53:1: panic: foldr expects a list as its first argument, but got <intrinsic>
+    (foldr cons nil nil)
+    ^^^^^^^^^^^^^^^^^^^^
 
 ==== lyra constructor-after-pattern.lyra (exit status 1)
 constructor-after-pattern.lyra:3:12: panic: `Later` becomes a constructor only here, but a pattern above already uses the name (first at constructor-after-pattern.lyra:1:22)

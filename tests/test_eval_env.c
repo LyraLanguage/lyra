@@ -94,7 +94,7 @@ START_TEST(test_eval_sees_prelude)
 {
     Interp in; interp_init(&in);
     run(&in, "(define e (%make-eval-env))");
-    ASSERT_TRUE(&in, "(= (%eval '(foldl + 0 (map (lambda (x) (* x x)) '(1 2 3))) e) 14)");
+    ASSERT_TRUE(&in, "(= (%eval '(foldl (map '(1 2 3) (lambda (x) (* x x))) + 0) e) 14)");
     ASSERT_TRUE(&in, "(= (%eval '(let ((a 1) (b 2)) (+ a b)) e) 3)");
     ASSERT_TRUE(&in, "(= (%eval '(begin (fn sq (x) (* x x)) (sq 5)) e) 25)");
     interp_free(&in);
@@ -172,21 +172,25 @@ START_TEST(test_eval_shadowing_leaves_prelude_alone)
 {
     Interp in; interp_init(&in);
     run(&in, "(define e (%make-eval-env))");
+    // The list functions look `is-list` up in the prelude's root, so this one
+    // would make them panic if it reached them
+    run(&in, "(%eval '(define is-list (lambda (l) false)) e)");
+    ASSERT_TRUE(&in, "(= (%eval '(is-list '(1 2)) e) false)");
     run(&in, "(%eval '(define reverse (lambda (l) 42)) e)");
-    ASSERT_TRUE(&in, "(= (%eval '(map (lambda (x) (* x 10)) '(1 2 3)) e) '(10 20 30))");
+    ASSERT_TRUE(&in, "(= (%eval '(map '(1 2 3) (lambda (x) (* x 10))) e) '(10 20 30))");
     ASSERT_TRUE(&in, "(= (%eval '(reverse '(1 2)) e) 42)");
     run(&in, "(%eval '(fn rev-twice (l) (reverse (reverse l))) e)");
     ASSERT_TRUE(&in, "(= (%eval '(rev-twice '(1 2)) e) 42)");
     // A context may still redefine its own names (and the prelude name again)
     run(&in, "(%eval '(define reverse (lambda (l) 7)) e)");
     ASSERT_TRUE(&in, "(= (%eval '(reverse '(1 2)) e) 7)");
-    ASSERT_TRUE(&in, "(= (%eval '(map (lambda (x) x) '(1 2)) e) '(1 2))");
+    ASSERT_TRUE(&in, "(= (%eval '(map '(1 2) (lambda (x) x)) e) '(1 2))");
     // %eval-string at the context's top level defines into the same frame
     run(&in, "(%eval '(%eval-string \"(define foldl 5)\") e)");
     ASSERT_TRUE(&in, "(= (%eval 'foldl e) 5)");
-    ASSERT_TRUE(&in, "(= (%eval '(filter (lambda (x) (> x 1)) '(1 2 1 3)) e) '(2 3))");
+    ASSERT_TRUE(&in, "(= (%eval '(filter '(1 2 1 3) (lambda (x) (> x 1))) e) '(2 3))");
     gc_collect(&in.gc, in.global);
-    ASSERT_TRUE(&in, "(= (%eval '(map (lambda (x) (* x 10)) '(1 2 3)) e) '(10 20 30))");
+    ASSERT_TRUE(&in, "(= (%eval '(map '(1 2 3) (lambda (x) (* x 10))) e) '(10 20 30))");
     interp_free(&in);
 }
 END_TEST
@@ -294,7 +298,7 @@ START_TEST(test_eval_env_survives_gc)
 {
     Interp in; interp_init(&in);
     run(&in, "(define e (%make-eval-env))");
-    run(&in, "(%eval '(define data (map (lambda (x) (* x 2)) '(1 2 3))) e)");
+    run(&in, "(%eval '(define data (map '(1 2 3) (lambda (x) (* x 2)))) e)");
     run(&in, "(%eval '(fn get-data () data) e)");
     gc_collect(&in.gc, in.global);
     ASSERT_TRUE(&in, "(= (%eval '(get-data) e) '(2 4 6))");
@@ -305,8 +309,8 @@ START_TEST(test_eval_env_survives_gc)
     gc_collect(&in.gc, in.global);
     ASSERT_TRUE(&in, "(= (%eval 'data e) '(2 4 6))");
     // Allocation-heavy evaluation with collections happening throughout
-    ASSERT_TRUE(&in, "(= (%eval '(foldl + 0 (map (lambda (x) (+ x 1)) "
-                     "  (foldl (lambda (acc i) (cons i acc)) nil '(1 2 3 4 5 6 7 8 9 10)))) e) 65)");
+    ASSERT_TRUE(&in, "(= (%eval '(foldl (map (foldl '(1 2 3 4 5 6 7 8 9 10) (lambda (acc i) (cons i acc)) nil) "
+                     "  (lambda (x) (+ x 1))) + 0) e) 65)");
     interp_free(&in);
 }
 END_TEST

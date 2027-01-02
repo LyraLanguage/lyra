@@ -11,10 +11,10 @@
   (dict ('room start-room) ('carrying nil) ('things start-things)))
 
 (fn has (items item)
-  (not (is-nil (filter (lambda (other) (= other item)) items))))
+  (not (is-nil (filter items (lambda (other) (= other item))))))
 
 (fn without (items item)
-  (filter (lambda (other) (not (= other item))) items))
+  (filter items (lambda (other) (not (= other item)))))
 
 (fn is-carrying (game thing)
   (has (get game 'carrying) thing))
@@ -33,7 +33,7 @@
   (and (= (get game 'room) 'garden) (is-carrying game 'pie)))
 
 (fn list-things (things)
-  (if (is-nil things) "nothing" (join (map string things) ", ")))
+  (if (is-nil things) "nothing" (join (map things string) ", ")))
 
 (fn describe (game)
   (if (is-dark game)
@@ -65,7 +65,7 @@
 
 ## Carry out one command, such as "take lamp".
 (fn play (game command)
-  (match (map symbol (split command " "))
+  (match (map (split command " ") symbol)
     (('look) (list game (describe game)))
     (('go direction) (go game direction))
     (('take thing) (take game thing))

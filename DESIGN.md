@@ -112,7 +112,7 @@ fn factorial(n):
 
 ; Mix freely when needed
 fn process(data):
-    (filter positive? data)   ; Can use s-expr forms anywhere
+    (filter data positive?)   ; Can use s-expr forms anywhere
     .map(x -> x * 2)
     .collect()
 ```
@@ -420,7 +420,7 @@ Not a `nil` sentinel (Lua-style): a sentinel can't be told apart from a real ele
 **High-Level Abstractions:**
 - `(for [x iterable] ...)` - loop over any iterable
 - `(let [a b *rest] iterable)` - splat destructuring
-- `(map f iter)`, `(filter pred iter)` - lazy operations
+- `(map iter f)`, `(filter iter pred)` - lazy operations
 - `(lines file)` - lazy file reading
 
 **Example:**
