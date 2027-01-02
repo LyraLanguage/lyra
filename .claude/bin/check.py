@@ -74,7 +74,7 @@ CHECKS = ["branch", "eol", "scripts", "build", "tests", "docs", "editors", "gc",
 BUILD_DIR = "build-check"
 GC_BUILD_DIR = "build-check-gc"
 TOOLCHAIN = os.path.join("external", "vcpkg", "scripts", "buildsystems", "vcpkg.cmake")
-# --cc: the C compiler, and the C++ compiler that goes with it (replxx is C++).
+# --cc: the C compiler, and the C++ compiler that goes with it (vcpkg looks for one).
 COMPILERS = {"gcc": "g++", "clang": "clang++"}
 # --sanitize names, and the -fsanitize names CMake's LYRA_SANITIZE takes.
 SANITIZERS = {"ubsan": "undefined", "address": "address"}

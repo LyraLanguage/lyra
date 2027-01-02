@@ -2,9 +2,7 @@
 #include "cli/main.h"
 #include <stdio.h>
 #include <stdlib.h>
-#include <errno.h>
 #include <string.h>
-#include <replxx.h>
 #include "eval/eval.h"
 #include "eval/body.h"
 #include "reader/parser.h"
@@ -15,6 +13,7 @@
 #include "types/srcpos.h"
 #include "types/list.h"
 #include "cli/cli.h"
+#include "cli/input.h"
 #include "cli/program_args.h"
 #include "platform/platform_args.h"
 #include "platform/platform_console.h"
@@ -143,51 +142,12 @@ static bool eval_entry(GC *gc, Closure *global, EntrySource from, const char *te
     return ok;
 }
 
-typedef enum ReadResult {
-    READ_LINE,       // `line` holds one
-    READ_ABANDONED,  // Ctrl-C at the prompt: drop the entry
-    READ_END,        // the end of the input, or Ctrl-D at the prompt
-    READ_FAILED      // piped input can't be read
-} ReadResult;
-
-// Read a line typed at the prompt.
-static ReadResult read_typed_line(Replxx *replxx, const char *prompt, UT_string *line) {
-    // Ctrl-C makes replxx_input return NULL with errno EAGAIN; Ctrl-D returns
-    // NULL with errno untouched.
-    errno = 0;
-    const char *typed = replxx_input(replxx, prompt);
-    if (typed == NULL) return errno == EAGAIN ? READ_ABANDONED : READ_END;
-    // replxx hands back a C string; a terminal line can't carry a NUL
-    utstring_bincpy(line, typed, strlen(typed));
-    return READ_LINE;
-}
-
-// Read a line of piped input, which may hold any byte. The last one needs no
-// line break (#452). `after_cr` is kept between calls, starting out false.
-static ReadResult read_piped_line(UT_string *line, bool *after_cr) {
-    // Whoever feeds us may be waiting for the last answer before it goes on
-    fflush(stdout);
-    for (;;) {
-        int c = getc(stdin);
-        if (c == EOF && ferror(stdin)) return READ_FAILED;  // `line` may be cut short
-        if (c == EOF) return utstring_len(line) > 0 ? READ_LINE : READ_END;
-        // A line ends at LF, CR or CRLF, as the parser counts them. CR ends it
-        // at once: waiting to see whether LF follows could wait forever.
-        bool second_half = c == '\n' && *after_cr;
-        *after_cr = c == '\r';
-        if (second_half) continue;
-        if (c == '\n' || c == '\r') return READ_LINE;
-        char byte = (char)c;
-        // Doubled, since utstring grows by what is asked for: two bytes here
-        if (line->n - line->i < 2) utstring_reserve(line, line->n);
-        utstring_bincpy(line, &byte, 1);
-    }
-}
-
 // Read, evaluate and print until the input ends, or, if it is piped, until the
 // first error. Returns the exit status.
 static int repl(GC *gc, Closure *global) {
-    bool typed = platform_input_is_terminal();
+    LineReader reader;
+    line_reader_init(&reader);
+    bool typed = reader.editor != NULL;
     int status = 0;
     // Piped input is a program, so it stops and fails at an error like one in a
     // file (#456 Q1). At the prompt, the user sees the error and goes on.
@@ -197,20 +157,12 @@ static int repl(GC *gc, Closure *global) {
     bool keeps_going = typed;
 #endif
 
-    Replxx *replxx = NULL;
-    if (typed) {
-        replxx = replxx_init();
-        replxx_set_max_history_size(replxx, 800);
-        printf("Welcome to Lyra REPL. Press Ctrl+D to exit.\n");
-    } else {
-        platform_input_use_binary();
-    }
+    if (typed) printf("Welcome to Lyra REPL. Press Ctrl+D to exit.\n");
 
     // Typed entries each start at line 1. Piped input is one text, so its
     // lines are counted through.
     EntrySource from = {srcpos_source_id(typed ? "<repl>" : "<stdin>"), 1};
     size_t lines_read = 0;
-    bool after_cr = false;
 
     // The entry being read: lines joined with '\n'. Nothing is evaluated
     // until the whole entry balances (#105).
@@ -219,19 +171,13 @@ static int repl(GC *gc, Closure *global) {
     utstring_new(line);
 
     for (;;) {
-        ReadResult result;
-        utstring_clear(line);
-        if (typed) {
-            char continuation[64];
-            const char *prompt = "> ";
-            if (utstring_len(entry) > 0) {
-                continuation_prompt(continuation, sizeof continuation, utstring_body(entry), utstring_len(entry));
-                prompt = continuation;
-            }
-            result = read_typed_line(replxx, prompt, line);
-        } else {
-            result = read_piped_line(line, &after_cr);
+        char continuation[64];
+        const char *prompt = "> ";
+        if (typed && utstring_len(entry) > 0) {
+            continuation_prompt(continuation, sizeof continuation, utstring_body(entry), utstring_len(entry));
+            prompt = continuation;
         }
+        ReadResult result = line_reader_next(&reader, prompt, line);
         if (result == READ_ABANDONED) {
             utstring_clear(entry);
             printf("\n");
@@ -270,7 +216,7 @@ static int repl(GC *gc, Closure *global) {
 
         // The entry is finished one way or another. History keeps it whole;
         // an abandoned or unfinished entry never gets here, so it isn't kept.
-        if (typed && state != ENTRY_BLANK) replxx_history_add(replxx, text);
+        if (typed && state != ENTRY_BLANK) line_editor_add_history(reader.editor, text, length);
         bool ok = true;
         int failure = PANIC_DEFAULT_STATUS;
         if (state == ENTRY_INVALID) {
@@ -293,7 +239,7 @@ static int repl(GC *gc, Closure *global) {
     utstring_free(entry);
     utstring_free(line);
     printf("\n");
-    if (replxx) replxx_end(replxx);
+    line_reader_free(&reader);
     return status;
 }
 

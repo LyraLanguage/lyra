@@ -1,5 +1,4 @@
 #include "types/char_width.h"
-#include <stdbool.h>
 
 typedef struct Range {
     uint32_t first, last;
@@ -145,6 +144,11 @@ int char_width(uint32_t c) {
     if (c < 0x300) return 1;
     if (IN_TABLE(VARIES, c)) return CHAR_WIDTH_VARIES;
     return IN_TABLE(ZERO_WIDTH, c) ? 0 : IN_TABLE(WIDE, c) ? 2 : 1;
+}
+
+bool char_is_unprintable(uint32_t c) {
+    return c < 0x20 || (c >= 0x7F && c < 0xA0) || c == 0x061C || c == 0x200E || c == 0x200F ||
+           (c >= 0x2028 && c <= 0x202E) || (c >= 0x2066 && c <= 0x2069);
 }
 
 size_t utf8_decode(const char *bytes, size_t length, uint32_t *c) {

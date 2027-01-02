@@ -11,14 +11,7 @@
  */
 
 // Print "lyra: out of memory <doing>" on stderr and abort. Never allocates.
-// C++ is handled too: limiting the force-include to C with $<COMPILE_LANGUAGE>
-// would drop it from main.c, since Visual Studio takes the `lyra` target's
-// language from its linker (CXX).
-#ifdef __cplusplus
-extern "C" [[noreturn]] void lyra_out_of_memory(const char *doing);
-#else
 _Noreturn void lyra_out_of_memory(const char *doing);
-#endif
 
 #define utstring_oom() lyra_out_of_memory("growing a string")
 #define utarray_oom() lyra_out_of_memory("growing an array")

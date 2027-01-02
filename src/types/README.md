@@ -1,6 +1,6 @@
 # types/: values, equality, hashing and printing
 
-`value.h` defines `Value` and every type tag; one file per type holds its constructors and accessors. Also here: `champ.c` (the dict/set trie), `hash.c` (SipHash), `value_hash.c` (what each type hashes), `repr.c` (printing), `record.c` (values of user-defined types), `decimal.c` (decimal to double), `ascii.h` (character classes for source text), `srcpos.c` (source positions), and `char_width.c` (how many terminal columns a character takes). Values are GC objects: see [../gc/README.md](../gc/README.md) before allocating one.
+`value.h` defines `Value` and every type tag; one file per type holds its constructors and accessors. Also here: `champ.c` (the dict/set trie), `hash.c` (SipHash), `value_hash.c` (what each type hashes), `repr.c` (printing), `record.c` (values of user-defined types), `decimal.c` (decimal to double), `ascii.h` (character classes for source text), `srcpos.c` (source positions), and `char_width.c` (how many terminal columns a character takes, and which can't be shown as they are). Values are GC objects: see [../gc/README.md](../gc/README.md) before allocating one.
 
 ## Adding or changing a type
 A new type touches all of these, or they drift apart:
