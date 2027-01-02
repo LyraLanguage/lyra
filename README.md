@@ -2,7 +2,7 @@
 
 A functional-first programming language with modern ergonomics, aiming for high performance and native concurrency.
 
-**Status**: Early development. Today Lyra is a tree-walking interpreter in C for a Lisp-syntax core: immutable lists, persistent dicts and sets, guaranteed tail calls, pattern matching, macros, file modules and built-in documentation, on a mark-and-sweep garbage collector. That interpreter is scaffolding: the language described in [DESIGN.md](DESIGN.md), with indentation-based syntax, a type system, a compiler and native concurrency, is still ahead.
+**Status**: Early development. Today Lyra is a tree-walking interpreter in C for a Lisp-syntax core: immutable lists, persistent dicts and sets, guaranteed tail calls, user-defined types, pattern matching, macros, file modules and built-in documentation, on a mark-and-sweep garbage collector. That interpreter is scaffolding: the language described in [DESIGN.md](DESIGN.md), with indentation-based syntax, a type system, a compiler and native concurrency, is still ahead.
 
 ## A taste of Lyra
 
@@ -51,6 +51,7 @@ Interpreter flags go before the file; everything after the file (or after `-c CO
 ## Documentation
 
 - [examples/](examples/README.md): small, complete programs to read and run.
+- [editors/](editors/README.md): syntax highlighting files for editors.
 - [docs/reference/](docs/reference/index.md): every built-in name, generated from the same docs `lyra doc NAME` (or `(doc name)` in the REPL) prints.
 - [DESIGN.md](DESIGN.md): the long-term language vision (syntax, types, concurrency).
 - [ARCHITECTURE.md](ARCHITECTURE.md): a map of how the interpreter is built, with a `README.md` in each `src/` directory holding the rules for changing that code.
@@ -121,7 +122,7 @@ A test binary can also be run directly: `test_eval` runs its default tier and `t
 
 ### Continuous integration
 
-GitHub Actions (`.github/workflows/ci.yml`) builds Lyra and runs both test tiers on every pull request and every push to `main`, on Linux and on Windows (CMake + MSVC). A further Linux job runs them under GC stress mode, where every allocation triggers a full collection, so a value the C code forgot to keep alive fails at once instead of rarely. See [ARCHITECTURE.md](ARCHITECTURE.md#continuous-integration) for details.
+GitHub Actions (`.github/workflows/ci.yml`) builds Lyra and runs both test tiers on every pull request and every push to `main`, on Linux and on Windows (CMake + MSVC), and the default tier once more in an optimized build on each. A further Linux job runs both tiers under GC stress mode, where every allocation triggers a full collection, so a value the C code forgot to keep alive fails at once instead of rarely. See [ARCHITECTURE.md](ARCHITECTURE.md#continuous-integration) for details.
 
 ## Contributing
 

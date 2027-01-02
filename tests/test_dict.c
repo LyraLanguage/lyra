@@ -261,7 +261,7 @@ static ChampNode *remove_int(GC *gc, ChampNode *root, int k) {
     return champ_remove(gc, root, pool[k], champ_hash(pool[k]));
 }
 
-static int get_int(ChampNode *root, int k) {
+static int64_t get_int(ChampNode *root, int k) {
     Value **e = lookup_int(root, pool[k]);
     return e ? e[1]->data.as_int : -1;
 }
