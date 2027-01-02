@@ -5,12 +5,12 @@ A map of the C interpreter. The rules for changing each part live next to it, in
 ## Source layout
 Every project `#include` is written relative to `src/` (`#include "gc/gc.h"`), in `src/`, `tests/` and `bench/` alike: `src/` is the one include directory.
 
-- **[src/types/](src/types/README.md):** `Value` and every type, equality (`values_equal`), the dict/set trie (CHAMP), hashing (SipHash and what each type feeds it), and printing (`repr`). Read it before adding a type or changing equality, hashing or printing.
+- **[src/types/](src/types/README.md):** `Value` and every type (values of user-defined types included), equality (`values_equal`), the dict/set trie (CHAMP), hashing (SipHash and what each type feeds it), and printing (`repr`). Read it before adding a type or changing equality, hashing or printing.
 - **[src/gc/](src/gc/README.md):** the mark-and-sweep collector, the heap its objects live in, its shadow-stack roots and stress mode, and the optional GC statistics. Its rooting rule applies to all C code that allocates.
 - **[src/panic/](src/panic/README.md):** the one shape of every error (`Diagnostic`), panics (`setjmp`/`longjmp` to a C handler), the stack guard that turns C stack exhaustion into a panic, and running out of memory.
 - **[src/reader/](src/reader/README.md):** the lexer and parser: byte input with positions, parse statuses, diagnostics, and the syntax the reader accepts.
-- **[src/eval/](src/eval/README.md):** the evaluator (`run`, a trampoline for proper tail calls), argument binding, eager macro expansion (each top-level form expanded completely before it runs), quasiquote, closure frames, and bodies and top-level forms (static block scope for `define`).
-- **[src/builtins/](src/builtins/README.md):** the intrinsics and the prelude, including the module system and evaluation contexts (`%eval`).
+- **[src/eval/](src/eval/README.md):** the evaluator (`run`, a trampoline for proper tail calls), argument binding, eager macro expansion (each top-level form expanded completely before it runs), quasiquote, closure frames, and bodies and top-level forms (static block scope for `define`), and the check that a `match` on constructors misses no case.
+- **[src/builtins/](src/builtins/README.md):** the intrinsics and the prelude, including user-defined types, the module system and evaluation contexts (`%eval`).
 - **[src/doc/](src/doc/README.md):** documentation lookup and the built-in doc table that `docs/reference/` is generated from.
 - **[src/platform/](src/platform/README.md):** OS-specific code behind platform-neutral headers, and the Windows rules.
 - **[src/cli/](src/cli/README.md):** the `lyra` executable: argument splitting, the REPL, file and `-c` mode, top-level panic handlers.
