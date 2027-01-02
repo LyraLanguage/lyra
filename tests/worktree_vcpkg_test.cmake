@@ -73,3 +73,57 @@ endif()
 
 file(GLOB partial "${cache}/*.partial-*")
 expect("no partial copies left" "${partial}" "")
+
+# Configure runs on a made-up project and toolchain, in a worktree of `main`.
+# Reuse is for x64 Windows only.
+find_program(GIT git)
+if(NOT GIT OR NOT CMAKE_HOST_WIN32 OR NOT "$ENV{PROCESSOR_ARCHITECTURE}" STREQUAL "AMD64")
+    return()
+endif()
+
+set(vcpkg "${main}/external/vcpkg")
+file(WRITE "${vcpkg}/scripts/buildsystems/vcpkg.cmake" [=[
+include(CMakeDependentOption)
+set(VCPKG_TARGET_TRIPLET x64-windows CACHE STRING "")
+set(VCPKG_INSTALLED_DIR "${CMAKE_BINARY_DIR}/vcpkg_installed" CACHE PATH "")
+cmake_dependent_option(VCPKG_MANIFEST_INSTALL "" ON "TRUE" OFF)
+if(VCPKG_MANIFEST_INSTALL)
+    file(WRITE "${CMAKE_BINARY_DIR}/installed-now" "")
+    file(WRITE "${VCPKG_INSTALLED_DIR}/lib/a.lib" "")
+endif()
+]=])
+foreach(args "init;-q" "add;." "-c;user.name=t;-c;user.email=t@t;commit;-qm;t")
+    execute_process(COMMAND "${GIT}" -C "${vcpkg}" ${args} COMMAND_ERROR_IS_FATAL ANY)
+endforeach()
+
+set(tree "${WORK}/absolute")
+file(WRITE "${tree}/vcpkg.json" "{}")
+file(WRITE "${tree}/CMakeLists.txt" "
+cmake_minimum_required(VERSION 3.21)
+include([=[${CMAKE_CURRENT_LIST_DIR}/../cmake/worktree_vcpkg.cmake]=])
+lyra_vcpkg_before_project()
+project(fake NONE)
+lyra_vcpkg_after_project()
+")
+
+# Configures `build`, and checks whether vcpkg's install step ran.
+function(configure what build cache installs)
+    file(REMOVE "${WORK}/${build}/installed-now")
+    execute_process(COMMAND "${CMAKE_COMMAND}" -E env "LYRA_VCPKG_CACHE=${cache}"
+            "${CMAKE_COMMAND}" -S "${tree}" -B "${WORK}/${build}"
+        OUTPUT_QUIET COMMAND_ERROR_IS_FATAL ANY)
+    set(ran FALSE)
+    if(EXISTS "${WORK}/${build}/installed-now")
+        set(ran TRUE)
+    endif()
+    expect("${what}: install ran" "${ran}" ${installs})
+endfunction()
+
+set(shared "${WORK}/shared")
+configure("first build" b1 "${shared}" TRUE)
+configure("second build" b2 "${shared}" FALSE)
+configure("second build again" b2 "${shared}" FALSE)
+file(WRITE "${tree}/vcpkg.json" "{\"dependencies\": []}")
+configure("vcpkg.json changed" b2 "${shared}" TRUE)
+configure("new build after the change" b3 "${shared}" FALSE)
+configure("reuse turned off" b3 off TRUE)
