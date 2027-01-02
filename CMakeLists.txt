@@ -272,6 +272,11 @@ if(LYRA_TEST_ENV)
     set_tests_properties(cli_process_test PROPERTIES ENVIRONMENT "${LYRA_TEST_ENV}")
 endif()
 
+# The programs cli_process_test runs, as one target of the same name, so that
+# check.py --quick can build just the tests it selected.
+add_custom_target(cli_process_test)
+add_dependencies(cli_process_test lyra lyra_keeps_going)
+
 # Finding the main checkout's vcpkg and reusing its libraries in a worktree.
 add_test(NAME worktree_vcpkg_test
     COMMAND ${CMAKE_COMMAND} -DWORK=${CMAKE_BINARY_DIR}/worktree_vcpkg_test

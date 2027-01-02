@@ -76,6 +76,16 @@ class Sanitize(unittest.TestCase):
         self.assertEqual(calls, [("build-check-san-address-ubsan", False, "address,undefined")])
 
 
+    def test_quick_gc_builds_what_cli_process_test_runs(self):
+        # CMake's target of that name holds the programs the test runs (#502).
+        checker = check.Checker(".", self.parse("--quick"))
+        built = []
+        checker.changed_tests = lambda: ["cli_process_test", "test_eval"]
+        checker.build = lambda d, gc_stress, targets=None, sanitize="": built.extend(targets)
+        checker.ctest = lambda d, names=None: "2 passed"
+        checker.check_gc()
+        self.assertEqual(built, ["lyra", "cli_process_test", "test_eval"])
+
     def test_missing_runtime_in_the_build_log(self):
         with tempfile.TemporaryDirectory() as d:
             log = os.path.join(d, "build.log")
