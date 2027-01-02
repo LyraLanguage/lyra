@@ -184,6 +184,14 @@
     (fn f (x) (while (< x 3) (map (fn g (y) y) nil)))
               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   hint: a macro that calls itself must stop by testing its arguments, because it expands before the code runs
+<stdin>:67:1: panic: undefined variable: `hidden`: what a macro's template defines is private to that use of the macro
+    hidden
+    ^^^^^^
+  hint: write `,'hidden` in the template to define it for the code around
+<stdin>:68:41: panic: let expects each binding to be `(name value)`, but got x
+    (define-macro bad-let (lambda () `(let (x) 1)))
+                                            ^
+  in expansion of `bad-let` at <stdin>:69:1
 
 ==== lyra_keeps_going < functions.lyra (exit status 0)
 <stdin>:2:1: panic: undefined variable: `undefined-name`
@@ -192,10 +200,11 @@
 <stdin>:3:2: panic: undefined variable: `undefined-function`
     (undefined-function 1 2)
      ^^^^^^^^^^^^^^^^^^
-<stdin>:4:49: panic: undefined variable: `undefined-in-template`
+<stdin>:4:49: panic: undefined variable: `undefined-in-template`: a name in a macro's template means what it means in the template's file
     (define-macro uses-undefined (lambda (x) `(+ ,x undefined-in-template)))
                                                     ^^^^^^^^^^^^^^^^^^^^^
   in expansion of `uses-undefined` at <stdin>:5:8
+  hint: write `,'undefined-in-template` in the template for the one where the macro is used
 <stdin>:7:1: panic: two expects exactly 2 arguments, but got 1
     (two 1)
     ^^^^^^^
@@ -746,6 +755,23 @@
 <stdin>:84:13: panic: deriving expects one or more of `Eq`, `Hash`, `Repr` and `Order`, but got true
     (type P (A) (deriving Eq true))
                 ^^^^^^^^^^^^^^^^^^
+<stdin>:88:2: panic: undefined variable: `Box`: what a macro's template defines is private to that use of the macro
+    (Box 1)
+     ^^^
+  hint: write `,'Box` in the template to define it for the code around
+<stdin>:91:1: panic: match can miss `(Tails)`, but `Tails` is private to a macro's template
+    (match (Heads) ((Heads) 1))
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  hint: add a clause for `_`
+<stdin>:92:37: panic: undefined variable: `Shape` (it is a type, whose constructors are `Circle`, `Rect`, `Unit`)
+    (define-macro pick-type (lambda () `Shape))
+                                        ^^^^^
+  in expansion of `pick-type` at <stdin>:93:1
+<stdin>:94:56: panic: `Circle` is a constructor, so a pattern can't bind it as a variable
+    (define-macro bind-constructor (lambda (v) `(match ,v (Circle 1))))
+                                                           ^^^^^^
+  in expansion of `bind-constructor` at <stdin>:95:1
+  hint: write `(Circle _)` to match its values
 
 ==== lyra_keeps_going < values.lyra (exit status 0)
 <stdin>:2:1: panic: + expects numbers, but got "a"
@@ -943,10 +969,23 @@ import-not-exported.lyra:1:28: panic: import: "mod/panics.lyra" does not export 
     (import "mod/panics.lyra" (volume))
                                ^^^^^^
 
+==== lyra import-own-export.lyra (exit status 1)
+mod/own-export.lyra:1:78: panic: export can't export `hidden`: the macro's template wrote it, so it is private to that use of the macro
+    (define-macro define-and-export (lambda () `(begin (define hidden 1) (export hidden))))
+                                                                                 ^^^^^^
+  in expansion of `define-and-export` at mod/own-export.lyra:2:1
+  hint: write `,'hidden` in the template for the one of the file that uses the macro
+
 ==== lyra import-panics.lyra (exit status 1)
 mod/panics.lyra:3:3: panic: * expects numbers, but got "two"
     (* w h))
     ^^^^^^^
+
+==== lyra import-private-export.lyra (exit status 1)
+mod/private-export.lyra:3:9: panic: export: `hidden` is not defined in "mod/private-export.lyra": what a macro's template defines is private to that use of the macro
+    (export hidden)
+            ^^^^^^
+  hint: write `,'hidden` in the template to define it for the file
 
 ==== lyra import-syntax-error.lyra (exit status 1)
 mod/syntax-error.lyra:2:13: syntax error: unmatched `)`: there is no open `(` for it to close
