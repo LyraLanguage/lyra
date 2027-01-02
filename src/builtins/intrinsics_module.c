@@ -35,6 +35,7 @@
 
 #include "builtins/intrinsics.h"
 #include "builtins/intrinsics_args.h"
+#include "builtins/intrinsics_field.h"
 #include "builtins/intrinsics_type.h"
 #include "builtins/module.h"
 #include "builtins/prelude.h"
