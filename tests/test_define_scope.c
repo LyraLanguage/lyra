@@ -588,7 +588,9 @@ END_TEST
 // Only the file's code is affected: the prelude's functions keep theirs.
 START_TEST(test_file_definitions_do_not_reach_the_prelude)
 {
-    assert_file_repr("(define a (map '(1 2 3) (lambda (x) (* x 10)))) (define is-list 1) (define reverse 1) a", "(10 20 30)");
+    assert_file_repr("(define a (map '(1 2 3) (lambda (x) (* x 10)))) (define reverse 1) a", "(10 20 30)");
+    // Defined before the call, and answering false, as `map` would see it
+    assert_file_repr("(define is-list (lambda (l) false)) (map '(1 2 3) (lambda (x) (* x 10)))", "(10 20 30)");
 }
 END_TEST
 
