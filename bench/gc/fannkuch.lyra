@@ -22,7 +22,7 @@
 (fn perms (lst)
   (if (is-nil lst)
       (cons nil nil)
-      (concat-map (lambda (x) (map (lambda (p) (cons x p)) (perms (remove x lst))))
+      (concat-map (lambda (x) (map (perms (remove x lst)) (lambda (p) (cons x p))))
                   lst)))
 
 # Reverse the first k elements of lst.
@@ -35,5 +35,5 @@
 (define all (perms (range 1 n)))
 
 (print (string "Pfannkuchen(" n ") = "
-               (foldl (lambda (best p) (begin (define f (count-flips p 0)) (if (> f best) f best)))
-                      0 all)))
+               (foldl all
+                      (lambda (best p) (begin (define f (count-flips p 0)) (if (> f best) f best))) 0)))

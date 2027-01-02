@@ -158,7 +158,7 @@ START_TEST(test_constructors) {
     assert_repr(&in, "(Unit)", "(Unit)");
     assert_repr(&in, "Rect", "<function>");
     assert_repr(&in, "(is-function Rect)", "true");
-    assert_repr(&in, "(map Circle '(1 2))", "((Circle 1) (Circle 2))");
+    assert_repr(&in, "(map '(1 2) Circle)", "((Circle 1) (Circle 2))");
     assert_repr(&in, "(apply Rect '(1 2))", "(Rect 1 2)");
     assert_repr(&in, "(let ((xs '(1 2))) (Rect *xs))", "(Rect 1 2)");
     assert_repr(&in, "(define R Rect) (R 1 2)", "(Rect 1 2)");

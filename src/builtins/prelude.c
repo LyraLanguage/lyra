@@ -210,33 +210,52 @@ void prelude(GC *gc, Closure *closure) {
         "  `(define ,name ((lambda () (define ,name (lambda ,params ,@body)) ,name)))))"
     );
 
+    // The list comes first in foldl, foldr, map and filter (#478). Each
+    // checks it itself, so that a call with the function first complains by
+    // the name the user wrote, not as `car` or `cdr` further in. (`is-list`
+    // is true for nil.) foldl checks once and then loops in `walk`, which is
+    // private to it, so an element costs nothing for the check.
     prelude_eval(gc, closure,
-        "(fn foldl (f acc lst) "
-        "  (if (is-nil lst) "
-        "    acc "
-        "    (foldl f (f acc (car lst)) (cdr lst))))"
+        "(define foldl ((lambda () "
+        "  (define walk (lambda (lst f acc) "
+        "    (if (is-nil lst) "
+        "      acc "
+        "      (walk (cdr lst) f (f acc (car lst)))))) "
+        "  (define foldl (lambda (lst f acc) "
+        "    (if (is-list lst) "
+        "      (walk lst f acc) "
+        "      (panic (string \"foldl expects a list as its first argument, but got \" (repr lst)))))) "
+        "  foldl)))"
     );
 
     prelude_eval(gc, closure,
         "(fn reverse (lst)"
-        "  (foldl (lambda (acc item) (cons item acc)) nil lst))"
+        "  (if (is-list lst)"
+        "    (foldl lst (lambda (acc item) (cons item acc)) nil)"
+        "    (panic (string \"reverse expects a list, but got \" (repr lst)))))"
     );
 
     // foldr is foldl over the reversed list, so it runs in constant stack
     // (#278); f still applies to the last element first, as (f elem acc).
     prelude_eval(gc, closure,
-        "(fn foldr (f acc lst) "
-        "  (foldl (lambda (a item) (f item a)) acc (reverse lst)))"
+        "(fn foldr (lst f acc) "
+        "  (if (is-list lst)"
+        "    (foldl (reverse lst) (lambda (a item) (f item a)) acc)"
+        "    (panic (string \"foldr expects a list as its first argument, but got \" (repr lst)))))"
     );
 
     prelude_eval(gc, closure,
-        "(fn map (f lst) "
-        "  (reverse (foldl (lambda (acc item) (cons (f item) acc)) nil lst)))"
+        "(fn map (lst f) "
+        "  (if (is-list lst)"
+        "    (reverse (foldl lst (lambda (acc item) (cons (f item) acc)) nil))"
+        "    (panic (string \"map expects a list as its first argument, but got \" (repr lst)))))"
     );
 
     prelude_eval(gc, closure,
-        "(fn filter (f lst)"
-        "  (reverse (foldl (lambda (acc item) (if (f item) (cons item acc) acc)) nil lst)))"
+        "(fn filter (lst f)"
+        "  (if (is-list lst)"
+        "    (reverse (foldl lst (lambda (acc item) (if (f item) (cons item acc) acc)) nil))"
+        "    (panic (string \"filter expects a list as its first argument, but got \" (repr lst)))))"
     );
 
     // Last: copy the builtin docs (doc_builtins.c) onto everything above.

@@ -339,7 +339,7 @@ START_TEST(test_lookup_kinds_and_signatures)
 
     ck_assert(doc_lookup(in.global, "foldl", &e));  // Lyra definition
     ck_assert_int_eq(e.kind, DOC_FUNCTION);
-    ck_assert_str_eq(e.signature, "(foldl f acc lst)");
+    ck_assert_str_eq(e.signature, "(foldl lst f acc)");
     doc_entry_free(&e);
 
     ck_assert(doc_lookup(in.global, "fn", &e));  // Lyra macro, *rest as written
@@ -450,7 +450,7 @@ START_TEST(test_docs_survive_gc)
 {
     Interp in; interp_init(&in);
     for (int i = 0; i < 3; i++) gc_collect(&in.gc, in.global);
-    run(&in, "(foldl (lambda (acc x) (cons (string x) acc)) nil '(1 2 3 4 5 6 7 8 9))");
+    run(&in, "(foldl '(1 2 3 4 5 6 7 8 9) (lambda (acc x) (cons (string x) acc)) nil)");
     gc_collect(&in.gc, in.global);
     DocEntry e;
     ck_assert(doc_lookup(in.global, "car", &e));
@@ -467,11 +467,11 @@ START_TEST(test_doc_form)
 {
     Interp in; interp_init(&in);
     char *out = doc_output(&in, "(doc foldl)");
-    ck_assert_msg(strncmp(out, "foldl: function\n  (foldl f acc lst)\n\nReduce", 43) == 0, "got:\n%s", out);
+    ck_assert_msg(strncmp(out, "foldl: function\n  (foldl lst f acc)\n\nReduce", 43) == 0, "got:\n%s", out);
     free(out);
 
     out = doc_output(&in, "(doc 'foldl)");  // a quoted name works too
-    assert_contains(out, "(foldl f acc lst)");
+    assert_contains(out, "(foldl lst f acc)");
     free(out);
 
     out = doc_output(&in, "(doc get)");
@@ -542,7 +542,7 @@ START_TEST(test_print_all)
     fclose(f);
     char line[256];
     assert_contains(out, "Lists\n");
-    snprintf(line, sizeof line, "  %-18s %-14s%s", "foldl", "function", "(foldl f acc lst)  Reduce `lst` from the left");
+    snprintf(line, sizeof line, "  %-18s %-14s%s", "foldl", "function", "(foldl lst f acc)  Reduce `lst` from the left");
     assert_contains(out, line);
     assert_contains(out, "(get d key) | (get d key default)");
     snprintf(line, sizeof line, "  %-18s %-14s%s", "quote", "special form", "(quote form)  Return");
@@ -571,7 +571,7 @@ START_TEST(test_markdown_links)
     ck_assert(doc_write_markdown(in.global, dir));
 
     char *page = read_page(dir, "lists.md");
-    assert_contains(page, "<a id=\"foldl\"></a>\n\n## `foldl`\n\n*function*\n\n```lisp\n(foldl f acc lst)\n```\n");
+    assert_contains(page, "<a id=\"foldl\"></a>\n\n## `foldl`\n\n*function*\n\n```lisp\n(foldl lst f acc)\n```\n");
     // Same-page links use a fragment, other pages the file
     assert_contains(page, "[`foldl`](#foldl)");  // from foldr's text
     assert_contains(page, "[`nil`](#nil)");

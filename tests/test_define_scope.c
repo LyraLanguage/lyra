@@ -491,11 +491,11 @@ START_TEST(test_case9_program_shadows_prelude_names)
     in.global = module_new_program(&in.gc);
     GC_ROOT(&in.gc, in.global);
     module_track_definitions(&in.gc, in.global);
-    ASSERT_REPR(&in, "(define reverse (lambda (l) 42)) (map (lambda (x) (* x 10)) '(1 2 3))", "(10 20 30)");
+    ASSERT_REPR(&in, "(define reverse (lambda (l) 42)) (map '(1 2 3) (lambda (x) (* x 10)))", "(10 20 30)");
     ASSERT_REPR(&in, "(reverse '(1 2))", "42");
     ASSERT_REPR(&in, "(fn twice-rev (l) (reverse (reverse l))) (twice-rev '(1 2))", "42");
     gc_collect(&in.gc, in.global);
-    ASSERT_REPR(&in, "(foldr cons nil '(1 2 3))", "(1 2 3)");
+    ASSERT_REPR(&in, "(foldr '(1 2 3) cons nil)", "(1 2 3)");
     bool panicked;
     const char *got = eval_all(&in, "(define reverse 5)", &panicked);
     ck_assert_msg(panicked, "a second definition of reverse should panic");
@@ -555,7 +555,7 @@ static void assert_file_panics(const char *src, const char *message, const char 
 START_TEST(test_function_above_the_files_own_built_in_name)
 {
     assert_file_repr("(fn f (x) (reverse x)) (fn reverse (x) \"mine\") (f (list 1 2))", "\"mine\"");
-    assert_file_repr("(define f (lambda (x) (map reverse x))) (fn reverse (x) 'mine) (f '((1 2)))", "(mine)");
+    assert_file_repr("(define f (lambda (x) (map x reverse))) (fn reverse (x) 'mine) (f '((1 2)))", "(mine)");
 }
 END_TEST
 
@@ -593,7 +593,7 @@ END_TEST
 // Only the file's code is affected: the prelude's functions keep theirs.
 START_TEST(test_file_definitions_do_not_reach_the_prelude)
 {
-    assert_file_repr("(define a (map (lambda (x) (* x 10)) '(1 2 3))) (define reverse 1) a", "(10 20 30)");
+    assert_file_repr("(define a (map '(1 2 3) (lambda (x) (* x 10)))) (define reverse 1) a", "(10 20 30)");
 }
 END_TEST
 
@@ -652,7 +652,7 @@ START_TEST(test_macro_defines_a_mentioned_name)
                        MENTIONED("reverse", "<string>:2:11"), NULL);
     // Mentions that aren't a call's head
     static const char *const mentions[] = {
-        "(map reverse nil)", "(define a (dict ('k reverse)))", "(if true 1 reverse)", "(let ((a reverse)) 1)",
+        "(map nil reverse)", "(define a (dict ('k reverse)))", "(if true 1 reverse)", "(let ((a reverse)) 1)",
         "(define a `(x ,reverse))", "(match 1 (,reverse 1) (_ 2))", "(match 1 (_ reverse))", "(doc 'reverse)",
         "(define a (lambda () (define b reverse) b))", "(begin 1 (begin reverse))", "reverse",
         // After the scope of a local of that name

@@ -107,12 +107,12 @@ A list of the elements of `lst` in reverse order.
 *function*
 
 ```lisp
-(map f lst)
+(map lst f)
 ```
 
 A list of `(f item)` for each item of `lst`, in order.
 
-`(map (lambda (x) (* x 2)) '(1 2 3))` is `(2 4 6)`. Takes exactly one list.
+`(map '(1 2 3) (lambda (x) (* x 2)))` is `(2 4 6)`. Takes exactly one list.
 
 <a id="filter"></a>
 
@@ -121,12 +121,12 @@ A list of `(f item)` for each item of `lst`, in order.
 *function*
 
 ```lisp
-(filter f lst)
+(filter lst f)
 ```
 
 The items of `lst` for which `(f item)` is truthy, in order.
 
-`(filter (lambda (x) (> x 1)) '(1 2 3))` is `(2 3)`.
+`(filter '(1 2 3) (lambda (x) (> x 1)))` is `(2 3)`.
 
 <a id="foldl"></a>
 
@@ -135,12 +135,12 @@ The items of `lst` for which `(f item)` is truthy, in order.
 *function*
 
 ```lisp
-(foldl f acc lst)
+(foldl lst f acc)
 ```
 
 Reduce `lst` from the left: `(f (f (f acc x1) x2) x3)`.
 
-`f` takes the accumulator first, then an item. `(foldl + 0 '(1 2 3))` is `6`, and `(foldl - 0 '(1 2))` is `-3`. Runs in constant stack space (tail recursive).
+`f` takes the accumulator first, then an item. `(foldl '(1 2 3) + 0)` is `6`, and `(foldl '(1 2) - 0)` is `-3`. Runs in constant stack space (tail recursive).
 
 <a id="foldr"></a>
 
@@ -149,10 +149,10 @@ Reduce `lst` from the left: `(f (f (f acc x1) x2) x3)`.
 *function*
 
 ```lisp
-(foldr f acc lst)
+(foldr lst f acc)
 ```
 
 Reduce `lst` from the right: `(f x1 (f x2 (f x3 acc)))`.
 
-`f` takes an item first, then the accumulator, the reverse of [`foldl`](#foldl)'s `f`. The list comes last, as in [`foldl`](#foldl): `(foldr cons nil '(1 2 3))` is `(1 2 3)`. Runs in constant stack space: it folds over a reversed copy of `lst`.
+`f` takes an item first, then the accumulator, the reverse of [`foldl`](#foldl)'s `f`. The list comes first, as in [`foldl`](#foldl): `(foldr '(1 2 3) cons nil)` is `(1 2 3)`. Runs in constant stack space: it folds over a reversed copy of `lst`.
 

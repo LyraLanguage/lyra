@@ -20,7 +20,7 @@ undefined-name
 (if *xs 1)
 _
 (_ 1)
-(map if '(1))
+(map '(1) if)
 (apply let '())
 (let ((f if)) (f 1 2))
 (expand-macro)

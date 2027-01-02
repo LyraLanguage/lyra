@@ -274,7 +274,7 @@ START_TEST(test_panic_location_in_function_bodies)
     ck_assert_panic_at(&in, NULL, "(fn f (x)\n  (car x))\n(f 5)", "car expects a list, but got 5",
                        "  at <string>:2:3");
     // A prelude function has no positions: the user's call is blamed
-    ck_assert_panic_at(&in, NULL, "(define xs (list 1 2))\n(map car xs)", "car expects a list, but got 1",
+    ck_assert_panic_at(&in, NULL, "(define xs (list 1 2))\n(map xs car)", "car expects a list, but got 1",
                        "  at <string>:2:1");
     // Tail calls into unpositioned code keep the caller's position
     ck_assert_panic_at(&in, NULL, "(define g (%eval (list 'lambda '(x) (list 'car 'x)) (%make-eval-env)))\n  (g 5)",

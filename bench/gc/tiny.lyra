@@ -30,7 +30,7 @@
     (('lambda params body) (list 'closure params body local))
     ((f *args)
      (t-apply (t-eval f local globals)
-              (map (lambda (a) (t-eval a local globals)) args)
+              (map args (lambda (a) (t-eval a local globals)))
               globals))
     (v (if (is-symbol v) (lookup v local globals) v))))
 

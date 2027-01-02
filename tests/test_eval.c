@@ -712,8 +712,8 @@ START_TEST(test_eval_quasiquote_r7rs_examples)
     // The single-level examples are unchanged
     assert_eval_repr(&gc, closure, "`(list ,(+ 1 2) 4)", "(list 3 4)");
     assert_eval_repr(&gc, closure, "(let ((name 'a)) `(list ,name ',name))", "(list a (quote a))");
-    assert_eval_repr(&gc, closure, "`(a ,(+ 1 2) ,@(map (lambda (n) (if (< n 0) (- 0 n) n)) '(4 -5 6)) b)", "(a 3 4 5 6 b)");
-    assert_eval_repr(&gc, closure, "`(10 5 ,(+ 1 1) ,@(map (lambda (i) (+ 5 i)) '(4 3)) 8)",
+    assert_eval_repr(&gc, closure, "`(a ,(+ 1 2) ,@(map '(4 -5 6) (lambda (n) (if (< n 0) (- 0 n) n))) b)", "(a 3 4 5 6 b)");
+    assert_eval_repr(&gc, closure, "`(10 5 ,(+ 1 1) ,@(map '(4 3) (lambda (i) (+ 5 i))) 8)",
                      "(10 5 2 9 8 8)");
 
     gc_free_all(&gc);
@@ -1035,8 +1035,8 @@ START_TEST(test_foldl)
     GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
-    // Test foldl with sum: (foldl f acc lst)
-    Value *result = eval_string(&gc, closure, "(foldl + 0 (quote (1 2 3 4 5)))");
+    // Test foldl with sum: (foldl lst f acc)
+    Value *result = eval_string(&gc, closure, "(foldl (quote (1 2 3 4 5)) + 0)");
     ck_assert_ptr_nonnull(result);
     ck_assert_int_eq(result->type, TYPE_INT);
     ck_assert_int_eq(result->data.as_int, 15);
@@ -1054,9 +1054,9 @@ START_TEST(test_foldr)
     prelude(&gc, closure);
 
     // Test foldr preserves list order when building with cons
-    // foldr cons '() '(1 2 3) → (cons 1 (cons 2 (cons 3 '()))) → (1 2 3)
+    // (foldr '(1 2 3) cons '()) → (cons 1 (cons 2 (cons 3 '()))) → (1 2 3)
     Value *result = eval_string(&gc, closure,
-        "(foldr cons (quote ()) (quote (1 2 3)))");
+        "(foldr (quote (1 2 3)) cons (quote ()))");
     ck_assert_ptr_nonnull(result);
     ck_assert_int_eq(list_length(result), 3);
     ck_assert_int_eq(list_index(result, 0)->data.as_int, 1);
@@ -1103,13 +1103,57 @@ START_TEST(test_foldr_argument_order)
     GC_ROOT(&gc, closure);
     prelude(&gc, closure);
 
-    // (foldr f acc lst), like foldl; f takes (elem acc). Subtraction is
+    // (foldr lst f acc), like foldl; f takes (elem acc). Subtraction is
     // order-sensitive: 1 - (2 - (3 - 0)) = 2.
-    ck_assert_int_eq(eval_string(&gc, closure, "(foldr - 0 '(1 2 3))")->data.as_int, 2);
+    ck_assert_int_eq(eval_string(&gc, closure, "(foldr '(1 2 3) - 0)")->data.as_int, 2);
     // The accumulator is the middle argument, and is returned for an empty list.
-    ck_assert_int_eq(eval_string(&gc, closure, "(foldr - 7 '())")->data.as_int, 7);
+    ck_assert_int_eq(eval_string(&gc, closure, "(foldr '() - 7)")->data.as_int, 7);
     // foldl takes (acc elem): ((0 - 1) - 2) - 3 = -6.
-    ck_assert_int_eq(eval_string(&gc, closure, "(foldl - 0 '(1 2 3))")->data.as_int, -6);
+    ck_assert_int_eq(eval_string(&gc, closure, "(foldl '(1 2 3) - 0)")->data.as_int, -6);
+
+    gc_free_all(&gc);
+}
+END_TEST
+
+// The list comes first (#478). A call in the old order has the function where
+// the list goes, and panics by its own name whatever else it holds, so that
+// it can't answer silently, least of all when the list is empty.
+START_TEST(test_list_first_old_order_panics)
+{
+    GC gc;
+    gc_init(&gc);
+    Closure *closure = make_closure(&gc, NULL);
+    GC_ROOT(&gc, closure);
+    prelude(&gc, closure);
+
+#define NOT_A_LIST(name, got) name " expects a list as its first argument, but got " got
+    const char *lists[] = {"'(1)", "nil", "'()"};
+    for (int i = 0; i < 3; i++) {
+        char src[128];
+        snprintf(src, sizeof src, "(map car %s)", lists[i]);
+        ck_assert_panics(&gc, closure, src, NOT_A_LIST("map", "<intrinsic>"));
+        snprintf(src, sizeof src, "(filter (lambda (x) x) %s)", lists[i]);
+        ck_assert_panics(&gc, closure, src, NOT_A_LIST("filter", "<function>"));
+        const char *starts[] = {"0", "nil", "'(2)"};
+        for (int j = 0; j < 3; j++) {
+            snprintf(src, sizeof src, "(foldl + %s %s)", starts[j], lists[i]);
+            ck_assert_panics(&gc, closure, src, NOT_A_LIST("foldl", "<intrinsic>"));
+            snprintf(src, sizeof src, "(foldr cons %s %s)", starts[j], lists[i]);
+            ck_assert_panics(&gc, closure, src, NOT_A_LIST("foldr", "<intrinsic>"));
+        }
+    }
+
+    // Not a list, and not a call in the old order either
+    ck_assert_panics(&gc, closure, "(map 5 car)", NOT_A_LIST("map", "5"));
+    ck_assert_panics(&gc, closure, "(filter \"ab\" car)", NOT_A_LIST("filter", "\"ab\""));
+    ck_assert_panics(&gc, closure, "(foldl (dict) car 0)", NOT_A_LIST("foldl", "(dict)"));
+    ck_assert_panics(&gc, closure, "(foldr 5 cons nil)", NOT_A_LIST("foldr", "5"));
+    ck_assert_panics(&gc, closure, "(reverse 5)", "reverse expects a list, but got 5");
+#undef NOT_A_LIST
+
+    // An empty list is a list: nothing is called, whatever stands for `f`
+    assert_eval_repr(&gc, closure, "(list (map nil car) (filter nil car) (reverse nil))", "(() () ())");
+    assert_eval_repr(&gc, closure, "(list (foldl nil car 7) (foldr nil car 7))", "(7 7)");
 
     gc_free_all(&gc);
 }
@@ -1187,7 +1231,7 @@ START_TEST(test_foldl_vs_foldr)
     // foldl needs flipped arguments: (lambda (acc x) (cons x acc))
     // This builds list in reverse order
     Value *foldl_result = eval_string(&gc, closure,
-        "(foldl (lambda (acc x) (cons x acc)) (quote ()) (quote (1 2 3)))");
+        "(foldl (quote (1 2 3)) (lambda (acc x) (cons x acc)) (quote ()))");
     ck_assert_ptr_nonnull(foldl_result);
     ck_assert_int_eq(list_length(foldl_result), 3);
     ck_assert_int_eq(list_index(foldl_result, 0)->data.as_int, 3);
@@ -1196,7 +1240,7 @@ START_TEST(test_foldl_vs_foldr)
 
     // foldr with cons preserves order
     Value *foldr_result = eval_string(&gc, closure,
-        "(foldr cons (quote ()) (quote (1 2 3)))");
+        "(foldr (quote (1 2 3)) cons (quote ()))");
     ck_assert_ptr_nonnull(foldr_result);
     ck_assert_int_eq(list_length(foldr_result), 3);
     ck_assert_int_eq(list_index(foldr_result, 0)->data.as_int, 1);
@@ -1238,7 +1282,7 @@ START_TEST(test_map)
 
     // Map doubling function over list
     Value *result = eval_string(&gc, closure,
-        "(map (lambda (x) (* x 2)) (quote (1 2 3 4 5)))");
+        "(map (quote (1 2 3 4 5)) (lambda (x) (* x 2)))");
     ck_assert_ptr_nonnull(result);
     ck_assert_int_eq(list_length(result), 5);
     ck_assert_int_eq(list_index(result, 0)->data.as_int, 2);
@@ -1263,7 +1307,7 @@ START_TEST(test_filter)
     eval_string(&gc, closure,
         "(define even? (lambda (n) (= (car (cdr (divmod n 2))) 0)))");
     Value *result = eval_string(&gc, closure,
-        "(filter even? (quote (1 2 3 4 5 6 7 8 9 10)))");
+        "(filter (quote (1 2 3 4 5 6 7 8 9 10)) even?)");
     ck_assert_ptr_nonnull(result);
     ck_assert_int_eq(list_length(result), 5);
     ck_assert_int_eq(list_index(result, 0)->data.as_int, 2);
@@ -1747,7 +1791,7 @@ START_TEST(test_not_is_a_function)
     ck_assert_ptr_eq(eval_string(&gc, closure, "(is-function not)"), TRUE);
     ck_assert_ptr_eq(eval_string(&gc, closure, "(is-macro not)"), FALSE);
     ck_assert_ptr_eq(eval_string(&gc, closure, "(is-special-form not)"), FALSE);
-    ck_assert_str_eq(utstring_body(repr(&gc, eval_string(&gc, closure, "(map not (list true false (list) 0))"))),
+    ck_assert_str_eq(utstring_body(repr(&gc, eval_string(&gc, closure, "(map (list true false (list) 0) not)"))),
                      "(false true true false)");
     ck_assert_ptr_eq(eval_string(&gc, closure, "(apply not (list false))"), TRUE);
     ck_assert_ptr_eq(eval_string(&gc, closure, "(apply not '(1))"), FALSE);
@@ -2177,7 +2221,7 @@ START_TEST(test_literals_cannot_be_bound)
     assert_eval_repr(&gc, closure, "((lambda (@\"a b\") @\"a b\") 7)", "7");
     // Nothing was bound, and the prelude still works
     assert_eval_repr(&gc, closure, "(list true false nil inf -inf)", "(true false () inf -inf)");
-    assert_eval_repr(&gc, closure, "(map (lambda (x) (not x)) '(true false nil 0))", "(false true true false)");
+    assert_eval_repr(&gc, closure, "(map '(true false nil 0) (lambda (x) (not x)))", "(false true true false)");
     gc_free_all(&gc);
 }
 END_TEST
@@ -2439,7 +2483,7 @@ START_TEST(test_spread_long_lists)
 #endif
     eval_string(&gc, closure, "(fn build (n acc) (if (= n 0) acc (build (- n 1) (cons n acc))))");
     eval_string(&gc, closure, build);
-    eval_string(&gc, closure, "(fn len (*items) (foldl (lambda (n _) (+ n 1)) 0 items))");
+    eval_string(&gc, closure, "(fn len (*items) (foldl items (lambda (n _) (+ n 1)) 0))");
     assert_eval_repr(&gc, closure, "(len *big (car big) *big)", want_two);
     assert_eval_repr(&gc, closure, "(len *big *big *big)", want_three);
     assert_eval_repr(&gc, closure, "(= (list *big) big)", "true");
@@ -4081,12 +4125,12 @@ START_TEST(test_panic_session_survives)
     // then collect: the half-built, now-unreachable cells must be safe to sweep
     ck_assert_panics(&gc, closure, "(+ 1 2 (panic \"mid-args\") 4)", "mid-args");
     ck_assert_panics(&gc, closure, "`(1 2 ,(panic \"mid-qq\") 4)", "mid-qq");
-    ck_assert_panics(&gc, closure, "(map (lambda (n) (if (= n 3) (panic \"in map\") n)) '(1 2 3 4))",
+    ck_assert_panics(&gc, closure, "(map '(1 2 3 4) (lambda (n) (if (= n 3) (panic \"in map\") n)))",
                      "in map");
     gc_collect(&gc, closure);
 
     // The interpreter still works normally afterwards
-    result = eval_string(&gc, closure, "(map (lambda (n) (* n x)) '(1 2 3))");
+    result = eval_string(&gc, closure, "(map '(1 2 3) (lambda (n) (* n x)))");
     ck_assert_ptr_nonnull(result);
     ck_assert_int_eq(list_length(result), 3);
     ck_assert_int_eq(list_index(result, 2)->data.as_int, 30);
@@ -4573,7 +4617,7 @@ START_TEST(test_gc_collects_during_evaluation)
     eval_string(&gc, closure,
         "(define build (lambda (n) (if (= n 0) nil (cons (string \"item\" (string n)) (build (- n 1))))))");
     size_t before = gc.collections;
-    Value *result = eval_string(&gc, closure, "(map (lambda (s) (count s)) (build 1000))");
+    Value *result = eval_string(&gc, closure, "(map (build 1000) (lambda (s) (count s)))");
     ck_assert_uint_gt(gc.collections, before);
     ck_assert_int_eq(list_length(result), 1000);
     ck_assert_int_eq(list_index(result, 0)->data.as_int, 8);    // "item1000"
@@ -5190,17 +5234,17 @@ START_TEST(test_tail_map_filter_long_list)
     tail_interp_init(&in);
     define_range(&in, "xs", tail_loop_short);
 
-    Value *mapped = eval_string(&in.gc, in.global, "(map (lambda (x) (* x 2)) xs)");
+    Value *mapped = eval_string(&in.gc, in.global, "(map xs (lambda (x) (* x 2)))");
     ck_assert_int_eq(list_length(mapped), tail_loop_short);
     ck_assert_int_eq(list_index(mapped, 0)->data.as_int, 0);
     ck_assert_int_eq(list_index(mapped, tail_loop_short - 1)->data.as_int, 2 * (tail_loop_short - 1));
 
     Value *evens = eval_string(&in.gc, in.global,
-        "(filter (lambda (x) (= (car (cdr (divmod x 2))) 0)) xs)");
+        "(filter xs (lambda (x) (= (car (cdr (divmod x 2))) 0)))");
     ck_assert_int_eq(list_length(evens), tail_loop_short / 2);
     ck_assert_int_eq(list_index(evens, 1)->data.as_int, 2);
 
-    Value *sum = eval_string(&in.gc, in.global, "(foldl + 0 xs)");
+    Value *sum = eval_string(&in.gc, in.global, "(foldl xs + 0)");
     ck_assert_int_eq(sum->data.as_int, (tail_loop_short / 2) * (tail_loop_short - 1));
     gc_free_all(&in.gc);
 }
@@ -5214,16 +5258,16 @@ START_TEST(test_tail_foldr_long_list)
     tail_interp_init(&in);
     define_range(&in, "xs", tail_loop_long);
 
-    Value *sum = eval_string(&in.gc, in.global, "(foldr (lambda (x acc) (+ acc 1)) 0 xs)");
+    Value *sum = eval_string(&in.gc, in.global, "(foldr xs (lambda (x acc) (+ acc 1)) 0)");
     ck_assert_int_eq(sum->data.as_int, tail_loop_long);
 
     // Order is preserved: consing rebuilds the list, and f meets the last element first.
-    Value *copy = eval_string(&in.gc, in.global, "(foldr cons nil xs)");
+    Value *copy = eval_string(&in.gc, in.global, "(foldr xs cons nil)");
     ck_assert_int_eq(list_length(copy), tail_loop_long);
     ck_assert_int_eq(list_index(copy, 0)->data.as_int, 0);
     ck_assert_int_eq(list_index(copy, tail_loop_long - 1)->data.as_int, tail_loop_long - 1);
     Value *first = eval_string(&in.gc, in.global,
-        "(foldr (lambda (x acc) (if (is-nil acc) x acc)) nil xs)");
+        "(foldr xs (lambda (x acc) (if (is-nil acc) x acc)) nil)");
     ck_assert_int_eq(first->data.as_int, tail_loop_long - 1);
     gc_free_all(&in.gc);
 }
@@ -5593,12 +5637,12 @@ START_TEST(test_macro_expands_each_call_site_once)
         "  (define t (gensym)) "
         "  `(let ((,t ,x)) (+ ,t ,body))))");
     MACRO_RUN(&in, "(fn f (n) (my-let1 n 1))");
-    ck_assert_str_eq(MACRO_REPR(&in, "(map f '(1 2 3 4 5))"), "(2 3 4 5 6)");
+    ck_assert_str_eq(MACRO_REPR(&in, "(map '(1 2 3 4 5) f)"), "(2 3 4 5 6)");
     // One expansion: the macro made G__0, so the next gensym is G__1
     ck_assert_str_eq(NO_SERIALS(MACRO_REPR(&in, "(gensym)")), "<unique G__1>");
     // A second call site is a second expansion
     MACRO_RUN(&in, "(fn g (n) (my-let1 n 2))");
-    ck_assert_str_eq(MACRO_REPR(&in, "(map g '(1 2 3))"), "(3 4 5)");
+    ck_assert_str_eq(MACRO_REPR(&in, "(map '(1 2 3) g)"), "(3 4 5)");
     ck_assert_str_eq(NO_SERIALS(MACRO_REPR(&in, "(gensym)")), "<unique G__3>");
     gc_free_all(&in.gc);
 }
@@ -5662,15 +5706,15 @@ START_TEST(test_macro_via_higher_order_function_panics)
     MacroInterp in;
     macro_interp_init(&in);
     MACRO_RUN(&in, "(define-macro twice (lambda (x) `(* 2 ,x)))");
-    ck_assert_panics(&in.gc, in.global, "(map twice '(1 2 3))", twice_msg);
-    ck_assert_panics(&in.gc, in.global, "(filter twice '(1 2 3))", twice_msg);
-    ck_assert_panics(&in.gc, in.global, "(foldl twice 0 '(1 2 3))", twice_msg);
-    ck_assert_panics(&in.gc, in.global, "(map if '(true false))",
+    ck_assert_panics(&in.gc, in.global, "(map '(1 2 3) twice)", twice_msg);
+    ck_assert_panics(&in.gc, in.global, "(filter '(1 2 3) twice)", twice_msg);
+    ck_assert_panics(&in.gc, in.global, "(foldl '(1 2 3) twice 0)", twice_msg);
+    ck_assert_panics(&in.gc, in.global, "(map '(true false) if)",
         "`if` is a special form, which can only be called by name, not through a local variable: "
         "macros are expanded at compile time, not applied at run time");
-    ck_assert_str_eq(MACRO_REPR(&in, "(map (lambda (x) (+ x 100)) '(1 2 3))"), "(101 102 103)");
-    ck_assert_str_eq(MACRO_REPR(&in, "(filter (lambda (x) (> x 1)) '(1 2 3))"), "(2 3)");
-    ck_assert_str_eq(MACRO_REPR(&in, "(foldl + 0 '(1 2 3))"), "6");
+    ck_assert_str_eq(MACRO_REPR(&in, "(map '(1 2 3) (lambda (x) (+ x 100)))"), "(101 102 103)");
+    ck_assert_str_eq(MACRO_REPR(&in, "(filter '(1 2 3) (lambda (x) (> x 1)))"), "(2 3)");
+    ck_assert_str_eq(MACRO_REPR(&in, "(foldl '(1 2 3) + 0)"), "6");
     ck_assert_str_eq(MACRO_REPR(&in, "(let ((a 1) (b 2)) (+ a b))"), "3");
 
     // A macro named like the prelude's parameter `f` passes the own-name
@@ -5679,17 +5723,17 @@ START_TEST(test_macro_via_higher_order_function_panics)
     const char *f_msg = "`f` is a macro, which can only be called by name, not through a local variable: "
                         "macros are expanded at compile time, not applied at run time";
     MACRO_RUN(&in, "(define-macro f (lambda (x) `(* 2 ,x)))");
-    ck_assert_panics(&in.gc, in.global, "(map f '(1 2 3))", f_msg);
-    ck_assert_panics(&in.gc, in.global, "(filter f '(1 2 3))", f_msg);
-    ck_assert_panics(&in.gc, in.global, "(foldl f 0 '(1 2 3))", f_msg);
-    ck_assert_panics(&in.gc, in.global, "(foldr f 0 '(1 2 3))", f_msg);
+    ck_assert_panics(&in.gc, in.global, "(map '(1 2 3) f)", f_msg);
+    ck_assert_panics(&in.gc, in.global, "(filter '(1 2 3) f)", f_msg);
+    ck_assert_panics(&in.gc, in.global, "(foldl '(1 2 3) f 0)", f_msg);
+    ck_assert_panics(&in.gc, in.global, "(foldr '(1 2 3) f 0)", f_msg);
     // ...and a same-named `let` binding (let binds through lambda parameters)
     ck_assert_panics(&in.gc, in.global, "(let ((f f)) (f 3))", f_msg);
     ck_assert_panics(&in.gc, in.global, "((lambda (twice) (twice 3)) twice)", twice_msg);
-    ck_assert_str_eq(MACRO_REPR(&in, "(map (lambda (x) (+ x 100)) '(1 2 3))"), "(101 102 103)");
-    ck_assert_str_eq(MACRO_REPR(&in, "(filter (lambda (x) (> x 1)) '(1 2 3))"), "(2 3)");
-    ck_assert_str_eq(MACRO_REPR(&in, "(foldl (lambda (acc x) (+ acc x)) 0 '(1 2 3))"), "6");
-    ck_assert_str_eq(MACRO_REPR(&in, "(foldr (lambda (x acc) (cons x acc)) nil '(1 2 3))"), "(1 2 3)");
+    ck_assert_str_eq(MACRO_REPR(&in, "(map '(1 2 3) (lambda (x) (+ x 100)))"), "(101 102 103)");
+    ck_assert_str_eq(MACRO_REPR(&in, "(filter '(1 2 3) (lambda (x) (> x 1)))"), "(2 3)");
+    ck_assert_str_eq(MACRO_REPR(&in, "(foldl '(1 2 3) (lambda (acc x) (+ acc x)) 0)"), "6");
+    ck_assert_str_eq(MACRO_REPR(&in, "(foldr '(1 2 3) (lambda (x acc) (cons x acc)) nil)"), "(1 2 3)");
     ck_assert_str_eq(MACRO_REPR(&in, "(let ((a 1) (b 2)) (+ a b))"), "3");
     // A call by its own name is still expanded once, and a `let` that rebinds the
     // name to a function shadows the macro as usual
@@ -5722,7 +5766,7 @@ START_TEST(test_imported_macro_expands_once)
     macro_interp_init(&in);
     MACRO_RUN(&in, "(import \"lyra_macro_import_mod/m.lyra\" (dbl))");
     MACRO_RUN(&in, "(fn g (n) (dbl n))");
-    ck_assert_str_eq(MACRO_REPR(&in, "(map g '(1 2 3 4))"), "(2 4 6 8)");
+    ck_assert_str_eq(MACRO_REPR(&in, "(map '(1 2 3 4) g)"), "(2 4 6 8)");
     // One expansion for g's call site: the transformer made one gensym
     ck_assert_str_eq(NO_SERIALS(MACRO_REPR(&in, "(gensym)")), "<unique G__1>");
     ck_assert_str_eq(MACRO_REPR(&in, "(dbl 5)"), "10");
@@ -5983,6 +6027,7 @@ Suite *eval_suite(void)
     tcase_add_test(tc_core, test_list_function);
     tcase_add_test(tc_core, test_foldl_vs_foldr);
     tcase_add_test(tc_core, test_foldr_argument_order);
+    tcase_add_test(tc_core, test_list_first_old_order_panics);
     tcase_add_test(tc_core, test_is_list);
     tcase_add_test(tc_core, test_is_macro_and_is_special_form);
     tcase_add_test(tc_core, test_reverse);

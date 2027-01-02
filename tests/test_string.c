@@ -416,8 +416,8 @@ START_TEST(test_join_large)
     Interp in; interp_init(&in);
     // 16 pieces joined into a 256-byte string, then one 16-byte piece per byte of it
     run(&in, "(define piece \"0123456789abcdef\")");
-    run(&in, "(define big (join (map (lambda (b) piece) (bytes piece)) \"\"))");
-    run(&in, "(define parts (map (lambda (b) piece) (bytes big)))");
+    run(&in, "(define big (join (map (bytes piece) (lambda (b) piece)) \"\"))");
+    run(&in, "(define parts (map (bytes big) (lambda (b) piece)))");
     ck_assert_int_eq(run_int(&in, "(count parts)"), 256);
     ck_assert_int_eq(run_int(&in, "(count (join parts \",\"))"), 256 * 16 + 255);
     interp_free(&in);

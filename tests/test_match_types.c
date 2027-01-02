@@ -740,9 +740,7 @@ START_TEST(test_check_agrees_with_brute_force) {
             if (!panicked) {
                 accepted++;
                 src.used = 0;
-                add_text(&src, "(begin (map (lambda (v) (match v");
-                add_text(&src, clauses.chars);
-                add_text(&src, ")) (list");
+                add_text(&src, "(begin (map (list");
                 for (int i = 0; i < value_count; i++) {
                     text.used = 0;
                     add_value_near(&text, patterns.items[random_below((uint32_t)patterns.count)]);
@@ -756,7 +754,9 @@ START_TEST(test_check_agrees_with_brute_force) {
                     add_text(&src, " ");
                     add_expression(&src, v);
                 }
-                add_text(&src, ")) 'all)");
+                add_text(&src, ") (lambda (v) (match v");
+                add_text(&src, clauses.chars);
+                add_text(&src, "))) 'all)");
                 const char *result = run_in(&gc, global, src.chars, &panicked);
                 REQUIRE(!panicked && strcmp(result, "all") == 0, "round %d: %s: %s", round, src.chars, result);
                 break;
