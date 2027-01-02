@@ -1,0 +1,75 @@
+# The rules of the adventure.
+#
+# The state of the game is a dict. Nothing ever changes it: a command takes the
+# game as it was and returns a list of two things, the game as it is now and a
+# message for the player.
+(import "text.lyra" (split))
+(import "world.lyra" (rooms start-room start-things))
+(export new-game play is-won)
+
+(define new-game
+  (dict ('room start-room) ('carrying nil) ('things start-things)))
+
+(fn has (items item)
+  (not (is-nil (filter (lambda (other) (= other item)) items))))
+
+(fn without (items item)
+  (filter (lambda (other) (not (= other item))) items))
+
+(fn is-carrying (game thing)
+  (has (get game 'carrying) thing))
+
+## The things lying in the player's room.
+(fn things-here (game)
+  (get (get game 'things) (get game 'room)))
+
+(fn set-things-here (game things)
+  (assoc game 'things (assoc (get game 'things) (get game 'room) things)))
+
+(fn is-dark (game)
+  (and (= (get game 'room) 'cellar) (not (is-carrying game 'lamp))))
+
+(fn is-won (game)
+  (and (= (get game 'room) 'garden) (is-carrying game 'pie)))
+
+(fn list-things (things)
+  (if (is-nil things) "nothing" (join (map string things) ", ")))
+
+(fn describe (game)
+  (if (is-dark game)
+      "It is too dark to see. Stairs lead up."
+      (let (((description _) (get rooms (get game 'room))))
+        (string description " You see: " (list-things (things-here game)) "."))))
+
+(fn go (game direction)
+  (let (((_ exits) (get rooms (get game 'room)))
+        (room (get exits direction)))
+    (if (= room missing)
+        (list game "You can't go that way.")
+        (let ((moved (assoc game 'room room)))
+          (list moved (describe moved))))))
+
+(fn take (game thing)
+  (if (and (has (things-here game) thing) (not (is-dark game)))
+      (let ((left-behind (set-things-here game (without (things-here game) thing))))
+        (list (assoc left-behind 'carrying (cons thing (get game 'carrying)))
+              (string "You take the " thing ".")))
+      (list game (string "You see no " thing " here."))))
+
+(fn drop (game thing)
+  (if (is-carrying game thing)
+      (let ((put-down (set-things-here game (cons thing (things-here game)))))
+        (list (assoc put-down 'carrying (without (get game 'carrying) thing))
+              (string "You drop the " thing ".")))
+      (list game (string "You have no " thing "."))))
+
+## Carry out one command, such as "take lamp".
+(fn play (game command)
+  (match (map symbol (split command " "))
+    (('look) (list game (describe game)))
+    (('go direction) (go game direction))
+    (('take thing) (take game thing))
+    (('drop thing) (drop game thing))
+    (('inventory)
+     (list game (string "You have: " (list-things (get game 'carrying)) ".")))
+    (_ (list game "I don't understand that."))))

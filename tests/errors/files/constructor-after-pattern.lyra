@@ -1,0 +1,3 @@
+(fn f (v) (match v ((Later x) x)))
+(define-macro make-type (lambda (name) `(type ,name (,name x))))
+(make-type Later)

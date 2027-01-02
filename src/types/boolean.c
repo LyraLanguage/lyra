@@ -25,11 +25,3 @@ Value *truthiness(Value *value) {
 Value *boolean_not(Value *boolean) {
     return boolean->data.as_boolean ? FALSE : TRUE;
 }
-
-Value *boolean_and(Value *left, Value *right) {
-    return left->data.as_boolean ? right : FALSE;
-}
-
-Value *boolean_or(Value *left, Value *right) {
-    return !left->data.as_boolean ? right : TRUE;
-}

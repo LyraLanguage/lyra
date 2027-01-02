@@ -1,0 +1,71 @@
+# Conway's Game of Life. Cells live on a grid, and each generation follows from
+# the one before by two rules:
+#
+# - A live cell with two or three live neighbours stays alive.
+# - An empty square with exactly three live neighbours comes alive.
+#
+# The world here is not a grid but the set of its live cells, each a list
+# (row column). So it has no edges, and empty space costs nothing.
+
+## The whole numbers from `start` up to, but not including, `end`.
+(fn range (start end)
+  (if (>= start end) nil (cons start (range (+ start 1) end))))
+
+## The world shown in `picture`, a list of strings with `#` for a live cell.
+(fn parse-world (picture)
+  (fn add-row ((world row) line)
+    (let ((is-live (lambda (column) (= (slice line column (+ column 1)) "#")))
+          (columns (filter is-live (range 0 (count line))))
+          (cells (map (lambda (column) (list row column)) columns)))
+      (list (union world (set *cells)) (+ row 1))))
+  (car (foldl add-row (list (set) 0) picture)))
+
+(define directions '((-1 -1) (-1 0) (-1 1)
+                     ( 0 -1)        ( 0 1)
+                     ( 1 -1) ( 1 0) ( 1 1)))
+
+(fn neighbours ((row column))
+  (map (lambda ((down right)) (list (+ row down) (+ column right)))
+       directions))
+
+## A dict from each square near a live cell to its number of live neighbours.
+## Every live cell adds one to each of the eight squares around it.
+(fn neighbour-counts (world)
+  (fn add-one (counts square)
+    (assoc counts square (+ 1 (get counts square 0))))
+  (foldl (lambda (counts cell) (foldl add-one counts (neighbours cell)))
+         (dict)
+         (members world)))
+
+(fn next-generation (world)
+  (let ((counts (neighbour-counts world))
+        (will-live (lambda (square)
+                     (match (get counts square)
+                       (3 true)
+                       (2 (contains world square))
+                       (_ false))))
+        (cells (filter will-live (keys counts))))
+    (set *cells)))
+
+## Print the squares of `world` from (0 0) to (size-1 size-1).
+(fn show (world size)
+  (fn square (row column)
+    (if (contains world (list row column)) "#" "."))
+  (fn show-row (row)
+    (print (join (map (lambda (column) (square row column)) (range 0 size)) " ")))
+  (map show-row (range 0 size)))
+
+## Show `world` and the `generations` after it.
+(fn run (world generation generations)
+  (print "generation " generation)
+  (show world 6)
+  (if (< generation generations)
+      (run (next-generation world) (+ generation 1) generations)))
+
+# A glider: after four generations it has the same shape again, one square
+# further down and to the right.
+(run (parse-world '(".#."
+                    "..#"
+                    "###"))
+     0
+     4)

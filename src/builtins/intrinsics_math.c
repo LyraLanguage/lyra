@@ -3,6 +3,7 @@
 #include <math.h>
 #include "builtins/intrinsics.h"
 #include "builtins/intrinsics_args.h"
+#include "builtins/intrinsics_record.h"
 #include "types/repr.h"
 #include "types/list.h"
 #include "types/boolean.h"
@@ -241,8 +242,8 @@ Value *intrinsic_eq(GC *gc, Closure *closure, Value *args) {
 
 typedef enum { CMP_LT, CMP_LE, CMP_GT, CMP_GE } CmpOp;
 
-// Shared by < <= > >=. Exactly two numbers of the same type, or two strings
-// (compared bytewise).
+// Shared by < <= > >=. Exactly two numbers of the same type, two strings
+// (compared bytewise) or two values of a type that derives Order.
 static Value *compare_numbers(GC *gc, const char *name, CmpOp op, Value *args) {
     expect_arity(name, args, 2);
 
@@ -253,7 +254,14 @@ static Value *compare_numbers(GC *gc, const char *name, CmpOp op, Value *args) {
         return (op == CMP_LT ? c < 0 : op == CMP_LE ? c <= 0 : op == CMP_GT ? c > 0 : c >= 0) ? TRUE : FALSE;
     }
     if ((a->type != TYPE_INT && a->type != TYPE_FLOAT) || (b->type != TYPE_INT && b->type != TYPE_FLOAT)) {
-        panic_with_reprs(gc, "%s expects two numbers or two strings, but got %s and %s", name, a, b);
+        if (a->type == TYPE_RECORD && b->type == TYPE_RECORD) {
+            int c = record_order(gc, name, a, b);
+            return (op == CMP_LT ? c < 0 : op == CMP_LE ? c <= 0 : op == CMP_GT ? c > 0 : c >= 0) ? TRUE : FALSE;
+        }
+        panic_with_reprs(gc, a->type == TYPE_RECORD || b->type == TYPE_RECORD
+                                 ? "%s expects two numbers, two strings or two values of one type, but got %s and %s"
+                                 : "%s expects two numbers or two strings, but got %s and %s",
+                         name, a, b);
     }
     if (a->type != b->type) {
         panic_with_reprs(gc, "%s can't compare %s and %s: mixed int and float", name, a, b);
