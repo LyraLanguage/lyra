@@ -106,7 +106,7 @@ static void assert_match_error(const char *clauses, const char *message) {
 
 static void assert_misses(const char *clauses, const char *missed) {
     char message[300];
-    snprintf(message, sizeof message, "this `match` can miss %s: add a clause for it, or one for `_`", missed);
+    snprintf(message, sizeof message, "match can miss `%s`", missed);
     assert_match_error(clauses, message);
 }
 
@@ -157,13 +157,13 @@ START_TEST(test_which_names_are_constructors) {
     // Another name for one is a variable
     assert_result(TYPES "(define C Circle) (match '(1 2) ((C x) (list C x)))", "(1 2)");
     // In every pattern position, a constructor is no variable
-    const char *nullary = "`None` is a constructor, so a pattern can't bind it as a variable: write (None) to match its values";
+    const char *nullary = "`None` is a constructor, so a pattern can't bind it as a variable";
     assert_match_error("(None 1)", nullary);
     assert_match_error("((Some None) 1) (_ 2)", nullary);
     assert_match_error("((1 None) 1)", nullary);
     assert_match_error("((1 *None) 1)", nullary);
     assert_match_error("(Rect 1)",
-                       "`Rect` is a constructor, so a pattern can't bind it as a variable: write (Rect _ _) to match its values");
+                       "`Rect` is a constructor, so a pattern can't bind it as a variable");
     // Quoted, it is a symbol
     assert_match("'(None 1)", "(('None x) x)", "1");
     assert_match("'None", "('None 1)", "1");
@@ -174,7 +174,7 @@ START_TEST(test_later_constructors) {
     // One that only becomes known below a pattern that used the name
     assert_panics("(define-macro mk (lambda () `(type O (A x))))\n(fn f (v) (match v ((A x) x)))\n(mk)",
                   "`A` becomes a constructor only here, but a pattern above already uses the name "
-                  "(first at <string>:2:22): move this definition above it");
+                  "(first at <string>:2:22)");
     FILE *file = fopen("matcht_mod.lyra", "wb");
     ck_assert_ptr_nonnull(file);
     fputs("(export A B) (type O (A x) (B)) ", file);
@@ -182,15 +182,15 @@ START_TEST(test_later_constructors) {
     assert_result("(match (A 1) ((A x) x) ((B) 0)) (import \"matcht_mod.lyra\" (A B))", "1");
     // The module's other constructors count, imported or not
     assert_panics("(import \"matcht_mod.lyra\" (A)) (match (A 1) ((A x) x))",
-                  "this `match` can miss (B), but `B` isn't in scope here: import it, or add a clause for `_`");
+                  "match can miss `(B)`, but `B` isn't in scope here");
     // ... or if the name means something else, where a clause for it wouldn't help
     assert_panics("(import \"matcht_mod.lyra\" (A)) (define B 1) (match (A 1) ((A x) x))",
-                  "this `match` can miss (B), but `B` means something else here: rename that, or add a clause for `_`");
+                  "match can miss `(B)`, but `B` means something else here");
     assert_panics("(import \"matcht_mod.lyra\" (A B)) (lambda (v B) (match v ((A x) x)))",
-                  "this `match` can miss (B), but `B` means something else here: rename that, or add a clause for `_`");
+                  "match can miss `(B)`, but `B` means something else here");
     assert_panics("(fn f (v) (match v ((A x) x)))\n(begin (import \"matcht_mod.lyra\" (A B)))",
                   "`A` becomes a constructor only here, but a pattern above already uses the name "
-                  "(first at <string>:1:22): move this definition above it");
+                  "(first at <string>:1:22)");
     assert_result("(begin (import \"matcht_mod.lyra\" (A B))) (match (A 1) ((A x) x) ((B) 0))", "1");
     remove("matcht_mod.lyra");
 }
@@ -198,9 +198,9 @@ END_TEST
 
 START_TEST(test_malformed) {
     assert_match_error("((Rect w) 1) (_ 2)",
-                       "the pattern for the constructor `Rect` needs a pattern for each field, as in (Rect w h), but has 1");
+                       "the pattern for the constructor `Rect` expects exactly 2 patterns, one for each field, but got 1");
     assert_match_error("((Some (None 1)) 1) (_ 2)",
-                       "the pattern for the constructor `None` needs a pattern for each field, as in (None), but has 1");
+                       "the constructor `None` has no fields, so its pattern expects none, but got 1");
     assert_match_error("((Rect w *h) 1) (_ 2)",
                        "the pattern for the constructor `Rect` can't have a rest pattern: it needs one pattern for each field");
     assert_match("(Rect 1 2)", "((Rect _ _) 'ok) (_ 2)", "ok");
@@ -311,7 +311,7 @@ START_TEST(test_large_type) {
     assert_result(src, "<function>");
     // Without the last clause, the case shown is the first
     snprintf(src + before_last, sizeof src - before_last, "))");
-    assert_panics(src, "this `match` can miss ((K0 _ _ _ _) (K0 _ _ _ _)): add a clause for it, or one for `_`");
+    assert_panics(src, "match can miss `((K0 _ _ _ _) (K0 _ _ _ _))`");
 }
 END_TEST
 
@@ -365,8 +365,7 @@ START_TEST(test_gives_up) {
     }
     size_t clauses_end = src.used;
     add_text(&src, "))");
-    assert_panics(src.chars, "the patterns of this `match` combine in too many ways to check whether it misses a case: "
-                             "add a clause for `_`");
+    assert_panics(src.chars, "match: the patterns combine in too many ways to check whether a case is missed");
     src.used = clauses_end;
     add_text(&src, " (_ 2)))");
     assert_result(src.chars, "<function>");
@@ -384,8 +383,7 @@ START_TEST(test_gives_up) {
     }
     clauses_end = src.used;
     add_text(&src, "))");
-    assert_panics(src.chars, "the patterns of this `match` combine in too many ways to check whether it misses a case: "
-                             "add a clause for `_`");
+    assert_panics(src.chars, "match: the patterns combine in too many ways to check whether a case is missed");
     src.used = clauses_end;
     add_text(&src, " (_ 2)))");
     assert_result(src.chars, "<function>");
@@ -762,9 +760,9 @@ START_TEST(test_check_agrees_with_brute_force) {
                 break;
             }
             rejected++;
-            const char *before = "this `match` can miss ", *after = ": add a clause for it, or";
-            char *end = strstr(got, after);
-            REQUIRE(strncmp(got, before, strlen(before)) == 0 && end != NULL, "round %d: %s: %s", round,
+            const char *before = "match can miss `";
+            char *end = got + strlen(got) - 1;  // the closing backquote
+            REQUIRE(strncmp(got, before, strlen(before)) == 0 && *end == '`', "round %d: %s: %s", round,
                     clauses.chars, got);
             *end = '\0';
             const char *shown = got + strlen(before);

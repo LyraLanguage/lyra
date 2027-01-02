@@ -66,10 +66,10 @@ LYRA_NORETURN static void panic_type_not_hashable(GC *gc, const char *name, cons
     record_derive_hint(bad->data.as_record->variant->type, DERIVE_EQ | DERIVE_HASH, hint);
     const char *type = record_type_name(bad);  // `key` keeps it alive, and `args` keeps `key`
     if (bad == key) {
-        lyra_panic("%s: a `%s` can't be a %s, since its type doesn't derive `Hash`: %s", name, type, role, hint);
+        lyra_panic_with_hint(hint, "%s: a `%s` can't be a %s, since its type doesn't derive `Hash`", name, type, role);
     }
-    lyra_panic("%s: %s can't be a %s, since it contains a `%s`, whose type doesn't derive `Hash`: %s", name,
-               repr_of(gc, key), role, type, hint);
+    lyra_panic_with_hint(hint, "%s: %s can't be a %s, since it contains a `%s`, whose type doesn't derive `Hash`", name,
+                         repr_of(gc, key), role, type);
 }
 
 // The trie hash of `key`, after checking it can be a key at all. `role` is

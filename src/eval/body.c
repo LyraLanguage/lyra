@@ -11,6 +11,7 @@
 #include "panic/panic.h"
 #include "panic/stack_guard.h"
 #include "types/list.h"
+#include "types/repr.h"
 #include "types/srcpos.h"
 #include "types/symbol.h"
 #include "reader/parser.h"
@@ -607,16 +608,19 @@ LYRA_NOINLINE static void reject_constructor_binding(GC *gc, Closure *closure, S
     Value *constructor = constructor_in_scope(gc, closure, scope, name);
     if (constructor == NULL) return;
     note_name_position(name);
-    UT_string *usage = gc_alloc_string(gc);
-    for (size_t i = constructor_variant(constructor)->field_count; i > 0; i--) utstring_printf(usage, " _");
-    const char *text = utstring_body(name->data.as_symbol);
-    lyra_panic("`%s` is a constructor, so a pattern can't bind it as a variable: write (%s%s) to match its values", text,
-               text, utstring_body(usage));
+    UT_string *text = repr_short(gc, name);
+    GC_ROOT(gc, text);  // the panic drops it
+    UT_string *hint = gc_alloc_string(gc);
+    utstring_printf(hint, "write `(%s", utstring_body(text));
+    for (size_t i = constructor_variant(constructor)->field_count; i > 0; i--) utstring_printf(hint, " _");
+    utstring_printf(hint, ")` to match its values");
+    lyra_panic_with_hint(utstring_body(hint), "`%s` is a constructor, so a pattern can't bind it as a variable",
+                         utstring_body(text));
 }
 
 // Panic unless `pattern`, whose head is a constructor's name or the constructor
 // itself, has a pattern for each of its fields.
-LYRA_NOINLINE static void check_constructor_pattern(Value *pattern, const Variant *variant) {
+LYRA_NOINLINE static void check_constructor_pattern(GC *gc, Value *pattern, const Variant *variant) {
     if (pattern->pos != 0) srcpos_current = srcpos_of(pattern);
     const char *name = utstring_body(variant->name->data.as_symbol);
     for (Value *p = list_tail(pattern); !is_nil(p); p = list_tail(p)) {
@@ -627,16 +631,17 @@ LYRA_NOINLINE static void check_constructor_pattern(Value *pattern, const Varian
     }
     size_t given = (size_t)list_length(pattern) - 1;
     if (given == variant->field_count) return;
-    UT_string fields;
-    utstring_init(&fields);
-    for (Value *f = variant->field_names; !is_nil(f); f = list_tail(f)) {
-        utstring_printf(&fields, " %s", utstring_body(list_head(f)->data.as_symbol));
+    // The panic drops this root
+    Value *usage = gc_alloc_cons_value(gc, variant->name, variant->field_names);
+    GC_ROOT(gc, usage);
+    char hint[REPR_SHORT_MAX + 32];
+    if (variant->field_count == 0) {
+        snprintf(hint, sizeof hint, "write `%s`", repr_of(gc, usage));
+        lyra_panic_with_hint(hint, "the constructor `%s` has no fields, so its pattern expects none, but got %zu", name, given);
     }
-    char usage[200];
-    snprintf(usage, sizeof usage, "(%s%s)", name, utstring_body(&fields));
-    utstring_done(&fields);
-    lyra_panic("the pattern for the constructor `%s` needs a pattern for each field, as in %s, but has %zu", name, usage,
-               given);
+    snprintf(hint, sizeof hint, "for example, `%s`", repr_of(gc, usage));
+    lyra_panic_with_hint(hint, "the pattern for the constructor `%s` expects exactly %zu pattern%s, one for each field, but got %zu",
+                         name, variant->field_count, variant->field_count == 1 ? "" : "s", given);
 }
 
 // `pattern` with the constructors its constructor patterns name in place of
@@ -663,7 +668,7 @@ static Value *walk_pattern(GC *gc, Closure *closure, Scan *scope, Value *pattern
                          : constructor_variant(head) != NULL ? head  // walked before
                                                              : NULL;
     if (constructor != NULL) {
-        check_constructor_pattern(pattern, constructor_variant(constructor));
+        check_constructor_pattern(gc, pattern, constructor_variant(constructor));
         *has_constructor = true;
     }
     Rebuild rb = rebuild_start(pattern);
@@ -922,25 +927,29 @@ LYRA_NOINLINE static Value *walk_clause(GC *gc, Closure *closure, Scan *scope, V
 typedef struct NameContext {
     Closure *closure;
     Scan *scope;
-    char hint[300];
+    char problem[REPR_SHORT_MAX + 64];
+    char fix[REPR_SHORT_MAX + 64];
 } NameContext;
 
 // check_match_covers's question whether a pattern in the `match` could name
 // `constructor`.
-static const char *constructor_name_problem(GC *gc, Value *constructor, void *ctx) {
+static const char *constructor_name_problem(GC *gc, Value *constructor, void *ctx, const char **fix) {
     NameContext *context = ctx;
     Value *name = constructor_variant(constructor)->name;
     UT_string *key = name->data.as_symbol;
     if (constructor_in_scope(gc, context->closure, context->scope, name) == constructor) return NULL;
-    const char *text = utstring_body(key);
+    const char *text = repr_of(gc, name);  // nothing below allocates
     Closure *binding = find_binding_closure(context->closure, key);
     // An import can take the name of a built-in, but not of anything else
     if (shadowed(context->scope, key) || (binding != NULL && binding->parent != NULL)) {
-        snprintf(context->hint, sizeof context->hint, "`%.100s` means something else here: rename that", text);
+        snprintf(context->problem, sizeof context->problem, "`%s` means something else here", text);
+        snprintf(context->fix, sizeof context->fix, "rename that");
     } else {
-        snprintf(context->hint, sizeof context->hint, "`%.100s` isn't in scope here: import it", text);
+        snprintf(context->problem, sizeof context->problem, "`%s` isn't in scope here", text);
+        snprintf(context->fix, sizeof context->fix, "import `%s`", text);
     }
-    return context->hint;
+    *fix = context->fix;
+    return context->problem;
 }
 
 LYRA_NOINLINE static Value *walk_match(GC *gc, Closure *closure, Scan *scope, Value *form, Value *args) {
@@ -955,7 +964,7 @@ LYRA_NOINLINE static Value *walk_match(GC *gc, Closure *closure, Scan *scope, Va
     form = rebuild_done(&rb);
     GC_ROOT(gc, form);
     if (has_constructor) {
-        NameContext context = {closure, scope, ""};
+        NameContext context = {closure, scope, "", ""};
         check_match_covers(gc, list_tail(list_tail(form)), &constructor_name_problem, &context);
     }
     gc_root_restore(gc, roots);

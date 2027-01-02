@@ -162,10 +162,10 @@ START_TEST(test_constructors) {
     assert_repr(&in, "(apply Rect '(1 2))", "(Rect 1 2)");
     assert_repr(&in, "(let ((xs '(1 2))) (Rect *xs))", "(Rect 1 2)");
     assert_repr(&in, "(define R Rect) (R 1 2)", "(Rect 1 2)");
-    assert_panics(&in, "(Rect 1)", "Rect expects 2 arguments (width height), but got 1");
-    assert_panics(&in, "(Rect 1 2 3)", "Rect expects 2 arguments (width height), but got 3");
-    assert_panics(&in, "(Circle)", "Circle expects 1 argument (radius), but got 0");
-    assert_panics(&in, "(Unit 1)", "Unit expects no arguments, but got 1");
+    assert_panics(&in, "(Rect 1)", "Rect expects exactly 2 arguments (width height), but got 1");
+    assert_panics(&in, "(Rect 1 2 3)", "Rect expects exactly 2 arguments (width height), but got 3");
+    assert_panics(&in, "(Circle)", "Circle expects exactly 1 argument (radius), but got 0");
+    assert_panics(&in, "(Unit 1)", "Unit expects exactly 0 arguments, but got 1");
     interp_free(&in);
 }
 END_TEST
@@ -216,15 +216,13 @@ START_TEST(test_equality) {
     // Another type is never equal, whatever either derives
     assert_repr(&in, "(list (= (Plain 1 2) 1) (= (Plain 1 2) (Rect 1 2)) (= (Plain 1 2) (OnlyRepr 1)))",
                 "(false false false)");
-    const char *no_eq = "two `Plain` values can't be compared, since their type doesn't derive `Eq`: "
-                        "add `(deriving Eq)` to the end of its `type` form";
+    const char *no_eq = "two `Plain` values can't be compared, since their type doesn't derive `Eq`";
     assert_panics(&in, "(= (Plain 1 2) (Plain 1 2))", no_eq);
     assert_panics(&in, "(let ((p (Plain 1 2))) (= p p))", no_eq);
     assert_panics(&in, "(= (list 1 (Plain 1 2)) (list 1 (Plain 1 2)))", no_eq);
     assert_panics(&in, "(= (Rect (Plain 1 2) 0) (Rect (Plain 1 2) 0))", no_eq);
     assert_panics(&in, "(= (OnlyRepr 1) (OnlyRepr 1))",
-                  "two `OnlyRepr` values can't be compared, since their type doesn't derive `Eq`: "
-                  "add `Eq` to its `deriving` clause");
+                  "two `OnlyRepr` values can't be compared, since their type doesn't derive `Eq`");
     // `match` uses the same equality
     assert_repr(&in, "(define u (Unit)) (match (Unit) (,u 'same) (_ 'other))", "same");
     interp_free(&in);
@@ -243,17 +241,14 @@ START_TEST(test_dict_keys) {
     // Equal values hash alike whatever their fields' spelling of zero
     assert_repr(&in, "(contains (set (Circle 0.0)) (Circle -0.0))", "true");
     assert_panics(&in, "(dict ((Plain 1 2) 'a))",
-                  "dict: a `Plain` can't be a dict key, since its type doesn't derive `Hash`: "
-                  "add `(deriving Eq Hash)` to the end of its `type` form");
+                  "dict: a `Plain` can't be a dict key, since its type doesn't derive `Hash`");
     assert_panics(&in, "(set (OnlyEq 1))",
-                  "set: a `OnlyEq` can't be a set member, since its type doesn't derive `Hash`: "
-                  "add `Hash` to its `deriving` clause");
+                  "set: a `OnlyEq` can't be a set member, since its type doesn't derive `Hash`");
     assert_panics(&in, "(get (dict) (OnlyRepr 1))",
-                  "get: a `OnlyRepr` can't be a dict key, since its type doesn't derive `Hash`: "
-                  "add `Eq Hash` to its `deriving` clause");
+                  "get: a `OnlyRepr` can't be a dict key, since its type doesn't derive `Hash`");
     assert_panics(&in, "(set (Rect 1 (Plain 1 2)))",
                   "set: (Rect 1 <Plain>) can't be a set member, since it contains a `Plain`, whose type doesn't "
-                  "derive `Hash`: add `(deriving Eq Hash)` to the end of its `type` form");
+                  "derive `Hash`");
     assert_panics(&in, "(set (Circle print))",
                   "set: a set member must have total equality, but (Circle <intrinsic>) contains a function, <intrinsic>");
     // As a value it needs neither
@@ -306,17 +301,15 @@ START_TEST(test_order) {
     // -0.0 and 0.0 are equal, so neither is less
     assert_repr(&in, "(list (< (Circle -0.0) (Circle 0.0)) (<= (Circle 0.0) (Circle -0.0)))", "(false true)");
     assert_panics(&in, "(< (Plain 1 2) (Plain 1 3))",
-                  "< cannot compare two `Plain` values, since their type doesn't derive `Order`: "
-                  "add `(deriving Eq Order)` to the end of its `type` form");
+                  "< can't compare two `Plain` values, since their type doesn't derive `Order`");
     assert_panics(&in, "(>= (Money 1) (Money 3))",
-                  ">= cannot compare two `Money` values, since their type doesn't derive `Order`: "
-                  "add `Order` to its `deriving` clause");
+                  ">= can't compare two `Money` values, since their type doesn't derive `Order`");
     assert_panics(&in, "(< (Circle 1) (Plain 1 3))",
-                  "< cannot compare (Circle 1) and <Plain>: they are of different types");
-    assert_panics(&in, "(< (Circle 1) (Circle 1.0))", "< cannot compare 1 and 1.0: mixed int and float");
-    assert_panics(&in, "(< (Circle 1) (Circle \"a\"))", "< cannot compare 1 and \"a\": they are of different types");
+                  "< can't compare (Circle 1) and <Plain>: they are of different types");
+    assert_panics(&in, "(< (Circle 1) (Circle 1.0))", "< can't compare 1 and 1.0: mixed int and float");
+    assert_panics(&in, "(< (Circle 1) (Circle \"a\"))", "< can't compare 1 and \"a\": they are of different types");
     assert_panics(&in, "(< (Circle '(1)) (Circle '(2)))",
-                  "< cannot compare (1) and (2): only numbers, strings and values of a type that derives `Order` "
+                  "< can't compare (1) and (2): only numbers, strings and values of a type that derives `Order` "
                   "have an order");
     assert_panics(&in, "(< (Circle 1) 2)",
                   "< expects two numbers, two strings or two values of one type, but got (Circle 1) and 2");
@@ -331,51 +324,51 @@ START_TEST(test_malformed) {
     static const struct {
         const char *form, *message, *location;
     } cases[] = {
-        {"(type)", "type expects a name and one or more constructors, as in (type Point (Point x y))", "  at <string>:2:1"},
-        {"(type P)", "the type `P` has no constructors: give it one or more, as in (type Point (Point x y))", "  at <string>:2:1"},
-        {"(type P (deriving Eq))", "the type `P` has no constructors: give it one or more, as in (type Point (Point x y))",
+        {"(type)", "type expects a name and one or more constructors, but got 0 arguments", "  at <string>:2:1"},
+        {"(type P)", "the type `P` needs one or more constructors", "  at <string>:2:1"},
+        {"(type P (deriving Eq))", "the type `P` needs one or more constructors",
          "  at <string>:2:1"},
         {"(type (P a) (P))", "type expects a symbol as a type's name, but got (P a)", "  at <string>:2:7"},
-        {"(type _ (P))", "a type can't be called `_`: it is a throwaway and cannot be read", "  at <string>:2:7"},
+        {"(type _ (P))", "a type can't be called `_`: it is a throwaway and can't be read", "  at <string>:2:7"},
         {"(type if (P))", "`if` is a special form and can't be bound", "  at <string>:2:7"},
         {"(type true (P))", "`true` is a literal and can't be bound", NULL},
-        {"(type P None)", "a constructor is written as a list, even one with no fields: (None)", "  at <string>:2:9"},
-        {"(type P 5)", "type expects each constructor as a list of its name and its fields, as in (type Point (Point x y)), but got 5", NULL},
-        {"(type P ())", "type expects each constructor as a list of its name and its fields, as in (type Point (Point x y)), but got ()", NULL},
-        {"(type P *xs)", "type expects each constructor as a list of its name and its fields, as in (type Point (Point x y)), but got (%spread xs)", NULL},
+        {"(type P None)", "type expects each constructor as a list of its name and its fields, but got None", "  at <string>:2:9"},
+        {"(type P 5)", "type expects each constructor as a list of its name and its fields, but got 5", NULL},
+        {"(type P ())", "type expects each constructor as a list of its name and its fields, but got ()", NULL},
+        {"(type P *xs)", "type expects each constructor as a list of its name and its fields, but got (%spread xs)", NULL},
         {"(type P ((A) x))", "type expects a symbol as a constructor's name, but got (A)", "  at <string>:2:10"},
         {"(type P (type))", "`type` is a special form and can't be bound", "  at <string>:2:10"},
         {"(type P 'x)", "`quote` is a special form and can't be bound", NULL},
-        {"(type P (_))", "a constructor can't be called `_`: it is a throwaway and cannot be read", NULL},
+        {"(type P (_))", "a constructor can't be called `_`: it is a throwaway and can't be read", NULL},
         {"(type P (nil))", "`nil` is a literal and can't be bound", NULL},
         {"(type P (A) (B) (A x))", "the type `P` has two constructors called `A`", "  at <string>:2:18"},
         {"(type P (A x (x Int)))", "the constructor `A` has two fields called `x`", "  at <string>:2:15"},
-        {"(type P (A _))", "a field can't be called `_`: it is a throwaway and cannot be read", NULL},
-        {"(type P (A 1))", "a field is a name or a pair (name Type), but got 1", NULL},
-        {"(type P (A (x)))", "a field is a name or a pair (name Type), but got (x)", "  at <string>:2:12"},
-        {"(type P (A (x Int 3)))", "a field is a name or a pair (name Type), but got (x Int 3)", NULL},
-        {"(type P (A ((x) Int)))", "a field is a name or a pair (name Type), but got ((x) Int)", NULL},
-        {"(type P (A *xs))", "a field is a name or a pair (name Type), but got (%spread xs)", NULL},
-        {"(type P (A 'x))", "a field is a name or a pair (name Type), but got (quote x)", NULL},
+        {"(type P (A _))", "a field can't be called `_`: it is a throwaway and can't be read", NULL},
+        {"(type P (A 1))", "a field must be a name or a pair `(name Type)`, but got 1", NULL},
+        {"(type P (A (x)))", "a field must be a name or a pair `(name Type)`, but got (x)", "  at <string>:2:12"},
+        {"(type P (A (x Int 3)))", "a field must be a name or a pair `(name Type)`, but got (x Int 3)", NULL},
+        {"(type P (A ((x) Int)))", "a field must be a name or a pair `(name Type)`, but got ((x) Int)", NULL},
+        {"(type P (A *xs))", "a field must be a name or a pair `(name Type)`, but got (%spread xs)", NULL},
+        {"(type P (A 'x))", "a field must be a name or a pair `(name Type)`, but got (quote x)", NULL},
         {"(type P (A true))", "`true` is a literal and can't be bound", NULL},
-        {"(type P (A) (deriving))", "deriving expects one or more of Eq, Hash, Repr and Order, but got (deriving)",
+        {"(type P (A) (deriving))", "deriving expects one or more of `Eq`, `Hash`, `Repr` and `Order`, but got (deriving)",
          "  at <string>:2:13"},
-        {"(type P (A) (deriving Eq Show))", "deriving expects one or more of Eq, Hash, Repr and Order, but got Show",
+        {"(type P (A) (deriving Eq Show))", "deriving expects one or more of `Eq`, `Hash`, `Repr` and `Order`, but got Show",
          "  at <string>:2:26"},
         {"(type P (A) (deriving Eq Eq))", "deriving lists `Eq` twice", "  at <string>:2:26"},
         {"(type P (A) (deriving Hash))", "a type that derives `Hash` must derive `Eq` too, since a dict compares keys with `=`",
          "  at <string>:2:13"},
         {"(type P (A) (deriving Repr Order))", "a type that derives `Order` must derive `Eq` too, since `<=` includes `=`", NULL},
         {"(type P (A) deriving Eq Repr)",
-         "what a type derives is written as (deriving Eq Repr), in parentheses at the end of the `type` form",
+         "what a type derives must be in parentheses, at the end of the `type` form",
          "  at <string>:2:13"},
         {"(type P (A) deriving)",
-         "what a type derives is written as (deriving Eq), in parentheses at the end of the `type` form", NULL},
+         "what a type derives must be in parentheses, at the end of the `type` form", NULL},
         {"(type P (A) (derive Eq Hash))",
-         "what a type derives is written as (deriving Eq Hash), in parentheses at the end of the `type` form",
+         "what a type derives must be in parentheses, at the end of the `type` form",
          "  at <string>:2:13"},
         {"(type P (A) (Deriving Eq))",
-         "what a type derives is written as (deriving Eq), in parentheses at the end of the `type` form", NULL},
+         "what a type derives must be in parentheses, at the end of the `type` form", NULL},
         {"(type P (deriving Eq) (A))", "the `deriving` clause of a type must come last", "  at <string>:2:9"},
         {"(type P (A) (deriving Eq) (deriving Hash))", "the `deriving` clause of a type must come last", NULL},
     };

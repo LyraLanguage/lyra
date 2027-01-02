@@ -1039,9 +1039,9 @@ static void reject_pattern_name(GC *gc, Closure *defs, Value *name) {
     char where[300];
     srcpos_format_first(where, sizeof where, first);
     if (name->pos != 0) srcpos_current = srcpos_of(name);
-    lyra_panic("`%s` becomes a constructor only here, but a pattern above already uses the name%s: "
-               "move this definition above it",
-               utstring_body(name->data.as_symbol), where);
+    lyra_panic_with_hint("move this definition above that pattern",
+                         "`%s` becomes a constructor only here, but a pattern above already uses the name%s",
+                         utstring_body(name->data.as_symbol), where);
 }
 
 Value *module_file_id(GC *gc, Closure *defs) {
