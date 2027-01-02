@@ -47,6 +47,13 @@ static bool repl_eval(GC *gc, Closure *global, Value *ast) {
     return result != NULL;
 }
 
+// Drop a byte order mark from the first line of piped input, as from a file (#468).
+static void skip_bom(UT_string *line) {
+    size_t bom = source_bom_length(utstring_body(line), utstring_len(line));
+    line->i -= bom;
+    memmove(line->d, line->d + bom, line->i + 1);  // with the closing NUL
+}
+
 // The continuation prompt for an entry still open after `length` bytes at
 // `text`: "..." then two spaces per open list, so the cursor starts where a
 // body would be indented. Written into `buf` (size `cap`).
@@ -246,6 +253,7 @@ static int repl(GC *gc, Closure *global) {
         }
 
         lines_read++;
+        if (!typed && lines_read == 1) skip_bom(line);
         if (!typed && utstring_len(entry) == 0) from.line = lines_read;
 
         // Skip empty lines; a blank line inside an entry is kept (it may sit

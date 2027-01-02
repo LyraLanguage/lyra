@@ -4,10 +4,11 @@
 #         -DWORK=<scratch dir> -P errors_test.cmake
 #
 # Each *.lyra here is piped into the REPL, in the build that goes on after an
-# error (CMakeLists.txt), so one file holds many. Each files/*.lyra is run as a program of its own, for errors
-# that need a file. A new error gets a line at the end of the file it belongs
-# to. After a change, look at the difference between expected.txt and the file
-# the failure names, and copy that over expected.txt.
+# error (CMakeLists.txt), so one file holds many. Each files/*.lyra is run as a
+# program of its own, for errors that need a file. A new error gets a line at
+# the end of the file it belongs to. After a change, look at the difference
+# between expected.txt and the file the failure names, and copy that over
+# expected.txt.
 
 set(HERE "${CMAKE_CURRENT_LIST_DIR}")
 set(actual "")
@@ -30,7 +31,7 @@ endfunction()
 record("lyra -c \"(car 5)\"" ARGS -c "(car 5)")
 file(GLOB piped RELATIVE "${HERE}" "${HERE}/*.lyra")
 foreach(name IN LISTS piped)
-    record("lyra < ${name}" STDIN "${name}")
+    record("lyra_keeps_going < ${name}" STDIN "${name}")
 endforeach()
 file(GLOB programs RELATIVE "${HERE}/files" "${HERE}/files/*.lyra")
 foreach(name IN LISTS programs)
