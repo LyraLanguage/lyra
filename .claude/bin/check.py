@@ -347,7 +347,7 @@ class Checker:
             return "quick: no test files changed, nothing to run"
         targets = None
         if names is not None:
-            targets = ["lyra"] + [n for n in names if n != "cli_process_test"]
+            targets = ["lyra"] + names
         self.build(GC_BUILD_DIR, gc_stress=True, targets=targets)
         result = self.ctest(GC_BUILD_DIR, names)
         return (f"quick ({', '.join(names)}): " if names else "") + result
