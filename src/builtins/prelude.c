@@ -73,6 +73,13 @@ static Value *intrinsic_refuse(GC *gc, Closure *closure, Value *args) {
                    utstring_body(list_index(args, 1)->data.as_string), list_index(args, 2));
 }
 
+// Bind in `to` what `name` is bound to in `from`
+static void copy_binding(GC *gc, Closure *from, Closure *to, char *name) {
+    UT_string *key = gc_alloc_string(gc);
+    utstring_printf(key, "%s", name);
+    define_intrinsic_value(gc, to, name, get_own_var(from, key));
+}
+
 // `foldl`, `reverse`, `foldr`, `map` and `filter`. The list comes first in all
 // but `reverse`, which has nothing else (#478). Each checks it before using it,
 // so that a call with the function first complains by the name the user wrote,
@@ -85,6 +92,12 @@ static void define_list_functions(GC *gc, Closure *closure) {
     Closure *own = make_closure(gc, closure);
     GC_ROOT(gc, own);
     define_intrinsic_function(gc, own, "refuse", &intrinsic_refuse);
+    // What the loops call for each element, so that finding one there costs
+    // what it would without `own` in between
+    char *per_element[] = {"is-nil", "car", "cdr", "cons"};
+    for (size_t i = 0; i < sizeof per_element / sizeof per_element[0]; i++) {
+        copy_binding(gc, closure, own, per_element[i]);
+    }
 
     // foldl's loop
     prelude_eval(gc, own,
@@ -133,11 +146,9 @@ static void define_list_functions(GC *gc, Closure *closure) {
         "    (refuse \"filter\" \"a list as its first argument\" lst)))"
     );
 
-    const char *names[] = {"foldl", "reverse", "foldr", "map", "filter"};
+    char *names[] = {"foldl", "reverse", "foldr", "map", "filter"};
     for (size_t i = 0; i < sizeof names / sizeof names[0]; i++) {
-        UT_string *key = gc_alloc_string(gc);
-        utstring_printf(key, "%s", names[i]);
-        define_intrinsic_value(gc, closure, (char *)names[i], get_own_var(own, key));
+        copy_binding(gc, own, closure, names[i]);
     }
     gc_root_restore(gc, roots);
 }
