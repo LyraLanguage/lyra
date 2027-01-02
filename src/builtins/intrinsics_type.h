@@ -6,7 +6,11 @@
 #include "gc/gc.h"
 #include "panic/panic.h"
 #include "types/record.h"
+#include <stdbool.h>
 #include "types/value.h"
+
+// Whether `clause`, in a `type` form, is its `(deriving ...)` clause.
+bool is_deriving_clause(Value *clause);
 
 // The type that the form `(type name clause ...)` defines in the file with the
 // id `module` (a string, or NULL). Panics if the form is malformed, at the part

@@ -61,3 +61,9 @@
 (define (関数関数関数関数関数関数関数関数関数関数関数関数関数関数関数関数関数 a) a)
 (define-macro while (lambda (c *body) `(if ,c (begin ,@body (while ,c ,@body)) nil)))
 (fn f (x) (while (< x 3) (map (fn g (y) y) nil)))
+# Names in a macro's template
+(define-macro define-hidden (lambda () `(define hidden 1)))
+(define-hidden)
+hidden
+(define-macro bad-let (lambda () `(let (x) 1)))
+(bad-let)

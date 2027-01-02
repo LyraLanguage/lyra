@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <utstring.h>
+#include "eval/names.h"
 #include "platform/platform_console.h"
 
 #ifndef LYRA_GC_STATS
@@ -33,11 +34,17 @@ GCHeap *gc_heap_new(void) {
     return heap;
 }
 
-// Release what an object owns beyond its own memory. Only UT_string owns
-// anything (its character buffer); closures' tables are gone by now
-// (release_closure_tables in gc.c).
+// Release what an object owns beyond its own memory: a UT_string its character
+// buffer, a module's top-level frame its entry in the module table
+// (eval/names.h). Closures' tables are gone by now (release_closure_tables in
+// gc.c).
 static void finalize(GCObject *obj) {
-    if (obj->type == GC_UTSTRING) utstring_done((UT_string *)(obj + 1));
+    if (obj->type == GC_UTSTRING) {
+        utstring_done((UT_string *)(obj + 1));
+    } else if (obj->type == GC_CLOSURE) {
+        uint32_t module = ((Closure *)(obj + 1))->module;
+        if (module != 0) name_module_freed(module);
+    }
 }
 
 // ---- Cells -------------------------------------------------------------------

@@ -23,7 +23,9 @@ typedef enum Derive {
 } Derive;
 
 typedef struct RecordType {
-    UT_string *name;      // a symbol key (symbol.h): utstring_body is the print name
+    UT_string *name;      // a symbol key (symbol.h): utstring_body is the print name. A template's has
+                          // its tags (eval/names.h), and so has a constructor's: both are private to
+                          // that use of the macro
     Value *module;        // the id of the file that defines it, a string; NULL at the REPL and the like
     Value *form;          // the `type` form, as written: the fields' types are only there
     Value *constructors;  // the constructors, a list of functions in the order written
@@ -33,7 +35,7 @@ typedef struct RecordType {
 struct Variant {
     RecordType *type;
     Value *name;         // the constructor's, a symbol
-    Value *field_names;  // a list of symbols
+    Value *field_names;  // a list of symbols, without tags: `get` finds a field by a quoted name
     size_t field_count;
     size_t index;  // among the type's cases, from 0
 };

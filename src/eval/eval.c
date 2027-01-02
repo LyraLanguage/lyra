@@ -1,12 +1,14 @@
 #include "eval/eval.h"
 #include "eval/call.h"
 #include "eval/closure.h"
+#include "eval/names.h"
 #include "eval/body.h"
 #include "builtins/intrinsics.h"
 #include "builtins/module.h"
 #include "types/list.h"
 #include "types/record.h"
 #include "types/symbol.h"
+#include <limits.h>
 #include <stdio.h>
 #include <string.h>
 #include "reader/parser.h"
@@ -37,7 +39,7 @@ static Value *eval_spread(GC *gc, Closure *closure, Value *form) {
     if (list->type != TYPE_CONS) {
         // The panic drops these roots (gc/README.md)
         GC_ROOT(gc, list);
-        UT_string *written = repr_short(gc, operand);
+        UT_string *written = repr_short(gc, name_plain_code(gc, closure, operand));
         GC_ROOT(gc, written);
         lyra_panic("the spread `*%s` expects a list, but got %s",
                    utstring_body(written), repr_of(gc, list));
@@ -122,7 +124,25 @@ Value *eval_args(GC *gc, Closure *closure, Value *args) {
 //
 //   `(a `(b ,(c ,x)))  with x = 5  =>  (a (quasiquote (b (unquote (c 5)))))
 
-static Value *qq_template(GC *gc, Closure *closure, Value *expr, int depth);
+// Names (eval/names.h): while a transformer runs, each symbol a template writes
+// is marked with the module the template is in and the use of the macro. Not
+// marked: special forms' names and `_`, which mean the same everywhere, and
+// what is inside a `quote` in the template, which is data.
+//
+// One template being evaluated.
+typedef struct Template {
+    uint32_t home;  // the module it is in, 0 to write plain symbols
+    int quoted;     // the depth of the outermost `quote` around what is being processed, or NOT_QUOTED
+} Template;
+
+#define NOT_QUOTED INT_MAX
+
+static bool is_marked_in_template(const Template *t, Value *sym, int depth) {
+    return t->home != 0 && depth < t->quoted && !gc_is_static_value(sym) && !is_throwaway_param(sym) &&
+           !is_special_form_name(sym) && !symbol_is(sym, READER_SPREAD_HEAD);
+}
+
+static Value *qq_template(GC *gc, Closure *closure, Template *t, Value *expr, int depth);
 
 // Panic unless the quasiquote-family form `form` has exactly one argument.
 // Checked at every depth, so a malformed form is reported where it is written
@@ -184,7 +204,7 @@ static bool qq_form_is(Value *v, const char *name) {
 // into this list, so `unquote` keeps exactly one argument and an empty `xs`
 // contributes nothing: `(a `(b ,,@xs)) with xs = (p q) gives
 // (a (quasiquote (b (unquote p) (unquote q)))).
-static Value *qq_list(GC *gc, Closure *closure, Value *list, int depth) {
+static Value *qq_list(GC *gc, Closure *closure, Template *t, Value *list, int depth) {
     Value *result = NIL;
     Value *spliced_list = NIL;
     // `list` keeps `curr` alive
@@ -225,7 +245,7 @@ static Value *qq_list(GC *gc, Closure *closure, Value *list, int depth) {
             }
         }
 
-        Value *processed = qq_template(gc, closure, elem, depth);
+        Value *processed = qq_template(gc, closure, t, elem, depth);
         list_push(gc, processed, &result);
     }
 
@@ -236,7 +256,7 @@ static Value *qq_list(GC *gc, Closure *closure, Value *list, int depth) {
 }
 
 // Process one subtemplate at `depth` (see the comment above).
-static Value *qq_template(GC *gc, Closure *closure, Value *expr, int depth) {
+static Value *qq_template(GC *gc, Closure *closure, Template *t, Value *expr, int depth) {
     stack_guard_check();
     DEBUG_QQ_PRINT("DEBUG QQ: template at depth %d\n", depth);
     // Atoms, nil included, are literal. Inside a transformer, a positioned
@@ -245,6 +265,17 @@ static Value *qq_template(GC *gc, Closure *closure, Value *expr, int depth) {
     // expansion chain, not just the template position. (Other atoms are
     // shared; an error about one is reported at its enclosing list.)
     if (expr->type != TYPE_CONS || is_nil(expr)) {
+        if (expr->type == TYPE_SYMBOL) {
+            if (is_marked_in_template(t, expr, depth)) {
+                SrcLoc loc = qq_output_loc(expr);
+                expr = name_mark(gc, expr, t->home, macro_use_current);
+                srcpos_set(expr, loc);
+                return expr;
+            }
+            // In a function that a macro defined, the template's own names
+            // are tagged already
+            expr = name_datum(gc, expr);
+        }
         if (srcpos_expanding != 0 && expr->type == TYPE_SYMBOL && expr->pos != 0) {
             SrcLoc loc = qq_output_loc(expr);
             Value *copy = gc_alloc_value(gc, TYPE_SYMBOL, expr->data);
@@ -274,8 +305,13 @@ static Value *qq_template(GC *gc, Closure *closure, Value *expr, int depth) {
             lyra_panic("unquote-splicing (`,@`) is only allowed inside a list");
         }
         arg_depth = depth - 1;
+    } else if (depth < t->quoted && symbol_is(head, "quote") && list_length(expr) == 2) {
+        t->quoted = depth;
+        Value *data = qq_list(gc, closure, t, expr, depth);
+        t->quoted = NOT_QUOTED;
+        return data;
     } else {
-        return qq_list(gc, closure, expr, depth);
+        return qq_list(gc, closure, t, expr, depth);
     }
 
     // A nested quasiquote-family form: keep its head and process its
@@ -285,7 +321,11 @@ static Value *qq_template(GC *gc, Closure *closure, Value *expr, int depth) {
     // in the recursive call.
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, head);
-    Value *rest = qq_template(gc, closure, list_index(expr, 1), arg_depth);
+    // An unquote that leads out of the template a `quote` is in leads to code
+    int quoted = t->quoted;
+    if (arg_depth < quoted) t->quoted = NOT_QUOTED;
+    Value *rest = qq_template(gc, closure, t, list_index(expr, 1), arg_depth);
+    t->quoted = quoted;
     GC_ROOT(gc, rest);
     Value *form = NIL;
     GC_ROOT(gc, form);
@@ -298,7 +338,8 @@ static Value *qq_template(GC *gc, Closure *closure, Value *expr, int depth) {
 
 // Evaluate the template of a `(quasiquote template)` form
 Value *eval_quasiquote(GC *gc, Closure *closure, Value *expr) {
-    return qq_template(gc, closure, expr, 0);
+    Template t = {macro_use_current.file != 0 ? name_module_of(closure) : 0, NOT_QUOTED};
+    return qq_template(gc, closure, &t, expr, 0);
 }
 
 // ---- Proper tail calls ------------------------------------------------------
@@ -475,13 +516,18 @@ static void reject_throwaway_read(Value *symbol) {
     }
 }
 
-// Whether `symbol` is the name `macro` was defined under (Callable.name).
-// Compared by key, so an uninterned name matches only itself (symbol.h).
-static bool is_macro_own_name(Callable *macro, Value *symbol) {
-    UT_string *name = macro->name;
+// Panic for `symbol`, which is bound nowhere in `closure`. It may be a type's
+// name, or a macro's template may have defined it for itself only.
+LYRA_NORETURN static void panic_undefined(GC *gc, Closure *closure, Value *symbol) {
     UT_string *key = symbol->data.as_symbol;
-    return name != NULL && utstring_len(name) == utstring_len(key) &&
-           memcmp(utstring_body(name), utstring_body(key), utstring_len(key)) == 0;
+    const char *name = utstring_body(key);
+    const char *note = module_type_note(gc, closure, symbol);
+    if (note[0] == '\0' && name_has_private(closure, key)) {
+        lyra_panic_with_hint(name_hint(gc, key, "to define it for the code around"),
+                             "undefined variable: `%s`: what a macro's template defines is private to that use of the "
+                             "macro", name);
+    }
+    lyra_panic("undefined variable: `%s`%s", name, note);
 }
 
 // A definition covers its whole body (#121) or file (#400), so a use before
@@ -491,7 +537,9 @@ static bool is_macro_own_name(Callable *macro, Value *symbol) {
 void panic_used_before_definition(Closure *closure, Value *symbol) {
     UT_string *key = symbol->data.as_symbol;
     Closure *frame = find_binding_closure(closure, key);
-    bool outer = frame != NULL && frame->parent != NULL && get_var(frame->parent, key) != NULL;
+    Closure *from = closure;
+    UT_string view = name_locate(&from, key);
+    bool outer = frame != NULL && frame->parent != NULL && get_var(frame->parent, &view) != NULL;
     note_symbol_position(symbol);
     bool is_local;  // a body's; a file's names are never locals
     get_var_binding(closure, key, &is_local);
@@ -547,8 +595,7 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
                 Value *value = get_var_binding(closure, expr->data.as_symbol, &is_local);
                 if (value == NULL) {
                     note_symbol_position(expr);
-                    lyra_panic("undefined variable: `%s`%s", utstring_body(expr->data.as_symbol),
-                               module_type_note(gc, closure, expr));
+                    panic_undefined(gc, closure, expr);
                 }
                 if (value == UNINITIALIZED) {
                     panic_used_before_definition(closure, expr);
@@ -590,19 +637,18 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
                         Value *operand = spread_operand(expr);
                         lyra_panic("`*%s` can't be used here: a spread can only be a function call's "
                                    "argument, or a rest parameter or pattern",
-                                   repr_of(gc, operand));
+                                   code_of(gc, closure, operand));
                     }
                     if (is_written_in_call(head)) note_symbol_position(head);
-                    lyra_panic("undefined variable: `%s`%s", utstring_body(head->data.as_symbol),
-                               module_type_note(gc, closure, head));
+                    panic_undefined(gc, closure, head);
                 }
             } else if (head->type == TYPE_CONS) {
                 value = eval_s_expr(gc, closure, head);
                 if (value == NULL) {
-                    lyra_panic("internal error: a call head evaluated to no value: %s", repr_of(gc, head));
+                    lyra_panic("internal error: a call head evaluated to no value: %s", code_of(gc, closure, head));
                 }
             } else {
-                lyra_panic("a call expects a function, but got %s", repr_of(gc, head));
+                lyra_panic("a call expects a function, but got %s", code_of(gc, closure, head));
             }
 
             // Call `value` with the rest of `expr`: evaluated arguments for a

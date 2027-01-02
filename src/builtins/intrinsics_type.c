@@ -10,6 +10,7 @@
 #include "eval/body.h"
 #include "eval/call.h"
 #include "eval/closure.h"
+#include "eval/names.h"
 #include "panic/panic.h"
 #include "reader/parser.h"
 #include "types/list.h"
@@ -34,11 +35,16 @@ static const char *name_text(Value *symbol) {
 // `hint` is NULL if there is none.
 LYRA_NORETURN static void panic_at(GC *gc, Value *form, const char *what, const char *hint) {
     at_form(form);
-    lyra_panic_with_hint(hint, "%s, but got %s", what, repr_of(gc, form));
+    lyra_panic_with_hint(hint, "%s, but got %s", what, code_of(gc, NULL, form));
 }
 
 static bool is_list_form(Value *form) {
     return form->type == TYPE_CONS && !is_nil(form) && !reader_is_spread(form);
+}
+
+// `deriving` and what it lists are syntax, whoever writes them
+bool is_deriving_clause(Value *clause) {
+    return is_list_form(clause) && name_spelled(list_head(clause), "deriving");
 }
 
 // Check that `name` can name a type or a constructor, which is `what`.
@@ -90,7 +96,8 @@ static Value *read_fields(GC *gc, Value *clause) {
     GC_ROOT(gc, names);
     for (Value *f = list_tail(clause); !is_nil(f); f = list_tail(f)) {
         at_form(clause);
-        Value *name = check_field(gc, list_head(f));
+        // Data: `(get p 'x)` finds the field that a template calls `x` too
+        Value *name = name_datum(gc, check_field(gc, list_head(f)));
         if (symbols_contain(names, name)) {
             lyra_panic("the constructor `%s` has two fields called `%s`", name_text(list_head(clause)), name_text(name));
         }
@@ -104,7 +111,7 @@ static Value *read_fields(GC *gc, Value *clause) {
 static unsigned derive_flag(Value *name) {
     static const Derive all[] = {DERIVE_EQ, DERIVE_HASH, DERIVE_REPR, DERIVE_ORDER};
     for (size_t i = 0; i < sizeof all / sizeof all[0]; i++) {
-        if (symbol_is(name, derive_name(all[i]))) return all[i];
+        if (name_spelled(name, derive_name(all[i]))) return all[i];
     }
     return 0;
 }
@@ -114,7 +121,7 @@ static unsigned derive_flag(Value *name) {
 // `(derive Eq)`, which would otherwise define a constructor.
 static void reject_near_deriving(GC *gc, Value *clauses) {
     Value *clause = list_head(clauses);
-    bool bare = symbol_is(clause, "deriving");
+    bool bare = name_spelled(clause, "deriving");
     if (!bare) {
         if (!is_list_form(clause) || list_head(clause)->type != TYPE_SYMBOL || is_nil(list_tail(clause))) return;
         const char *head = name_text(list_head(clause));
@@ -169,7 +176,7 @@ static void add_constructor(GC *gc, RecordType *type, Value *clause, size_t inde
         static const char expects[] = "type expects each constructor as a list of its name and its fields";
         if (clause->type != TYPE_SYMBOL) panic_at(gc, clause, expects, TYPE_HINT);
         char hint[REPR_SHORT_MAX + 32];
-        snprintf(hint, sizeof hint, "write `(%s)`, in parentheses even without fields", repr_of(gc, clause));
+        snprintf(hint, sizeof hint, "write `(%s)`, in parentheses even without fields", code_of(gc, NULL, clause));
         panic_at(gc, clause, expects, hint);
     }
     at_form(clause);
@@ -218,7 +225,7 @@ RecordType *read_type_form(GC *gc, Value *form, Value *module) {
     size_t count = 0;
     for (Value *c = list_tail(args); !is_nil(c); c = list_tail(c)) {
         Value *clause = list_head(c);
-        if (is_list_form(clause) && symbol_is(list_head(clause), "deriving")) {
+        if (is_deriving_clause(clause)) {
             if (!is_nil(list_tail(c))) {
                 at_form(clause);
                 lyra_panic("the `deriving` clause of a type must come last");

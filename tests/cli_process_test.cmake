@@ -526,7 +526,7 @@ run("file: a CR-only file counts lines in an error position" EXPECT_STATUS 1
 # ---- panics say where they happened (#66) ----
 file(WRITE "${WORK}/pos-macro.lyra" "(define-macro add-one (lambda (x)\n  `(+ ,x one)))\n\n(define-macro twice (lambda (x)\n  `(begin (add-one ,x) (add-one ,x))))\n\n(twice 5)\n")
 run("file: a panic in a macro expansion names the template and the calls" EXPECT_STATUS 1
-    EXPECT_ERR_CONTAINS "pos-macro.lyra:2:10: panic: undefined variable: `one`
+    EXPECT_ERR_CONTAINS "pos-macro.lyra:2:10: panic: undefined variable: `one`: a name in a macro's template means what it means in the template's file
     `(+ ,x one)))
            ^^^
   in expansion of `add-one` at pos-macro.lyra:5:11

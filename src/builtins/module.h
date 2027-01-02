@@ -76,7 +76,8 @@ void module_note_definition(GC *gc, Closure *defs, Value *name);
 // another macro call defines isn't known until the call is expanded, so
 // whoever expands a top-level form declares it too (module_declare_form),
 // before running it. Both do nothing for a top level that isn't marked: the
-// REPL and contexts are exempt.
+// REPL and contexts are exempt. But module_declare_form declares a name that a
+// macro's template defines for itself (eval/names.h) in any top level.
 void module_declare_file(GC *gc, Closure *defs, Value *forms);
 void module_declare_form(GC *gc, Closure *defs, Value *form);
 
@@ -95,7 +96,7 @@ RecordType *module_declared_type(GC *gc, Closure *defs, Value *form);
 
 // The constructor called `name` of a type that the file with the top level `defs`
 // is known to define, whose `type` form may not have run yet, or NULL.
-Value *module_declared_constructor(GC *gc, Closure *defs, Value *name);
+Value *module_declared_constructor(GC *gc, Closure *defs, const UT_string *key);
 
 // The pattern of a `match` in the file with the top level `defs` uses `name`,
 // which is no constructor as far as is known. If it turns out to be one, that is

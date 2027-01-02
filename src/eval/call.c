@@ -8,6 +8,7 @@
 #include "panic/panic.h"
 #include "types/srcpos.h"
 #include "reader/parser.h"
+#include "eval/names.h"
 
 // Enable debug output with -DDEBUG_MACRO
 #ifdef DEBUG_MACRO
@@ -34,6 +35,11 @@ void panic_macro_in_local(Callable *macro) {
     lyra_panic("`%s` is a %s, which can only be called by name, not through a local variable: "
                "macros are expanded at compile time, not applied at run time",
                name, kind);
+}
+
+// Compared by key, so an uninterned name matches only itself (symbol.h).
+bool is_macro_own_name(Callable *macro, Value *symbol) {
+    return macro->name != NULL && name_is(symbol->data.as_symbol, macro->name);
 }
 
 Value *spread_operand(Value *form) {
@@ -96,7 +102,7 @@ LYRA_NORETURN static void panic_pattern_mismatch(GC *gc, Value *pattern, Value *
     int expected = count_params(pattern, &at_least);
     // The panic drops these roots (gc/README.md)
     GC_ROOT(gc, value);
-    UT_string *written = repr_short(gc, pattern);
+    UT_string *written = repr_short(gc, name_plain_code(gc, NULL, pattern));
     GC_ROOT(gc, written);
     lyra_panic("the pattern `%s` expects a list of %s%d element%s, but got %s", utstring_body(written),
                at_least ? "at least " : "", expected, expected == 1 ? "" : "s", repr_of(gc, value));
@@ -171,7 +177,7 @@ void assign_args(GC *gc, Closure *closure, Value *params, Value *args, const cha
     gc_root_restore(gc, roots);
 }
 
-Value *expand_derived_macro(GC *gc, Callable *macro, Value *form, uint32_t *record) {
+Value *expand_derived_macro(GC *gc, Closure *closure, Callable *macro, Value *form, uint32_t *record) {
     // The macro body runs lexically: in a fresh child of the closure captured
     // where the macro was defined, not the caller's. `macro` keeps its
     // closure, parameters and body alive, and `form` its arguments.
@@ -202,8 +208,12 @@ Value *expand_derived_macro(GC *gc, Callable *macro, Value *form, uint32_t *reco
                                      macro->name != NULL ? utstring_body(macro->name) : "a macro");
     GC_ROOT(gc, new_closure);
 
-    // Evaluate the body to get the expansion (`macro` keeps `callable` alive)
+    // Evaluate the body to get the expansion (`macro` keeps `callable` alive).
+    // The names its templates write are marked with this use (names.h).
+    MacroUse saved_use = macro_use_current;
+    macro_use_current = macro_use_open(closure);
     Value *expansion = eval_lambda_body(gc, new_closure, callable, false);
+    macro_use_current = saved_use;
     srcpos_expanding = saved_expanding;
     if (expansion != NULL) {
         expansion = srcpos_stamp_expansion(gc, expansion, fallback);
@@ -255,7 +265,7 @@ LYRA_NORETURN static void panic_expansion_too_deep(const ExpansionDepth *depth) 
                          "`%s` is still expanding after %d levels", known ? first.name : "?", EXPANSION_DEPTH_MAX);
 }
 
-Value *expand_one_level(GC *gc, Callable *macro, Value *form, ExpansionDepth *depth) {
+Value *expand_one_level(GC *gc, Closure *closure, Callable *macro, Value *form, ExpansionDepth *depth) {
     if (depth->levels >= EXPANSION_DEPTH_MAX) panic_expansion_too_deep(depth);
     SrcLoc at = srcpos_of(form);
     bool new_run = starts_run(depth, at);
@@ -264,7 +274,7 @@ Value *expand_one_level(GC *gc, Callable *macro, Value *form, ExpansionDepth *de
         unpositioned = srcpos_open_expansion(macro->name != NULL ? utstring_body(macro->name) : "?", at);
     }
     uint32_t record;
-    Value *expansion = expand_derived_macro(gc, macro, form, &record);
+    Value *expansion = expand_derived_macro(gc, closure, macro, form, &record);
     if (new_run) {
         if (depth->run_levels >= depth->longest_levels) {
             depth->longest = depth->run;
@@ -308,7 +318,7 @@ static Value *expand_step(GC *gc, Closure *closure, Value *form, ExpansionDepth 
         return form;
     }
 
-    Value *expansion = expand_one_level(gc, macro, form, depth);
+    Value *expansion = expand_one_level(gc, closure, macro, form, depth);
     if (expansion != NULL && expanded != NULL) {
         *expanded = true;
     }

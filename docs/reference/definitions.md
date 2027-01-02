@@ -74,7 +74,19 @@ Defining `_` panics, and so does defining a literal such as [`true`](logic.md#tr
 
 Define a macro: a function from a call's unevaluated arguments to the code that runs instead.
 
-`transformer` is usually a [`lambda`](#lambda); it receives the arguments as data and returns a form. That expansion is evaluated in the caller's scope, in the macro call's own position. `transformer` must evaluate to a function written in Lyra (a C intrinsic panics). Returns the macro. Symbols a template introduces should come from [`gensym`](meta.md#gensym) so they can't capture the caller's names. Example: after `(define-macro swap (lambda (a b) (cons b (cons a nil))))`, `(swap 1 -)` expands to `(- 1)` and gives `-1`. Macros usually build their expansion with a [`quasiquote`](quoting.md#quasiquote) template.
+`transformer` is usually a [`lambda`](#lambda); it receives the arguments as data and returns a form. That expansion is evaluated in the caller's scope, in the macro call's own position. `transformer` must evaluate to a function written in Lyra (a C intrinsic panics). Returns the macro. Example: after `(define-macro swap (lambda (a b) (cons b (cons a nil))))`, `(swap 1 -)` expands to `(- 1)` and gives `-1`. Macros usually build their expansion with a [`quasiquote`](quoting.md#quasiquote) template.
+
+What a name written in the template means doesn't depend on where the macro is used:
+
+- **A name the template uses** means what it means at the top level of the file the template is in. So an exported macro can use that file's private functions and macros, and a caller's [`list`](lists.md#list) doesn't get in the way of the template's. If the file has no such name, that is an error when the macro is expanded.
+- **A name the template binds**, with [`let`](#let), [`lambda`](#lambda), [`match`](#match), [`define`](#define) or [`type`](#type), belongs to that use of the macro. The caller's code can't see it, and a variable of the caller's with the same name stays the caller's: after `(define-macro my-or (lambda (a b) `(let ((t ,a)) (if t t ,b))))`, `(let ((t 7)) (my-or false t))` is `7`.
+- **To use or define a name where the macro is used**, write `,'name`. After `(define-macro aif (lambda (c then) `(let ((,'it ,c)) (if ,'it ,then nil))))`, `(aif (+ 1 2) (* it 10))` is `30`. A name that comes in as an argument needs nothing: `(define ,name 1)` defines the name the caller gave.
+
+Constructors are names like any other, in a pattern too: a template's `((Circle r) r)` matches the `Circle` of the file the template is in. A [`type`](#type) that a template writes, with its constructors, is private to that use of the macro, unless it says `,'Circle` or gets the name as an argument. Its fields aren't variables, so `(get p 'x)` reads one wherever it is.
+
+Special forms, `_` and quoted data (`'(a b)`) are the same everywhere. All of this is about templates. In code built with [`list`](lists.md#list) or [`cons`](lists.md#cons), `'helper` is a plain symbol, which the caller's code can capture: write `` `helper ``, a template of one name, to mean the file's own `helper`, and use `gensym` for a variable, as in `` (list `helper x) ``.
+
+While a macro runs, a name from any template, its own included, isn't [`=`](comparison.md#eq) to the plain symbol: `` (= `kind 'kind) `` is `false`, also in a function the macro calls, and dict keys and set members follow the same rule. So compare with `(string x)`, or write `'kind` for a name that is data. If your macro looks for a word such as `in` among its arguments, a template that calls it writes `,'in`.
 
 `define-macro` must stand at the top level of a file, the REPL or `-c` code, or in a [`begin`](#begin) there. Anywhere else, in a function body, an [`if`](#if) branch or any other expression, it is an error when that code is expanded, even if it would never run.
 

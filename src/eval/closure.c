@@ -1,5 +1,6 @@
 #include "eval/closure.h"
 #include "gc/gc.h"
+#include "eval/names.h"
 #include <string.h>
 
 // Environment frames (see Closure in types/value.h): a frame's bindings are
@@ -30,12 +31,12 @@ Closure *make_frame(GC *gc, Closure *parent, size_t slots) {
 
 // Keys are symbol identity keys, compared by bytes like the hash table does
 // (embedded NULs count, see symbol.h). The pointer check is just a shortcut.
-static bool key_eq(UT_string *a, UT_string *b) {
+static bool key_eq(const UT_string *a, const UT_string *b) {
     return a == b || (utstring_len(a) == utstring_len(b) &&
                       memcmp(utstring_body(a), utstring_body(b), utstring_len(a)) == 0);
 }
 
-static Binding *find_slot(Closure *closure, UT_string *key) {
+static Binding *find_slot(Closure *closure, const UT_string *key) {
     for (size_t i = 0; i < closure->count; i++) {
         if (key_eq(closure->slots[i].key, key)) {
             return &closure->slots[i];
@@ -44,7 +45,7 @@ static Binding *find_slot(Closure *closure, UT_string *key) {
     return NULL;
 }
 
-static Variable *find_def(Closure *closure, UT_string *key) {
+static Variable *find_def(Closure *closure, const UT_string *key) {
     Variable *def = NULL;
     if (closure->defs != NULL) {
         HASH_FIND(hh, closure->defs, utstring_body(key), utstring_len(key), def);
@@ -107,7 +108,8 @@ void declare_local(GC *gc, Closure *closure, UT_string *key) {
     bind_var(gc, closure, key, UNINITIALIZED, true);
 }
 
-Closure *find_binding_closure(Closure *closure, UT_string *key) {
+// find_binding_closure for exactly `key`, tags included.
+static Closure *find_exact(Closure *closure, const UT_string *key) {
     for (; closure != NULL; closure = closure->parent) {
         if (find_slot(closure, key) != NULL || find_def(closure, key) != NULL) {
             return closure;
@@ -116,7 +118,29 @@ Closure *find_binding_closure(Closure *closure, UT_string *key) {
     return NULL;
 }
 
+UT_string name_locate(Closure **closure, const UT_string *key) {
+    UT_string view = *key;
+    for (NameTag tag; (tag = name_tag(&view)) != NAME_PLAIN;) {
+        if (tag == NAME_MARKED && find_exact(*closure, &view) != NULL) break;
+        *closure = name_home(&view);
+        view = name_untag(&view);
+        if (tag == NAME_PINNED) break;  // that very binding, even one that is marked
+    }
+    return view;
+}
+
+Closure *find_binding_closure(Closure *closure, UT_string *key) {
+    if (name_tag(key) == NAME_PLAIN) return find_exact(closure, key);
+    UT_string view = name_locate(&closure, key);
+    return find_exact(closure, &view);
+}
+
 Value *get_var_binding(Closure *closure, UT_string *key, bool *is_local) {
+    UT_string view;
+    if (name_tag(key) != NAME_PLAIN) {
+        view = name_locate(&closure, key);
+        key = &view;
+    }
     for (; closure != NULL; closure = closure->parent) {
         Binding *slot = find_slot(closure, key);
         if (slot != NULL) {

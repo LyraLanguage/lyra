@@ -3,7 +3,7 @@
 // the #122 research, which today's loader got wrong.
 //
 // Covers module scope, re-export, cycles, paths and libraries, loading once,
-// the definitions-only rule, the Q9 gap, and the one prelude that every module
+// the definitions-only rule, and the one prelude that every module
 // and context shares and never writes to (#346).
 //
 // Each test writes its module files under a directory of its own (Check
@@ -192,12 +192,9 @@ START_TEST(test_macro_transformer_sees_its_module)
 }
 END_TEST
 
-// Known gap, kept on purpose: #122's Q9' is decided as (b), the template
-// remembers its module (https://github.com/LyraLanguage/lyra/issues/122#issuecomment-7643073270),
-// and a follow-up PR implements it, replacing this test. Until then a macro's *expansion* is
-// evaluated in the importer, so a private name it mentions is unbound there,
-// or worse, the importer's own binding of that name.
-START_TEST(test_macro_expansion_private_names_known_gap)
+// An exported macro's template can use the module's private names, whatever
+// the importer defines (#405). test_template_names.c has the rest.
+START_TEST(test_macro_expansion_uses_private_names)
 {
     dir("modt_q9");
     write_file("modt_q9/check.lyra",
@@ -207,9 +204,9 @@ START_TEST(test_macro_expansion_private_names_known_gap)
     Interp in; interp_init(&in);
     run(&in, "(import \"modt_q9/check.lyra\" (my-assert))");
     ASSERT_REPR(&in, "(my-assert (= 1 1))", "true");
-    ASSERT_PANICS(&in, "(my-assert (= 1 2))", "undefined variable: `%fail`");
+    ASSERT_PANICS(&in, "(my-assert (= 1 2))", "assertion failed: (= 1 2)");
     run(&in, "(define %fail (lambda (msg) (string \"importer's \" msg)))");
-    ASSERT_REPR(&in, "(my-assert (= 1 3))", "\"importer's (= 1 3)\"");
+    ASSERT_PANICS(&in, "(my-assert (= 1 3))", "assertion failed: (= 1 3)");
     interp_free(&in);
     cleanup();
 }
@@ -1089,7 +1086,7 @@ static Suite *module_suite(void) {
     tcase_add_test(tc, test_function_sees_its_own_module);
     tcase_add_test(tc, test_importer_cannot_hijack_module);
     tcase_add_test(tc, test_macro_transformer_sees_its_module);
-    tcase_add_test(tc, test_macro_expansion_private_names_known_gap);
+    tcase_add_test(tc, test_macro_expansion_uses_private_names);
     tcase_add_test(tc, test_reexport);
     tcase_add_test(tc, test_import_unexported_is_error);
     tcase_add_test(tc, test_export_anywhere);

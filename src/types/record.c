@@ -1,4 +1,5 @@
 #include "types/record.h"
+#include "eval/names.h"
 #include <stdio.h>
 #include <string.h>
 #include "gc/gc.h"
@@ -76,14 +77,14 @@ static bool same_symbols(Value *a, Value *b) {
 
 bool record_types_same(const RecordType *a, const RecordType *b) {
     if (a == b) return true;
-    if (a->module == NULL || b->module == NULL || a->derives != b->derives || !same_text(a->name, b->name) ||
+    if (a->module == NULL || b->module == NULL || a->derives != b->derives || !name_same_written(a->name, b->name) ||
         !same_text(a->module->data.as_string, b->module->data.as_string)) {
         return false;
     }
     Value *ca = a->constructors, *cb = b->constructors;
     for (; !is_nil(ca) && !is_nil(cb); ca = list_tail(ca), cb = list_tail(cb)) {
         const Variant *va = constructor_variant(list_head(ca)), *vb = constructor_variant(list_head(cb));
-        if (!symbol_eq(va->name, vb->name) || !same_symbols(va->field_names, vb->field_names)) return false;
+        if (!name_same_written(va->name->data.as_symbol, vb->name->data.as_symbol) || !same_symbols(va->field_names, vb->field_names)) return false;
     }
     return is_nil(ca) && is_nil(cb);
 }

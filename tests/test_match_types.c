@@ -172,7 +172,7 @@ END_TEST
 
 START_TEST(test_later_constructors) {
     // One that only becomes known below a pattern that used the name
-    assert_panics("(define-macro mk (lambda () `(type O (A x))))\n(fn f (v) (match v ((A x) x)))\n(mk)",
+    assert_panics("(define-macro mk (lambda () `(type O (,'A x))))\n(fn f (v) (match v ((A x) x)))\n(mk)",
                   "`A` becomes a constructor only here, but a pattern above already uses the name "
                   "(first at <string>:2:22)");
     FILE *file = fopen("matcht_mod.lyra", "wb");

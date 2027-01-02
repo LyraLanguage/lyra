@@ -3,6 +3,7 @@
 #include "types/champ.h"
 #include "types/list.h"
 #include "types/record.h"
+#include "eval/names.h"
 #include "panic/stack_guard.h"
 #include <assert.h>
 #include <string.h>
@@ -94,8 +95,9 @@ again:
             const Record *record = v->data.as_record;
             const Variant *variant = record->variant;
             hasher_write_u8(h, HASH_TAG_RECORD);
-            hasher_write_u64(h, (uint64_t)utstring_len(variant->type->name));
-            hasher_write(h, utstring_body(variant->type->name), utstring_len(variant->type->name));
+            UT_string name = name_spelling(variant->type->name);
+            hasher_write_u64(h, (uint64_t)utstring_len(&name));
+            hasher_write(h, utstring_body(&name), utstring_len(&name));
             hasher_write_u64(h, (uint64_t)variant->index);
             hasher_write_u64(h, (uint64_t)variant->field_count);
             if (variant->field_count == 0) break;

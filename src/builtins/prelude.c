@@ -1,5 +1,6 @@
 #include "builtins/prelude.h"
 #include "eval/closure.h"
+#include "eval/names.h"
 #include "builtins/intrinsics.h"
 #include "builtins/intrinsics_type.h"
 #include "types/boolean.h"
@@ -66,6 +67,7 @@ static Value *prelude_eval(GC *gc, Closure *closure, const char *code) {
 void prelude(GC *gc, Closure *closure) {
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, closure);
+    name_module_new(closure);
 
     // `true`, `false`, `nil`, `inf` and `-inf` are reader literals (#93), not bindings.
 

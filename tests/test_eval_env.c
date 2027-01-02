@@ -198,9 +198,7 @@ START_TEST(test_eval_gensym_hygiene)
     Interp in; interp_init(&in);
     run(&in, "(define e (%make-eval-env))");
     // A hygienic macro defined in the context doesn't capture the user's `t`
-    run(&in, "(%eval '(define-macro my-or (lambda (a b) "
-             "  (define t (gensym)) "
-             "  `(let ((,t ,a)) (if ,t ,t ,b)))) e)");
+    run(&in, "(%eval '(define-macro my-or (lambda (a b) `(let ((t ,a)) (if t t ,b)))) e)");
     ASSERT_TRUE(&in, "(= (%eval '(let ((t 5)) (my-or false t)) e) 5)");
     ASSERT_TRUE(&in, "(= (%eval '(let ((t 5)) (my-or 1 t)) e) 1)");
     // gensyms made inside and outside a context are all distinct

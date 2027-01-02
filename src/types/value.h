@@ -162,8 +162,9 @@ typedef struct Binding {
 struct Closure {
     Closure *parent;
     Variable *defs;
-    size_t count;     // slots in use
-    size_t capacity;  // slots allocated
+    uint32_t count;     // slots in use
+    uint32_t capacity;  // slots allocated
+    uint32_t module;    // the number of the module a top-level frame is (eval/names.h), else 0
     Binding slots[];
 };
 #ifdef _MSC_VER

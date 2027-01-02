@@ -76,6 +76,16 @@ def macro_dense(n=1000):
     return "\n".join(out) + "\n"
 
 
+def macro_loop(n=100000):
+    """A loop whose body is all macro calls: the cost of running code whose
+    names came from templates (#405)."""
+    return ("(define-macro inc (lambda (x) `(+ ,x 1)))\n"
+            "(define-macro my-or (lambda (a b) `(let ((t ,a)) (if t t ,b))))\n"
+            "(define-macro add-twice (lambda (x y) `(+ (+ ,x ,y) (inc ,y))))\n"
+            "(fn loop (n acc) (if (my-or (= n 0) false) acc (loop (- n 1) (add-twice (inc acc) (inc n)))))\n"
+            f"(print (loop {n} 0))\n")
+
+
 def float_literals(n=100000):
     """A file that is one quoted list of n float literals, a third each of
     prices, 17-digit fractions and wide exponents: reading floats (#367)."""
@@ -95,14 +105,17 @@ def benchmarks(tree, build_dir, scratch):
     shutil.copy(os.path.join(build_dir, "lyra"), lyra)
     shutil.copy(os.path.join(build_dir, "lyra_bench"), bench)
     startup, macros = os.path.join(scratch, "startup.lyra"), os.path.join(scratch, "macros.lyra")
-    floats = os.path.join(scratch, "floats.lyra")
+    floats, loop = os.path.join(scratch, "floats.lyra"), os.path.join(scratch, "macro-loop.lyra")
     with open(startup, "w") as f:
         f.write("(+ 1 1)\n")
     with open(macros, "w") as f:
         f.write(macro_dense())
+    with open(loop, "w") as f:
+        f.write(macro_loop())
     with open(floats, "w") as f:
         f.write(float_literals())
-    b = {"startup": [lyra, startup], "macros": [lyra, macros], "floats": [lyra, floats]}
+    b = {"startup": [lyra, startup], "macros": [lyra, macros], "macro-loop": [lyra, loop],
+         "floats": [lyra, floats]}
     for w in ("tail-loop", "fn-loop", "map"):
         b["bench:" + w] = [bench, w, BENCH_N]
     for f in sorted(glob.glob(os.path.join(tree, "bench", "gc", "*.lyra"))):

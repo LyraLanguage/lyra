@@ -10,6 +10,7 @@
 #include "types/list.h"
 #include "types/symbol.h"
 #include "types/champ.h"
+#include "eval/names.h"
 #include "types/record.h"
 #include "panic/stack_guard.h"
 #include "reader/parser.h"
@@ -217,21 +218,27 @@ static void repr_uninterned(UT_string *key, UT_string *out) {
     utstring_printf(out, ">");
 }
 
-static void repr_symbol(Value *symbol, UT_string *out) {
-    if (!symbol_is_interned(symbol)) {
-        repr_uninterned(symbol->data.as_symbol, out);
-        return;
-    }
-    // A name the reader would read as something else (`true`,
-    // `nan`, `a b`, `1x`, ...) prints escaped, `@"a b"` (#93),
-    // so every interned symbol reads back.
-    UT_string *name = symbol->data.as_symbol;
+// A name that the reader would read as something else (`true`, `nan`, `a b`,
+// `1x`, ...) prints escaped, `@"a b"` (#93), so every interned symbol reads back.
+static void repr_spelling(UT_string *name, UT_string *out) {
     if (reader_symbol_name_is_bare(utstring_body(name), utstring_len(name))) {
         utstring_bincpy(out, utstring_body(name), utstring_len(name));
     } else {
         utstring_printf(out, "@");
         repr_string(name, out);
     }
+}
+
+static void repr_symbol(Value *symbol, UT_string *out) {
+    if (name_tag(symbol->data.as_symbol) != NAME_PLAIN) {
+        name_repr(symbol->data.as_symbol, out);
+        return;
+    }
+    if (!symbol_is_interned(symbol)) {
+        repr_uninterned(symbol->data.as_symbol, out);
+        return;
+    }
+    repr_spelling(symbol->data.as_symbol, out);
 }
 
 // A value of a user-defined type prints as the call that makes it,
@@ -251,7 +258,9 @@ static void repr_record(Value *val, UT_string *out) {
         }
         utstring_printf(out, "(");
         open++;
-        repr_symbol(variant->name, out);
+        // A template's own constructor prints like any that isn't in scope
+        UT_string name = name_spelling(variant->name->data.as_symbol);
+        repr_spelling(&name, out);
         for (size_t i = 0; i + 1 < variant->field_count; i++) {
             utstring_printf(out, " ");
             repr_as_expression(record->fields[i], out);

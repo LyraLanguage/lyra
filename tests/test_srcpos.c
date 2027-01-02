@@ -285,6 +285,11 @@ START_TEST(test_panic_location_in_function_bodies)
 }
 END_TEST
 
+// What a name written in a template says when it isn't defined where the
+// template is (#405)
+#define NOT_IN_TEMPLATE(name) \
+    "undefined variable: `" name "`: a name in a macro's template means what it means in the template's file"
+
 START_TEST(test_panic_location_in_macro_expansions)
 {
     Interp in; interp_init(&in);
@@ -306,11 +311,11 @@ START_TEST(test_panic_location_in_macro_expansions)
         "  `(wrap ,x)))\n");                      // 15
 
     // The template's position, then the call
-    ck_assert_panic_at(&in, NULL, "\n(add-one 5)", "undefined variable: `one`",
+    ck_assert_panic_at(&in, NULL, "\n(add-one 5)", NOT_IN_TEMPLATE("one"),
                        "  at <string>:3:10\n"
                        "  in expansion of `add-one` at <string>:2:1");
     // Nested: every expansion, innermost first
-    ck_assert_panic_at(&in, NULL, "(twice-add-one 5)", "undefined variable: `one`",
+    ck_assert_panic_at(&in, NULL, "(twice-add-one 5)", NOT_IN_TEMPLATE("one"),
                        "  at <string>:3:10\n"
                        "  in expansion of `add-one` at <string>:6:6\n"
                        "  in expansion of `twice-add-one` at <string>:1:1");
@@ -335,13 +340,14 @@ START_TEST(test_panic_location_in_macro_expansions)
                        "  at <string>:2:2\n"
                        "  while expanding `fn` at <string>:2:2");
     // The expanded code reports the same location the second time
-    run(&in, "(fn call-it () (add-one 1))");
-    ck_assert_panic_at(&in, NULL, "(call-it)", "undefined variable: `one`",
-                       "  at <string>:3:10\n"
-                       "  in expansion of `add-one` at <string>:1:16");
-    ck_assert_panic_at(&in, NULL, "(call-it)", "undefined variable: `one`",
-                       "  at <string>:3:10\n"
-                       "  in expansion of `add-one` at <string>:1:16");
+    run(&in, "(define-macro add-car (lambda (x) `(+ ,x (car 5))))");
+    run(&in, "(fn call-it () (add-car 1))");
+    ck_assert_panic_at(&in, NULL, "(call-it)", "car expects a list, but got 5",
+                       "  at <string>:1:42\n"
+                       "  in expansion of `add-car` at <string>:1:16");
+    ck_assert_panic_at(&in, NULL, "(call-it)", "car expects a list, but got 5",
+                       "  at <string>:1:42\n"
+                       "  in expansion of `add-car` at <string>:1:16");
     interp_free(&in);
 }
 END_TEST
@@ -384,7 +390,7 @@ START_TEST(test_long_expansion_chains_are_cut)
     run(&in, "(define-macro deep (lambda (n)\n"
              "  (if (= n 0) `undefined-thing `(deep ,(- n 1)))))");
     ck_assert(source_panics(&in, NULL, "(deep 40)"));
-    ck_assert_str_eq(panic_message(), "undefined variable: `undefined-thing`");
+    ck_assert_str_eq(panic_message(), NOT_IN_TEMPLATE("undefined-thing"));
     const char *loc = panic_location();
     const char *start = "  at <string>:2:16\n  in expansion of `deep` at <string>:2:33\n";
     ck_assert_msg(strncmp(loc, start, strlen(start)) == 0, "unexpected location: %s", loc);
@@ -582,7 +588,7 @@ static void check_ping_pong_location(Interp *in, int n, const char *last_line) {
     char src[32];
     snprintf(src, sizeof src, "(ping %d)", n);
     ck_assert(source_panics(in, NULL, src));
-    ck_assert_str_eq(panic_message(), "undefined variable: `undefined-thing`");
+    ck_assert_str_eq(panic_message(), NOT_IN_TEMPLATE("undefined-thing"));
     char expected[4096];
     size_t len = (size_t)snprintf(expected, sizeof expected, "  at <string>:%d:16", n % 2 == 0 ? 2 : 4);
     // The innermost expansion is ping's if n is even, called from pong's
@@ -625,7 +631,7 @@ START_TEST(test_positions_survive_collections)
     gc_collect(&in.gc, in.global);
     ck_assert_str_eq(run_repr(&in, "(%source-position (car (cdr forms)))"), "(2 2)");
     gc_collect(&in.gc, in.global);
-    ck_assert_panic_at(&in, NULL, "(add-one 1)", "undefined variable: `one`",
+    ck_assert_panic_at(&in, NULL, "(add-one 1)", NOT_IN_TEMPLATE("one"),
                        "  at <string>:2:10\n  in expansion of `add-one` at <string>:1:1");
     interp_free(&in);
 }

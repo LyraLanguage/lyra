@@ -5,6 +5,7 @@
 #include <check.h>
 #include <stdlib.h>
 #include "eval/eval.h"
+#include "eval/names.h"
 #include "eval/body.h"
 #include "reader/parser.h"
 #include "builtins/prelude.h"
@@ -1355,7 +1356,7 @@ static const char *expand_repr(GC *gc, Closure *closure, const char *src, bool a
     Value *out = all_steps ? macroexpand(gc, closure, form, expanded)
                            : macroexpand_1(gc, closure, form, expanded);
     ck_assert_ptr_nonnull(out);
-    return utstring_body(repr(gc, out));
+    return utstring_body(repr_code(gc, closure, out));
 }
 
 START_TEST(test_macroexpand_1_user_macro)
@@ -1484,12 +1485,12 @@ START_TEST(test_macroexpand_resolves_in_caller_closure)
     Closure *global = make_closure(&gc, NULL);
     GC_ROOT(&gc, global);
     prelude(&gc, global);
-    eval_string(&gc, global, "(define-macro m (lambda (x) `(outer ,x)))");
+    eval_string(&gc, global, "(define-macro m (lambda (x) `(,'outer ,x)))");
 
     // A child scope that shadows `m` with a different macro
     Closure *inner = make_closure(&gc, global);
     GC_ROOT(&gc, inner);
-    eval_string(&gc, inner, "(define-macro m (lambda (x) `(inner ,x)))");
+    eval_string(&gc, inner, "(define-macro m (lambda (x) `(,'inner ,x)))");
 
     bool expanded = false;
     ck_assert_str_eq(expand_repr(&gc, global, "(m 1)", false, &expanded), "(outer 1)");
@@ -1535,6 +1536,7 @@ START_TEST(test_macro_body_is_lexically_scoped)
 }
 END_TEST
 
+// `,'zz` is the caller's name; a plain `zz` would be the template's own (#405)
 START_TEST(test_macro_expansion_define_affects_caller)
 {
     GC gc;
@@ -1543,7 +1545,7 @@ START_TEST(test_macro_expansion_define_affects_caller)
     GC_ROOT(&gc, global);
     prelude(&gc, global);
 
-    eval_string(&gc, global, "(define-macro defzz (lambda (v) `(define zz ,v)))");
+    eval_string(&gc, global, "(define-macro defzz (lambda (v) `(define ,'zz ,v)))");
 
     // Expansion is still evaluated in the caller's closure
     Closure *caller = make_closure(&gc, global);
@@ -5811,28 +5813,23 @@ START_TEST(test_macro_expansion_leaves_data_alone)
 }
 END_TEST
 
-// gensym hygiene holds when one expansion is evaluated many times, including
-// in nested frames of a recursion that each bind the same gensym.
+// A template's own names stay private when one expansion is evaluated many
+// times, including in nested frames of a recursion that each bind them (#405).
 START_TEST(test_macro_expansion_keeps_hygiene)
 {
     MacroInterp in;
     macro_interp_init(&in);
     MACRO_RUN(&in,
-        "(define-macro my-or (lambda (a b) "
-        "  (define t (gensym)) "
-        "  `(let ((,t ,a)) (if ,t ,t ,b))))");
-    // The user's own G__0 and t show through
-    MACRO_RUN(&in, "(define G__0 'user)");
+        "(define-macro my-or (lambda (a b) `(let ((t ,a)) (if t t ,b))))");
+    // The user's own `t` shows through
+    MACRO_RUN(&in, "(define u 'user)");
     MACRO_RUN(&in, "(define t 'user-t)");
-    MACRO_RUN(&in, "(fn pick (x) (my-or x (cons G__0 (cons t nil))))");
+    MACRO_RUN(&in, "(fn pick (x) (my-or x (cons u (cons t nil))))");
     ck_assert_str_eq(MACRO_REPR(&in, "(pick false)"), "(user user-t)");
     ck_assert_str_eq(MACRO_REPR(&in, "(pick 5)"), "5");
     ck_assert_str_eq(MACRO_REPR(&in, "(pick nil)"), "(user user-t)");
-    // Each recursive frame binds the gensym afresh
-    MACRO_RUN(&in,
-        "(define-macro with-n (lambda (v body) "
-        "  (define t (gensym)) "
-        "  `(let ((,t ,v)) (cons ,t ,body))))");
+    // Each recursive frame binds the template's `t` afresh
+    MACRO_RUN(&in, "(define-macro with-n (lambda (v body) `(let ((t ,v)) (cons t ,body))))");
     MACRO_RUN(&in, "(fn count-down (n) (if (= n 0) nil (with-n n (count-down (- n 1)))))");
     ck_assert_str_eq(MACRO_REPR(&in, "(count-down 4)"), "(4 3 2 1)");
     ck_assert_str_eq(MACRO_REPR(&in, "(count-down 2)"), "(2 1)");

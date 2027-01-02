@@ -25,6 +25,7 @@
 // heads leave over.
 
 #include "eval/match_check.h"
+#include "eval/names.h"
 #include "panic/panic.h"
 #include "panic/stack_guard.h"
 #include "reader/parser.h"
@@ -401,7 +402,7 @@ static void append_pattern(GC *gc, UT_string *out, Value *pattern) {
                 prefix = ",";
                 literal = list_index(literal, 1);
             }
-            utstring_printf(out, "%s%s", prefix, utstring_body(repr(gc, literal)));
+            utstring_printf(out, "%s%s", prefix, utstring_body(repr_code(gc, NULL, literal)));
             break;
         }
         case MATCHES_LIST:
@@ -409,7 +410,7 @@ static void append_pattern(GC *gc, UT_string *out, Value *pattern) {
         case MATCHES_VARIANT: {
             bool is_variant = kind_of(pattern) == MATCHES_VARIANT, is_longer = kind_of(pattern) == MATCHES_LONGER;
             utstring_printf(out, "(");
-            if (is_variant) utstring_printf(out, "%s", utstring_body(repr(gc, constructor_variant(list_head(pattern))->name)));
+            if (is_variant) utstring_printf(out, "%s", utstring_body(repr(gc, name_datum(gc, constructor_variant(list_head(pattern))->name))));
             for (Value *p = list_tail(pattern); !is_nil(p); p = list_tail(p)) {
                 if (is_variant || p != list_tail(pattern)) utstring_printf(out, " ");
                 append_pattern(gc, out, list_head(p));
@@ -423,7 +424,7 @@ static void append_pattern(GC *gc, UT_string *out, Value *pattern) {
 
 // The first constructor in the normal pattern `pattern` that the name of doesn't
 // mean in the `match`, or NULL. `*problem` then says why, and `*fix` what to do about
-// it.
+// it, or NULL.
 static Value *unusable_constructor(GC *gc, Value *pattern, ConstructorNameCheck check, void *ctx,
                                    const char **problem, const char **fix) {
     stack_guard_check();
@@ -471,7 +472,7 @@ void check_match_covers(GC *gc, Value *clauses, ConstructorNameCheck check, void
         const char *problem = NULL, *fix = NULL;
         if (unusable_constructor(gc, list_head(missed), check, ctx, &problem, &fix) != NULL) {
             char hint[REPR_SHORT_MAX + 100];
-            snprintf(hint, sizeof hint, "%s, or add a clause for `_`", fix);
+            snprintf(hint, sizeof hint, "%s%sadd a clause for `_`", fix != NULL ? fix : "", fix != NULL ? ", or " : "");
             lyra_panic_with_hint(hint, "match can miss `%s`, but %s", utstring_body(text), problem);
         }
         lyra_panic_with_hint("add a clause for it, or one for `_`", "match can miss `%s`", utstring_body(text));

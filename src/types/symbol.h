@@ -14,6 +14,8 @@
 /// counter. No interned symbol can contain a NUL byte (the reader and
 /// `symbol` only build names from C strings), so an uninterned key can never
 /// collide with an interned one, nor with another uninterned symbol.
+/// A name written in a macro's template has a suffix of its own after its key
+/// (eval/names.h), and is likewise equal only to a symbol with the same bytes.
 /// `utstring_body` still yields the print name, since it stops at the NUL.
 
 Value *make_symbol(GC *gc, UT_string *name);
