@@ -674,7 +674,11 @@ Value *call(GC *gc, Closure *closure, Callable *callable, Value *args) {
 Value *eval(GC *gc, Closure *closure, char *lyra) {
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, closure);
-    Value *s_expr = parse(gc, lyra);
+    ParseSource src;
+    parse_source_init(&src, lyra, strlen(lyra));
+    ParseStatus status;
+    Value *s_expr = parse_next(gc, &src, &status, panic_diagnostic());
+    if (status != PARSE_OK) lyra_panic_unreadable(NULL);
     gc_root_restore(gc, roots);
     Value *value = eval_top_level(gc, closure, s_expr);
     return value;

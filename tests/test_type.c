@@ -61,7 +61,7 @@ static Value *read_forms(Interp *in, const char *src) {
     GC_ROOT(&in->gc, forms);
     for (;;) {
         ParseStatus status;
-        Value *form = parse_next(&in->gc, &ps, &status, false);
+        Value *form = parse_next(&in->gc, &ps, &status, NULL);
         if (status != PARSE_OK) break;
         forms = gc_alloc_cons_value(&in->gc, form, forms);
     }
@@ -331,52 +331,52 @@ START_TEST(test_malformed) {
     static const struct {
         const char *form, *message, *location;
     } cases[] = {
-        {"(type)", "type expects a name and one or more constructors, as in (type Point (Point x y))", "  at line 2, column 1"},
-        {"(type P)", "the type `P` has no constructors: give it one or more, as in (type Point (Point x y))", "  at line 2, column 1"},
+        {"(type)", "type expects a name and one or more constructors, as in (type Point (Point x y))", "  at <string>:2:1"},
+        {"(type P)", "the type `P` has no constructors: give it one or more, as in (type Point (Point x y))", "  at <string>:2:1"},
         {"(type P (deriving Eq))", "the type `P` has no constructors: give it one or more, as in (type Point (Point x y))",
-         "  at line 2, column 1"},
-        {"(type (P a) (P))", "type expects a symbol as a type's name, but got (P a)", "  at line 2, column 7"},
-        {"(type _ (P))", "a type can't be called `_`: it is a throwaway and cannot be read", "  at line 2, column 7"},
-        {"(type if (P))", "`if` is a special form and can't be bound", "  at line 2, column 7"},
+         "  at <string>:2:1"},
+        {"(type (P a) (P))", "type expects a symbol as a type's name, but got (P a)", "  at <string>:2:7"},
+        {"(type _ (P))", "a type can't be called `_`: it is a throwaway and cannot be read", "  at <string>:2:7"},
+        {"(type if (P))", "`if` is a special form and can't be bound", "  at <string>:2:7"},
         {"(type true (P))", "`true` is a literal and can't be bound", NULL},
-        {"(type P None)", "a constructor is written as a list, even one with no fields: (None)", "  at line 2, column 9"},
+        {"(type P None)", "a constructor is written as a list, even one with no fields: (None)", "  at <string>:2:9"},
         {"(type P 5)", "type expects each constructor as a list of its name and its fields, as in (type Point (Point x y)), but got 5", NULL},
         {"(type P ())", "type expects each constructor as a list of its name and its fields, as in (type Point (Point x y)), but got ()", NULL},
         {"(type P *xs)", "type expects each constructor as a list of its name and its fields, as in (type Point (Point x y)), but got (%spread xs)", NULL},
-        {"(type P ((A) x))", "type expects a symbol as a constructor's name, but got (A)", "  at line 2, column 10"},
-        {"(type P (type))", "`type` is a special form and can't be bound", "  at line 2, column 10"},
+        {"(type P ((A) x))", "type expects a symbol as a constructor's name, but got (A)", "  at <string>:2:10"},
+        {"(type P (type))", "`type` is a special form and can't be bound", "  at <string>:2:10"},
         {"(type P 'x)", "`quote` is a special form and can't be bound", NULL},
         {"(type P (_))", "a constructor can't be called `_`: it is a throwaway and cannot be read", NULL},
         {"(type P (nil))", "`nil` is a literal and can't be bound", NULL},
-        {"(type P (A) (B) (A x))", "the type `P` has two constructors called `A`", "  at line 2, column 18"},
-        {"(type P (A x (x Int)))", "the constructor `A` has two fields called `x`", "  at line 2, column 15"},
+        {"(type P (A) (B) (A x))", "the type `P` has two constructors called `A`", "  at <string>:2:18"},
+        {"(type P (A x (x Int)))", "the constructor `A` has two fields called `x`", "  at <string>:2:15"},
         {"(type P (A _))", "a field can't be called `_`: it is a throwaway and cannot be read", NULL},
         {"(type P (A 1))", "a field is a name or a pair (name Type), but got 1", NULL},
-        {"(type P (A (x)))", "a field is a name or a pair (name Type), but got (x)", "  at line 2, column 12"},
+        {"(type P (A (x)))", "a field is a name or a pair (name Type), but got (x)", "  at <string>:2:12"},
         {"(type P (A (x Int 3)))", "a field is a name or a pair (name Type), but got (x Int 3)", NULL},
         {"(type P (A ((x) Int)))", "a field is a name or a pair (name Type), but got ((x) Int)", NULL},
         {"(type P (A *xs))", "a field is a name or a pair (name Type), but got (%spread xs)", NULL},
         {"(type P (A 'x))", "a field is a name or a pair (name Type), but got (quote x)", NULL},
         {"(type P (A true))", "`true` is a literal and can't be bound", NULL},
         {"(type P (A) (deriving))", "deriving expects one or more of Eq, Hash, Repr and Order, but got (deriving)",
-         "  at line 2, column 13"},
+         "  at <string>:2:13"},
         {"(type P (A) (deriving Eq Show))", "deriving expects one or more of Eq, Hash, Repr and Order, but got Show",
-         "  at line 2, column 26"},
-        {"(type P (A) (deriving Eq Eq))", "deriving lists `Eq` twice", "  at line 2, column 26"},
+         "  at <string>:2:26"},
+        {"(type P (A) (deriving Eq Eq))", "deriving lists `Eq` twice", "  at <string>:2:26"},
         {"(type P (A) (deriving Hash))", "a type that derives `Hash` must derive `Eq` too, since a dict compares keys with `=`",
-         "  at line 2, column 13"},
+         "  at <string>:2:13"},
         {"(type P (A) (deriving Repr Order))", "a type that derives `Order` must derive `Eq` too, since `<=` includes `=`", NULL},
         {"(type P (A) deriving Eq Repr)",
          "what a type derives is written as (deriving Eq Repr), in parentheses at the end of the `type` form",
-         "  at line 2, column 13"},
+         "  at <string>:2:13"},
         {"(type P (A) deriving)",
          "what a type derives is written as (deriving Eq), in parentheses at the end of the `type` form", NULL},
         {"(type P (A) (derive Eq Hash))",
          "what a type derives is written as (deriving Eq Hash), in parentheses at the end of the `type` form",
-         "  at line 2, column 13"},
+         "  at <string>:2:13"},
         {"(type P (A) (Deriving Eq))",
          "what a type derives is written as (deriving Eq), in parentheses at the end of the `type` form", NULL},
-        {"(type P (deriving Eq) (A))", "the `deriving` clause of a type must come last", "  at line 2, column 9"},
+        {"(type P (deriving Eq) (A))", "the `deriving` clause of a type must come last", "  at <string>:2:9"},
         {"(type P (A) (deriving Eq) (deriving Hash))", "the `deriving` clause of a type must come last", NULL},
     };
     for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
@@ -422,7 +422,7 @@ START_TEST(test_only_at_top_level) {
     const char *message = "type is only allowed at the top level of a file or the REPL, or in a `begin` there, not "
                           "inside a function or an expression";
     // Errors when expanded: none of these runs
-    assert_file_panics("(lambda () (type P (A)))", message, "  at line 1, column 12");
+    assert_file_panics("(lambda () (type P (A)))", message, "  at <string>:1:12");
     assert_file_panics("(lambda () (begin (type P (A))) 1)", message, NULL);
     assert_file_panics("(lambda (x) (if x (type P (A)) 1))", message, NULL);
     assert_file_panics("(define x (type P (A)))", message, NULL);
@@ -447,19 +447,19 @@ START_TEST(test_constructors_cover_the_file) {
     assert_file_repr(src, "(A 1)");
     snprintf(src, sizeof src, "%s (define f (lambda () (list 1))) (mk list)", macro);
     assert_file_panics(src, "`list` is defined by a macro here, but code above already uses the built-in one (first at "
-                            "line 1, column 88): move this definition above it", NULL);
+                            "<string>:1:88): move this definition above it", NULL);
 }
 END_TEST
 
 START_TEST(test_defined_once_per_file) {
     assert_file_panics("(type T (A)) (type T (B))",
-                       "the type `T` is defined twice at the top level (first at line 1, column 7); only the REPL allows "
-                       "redefinition", "  at line 1, column 20");
+                       "the type `T` is defined twice at the top level (first at <string>:1:7); only the REPL allows "
+                       "redefinition", "  at <string>:1:20");
     assert_file_panics("(type T (A)) (type U (A))",
-                       "`A` is defined twice at the top level (first at line 1, column 10); only the REPL allows "
-                       "redefinition", "  at line 1, column 23");
+                       "`A` is defined twice at the top level (first at <string>:1:10); only the REPL allows "
+                       "redefinition", "  at <string>:1:23");
     assert_file_panics("(define A 1) (type U (A))",
-                       "`A` is defined twice at the top level (first at line 1, column 9); only the REPL allows "
+                       "`A` is defined twice at the top level (first at <string>:1:9); only the REPL allows "
                        "redefinition", NULL);
     // A type's name is no variable: it clashes only with another type's
     assert_file_repr("(type T (U x) (deriving Repr)) (type U (T x) (deriving Repr)) (T (U 1))", "(T (U 1))");

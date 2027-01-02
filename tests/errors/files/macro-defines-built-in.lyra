@@ -1,0 +1,3 @@
+(define-macro def (lambda (n v) `(define ,n ,v)))
+(fn f () (reverse '(1 2)))
+(def reverse (lambda (l) 42))

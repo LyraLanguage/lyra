@@ -173,8 +173,8 @@ END_TEST
 START_TEST(test_later_constructors) {
     // One that only becomes known below a pattern that used the name
     assert_panics("(define-macro mk (lambda () `(type O (A x))))\n(fn f (v) (match v ((A x) x)))\n(mk)",
-                  "`A` becomes a constructor only here, but a pattern above already uses the name (first at line 2, "
-                  "column 22): move this definition above it");
+                  "`A` becomes a constructor only here, but a pattern above already uses the name "
+                  "(first at <string>:2:22): move this definition above it");
     FILE *file = fopen("matcht_mod.lyra", "wb");
     ck_assert_ptr_nonnull(file);
     fputs("(export A B) (type O (A x) (B)) ", file);
@@ -189,8 +189,8 @@ START_TEST(test_later_constructors) {
     assert_panics("(import \"matcht_mod.lyra\" (A B)) (lambda (v B) (match v ((A x) x)))",
                   "this `match` can miss (B), but `B` means something else here: rename that, or add a clause for `_`");
     assert_panics("(fn f (v) (match v ((A x) x)))\n(begin (import \"matcht_mod.lyra\" (A B)))",
-                  "`A` becomes a constructor only here, but a pattern above already uses the name (first at line 1, "
-                  "column 22): move this definition above it");
+                  "`A` becomes a constructor only here, but a pattern above already uses the name "
+                  "(first at <string>:1:22): move this definition above it");
     assert_result("(begin (import \"matcht_mod.lyra\" (A B))) (match (A 1) ((A x) x) ((B) 0))", "1");
     remove("matcht_mod.lyra");
 }

@@ -63,7 +63,7 @@ static Value *run(Interp *in, const char *src) {
     Value *result = NIL;
     for (;;) {
         ParseStatus status;
-        Value *form = parse_next(&in->gc, &ps, &status, false);
+        Value *form = parse_next(&in->gc, &ps, &status, NULL);
         if (status == PARSE_EOF) break;
         ck_assert_msg(status == PARSE_OK, "parse failed: %s", src);
         result = eval_top_level(&in->gc, in->global, form);
@@ -771,11 +771,13 @@ START_TEST(test_import_too_deeply_nested_file)
         panic_pop(&handler);
         ck_abort_msg("expected a panic");
     }
-    const char *prefix = "import: could not parse \"modt_deep/d.lyra\": nesting too deep (depth ";
-    ck_assert_msg(strncmp(panic_message(), prefix, strlen(prefix)) == 0, "panicked with \"%s\"", panic_message());
-    size_t depth = (size_t)strtoul(panic_message() + strlen(prefix), NULL, 10);
-    ck_assert_msg(depth >= PARSE_TEXT_TOO_DEEP_DEPTH, "depth %zu", depth);
-    ck_assert_msg(strstr(panic_message(), " at line 1)") != NULL, "panicked with \"%s\"", panic_message());
+    // In the file, at the form that was too deep
+    const Diagnostic *d = panic_diagnostic();
+    ck_assert_str_eq(panic_message(), "nesting too deep");
+    ck_assert_int_eq(d->category, DIAGNOSTIC_PARSE_ERROR);
+    ck_assert_str_eq(srcpos_source_name(d->source), "modt_deep/d.lyra");
+    ck_assert_uint_eq(d->line, 1);
+    ck_assert_uint_gt(d->column, PARSE_TEXT_TOO_DEEP_DEPTH);
 
     // The interpreter is still usable afterwards
     ASSERT_REPR(&in, "(+ 1 2)", "3");
@@ -807,7 +809,10 @@ START_TEST(test_import_errors)
     ASSERT_PANICS(&in, "(import \"modt_err/ff\" (x))", "import: \"modt_err/ff\" is a pipe, not a file");
     close(ff);
 #endif
-    ASSERT_PANICS(&in, "(import \"modt_err/bad.lyra\" (x))", "import: could not parse \"modt_err/bad.lyra\"");
+    ASSERT_PANICS(&in, "(import \"modt_err/bad.lyra\" (x))", 
+                  "unclosed `(`: still open at the end of the input (2 lists are unclosed)");
+    ck_assert_str_eq(panic_location(), "  at modt_err/bad.lyra:2:11\n  imported at <string>:1:1");
+    ck_assert_int_eq(panic_diagnostic()->category, DIAGNOSTIC_SYNTAX_ERROR);
     ASSERT_PANICS(&in, "(import \"m.lyra\")",
                   "import expects a module and a list of names, as (import \"file.lyra\" (name ...)) or "
                   "(import library (name ...)), but got 1 arguments");

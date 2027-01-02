@@ -56,7 +56,7 @@ static bool source_panics(Interp *in, const char *name, const char *src) {
     if (setjmp(handler.env) == 0) {
         for (;;) {
             ParseStatus status;
-            Value *form = parse_next(&in->gc, &source, &status, false);
+            Value *form = parse_next(&in->gc, &source, &status, NULL);
             if (status == PARSE_EOF) break;
             if (status != PARSE_OK) {
                 parsed = false;  // asserted outside the protected region
@@ -89,7 +89,7 @@ static Value *run(Interp *in, const char *src) {
     GC_ROOT(&in->gc, result);
     for (;;) {
         ParseStatus status;
-        Value *form = parse_next(&in->gc, &source, &status, false);
+        Value *form = parse_next(&in->gc, &source, &status, NULL);
         if (status == PARSE_EOF) break;
         ck_assert_msg(status == PARSE_OK, "parse failed: %s", src);
         result = eval_top_level(&in->gc, in->global, form);
@@ -143,7 +143,7 @@ START_TEST(test_reader_positions_can_be_off_and_named)
     ParseSource src;
     parse_source_init(&src, text, strlen(text));
     src.positions = false;
-    Value *form = parse_next(&gc, &src, NULL, true);
+    Value *form = parse_next(&gc, &src, NULL, NULL);
     ck_assert_uint_eq(form->pos, 0);
     ck_assert_uint_eq(list_head(form)->pos, 0);
 
@@ -153,7 +153,7 @@ START_TEST(test_reader_positions_can_be_off_and_named)
     ck_assert_str_eq(srcpos_source_name(id), "dir/named.lyra");
     src.positions = true;
     src.source_id = id;
-    form = parse_next(&gc, &src, NULL, true);
+    form = parse_next(&gc, &src, NULL, NULL);
     ck_assert_loc(form, 2, 1);  // lines count across forms
     ck_assert_uint_eq(srcpos_of(form).source, id);
     ck_assert_uint_eq(srcpos_of(list_head(form)).source, id);
@@ -174,7 +174,7 @@ START_TEST(test_position_packing)
     char buf[64];
     SrcLoc unnamed = {srcpos_make(3, 12), 0, 0};
     srcpos_format_where(buf, sizeof buf, unnamed);
-    ck_assert_str_eq(buf, "line 3, column 12");
+    ck_assert_str_eq(buf, "<string>:3:12");
     SrcLoc named = {srcpos_make(3, 12), 0, srcpos_source_id("f.lyra")};
     srcpos_format_where(buf, sizeof buf, named);
     ck_assert_str_eq(buf, "f.lyra:3:12");
@@ -249,20 +249,20 @@ START_TEST(test_panic_location_plain)
 {
     Interp in; interp_init(&in);
     ck_assert_panic_at(&in, NULL, "(print 1)\n  (car 5)", "car expects a list, but got 5",
-                       "  at line 2, column 3");
+                       "  at <string>:2:3");
     // The innermost form: an argument, not the call around it
     ck_assert_panic_at(&in, NULL, "(+ 1\n   (car 5))", "car expects a list, but got 5",
-                       "  at line 2, column 4");
+                       "  at <string>:2:4");
     // After an argument evaluated fine, the call is blamed again
     ck_assert_panic_at(&in, NULL, "(+ (car '(1))\n   \"a\")", "+ expects numbers, but got \"a\"",
-                       "  at line 1, column 1");
+                       "  at <string>:1:1");
     // An undefined variable is reported at the symbol itself
     ck_assert_panic_at(&in, NULL, "(list 1\n      nope)", "undefined variable: `nope`",
-                       "  at line 2, column 7");
+                       "  at <string>:2:7");
     ck_assert_panic_at(&in, "file.lyra", "\n(car 5)", "car expects a list, but got 5",
                        "  at file.lyra:2:1");
     // Explicit panics too
-    ck_assert_panic_at(&in, NULL, " (panic \"boom\")", "boom", "  at line 1, column 2");
+    ck_assert_panic_at(&in, NULL, " (panic \"boom\")", "boom", "  at <string>:1:2");
     interp_free(&in);
 }
 END_TEST
@@ -272,16 +272,16 @@ START_TEST(test_panic_location_in_function_bodies)
     Interp in; interp_init(&in);
     // A user function's body: where the failing form is, not the call
     ck_assert_panic_at(&in, NULL, "(fn f (x)\n  (car x))\n(f 5)", "car expects a list, but got 5",
-                       "  at line 2, column 3");
+                       "  at <string>:2:3");
     // A prelude function has no positions: the user's call is blamed
     ck_assert_panic_at(&in, NULL, "(define xs (list 1 2))\n(map car xs)", "car expects a list, but got 1",
-                       "  at line 2, column 1");
+                       "  at <string>:2:1");
     // Tail calls into unpositioned code keep the caller's position
     ck_assert_panic_at(&in, NULL, "(define g (%eval (list 'lambda '(x) (list 'car 'x)) (%make-eval-env)))\n  (g 5)",
-                       "car expects a list, but got 5", "  at line 2, column 3");
+                       "car expects a list, but got 5", "  at <string>:2:3");
     // Arity errors are the call's
     ck_assert_panic_at(&in, NULL, "(fn h (a b) a)\n(h\n 1)", "wrong number of arguments: expected 2, but got 1",
-                       "  at line 2, column 1");
+                       "  at <string>:2:1");
     interp_free(&in);
 }
 END_TEST
@@ -308,41 +308,41 @@ START_TEST(test_panic_location_in_macro_expansions)
 
     // The template's position, then the call
     ck_assert_panic_at(&in, NULL, "\n(add-one 5)", "undefined variable: `one`",
-                       "  at line 3, column 10\n"
-                       "  in expansion of `add-one` at line 2, column 1");
+                       "  at <string>:3:10\n"
+                       "  in expansion of `add-one` at <string>:2:1");
     // Nested: every expansion, innermost first
     ck_assert_panic_at(&in, NULL, "(twice-add-one 5)", "undefined variable: `one`",
-                       "  at line 3, column 10\n"
-                       "  in expansion of `add-one` at line 6, column 6\n"
-                       "  in expansion of `twice-add-one` at line 1, column 1");
+                       "  at <string>:3:10\n"
+                       "  in expansion of `add-one` at <string>:6:6\n"
+                       "  in expansion of `twice-add-one` at <string>:1:1");
     // The transformer itself fails
     ck_assert_panic_at(&in, NULL, "\n\n(second-of 5)", "cdr expects a list, but got 5",
-                       "  at line 9, column 8\n"
-                       "  while expanding `second-of` at line 3, column 1");
+                       "  at <string>:9:8\n"
+                       "  while expanding `second-of` at <string>:3:1");
     // An expansion built with `list` has no positions: the call site
     ck_assert_panic_at(&in, NULL, "  (call-built)", "undefined variable used as function/macro: `undefined-fn`",
-                       "  at line 1, column 3\n"
-                       "  in expansion of `call-built` at line 1, column 3");
+                       "  at <string>:1:3\n"
+                       "  in expansion of `call-built` at <string>:1:3");
     // An error in the caller's own argument keeps the argument's position
     ck_assert_panic_at(&in, NULL, "(wrap\n  (car 5))", "car expects a list, but got 5",
-                       "  at line 2, column 3");
+                       "  at <string>:2:3");
     ck_assert_panic_at(&in, NULL, "(also-wrap\n  (car 5))", "car expects a list, but got 5",
-                       "  at line 2, column 3");
+                       "  at <string>:2:3");
     // `let` is a special form: no expansion between the user and the error
     ck_assert_panic_at(&in, NULL, "(let ((x 1))\n  (car x))", "car expects a list, but got 1",
-                       "  at line 2, column 3");
+                       "  at <string>:2:3");
     // A prelude macro (no positions) falls back to the user's call
     ck_assert_panic_at(&in, NULL, "\n (fn)", "wrong number of arguments: expected at least 2, but got 0",
-                       "  at line 2, column 2\n"
-                       "  while expanding `fn` at line 2, column 2");
+                       "  at <string>:2:2\n"
+                       "  while expanding `fn` at <string>:2:2");
     // The expanded code reports the same location the second time
     run(&in, "(fn call-it () (add-one 1))");
     ck_assert_panic_at(&in, NULL, "(call-it)", "undefined variable: `one`",
-                       "  at line 3, column 10\n"
-                       "  in expansion of `add-one` at line 1, column 16");
+                       "  at <string>:3:10\n"
+                       "  in expansion of `add-one` at <string>:1:16");
     ck_assert_panic_at(&in, NULL, "(call-it)", "undefined variable: `one`",
-                       "  at line 3, column 10\n"
-                       "  in expansion of `add-one` at line 1, column 16");
+                       "  at <string>:3:10\n"
+                       "  in expansion of `add-one` at <string>:1:16");
     interp_free(&in);
 }
 END_TEST
@@ -357,11 +357,11 @@ START_TEST(test_fallback_does_not_stamp_shared_values)
     // without a position), called at two places
     run(&in, "(define code (list 'car 5))\n(define-macro from-global (lambda () code))");
     ck_assert_panic_at(&in, NULL, "(from-global)", "car expects a list, but got 5",
-                       "  at line 1, column 1\n"
-                       "  in expansion of `from-global` at line 1, column 1");
+                       "  at <string>:1:1\n"
+                       "  in expansion of `from-global` at <string>:1:1");
     ck_assert_panic_at(&in, NULL, "\n\n  (from-global)", "car expects a list, but got 5",
-                       "  at line 3, column 3\n"
-                       "  in expansion of `from-global` at line 3, column 3");
+                       "  at <string>:3:3\n"
+                       "  in expansion of `from-global` at <string>:3:3");
     ck_assert_str_eq(run_repr(&in, "(%source-position code)"), "()");
 
     // `fn`'s template symbols (the prelude has no positions) are shared by
@@ -387,10 +387,32 @@ START_TEST(test_long_expansion_chains_are_cut)
     ck_assert(source_panics(&in, NULL, "(deep 40)"));
     ck_assert_str_eq(panic_message(), "undefined variable: `undefined-thing`");
     const char *loc = panic_location();
-    const char *start = "  at line 2, column 16\n  in expansion of `deep` at line 2, column 33\n";
+    const char *start = "  at <string>:2:16\n  in expansion of `deep` at <string>:2:33\n";
     ck_assert_msg(strncmp(loc, start, strlen(start)) == 0, "unexpected location: %s", loc);
     ck_assert_msg(strstr(loc, "\n  ... and 9 more expansions") != NULL, "chain not cut: %s", loc);
-    ck_assert_msg(strstr(loc, "line 1, column 1") == NULL, "outermost call shown: %s", loc);
+    ck_assert_msg(strstr(loc, "<string>:1:1") == NULL, "outermost call shown: %s", loc);
+    interp_free(&in);
+}
+END_TEST
+
+// The count is right even when long names leave no room for 32 lines.
+START_TEST(test_long_names_are_counted)
+{
+    Interp in; interp_init(&in);
+    const char *name = "a-macro-with-a-name-that-is-sixty-letters-long-from-end-to-end";
+    char src[512];
+    snprintf(src, sizeof src, "(define-macro %s (lambda (n)\n"
+             "  (if (= n 0) `undefined-thing `(%s ,(- n 1)))))", name, name);
+    run(&in, src);
+    snprintf(src, sizeof src, "(%s 40)", name);
+    ck_assert(source_panics(&in, NULL, src));
+    const char *loc = panic_location();
+    int listed = 0;
+    for (const char *p = loc; (p = strstr(p, "in expansion of")) != NULL; p++) listed++;
+    ck_assert_int_lt(listed, 32);
+    char count[64];
+    snprintf(count, sizeof count, "\n  ... and %d more expansions", 41 - listed);
+    ck_assert_msg(strstr(loc, count) != NULL, "%d listed: %s", listed, loc);
     interp_free(&in);
 }
 END_TEST
@@ -410,7 +432,7 @@ START_TEST(test_location_state_is_restored)
     ParseSource src;
     parse_source_init(&src, text, strlen(text));
     src.positions = false;
-    form = parse_next(&in.gc, &src, NULL, true);
+    form = parse_next(&in.gc, &src, NULL, NULL);
     PanicHandler handler;
     panic_push(&handler, &in.gc);
     volatile bool panicked = false;
@@ -436,7 +458,7 @@ START_TEST(test_eval_keeps_positions)
     Interp in; interp_init(&in);
     // %eval's copy of the form keeps its positions
     ck_assert_panic_at(&in, NULL, "(define env (%make-eval-env))\n(%eval (read \"\\n\\n   (car 5)\") env)",
-                       "car expects a list, but got 5", "  at line 3, column 4");
+                       "car expects a list, but got 5", "  at <string>:3:4");
     // %eval-string's code, named
     ck_assert_panic_at(&in, NULL, "(%eval-string \"(print 1)\\n (car 5)\" \"mod/x.lyra\")",
                        "car expects a list, but got 5", "  at mod/x.lyra:2:2");
@@ -576,13 +598,13 @@ static void check_ping_pong_location(Interp *in, int n, const char *last_line) {
     ck_assert(source_panics(in, NULL, src));
     ck_assert_str_eq(panic_message(), "undefined variable: `undefined-thing`");
     char expected[4096];
-    size_t len = (size_t)snprintf(expected, sizeof expected, "  at line %d, column 16", n % 2 == 0 ? 2 : 4);
+    size_t len = (size_t)snprintf(expected, sizeof expected, "  at <string>:%d:16", n % 2 == 0 ? 2 : 4);
     // The innermost expansion is ping's if n is even, called from pong's
     // template (line 4), whose expansion was called from ping's (line 2)
     for (int k = 0; k < 32; k++) {
         bool ping = (n - k) % 2 == 0;
         len += (size_t)snprintf(expected + len, sizeof expected - len,
-                                "\n  in expansion of `%s` at line %d, column 33",
+                                "\n  in expansion of `%s` at <string>:%d:33",
                                 ping ? "ping" : "pong", ping ? 4 : 2);
     }
     snprintf(expected + len, sizeof expected - len, "\n  %s", last_line);
@@ -618,7 +640,7 @@ START_TEST(test_positions_survive_collections)
     ck_assert_str_eq(run_repr(&in, "(%source-position (car (cdr forms)))"), "(2 2)");
     gc_collect(&in.gc, in.global);
     ck_assert_panic_at(&in, NULL, "(add-one 1)", "undefined variable: `one`",
-                       "  at line 2, column 10\n  in expansion of `add-one` at line 1, column 1");
+                       "  at <string>:2:10\n  in expansion of `add-one` at <string>:1:1");
     interp_free(&in);
 }
 END_TEST
@@ -639,6 +661,7 @@ static Suite *srcpos_suite(void) {
     tcase_add_test(tc, test_panic_location_in_macro_expansions);
     tcase_add_test(tc, test_fallback_does_not_stamp_shared_values);
     tcase_add_test(tc, test_long_expansion_chains_are_cut);
+    tcase_add_test(tc, test_long_names_are_counted);
     tcase_add_test(tc, test_location_state_is_restored);
     tcase_add_test(tc, test_eval_keeps_positions);
     tcase_add_test(tc, test_expansion_table_is_bounded);

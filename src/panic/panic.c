@@ -4,9 +4,8 @@
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
 
-// The panic state (handler chain, last message, location and status) lives
+// The panic state (handler chain, last diagnostic and status) lives
 // in the current ExecContext (exec_context.h), so each thread of execution
 // unwinds only to its own handlers.
 
@@ -30,34 +29,24 @@ void panic_pop(PanicHandler *handler) {
     }
 }
 
+Diagnostic *panic_diagnostic(void) {
+    return &exec_context_current()->diagnostic;
+}
+
 const char *panic_message(void) {
-    return exec_context_current()->panic_message;
+    return panic_diagnostic()->message;
 }
 
 size_t panic_message_length(void) {
-    return exec_context_current()->panic_message_length;
+    return panic_diagnostic()->message_length;
 }
 
 int panic_exit_status(void) {
     return exec_context_current()->panic_exit_status;
 }
 
-const char *panic_location(void) {
-    return exec_context_current()->panic_location;
-}
-
 void panic_report(void) {
-    fflush(stdout);
-    // Every byte of the message, NULs included, as print/write do on stdout
-    ExecContext *ctx = exec_context_current();
-    fputs("panic: ", stderr);
-    fwrite(ctx->panic_message, 1, ctx->panic_message_length, stderr);
-    fputc('\n', stderr);
-    if (ctx->panic_location[0] != '\0') {
-        fputs(ctx->panic_location, stderr);
-        fputc('\n', stderr);
-    }
-    fflush(stderr);
+    diagnostic_report(panic_diagnostic());
 }
 
 void lyra_exit(int status) {
@@ -66,12 +55,17 @@ void lyra_exit(int status) {
     exit(status);
 }
 
-// The message is already in the current context; record the status and unwind.
+// Note the macro expansions the form being evaluated came from, then the one
+// whose transformer is running.
+static void note_expansions(Diagnostic *d) {
+    diagnostic_add_expansions(d, srcpos_current.expansion, "in expansion of");
+    diagnostic_add_expansions(d, srcpos_expanding, "while expanding");
+}
+
+// The diagnostic is complete; record the status and unwind.
 LYRA_NORETURN static void panic_raise(int status) {
     ExecContext *ctx = exec_context_current();
     ctx->panic_exit_status = status;
-    // Where it happened, while the evaluator's state still says (#66)
-    srcpos_format_location(ctx->panic_location, sizeof ctx->panic_location);
 
     PanicHandler *handler = ctx->panic_innermost;
     if (handler == NULL) {
@@ -88,35 +82,44 @@ LYRA_NORETURN static void panic_raise(int status) {
     longjmp(handler->env, 1);
 }
 
-LYRA_NORETURN static void vpanic(int status, const char *fmt, va_list args) {
-    ExecContext *ctx = exec_context_current();
-    char *message = ctx->panic_message;
-    int n = vsnprintf(message, PANIC_MESSAGE_MAX, fmt, args);
-    if (n < 0) {
-        message[0] = '\0';
-        n = 0;
+// The message is set: add where it happened, while the evaluator's state
+// still says (#66), and unwind.
+LYRA_NORETURN static void panic_here(int status) {
+    Diagnostic *d = panic_diagnostic();
+    diagnostic_reset(d, DIAGNOSTIC_PANIC);
+    if (srcpos_current.pos != 0) {
+        d->source = srcpos_current.source;
+        d->line = srcpos_line(srcpos_current.pos);
+        d->column = srcpos_column(srcpos_current.pos);
     }
-    ctx->panic_message_length = (size_t)n < PANIC_MESSAGE_MAX ? (size_t)n : PANIC_MESSAGE_MAX - 1;
+    note_expansions(d);
     panic_raise(status);
 }
 
 void lyra_panic(const char *fmt, ...) {
     va_list args;
     va_start(args, fmt);
-    vpanic(PANIC_DEFAULT_STATUS, fmt, args);
+    diagnostic_vset_message(panic_diagnostic(), fmt, args);
+    panic_here(PANIC_DEFAULT_STATUS);
 }
 
 void lyra_panic_with_status(int status, const char *fmt, ...) {
     va_list args;
     va_start(args, fmt);
-    vpanic(status, fmt, args);
+    diagnostic_vset_message(panic_diagnostic(), fmt, args);
+    panic_here(status);
 }
 
 void lyra_panic_bytes(int status, const char *bytes, size_t length) {
-    ExecContext *ctx = exec_context_current();
-    size_t n = length < PANIC_MESSAGE_MAX ? length : PANIC_MESSAGE_MAX - 1;
-    memmove(ctx->panic_message, bytes, n);  // bytes may be panic_message()
-    ctx->panic_message[n] = '\0';
-    ctx->panic_message_length = n;
-    panic_raise(status);
+    diagnostic_set_message_bytes(panic_diagnostic(), bytes, length);
+    panic_here(status);
+}
+
+void lyra_panic_unreadable(const char *verb) {
+    if (verb != NULL) {
+        Diagnostic *d = panic_diagnostic();
+        if (srcpos_current.pos != 0) diagnostic_add_note(d, srcpos_current, "%s", verb);
+        note_expansions(d);
+    }
+    panic_raise(PANIC_DEFAULT_STATUS);
 }

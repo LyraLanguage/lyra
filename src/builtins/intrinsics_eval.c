@@ -145,20 +145,14 @@ Value *intrinsic_eval_string(GC *gc, Closure *closure, Value *args) {
     GC_ROOT(gc, result);  // held across the next form's parse
     for (;;) {
         ParseStatus status;
-        Value *ast = parse_next(gc, &src, &status, false);
+        Value *ast = parse_next(gc, &src, &status, panic_diagnostic());
         if (status == PARSE_EOF) break;
         // parse_next has returned (and freed its tokens) by now, so
         // panicking here can't leak parser memory. Running out of stack is
         // a parse error only if the text itself nests deeply; otherwise the
         // caller was already deep and it is a stack overflow (#316).
-        if (status == PARSE_TOO_DEEP) {
-            if (!parse_text_too_deep(&src)) stack_guard_overflow();
-            lyra_panic("%%eval-string: parse error: nesting too deep (depth %zu at line %zu)",
-                       src.too_deep_depth, src.too_deep_line);
-        }
-        if (status != PARSE_OK) {
-            lyra_panic("%%eval-string: parse error");
-        }
+        if (status == PARSE_TOO_DEEP && !parse_text_too_deep(&src)) stack_guard_overflow();
+        if (status != PARSE_OK) lyra_panic_unreadable("in a string evaluated");
         // At a top level its forms are top-level forms, so they may define
         // names; inside a body they are expressions (#121)
         if (top_level) {

@@ -1,0 +1,343 @@
+==== lyra -c "(car 5)" (exit status 1)
+<command>:1:1: panic: car expects a list, but got 5
+
+==== lyra < forms.lyra (exit status 0)
+<stdin>:2:1: panic: lambda expects a parameter list
+<stdin>:3:1: panic: improper parameter list: 5
+<stdin>:4:1: panic: lambda expects a parameter list, but got *args: write (*args) to collect every argument
+<stdin>:5:1: panic: invalid parameter: 5
+<stdin>:6:1: panic: invalid rest parameter *5: a rest parameter is a name
+<stdin>:7:1: panic: variadic parameter *a must be the last parameter
+<stdin>:8:1: panic: parameter list binds `a` more than once
+<stdin>:9:1: panic: `true` is a literal and can't be bound
+<stdin>:10:1: panic: `nan` is reserved and can't be bound: Lyra has no NaN
+<stdin>:11:1: panic: let expects a list of bindings
+<stdin>:12:6: panic: let expects a list of bindings, but got 5
+<stdin>:13:6: panic: let expects a list of bindings, but got *xs
+<stdin>:14:7: panic: let expects each binding to be (name value), but got x
+<stdin>:15:14: panic: let binds `a` more than once
+<stdin>:16:1: panic: if expects a condition, a then-branch and an optional else-branch, but got 0 arguments
+<stdin>:17:1: panic: define expects exactly 2 arguments, but got 0
+<stdin>:18:1: panic: define expects a symbol as its name, but got 5
+<stdin>:19:1: panic: define expects a symbol as its name, but got (f a); to define a function, write (fn f (...) ...)
+<stdin>:20:1: panic: define can't bind *x: a spread can only be a function call's argument, or a rest parameter or pattern
+<stdin>:21:1: panic: define cannot define `_`: it is a throwaway and cannot be read
+<stdin>:22:1: panic: `nil` is a literal and can't be bound
+<stdin>:23:9: panic: `if` is a special form and can't be bound
+<stdin>:24:10: panic: define is only allowed at the top level of a body or a file, not inside an expression; to bind a name inside one, use `let`
+<stdin>:25:1: panic: define-macro expects exactly 2 arguments, but got 0
+<stdin>:26:1: panic: define-macro expects a symbol as its name, but got 5
+<stdin>:27:1: panic: define-macro expects a function, but got 5
+<stdin>:28:12: panic: define-macro is only allowed at the top level of a file or the REPL, or in a `begin` there, not inside a function or an expression
+<stdin>:29:21: panic: `a` is defined in a body where it is already a parameter: give the definition another name
+<stdin>:30:33: panic: `a` is defined twice in one body (first at <stdin>:30:20): a body can define a name only once
+<stdin>:31:32: panic: `fn` is defined in a body that calls it earlier as a macro: give the definition another name
+<stdin>:33:23: panic: `a` is used before its definition
+<stdin>:34:23: panic: `car` is used before its definition: a `define` in a body covers the whole body, so the outer binding isn't visible here
+<stdin>:35:1: panic: match requires at least an expression and one clause
+<stdin>:36:1: panic: match: no pattern matched 5
+<stdin>:37:1: panic: match: invalid clause x (expected a list)
+<stdin>:38:1: panic: match: ,@ is not allowed in a pattern, but got (unquote-splicing x)
+<stdin>:39:1: panic: match: variadic pattern must be last
+<stdin>:40:1: panic: match pattern binds `a` more than once
+<stdin>:41:1: panic: invalid rest pattern *5: a rest pattern is a name
+<stdin>:42:1: panic: unquote expects exactly 1 argument, but got 2
+<stdin>:43:1: panic: quote expects exactly 1 argument, but got 0
+<stdin>:44:1: panic: quasiquote expects exactly 1 argument, but got 0
+<stdin>:45:1: panic: unquote (,) used outside a quasiquote template
+<stdin>:46:1: panic: unquote-splicing (,@) used outside a quasiquote template
+<stdin>:47:1: panic: unquote-splicing used outside a list
+<stdin>:48:1: panic: unquote-splicing expects a list, but got 5
+<stdin>:49:1: panic: unquote expects exactly 1 argument, but got 0
+<stdin>:50:1: panic: %spread expects exactly 1 argument, but got 0
+<stdin>:52:1: panic: `forever` expands to a form it was itself expanded from, so its expansion would never end
+<stdin>:53:34: panic: car expects a list, but got 5
+  while expanding `broken` at <stdin>:54:1
+<stdin>:55:1: panic: wrong number of arguments: expected at least 2, but got 0
+  while expanding `fn` at <stdin>:55:1
+<stdin>:56:1: panic: wrong number of arguments: expected at least 2, but got 1
+  while expanding `fn` at <stdin>:56:1
+
+==== lyra < functions.lyra (exit status 0)
+<stdin>:2:1: panic: undefined variable: `undefined-name`
+<stdin>:3:1: panic: undefined variable used as function/macro: `undefined-function`
+<stdin>:4:49: panic: undefined variable: `undefined-in-template`
+  in expansion of `uses-undefined` at <stdin>:5:8
+<stdin>:7:1: panic: wrong number of arguments: expected 2, but got 1
+<stdin>:8:1: panic: wrong number of arguments: expected 2, but got 3
+<stdin>:9:1: panic: wrong number of arguments: expected at least 1, but got 0
+<stdin>:10:1: panic: cannot destructure 5: expected a list
+<stdin>:11:1: panic: not callable: 5
+<stdin>:12:1: panic: not callable: 3
+<stdin>:13:1: panic: not callable: "not a function"
+<stdin>:14:1: panic: car expects exactly 1 argument, but got 0
+<stdin>:15:1: panic: car expects a list, but got 5
+<stdin>:16:1: panic: not expects exactly 1 argument, but got 0
+<stdin>:17:1: panic: apply: not callable: 5
+<stdin>:18:1: panic: apply expects a list, but got 5
+<stdin>:19:1: panic: spread *5 expects a list, but got 5
+<stdin>:20:5: panic: *xs can't be used here: a spread can only be a function call's argument, or a rest parameter or pattern
+<stdin>:21:1: panic: `_` is a throwaway and cannot be read
+<stdin>:22:2: panic: `_` is a throwaway and cannot be read
+<stdin>:23:1: panic: `if` is a special form, which can only be called by name, not through a local variable: macros are expanded at compile time, not applied at run time
+<stdin>:24:1: panic: apply: `let` is a special form, which can only be called by name: macros are expanded at compile time, not applied at run time
+<stdin>:25:15: panic: `if` is a special form, which can only be called by name, not through a local variable: macros are expanded at compile time, not applied at run time
+<stdin>:26:1: panic: expand-macro expects exactly 1 argument, but got 0
+<stdin>:27:1: panic: symbol: a symbol name cannot contain a NUL byte
+<stdin>:28:1: panic: symbol: cannot convert <function> to a symbol
+<stdin>:29:1: panic: unique expects at most 1 argument, but got 2
+<stdin>:30:1: panic: unique expects a symbol or string name, but got 5
+<stdin>:31:1: panic: unique: a symbol name cannot contain a NUL byte
+<stdin>:32:1: panic: doc expects one name, as in (doc foldl), but got 0 arguments
+<stdin>:33:1: panic: doc expects a name, as in (doc foldl), but got 5
+<stdin>:34:1: panic: the program's own message
+<stdin>:35:1: panic: with a status
+<stdin>:36:1: panic: panic-with-status expects at least 1 argument, but got 0
+<stdin>:37:1: panic: panic-with-status expects an int exit status, but got "3"
+<stdin>:38:1: panic: panic-with-status exit status must be between 1 and 255, got 0
+<stdin>:39:1: panic: exit expects at most 1 argument, but got 2
+<stdin>:40:1: panic: exit expects an int exit code, but got "1"
+<stdin>:41:1: panic: exit status must be between -2147483648 and 2147483647, got 4294967296
+<stdin>:42:1: panic: read-file expects a string path, but got 5
+<stdin>:43:1: panic: read-file: a path cannot contain a NUL byte
+<stdin>:44:1: panic: write-file expects a string path, but got 5
+<stdin>:45:1: panic: write-file expects a string to write, but got 5
+<stdin>:46:1: panic: load-file expects a string filename, but got 5
+<stdin>:47:1: panic: list-directory expects a string path, but got 5
+<stdin>:48:1: panic: read expects a string, but got 5
+<stdin>:49:1: panic: %eval expects exactly 2 arguments, but got 1
+<stdin>:50:1: panic: %eval expects an evaluation context, but got 5
+<stdin>:51:1: panic: %make-eval-env expects exactly 0 arguments, but got 1
+<stdin>:52:1: panic: %eval-string expects at least 1 argument, but got 0
+<stdin>:53:1: panic: %eval-string expects a string argument, but got 5
+<stdin>:54:1: panic: %eval-string expects a string source name, but got 5
+<string>:1:1: syntax error: unclosed `(`: still open at the end of the input
+  in a string evaluated at <stdin>:55:1
+<string>:2:1: panic: car expects a list, but got 5
+<stdin>:57:1: panic: %source-position expects exactly 1 argument, but got 0
+
+==== lyra < modules.lyra (exit status 0)
+<stdin>:2:1: panic: import expects a module and a list of names, as (import "file.lyra" (name ...)) or (import library (name ...)), but got 1 arguments
+<stdin>:3:1: panic: import expects a file path string or a library name, as (import "file.lyra" (name ...)) or (import library (name ...)), but got 5
+<stdin>:4:1: panic: import expects a list of names to import, as (import "file.lyra" (name ...)) or (import library (name ...)), but got x
+<stdin>:5:1: panic: import expects symbols to import, but got (x)
+<stdin>:6:1: panic: import cannot import `_`: it is a throwaway and cannot be read
+<stdin>:7:1: panic: import: `x` is listed twice
+<stdin>:8:1: panic: import expects a file path, but got an empty string
+<stdin>:9:1: panic: import: a path cannot contain a NUL byte
+<stdin>:10:1: panic: export expects symbols, but got 5
+<stdin>:11:1: panic: export cannot export `_`: it is a throwaway and cannot be read
+<stdin>:12:13: panic: import is only allowed at the top level of a file, not inside a function or other scope
+<stdin>:13:13: panic: export is only allowed at the top level of a file, not inside a function or other scope
+<stdin>:15:1: panic: import: an uninterned symbol (from `gensym` or `unique`) cannot name a library, because it has no spelling to find a file by; use an ordinary symbol or a path string
+  in expansion of `import-unique` at <stdin>:15:1
+
+==== lyra < syntax.lyra (exit status 0)
+<stdin>:2:1: syntax error: unmatched `)`: there is no open `(` for it to close
+<stdin>:3:1: syntax error: unterminated string literal
+<stdin>:4:10: syntax error: unknown escape sequence `\q` in a string literal
+  hint: the escapes are `\n`, `\t`, `\r`, `\\`, `\"` and `\0`
+<stdin>:5:1: syntax error: a symbol name can't contain a NUL byte
+<stdin>:6:8: syntax error: malformed number literal `0x`
+  hint: a number is digits with optional `.` and exponent, or a `0x`/`0o`/`0b` prefix (lower-case) and digits; `_` may only separate two digits
+<stdin>:7:8: syntax error: malformed number literal `017`
+  hint: leading zeros are not allowed in decimal integers (a leading 0 could be mistaken for octal; write `0o17` for octal, or `17` for decimal)
+<stdin>:8:8: syntax error: malformed number literal `08`
+  hint: leading zeros are not allowed in decimal integers (write `8`)
+<stdin>:9:8: syntax error: malformed number literal `00`
+  hint: leading zeros are not allowed in decimal integers (write `0`)
+<stdin>:10:8: syntax error: malformed number literal `12abc`
+  hint: a number is digits with optional `.` and exponent, or a `0x`/`0o`/`0b` prefix (lower-case) and digits; `_` may only separate two digits
+<stdin>:11:8: syntax error: integer literal 99999999999999999999 is out of range for int, which holds -9223372036854775808 to 9223372036854775807
+<stdin>:12:11: syntax error: `;` is not a comment
+  hint: Lyra comments start with `#`
+<stdin>:13:11: syntax error: `<function>` is a printed value that can't be read back
+  hint: functions, macros, unique symbols and other values with no source form print as `<...>`, so no symbol may start with `<` and a letter
+<stdin>:14:4: syntax error: `*(` is reserved
+  hint: for multiplication write `(* ...)` with a space after the `*`; to spread a value, bind it to a name first and write `*name`
+<stdin>:15:4: syntax error: `*"` is reserved
+  hint: for multiplication write `(* ...)` with a space after the `*`; to spread a value, bind it to a name first and write `*name`
+<stdin>:16:12: syntax error: `**` is reserved
+  hint: write a rest parameter or a spread with one star, as `*opts`
+<stdin>:17:9: syntax error: `nan` is not a value
+  hint: Lyra has no NaN; a float operation whose result would be NaN panics instead
+<stdin>:18:7: syntax error: `'` has no expression after it
+<stdin>:19:7: syntax error: a backquote has no expression after it
+<stdin>:20:7: syntax error: `,@` has no expression after it
+<stdin>:21:10: syntax error: unknown escape sequence in a string literal: `\` followed by byte 0xC3
+  hint: the escapes are `\n`, `\t`, `\r`, `\\`, `\"` and `\0`
+
+==== lyra < types.lyra (exit status 0)
+<stdin>:2:1: panic: type expects a name and one or more constructors, as in (type Point (Point x y))
+<stdin>:3:1: panic: the type `P` has no constructors: give it one or more, as in (type Point (Point x y))
+<stdin>:4:7: panic: type expects a symbol as a type's name, but got (P a)
+<stdin>:5:7: panic: a type can't be called `_`: it is a throwaway and cannot be read
+<stdin>:6:7: panic: `if` is a special form and can't be bound
+<stdin>:7:1: panic: `true` is a literal and can't be bound
+<stdin>:8:9: panic: a constructor is written as a list, even one with no fields: (None)
+<stdin>:9:9: panic: type expects each constructor as a list of its name and its fields, as in (type Point (Point x y)), but got 5
+<stdin>:10:10: panic: type expects a symbol as a constructor's name, but got (A)
+<stdin>:11:10: panic: a constructor can't be called `_`: it is a throwaway and cannot be read
+<stdin>:12:18: panic: the type `P` has two constructors called `A`
+<stdin>:13:15: panic: the constructor `A` has two fields called `x`
+<stdin>:14:12: panic: a field can't be called `_`: it is a throwaway and cannot be read
+<stdin>:15:12: panic: a field is a name or a pair (name Type), but got 1
+<stdin>:17:6: panic: a field is a name or a pair (name Type), but got (x Int 3)
+<stdin>:18:13: panic: deriving expects one or more of Eq, Hash, Repr and Order, but got (deriving)
+<stdin>:19:26: panic: deriving expects one or more of Eq, Hash, Repr and Order, but got Show
+<stdin>:20:26: panic: deriving lists `Eq` twice
+<stdin>:21:13: panic: a type that derives `Hash` must derive `Eq` too, since a dict compares keys with `=`
+<stdin>:22:13: panic: a type that derives `Order` must derive `Eq` too, since `<=` includes `=`
+<stdin>:23:13: panic: what a type derives is written as (deriving Eq Repr), in parentheses at the end of the `type` form
+<stdin>:24:13: panic: what a type derives is written as (deriving Eq Hash), in parentheses at the end of the `type` form
+<stdin>:25:9: panic: the `deriving` clause of a type must come last
+<stdin>:26:10: panic: type is only allowed at the top level of a file or the REPL, or in a `begin` there, not inside a function or an expression
+<stdin>:31:1: panic: Circle expects 1 argument (radius), but got 0
+<stdin>:32:1: panic: Rect expects 2 arguments (width height), but got 3
+<stdin>:33:1: panic: Unit expects no arguments, but got 1
+<stdin>:34:1: panic: undefined variable: `Shape` (it is a type, whose constructors are `Circle`, `Rect`, `Unit`)
+<stdin>:35:1: panic: undefined variable used as function/macro: `Shape` (it is a type, whose constructors are `Circle`, `Rect`, `Unit`)
+<stdin>:37:1: panic: undefined variable: `Color` (it is a type, whose constructor is `Red`)
+<stdin>:39:1: panic: get: `Circle` has no field `width` (it has `radius`)
+<stdin>:40:1: panic: assoc: `Rect` has no field `radius` (it has `width`, `height`)
+<stdin>:41:1: panic: get: `Unit` has no field `x` (it has no fields)
+<stdin>:42:1: panic: get expects the name of a field of `Circle`, a symbol, but got 0
+<stdin>:43:1: panic: get takes a default only for a dict: a `Shape` has the fields its type declares, and no others
+<stdin>:44:1: panic: keys expects a dict, but got (Circle 1)
+<stdin>:46:1: panic: two `Plain` values can't be compared, since their type doesn't derive `Eq`: add `(deriving Eq)` to the end of its `type` form
+<stdin>:47:1: panic: set: a `Shape` can't be a set member, since its type doesn't derive `Hash`: add `Hash` to its `deriving` clause
+<stdin>:48:1: panic: dict: a `Plain` can't be a dict key, since its type doesn't derive `Hash`: add `(deriving Eq Hash)` to the end of its `type` form
+<stdin>:49:1: panic: set: <Wrap> can't be a set member, since it contains a `Plain`, whose type doesn't derive `Hash`: add `(deriving Eq Hash)` to the end of its `type` form
+<stdin>:50:1: panic: < cannot compare two `Shape` values, since their type doesn't derive `Order`: add `Order` to its `deriving` clause
+<stdin>:51:1: panic: < cannot compare <Wrap> and (Circle 1): they are of different types
+<stdin>:52:1: panic: < cannot compare 1 and 1.5: mixed int and float
+<stdin>:53:1: panic: < cannot compare 1 and "a": they are of different types
+<stdin>:54:1: panic: < cannot compare (1) and (2): only numbers, strings and values of a type that derives `Order` have an order
+
+==== lyra < values.lyra (exit status 0)
+<stdin>:2:1: panic: + expects numbers, but got "a"
+<stdin>:3:1: panic: + cannot combine 1 and 2.0: mixed int and float
+<stdin>:4:1: panic: - cannot combine inf and inf: the result is not a number (NaN)
+<stdin>:5:1: panic: - expects at least 1 argument, but got 0
+<stdin>:6:1: panic: / expects at least 1 argument, but got 0
+<stdin>:7:1: panic: division by zero
+<stdin>:8:1: panic: division by zero
+<stdin>:9:1: panic: / cannot combine 1 and 2.0: mixed int and float
+<stdin>:10:1: panic: / expects numbers, but got "two"
+<stdin>:11:1: panic: division by zero
+<stdin>:12:1: panic: div expects integers, but got 1.0 and 2
+<stdin>:13:1: panic: mod expects integers, but got "a" and 1
+<stdin>:14:1: panic: division by zero
+<stdin>:15:1: panic: < expects two numbers or two strings, but got 1 and "a"
+<stdin>:16:1: panic: < cannot compare 1 and 2.0: mixed int and float
+<stdin>:17:1: panic: int expects a number, but got "5"
+<stdin>:18:1: panic: int cannot convert inf: out of range
+<stdin>:19:1: panic: float expects a number, but got "5"
+<stdin>:20:1: panic: count expects a dict, set, list or string, but got 5
+<stdin>:21:1: panic: cons expects exactly 2 arguments, but got 1
+<stdin>:22:1: panic: cdr expects a list, but got 5
+<stdin>:23:1: panic: undefined variable used as function/macro: `concat`
+<stdin>:24:1: panic: car expects a list, but got 5
+<stdin>:25:1: panic: join expects a list, but got 5
+<stdin>:26:1: panic: join expects a list, but got ","
+<stdin>:27:1: panic: slice expects an int, but got "0"
+<stdin>:28:1: panic: find expects 2 or 3 arguments, but got 1
+<stdin>:29:1: panic: find expects a string, but got 5
+<stdin>:30:1: panic: from-bytes expects a list of ints, but got element "a"
+<stdin>:31:1: panic: from-bytes expects bytes in 0-255, but got 256
+<stdin>:32:1: panic: from-bytes expects a list, but got 5
+<stdin>:33:1: panic: dict expects (key value) pairs, but got 5
+<stdin>:34:1: panic: dict expects (key value) pairs, but got (1 2 3)
+<stdin>:35:1: panic: dict expects (key value) pairs, but got the spread *xs
+<stdin>:36:1: panic: dict: a dict key must have total equality, but <intrinsic> is a function
+<stdin>:37:1: panic: get expects a dict, but got 5
+<stdin>:38:1: panic: get expects a dict, a key and an optional default, but got 0 arguments
+<stdin>:39:1: panic: assoc expects exactly 3 arguments, but got 2
+<stdin>:40:1: panic: assoc expects a dict, but got (1)
+<stdin>:41:1: panic: dissoc expects exactly 2 arguments, but got 0
+<stdin>:42:1: panic: set: a set member must have total equality, but <intrinsic> is a function
+<stdin>:43:1: panic: set: a set member must have total equality, but (1 <intrinsic>) contains a function, <intrinsic>
+<stdin>:44:1: panic: dict: a dict key must have total equality, but <function> is a function
+<stdin>:45:1: panic: keys expects a dict, but got 5
+<stdin>:46:1: panic: contains expects a dict or a set, but got 5
+<stdin>:47:1: panic: union expects at least 1 argument, but got 0
+<stdin>:48:1: panic: union expects a set, but got 5
+
+==== lyra constructor-defined-twice.lyra (exit status 1)
+constructor-defined-twice.lyra:2:10: panic: `A` is defined twice at the top level (first at constructor-defined-twice.lyra:1:10); only the REPL allows redefinition
+
+==== lyra defined-twice.lyra (exit status 1)
+defined-twice.lyra:2:5: panic: `helper` is defined twice at the top level (first at defined-twice.lyra:1:5); only the REPL allows redefinition
+
+==== lyra export-in-script.lyra (exit status 1)
+export-in-script.lyra:3:1: panic: export: this file exports names, so it is a module, but this is not a definition: (print x)
+
+==== lyra import-code.lyra (exit status 1)
+mod/code.lyra:3:1: panic: a module may contain only definitions (define, define-macro, fn, type, export, import) at its top level, but got (print x)
+
+==== lyra import-cycle.lyra (exit status 1)
+mod/cycle.lyra:1:1: panic: import cycle: import-cycle.lyra -> mod/cycle.lyra -> import-cycle.lyra
+
+==== lyra import-directory.lyra (exit status 1)
+import-directory.lyra:1:1: panic: import: "mod" is a directory, not a file
+
+==== lyra import-missing-library.lyra (exit status 1)
+import-missing-library.lyra:1:1: panic: import: no library `nowhere` (looked for "lib/nowhere.lyra")
+
+==== lyra import-missing.lyra (exit status 1)
+import-missing.lyra:1:1: panic: import: could not open "mod/nowhere.lyra"
+
+==== lyra import-not-exported.lyra (exit status 1)
+import-not-exported.lyra:1:28: panic: import: "mod/panics.lyra" does not export `volume` (it exports `area`)
+
+==== lyra import-panics.lyra (exit status 1)
+mod/panics.lyra:3:3: panic: * expects numbers, but got "two"
+
+==== lyra import-syntax-error.lyra (exit status 1)
+mod/syntax-error.lyra:2:13: syntax error: unmatched `)`: there is no open `(` for it to close
+  imported at import-syntax-error.lyra:1:1
+
+==== lyra import-type-exported.lyra (exit status 1)
+mod/type-exported.lyra:1:9: panic: export: `T` is a type, and only its constructors can be exported, not its name
+
+==== lyra import-undefined-export.lyra (exit status 1)
+mod/undefined-export.lyra:1:9: panic: export: `x` is not defined in "mod/undefined-export.lyra"
+
+==== lyra line-break-in-string.lyra (exit status 1)
+line-break-in-string.lyra:1:8: syntax error: line break inside a string literal
+  hint: write `\n` for a newline in a string
+
+==== lyra macro-after-use.lyra (exit status 1)
+macro-after-use.lyra:1:10: panic: `twice` is a macro defined after this code was expanded: define macros before using them
+
+==== lyra macro-defines-built-in.lyra (exit status 1)
+macro-defines-built-in.lyra:3:6: panic: `reverse` is defined by a macro here, but code above already uses the built-in one (first at macro-defines-built-in.lyra:2:11): move this definition above it
+
+==== lyra main-is-a-value.lyra (exit status 1)
+panic: main must be a function to be run, but it is 5
+
+==== lyra main-takes-an-argument.lyra (exit status 1)
+panic: wrong number of arguments: expected 1, but got 0
+
+==== lyra nothing-after-quote.lyra (exit status 1)
+nothing-after-quote.lyra:2:9: syntax error: `'` has no expression after it
+
+==== lyra nul-byte.lyra (exit status 1)
+nul-byte.lyra:2:9: syntax error: NUL byte outside a string literal
+
+==== lyra type-defined-twice.lyra (exit status 1)
+type-defined-twice.lyra:2:7: panic: the type `T` is defined twice at the top level (first at type-defined-twice.lyra:1:7); only the REPL allows redefinition
+
+==== lyra type-malformed.lyra (exit status 1)
+type-malformed.lyra:2:14: panic: the constructor `A` has two fields called `x`
+
+==== lyra unclosed-before-form.lyra (exit status 1)
+unclosed-before-form.lyra:1:1: syntax error: unclosed `(`: still open at line 5, which starts a new form at column 1
+  hint: it probably needs a `)` before line 5
+
+==== lyra unclosed.lyra (exit status 1)
+unclosed.lyra:3:3: syntax error: unclosed `(`: still open at the end of the input (2 lists are unclosed)
+
+==== lyra used-before-definition.lyra (exit status 1)
+used-before-definition.lyra:2:9: panic: `reverse` is used before its definition: a definition in a file covers the whole file, so the built-in one isn't visible here
+

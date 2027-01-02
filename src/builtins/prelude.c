@@ -43,28 +43,22 @@ void define_intrinsic_function(GC *gc, Closure *closure, char *key, Intrinsic in
 // means nothing to a user, and code without positions leaves an error
 // reported at the user's own call (into `map`, or of a macro such as `fn`).
 //
-// The parse is quiet. The prelude runs once, when the interpreter's program
+// The prelude runs once, when the interpreter's program
 // is made (module_new_program; modules and contexts share it, #346), so on
 // a shallow stack; but should the stack run out while this text is read
-// (#316), that is a stack overflow, and panics as one, without a parse
-// diagnostic about text the user never wrote.
-// Any other failure is an interpreter bug: re-parse loudly to show it, and
-// panic rather than evaluate a NULL form.
+// (#316), that is a stack overflow, and panics as one, not as an error in
+// text the user never wrote. Any other failure is an interpreter bug.
 static Value *prelude_eval(GC *gc, Closure *closure, const char *code) {
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, closure);
     ParseSource src;
     parse_source_init(&src, code, strlen(code));
     src.positions = false;
+    src.source_id = srcpos_source_id("<prelude>");  // for a syntax error in it
     ParseStatus status;
-    Value *form = parse_next(gc, &src, &status, true);
+    Value *form = parse_next(gc, &src, &status, panic_diagnostic());
     if (status == PARSE_TOO_DEEP) stack_guard_overflow();
-    if (status != PARSE_OK) {
-        parse_source_init(&src, code, strlen(code));
-        src.positions = false;
-        parse_next(gc, &src, NULL, false);
-        lyra_panic("internal error: the prelude's Lyra source failed to parse: %.80s", code);
-    }
+    if (status != PARSE_OK) lyra_panic_unreadable(NULL);
     gc_root_restore(gc, roots);
     return eval_top_level(gc, closure, form);
 }

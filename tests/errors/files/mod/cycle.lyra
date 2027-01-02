@@ -1,0 +1,3 @@
+(import "../import-cycle.lyra" (y))
+(export x)
+(define x 1)

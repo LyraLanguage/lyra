@@ -252,6 +252,27 @@ if(LYRA_TEST_ENV)
     set_tests_properties(cli_process_test PROPERTIES ENVIRONMENT "${LYRA_TEST_ENV}")
 endif()
 
+# The exact text of every error (see the script).
+add_test(NAME errors_test
+    COMMAND ${CMAKE_COMMAND} -DLYRA=$<TARGET_FILE:lyra> -DWORK=${CMAKE_BINARY_DIR}/errors_test
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/errors/errors_test.cmake)
+if(LYRA_TEST_ENV)
+    set_tests_properties(errors_test PROPERTIES ENVIRONMENT "${LYRA_TEST_ENV}")
+endif()
+
+# The REPL at a real prompt, through a pseudo-terminal, which Python has on
+# Unix only.
+if(UNIX)
+    find_package(Python3 COMPONENTS Interpreter)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME repl_prompt_test
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/repl_prompt_test.py $<TARGET_FILE:lyra>)
+        if(LYRA_TEST_ENV)
+            set_tests_properties(repl_prompt_test PROPERTIES ENVIRONMENT "${LYRA_TEST_ENV}")
+        endif()
+    endif()
+endif()
+
 # The example programs: each directory in examples/ that holds a .lyra file is
 # a test, which compares what the program prints with its session.txt
 # (examples/README.md).

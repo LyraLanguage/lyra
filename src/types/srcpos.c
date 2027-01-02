@@ -2,7 +2,6 @@
 #include "gc/gc.h"
 #include "panic/stack_guard.h"
 #include "types/list.h"
-#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -66,7 +65,8 @@ uint16_t srcpos_source_id(const char *name) {
 }
 
 const char *srcpos_source_name(uint16_t id) {
-    return name_text(id);
+    const char *name = name_text(id);
+    return name != NULL ? name : "<string>";
 }
 
 // ---- Values ------------------------------------------------------------------
@@ -91,8 +91,8 @@ void srcpos_set(Value *v, SrcLoc loc) {
 // a copy is marked `truncated`. A macro that re-expands itself would
 // otherwise get a new record per iteration, since each has a new parent
 // (#288); with the cap its chains repeat after the first
-// SRCPOS_EXPANSION_DEPTH_MAX iterations and deduplication finds them. Panics
-// print only the innermost CHAIN_MAX records, which the cap keeps exact.
+// SRCPOS_EXPANSION_DEPTH_MAX iterations and deduplication finds them. A
+// panic lists only the innermost 32 records, which the cap keeps exact.
 typedef struct Expansion {
     uint32_t name;            // the macro's print name (intern_name)
     uint32_t call_pos;        // the call form's position...
@@ -223,93 +223,20 @@ Value *srcpos_stamp_expansion(GC *gc, Value *expansion, SrcLoc loc) {
     return result;
 }
 
+bool srcpos_expansion(uint32_t id, SrcExpansion *out) {
+    const Expansion *e = expansion_record(id);
+    if (e == NULL) return false;
+    out->name = name_text(e->name);
+    out->call_site = (SrcLoc){e->call_pos, e->call_expansion, e->call_source};
+    out->depth = e->depth;
+    out->truncated = e->truncated;
+    return true;
+}
+
 // ---- Formatting ----------------------------------------------------------------
 
-// Append to a fixed buffer, keeping it NUL-terminated and never overrunning.
-typedef struct Out {
-    char *buf;
-    size_t cap;
-    size_t len;
-} Out;
-
-static void out_printf(Out *out, const char *fmt, ...) {
-    if (out->cap == 0 || out->len >= out->cap - 1) return;
-    va_list args;
-    va_start(args, fmt);
-    int n = vsnprintf(out->buf + out->len, out->cap - out->len, fmt, args);
-    va_end(args);
-    if (n < 0) return;
-    out->len += (size_t)n;
-    if (out->len > out->cap - 1) out->len = out->cap - 1;
-}
-
-static void out_where(Out *out, uint32_t pos, uint16_t source) {
-    const char *name = srcpos_source_name(source);
-    if (name) {
-        out_printf(out, "%s:%zu:%zu", name, srcpos_line(pos), srcpos_column(pos));
-    } else {
-        out_printf(out, "line %zu, column %zu", srcpos_line(pos), srcpos_column(pos));
-    }
-}
-
-size_t srcpos_format_where(char *buf, size_t cap, SrcLoc loc) {
-    Out out = {buf, cap, 0};
-    if (cap > 0) buf[0] = '\0';
-    out_where(&out, loc.pos, loc.source);
-    return out.len;
-}
-
-// The most expansion lines one chain prints; the rest are counted.
-#define CHAIN_MAX 32
-
-_Static_assert(SRCPOS_EXPANSION_DEPTH_MAX > CHAIN_MAX, "the lines a panic prints must be exact");
-
-static void out_line_start(Out *out) {
-    if (out->len > 0) out_printf(out, "\n");
-    out_printf(out, "  ");
-}
-
-// "<verb> `m` at <call site>" for expansion `id`, then "in expansion of"
-// for each enclosing one, at most CHAIN_MAX lines, then a count of the rest.
-// The count comes from the record's depth, so a panic never walks the whole
-// chain. A truncated chain dropped records the count can't know, so it says
-// "at least".
-static void out_chain(Out *out, uint32_t id, const char *verb) {
-    const Expansion *first = expansion_record(id);
-    if (first == NULL) return;
-    const Expansion *e = first;
-    for (size_t shown = 0; e != NULL && shown < CHAIN_MAX; shown++) {
-        out_line_start(out);
-        out_printf(out, "%s `%s`", shown == 0 ? verb : "in expansion of", name_text(e->name));
-        if (e->call_pos != 0) {
-            out_printf(out, " at ");
-            out_where(out, e->call_pos, e->call_source);
-        }
-        e = expansion_record(e->call_expansion);
-    }
-    size_t more = e != NULL ? e->depth : 0;
-    if (first->truncated) {
-        more++;
-        out_line_start(out);
-        out_printf(out, "... and at least %zu more expansion%s", more, more == 1 ? "" : "s");
-    } else if (more > 0) {
-        out_line_start(out);
-        out_printf(out, "... and %zu more expansion%s", more, more == 1 ? "" : "s");
-    }
-}
-
-size_t srcpos_format_location(char *buf, size_t cap) {
-    Out out = {buf, cap, 0};
-    if (cap > 0) buf[0] = '\0';
-    SrcLoc here = srcpos_current;
-    if (here.pos != 0) {
-        out_line_start(&out);
-        out_printf(&out, "at ");
-        out_where(&out, here.pos, here.source);
-        out_chain(&out, here.expansion, "in expansion of");
-    }
-    out_chain(&out, srcpos_expanding, "while expanding");
-    return out.len;
+void srcpos_format_where(char *buf, size_t cap, SrcLoc loc) {
+    snprintf(buf, cap, "%s:%zu:%zu", srcpos_source_name(loc.source), srcpos_line(loc.pos), srcpos_column(loc.pos));
 }
 
 void srcpos_format_first(char *buf, size_t cap, Value *first) {
