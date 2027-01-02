@@ -52,7 +52,7 @@ ALIASES = {
     "c++": "cpp", "cxx": "cpp", "cs": "csharp", "c#": "csharp", "fs": "fsharp", "f#": "fsharp",
     "hs": "haskell", "ghc": "haskell", "kt": "kotlin", "js": "node", "javascript": "node",
     "nodejs": "node", "ts": "typescript", "py": "python", "python3": "python", "trio": "python",
-    "rb": "ruby", "cr": "crystal", "fnl": "fennel", "lean4": "lean", "dotnet": "csharp",
+    "rb": "ruby", "cr": "crystal", "dlang": "d", "dmd": "d", "fnl": "fennel", "lean4": "lean", "dotnet": "csharp",
 }
 
 
