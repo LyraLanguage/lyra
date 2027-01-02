@@ -141,6 +141,12 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
             }
         }
     }
+    // `.5`, `-.5` and `+.5` are malformed numbers (#479)
+    size_t dot = size > 0 && (data[0] == '-' || data[0] == '+') ? 1 : 0;
+    if (size > dot + 1 && data[dot] == '.' && isdigit(data[dot + 1])) {
+        FUZZ_CHECK(status == PARSE_ERROR, "a number without a digit before its dot should be a syntax error, got status %d",
+                   (int)status);
+    }
     gc_free_all(&gc);
     return 0;
 }

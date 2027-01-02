@@ -184,6 +184,35 @@
     (fn f (x) (while (< x 3) (map (fn g (y) y) nil)))
               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   hint: a macro that calls itself must stop by testing its arguments, because it expands before the code runs
+<stdin>:65:14: panic: a name can't have a dot in it where it is defined
+    (define point.x 1)
+                 ^^
+  hint: a dot reads a field of a value, as in `point.x`
+<stdin>:66:16: panic: a name can't have a dot in it where it is defined
+    (lambda (*point.x) 1)
+                   ^^
+  hint: a dot reads a field of a value, as in `point.x`
+<stdin>:67:12: panic: let expects each binding to be `(name value)`, but got (. point x)
+    (let (point.x) 1)
+               ^^
+<stdin>:68:15: panic: match expects each clause to be `(pattern body ...)`, but got (. point x)
+    (match 1 point.x)
+                  ^^
+<stdin>:69:1: panic: dict expects `(key value)` pairs, but got (. x)
+    (dict .x)
+    ^^^^^^^^^
+<stdin>:70:10: panic: `.` expects the name of a field, a symbol, but got "x"
+    (. point "x")
+             ^^^
+<stdin>:71:9: panic: `.` has no value of its own
+    (list 1 . 2)
+            ^
+  hint: a field read has no spaces around its dot, as in `point.x`
+<stdin>:72:49: panic: `.x` expects a value of a type defined with `type`, but got p
+    (define-macro x-of (lambda (point) `(+ 1 ,point.x)))
+                                                    ^
+  while expanding `x-of` at <stdin>:73:1
+  hint: to read the field when the code runs, write `(. ,form x)` in the template
 
 ==== lyra_keeps_going < functions.lyra (exit status 0)
 <stdin>:2:1: panic: undefined variable: `undefined-name`
@@ -530,6 +559,43 @@
     "unknown \é escape"
              ^
   hint: the escapes are `\n`, `\t`, `\r`, `\\`, `\"` and `\0`
+<stdin>:23:13: syntax error: `.` expects the name of a field right after it
+    (print point.)
+                ^
+  hint: a dot joins a value and the name of its field, as in `point.x`
+<stdin>:24:13: syntax error: two dots in a row aren't allowed
+    (print point..x)
+                ^^
+  hint: a dot joins a value and the name of its field, as in `point.x`
+<stdin>:25:14: syntax error: a field name can't start with a digit
+    (print point.1)
+                 ^
+<stdin>:26:14: syntax error: `nil` is reserved, so it can't be a field name
+    (print point.nil)
+                 ^^^
+<stdin>:27:14: syntax error: `*x` can't be a field name after a dot
+    (print point.*x)
+                 ^^
+  hint: `a.b` is short for `(. a b)`, where the name can be written in any way
+<stdin>:28:14: syntax error: a field name after a dot can't be written as `@"..."`
+    (print point.@"x y")
+                 ^^
+  hint: `a.b` is short for `(. a b)`, so write `(. a @"...")`
+<stdin>:29:8: syntax error: `nil` is a literal and has no fields
+    (print nil.x)
+           ^^^
+<stdin>:30:8: syntax error: a function that reads a field, such as `.x`, reads only one
+    (map .x.y points)
+           ^^
+  hint: for a field of a field, write `(lambda (value) value.x.y)`
+<stdin>:31:4: syntax error: malformed number literal `.5`
+    (+ .5 1)
+       ^^
+  hint: a number has a digit before its dot: write `0.5`
+<stdin>:32:4: syntax error: malformed number literal `-.5x`
+    (+ -.5x 1)
+       ^^^^
+  hint: a number is digits with optional `.` and exponent, or a `0x`/`0o`/`0b` prefix (lower-case) and digits; `_` may only separate two digits
 
 ==== lyra_keeps_going < types.lyra (exit status 0)
 <stdin>:2:1: panic: type expects a name and one or more constructors, but got 0 arguments
@@ -746,6 +812,32 @@
 <stdin>:84:13: panic: deriving expects one or more of `Eq`, `Hash`, `Repr` and `Order`, but got true
     (type P (A) (deriving Eq true))
                 ^^^^^^^^^^^^^^^^^^
+<stdin>:87:13: panic: `Point` has no field `z` (it has `x`, `y`)
+    (Point 1 2).z
+                ^
+<stdin>:88:20: panic: `.y` expects a value of a type defined with `type`, but got 1
+    (+ 1 (Point 1 2).x.y)
+                       ^
+<stdin>:89:7: panic: `Point` has no field `z` (it has `x`, `y`)
+    (map .z (list (Point 1 2)))
+          ^
+<stdin>:90:1: panic: `.x` expects exactly 1 argument, but got 2
+    (.x (Point 1 2) 3)
+    ^^^^^^^^^^^^^^^^^^
+<stdin>:91:15: panic: `.x` expects a value of a type defined with `type`, but got (dict ('x 1))
+    (dict ('x 1)).x
+                  ^
+  hint: to read a key of a dict, write `(get dict 'x)`
+<stdin>:92:1: panic: a call can't start with a field read, such as `value.x`
+    (undefined.x)
+    ^^^^^^^^^^^^^
+  hint: to call the function `x`, write `(x value ...)`; to call a function that is in the field, write `((.x value) ...)`
+<stdin>:93:8: panic: undefined variable: `undefined`
+    (print undefined.x)
+           ^^^^^^^^^
+<stdin>:95:20: panic: `Point` has no field `zz` (it has `x`, `y`)
+    (field (Point 1 2) zz)
+                       ^^
 
 ==== lyra_keeps_going < values.lyra (exit status 0)
 <stdin>:2:1: panic: + expects numbers, but got "a"

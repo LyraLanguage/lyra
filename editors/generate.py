@@ -70,6 +70,7 @@ def heads(names):
 DELIMITERS = r' \t\n\x0B\f\r()"#;'
 END = f"(?=[{DELIMITERS}]|$)"   # the token ends here
 SYM = f"[^{DELIMITERS}]"        # a byte that carries a token on
+NAME = f"[^{DELIMITERS}.]"      # one that carries a name on: a dot ends it, and starts a field
 
 
 def alternatives(names):
@@ -99,8 +100,14 @@ def grammar(names):
                             scoped("invalid.illegal.escape", r"\\.")]}
     definers = alternatives(present(DEFINERS, names))
     # Not a name: what the reader refuses (`*(`, `*"`, `**`, `nan`), a spread,
-    # `@"..."`, or a quoted or unquoted form. The rules below then colour it.
-    defined = rf"""(?!\*(?:{SYM}|[("])|nan{END}|@"|[',`])[^{DELIMITERS}]+"""
+    # `@"..."`, a field read, or a quoted or unquoted form. The rules below then
+    # colour it.
+    defined = rf"""(?!\*(?:{SYM}|[("])|nan{END}|@"|[',`]){NAME}+{END}"""
+    literals = alternatives(names["literals"])
+    # A dot and the field's name: the name, like any symbol, is none of the other tokens
+    field = (rf"""\.(?!-?[0-9]|<[A-Za-z]|[,'`]|\*{NAME}|@"|(?:{literals}|nan)(?:\.|{END})){NAME}+""")
+    fields = {"name": "entity.other.attribute-name.lyra",
+              "patterns": [scoped("entity.other.attribute-name.field", rf"\.{NAME}+")]}
     keywords, builtins = heads(names)
     # The scopes are ones both VS Code's and JetBrains' default themes colour.
     # `support.function`, the usual scope for a built-in, is plain text in
@@ -119,7 +126,7 @@ def grammar(names):
         scoped("invalid.illegal.semicolon", r";.*$"),
         scoped("keyword.operator.quote", r",@|[,'`]"),
         # Before the names: `(*(` is this error, not a call of `*`
-        scoped("invalid.illegal.reserved", rf'\*(?=[("])|\*\*{SYM}*|nan{END}'),
+        scoped("invalid.illegal.reserved", rf'\*(?=[("])|\*\*{SYM}*|nan(?:\.|{END})'),
         scoped("keyword.control", rf"(?<=\()(?:{alternatives(keywords)}){END}"),
         scoped("entity.name.function.builtin", rf"(?<=\()(?:{alternatives(builtins)}){END}"),
         scoped("constant.language.value", rf"(?:{alternatives(names['values'])}){END}"),
@@ -127,11 +134,20 @@ def grammar(names):
     ]
     atom = [
         scoped("constant.numeric", number_pattern()),
-        scoped("invalid.illegal.number", rf"-?[0-9]{SYM}*"),
+        scoped("invalid.illegal.number", rf"-?[0-9]{SYM}*|[-+]?\.[0-9]{SYM}*"),
         scoped("invalid.illegal.unreadable", rf"<[A-Za-z]{SYM}*"),
         scoped("keyword.operator.spread", rf"\*(?={SYM})"),
-        scoped("constant.language", rf"(?:{alternatives(names['literals'])}){END}"),
-        scoped("meta.symbol", rf"{SYM}+"),
+        scoped("constant.language", rf"(?:{literals}){END}"),
+        # Fields: after a name, after a list or string, and alone. A dot that no
+        # rule before it takes is an error, except the name `.`.
+        scoped("invalid.illegal.field", rf"(?:{literals})\.{SYM}*"),
+        {"match": rf"({NAME}+)((?:{field})+){END}",
+         "captures": {"1": {"name": "meta.symbol.lyra"}, "2": fields}},
+        {"match": rf'(?<=[)"])((?:{field})+){END}', "captures": {"1": fields}},
+        scoped("invalid.illegal.field", rf'{NAME}+\.{SYM}*|(?<=[)"])\.{SYM}*'),
+        scoped("entity.other.attribute-name.function", rf"{field}{END}"),
+        scoped("invalid.illegal.field", rf"\.{SYM}+"),
+        scoped("meta.symbol", rf"\.|{NAME}+"),
     ]
     return {"comment": MARK, "name": "Lyra", "scopeName": "source.lyra", "fileTypes": ["lyra"],
             "patterns": patterns, "repository": {"atom": {"patterns": atom}}}
@@ -150,7 +166,7 @@ def vscode_files(names):
         "brackets": [["(", ")"]],
         "autoClosingPairs": [["(", ")"], {"open": '"', "close": '"', "notIn": ["string", "comment"]}],
         "surroundingPairs": [["(", ")"], ['"', '"']],
-        "wordPattern": r"""[^\s()\"#;'`,]+""",
+        "wordPattern": r"""-?[0-9][^\s()\"#;'`,]*|[^\s()\"#;'`,.]+""",
     }
     package = {
         "name": "lyra",
@@ -196,6 +212,9 @@ def vim_files(names):
     delimiters = r' \t\r()"#;'
     end = rf'\%([{delimiters}]\|$\)\@='
     sym = rf'[^{delimiters}]'
+    name = rf'[^{delimiters}.]'
+    literals = alt(names["literals"])
+    start = r"\%(^\|[ \t\r('`,@*]\)\@1<="  # a dot after one of these follows no value
     dec = run("[0-9]")
     exponent = rf"[eE][+-]\?{dec}"
     number = (rf"-\?\%(0x{run('[0-9a-fA-F]')}\|0o{run('[0-7]')}\|0b{run('[01]')}"
@@ -206,9 +225,16 @@ def vim_files(names):
     syntax = rf'''" Vim syntax file for Lyra. {MARK}
 if exists("b:current_syntax") | finish | endif
 syn case match
-syn match lyraSymbol /{sym}\+/
-syn match lyraDefined /\%((\%({definers}\)[ \t]\+\)\@40<=\%(\*{sym}\|@"\|[',`]\)\@!{sym}\+/
-syn match lyraConstant /\%({alt(names["literals"])}\){end}/
+syn match lyraError /\./
+syn match lyraSymbol /{name}\+/
+syn match lyraSymbol /{start}\.{end}/
+syn match lyraField /\.{name}\+/
+syn match lyraError /\.\%([,'`]\|-\?[0-9]\|<[A-Za-z]\|\*{name}\|\%({literals}\|nan\)\%(\.\|{end}\)\){sym}*/
+syn match lyraError /{start}\.{name}\+\.{sym}*/
+syn match lyraError /\%({literals}\|nan\)\.\@=/
+syn match lyraError /[-+]\.[0-9]{sym}*/
+syn match lyraDefined /\%((\%({definers}\)[ \t]\+\)\@40<=\%(\*{sym}\|@"\|[',`]\)\@!{name}\+{end}/
+syn match lyraConstant /\%({literals}\){end}/
 syn match lyraValue /\%({alt(names["values"])}\){end}/
 syn match lyraSpread /\*{sym}\@=/
 syn match lyraError /\*\*{sym}*\|nan{end}/
@@ -228,6 +254,7 @@ syn region lyraEscaped start=/@"/ skip=/\\./ end=/"/ oneline contains=lyraBadEsc
 syn match lyraError /@\?"\%([^"\\]\|\\.\)*\\\?$/
 syn match lyraComment /#.*/ contains=@Spell
 hi def link lyraDefined Function
+hi def link lyraField Identifier
 hi def link lyraConstant Constant
 hi def link lyraValue Constant
 hi def link lyraSpread Operator
@@ -248,7 +275,7 @@ if exists("b:did_ftplugin") | finish | endif
 let b:did_ftplugin = 1
 setlocal lisp autoindent expandtab
 setlocal commentstring=#\\ %s comments=:##,:#
-setlocal iskeyword=33,36-38,42-43,45-58,60-90,92,94,95,97-126,128-255
+setlocal iskeyword=33,36-38,42-43,45,47-58,60-90,92,94,95,97-126,128-255
 " lispwords: a later line of these forms is indented two columns
 setlocal lispwords={",".join(present(BODY_FORMS, names))}
 let b:undo_ftplugin = "setlocal lisp< autoindent< expandtab< commentstring< comments< iskeyword< lispwords<"
@@ -277,7 +304,9 @@ def emacs_files(names):
               rf"\|{dec}\(?:\.\(?:{dec}\)?\(?:{exponent}\)?\|{exponent}\)\|0\|[1-9][0-9]*\(?:_[0-9]+\)*\)\_>")
     rest = r"\(?:\sw\|\s_\)*"  # the rest of a symbol
     errors = [rf"\_<-?[0-9]{rest}", rf"\_<<[A-Za-z]{rest}", rf"\_<\*\*{rest}", r"\_<nan\_>",
+              rf"\_<[-+]?\.[0-9]{rest}", rf"\.\.{rest}", r"\(?:\sw\|\s_\|[)]\)\.\_>",
               r'\_<\*[("]', r";.*"]
+    field = r"\.\(?:\sw\|\s_\)+"
     definers = present(DEFINERS, names)
     keywords, builtins = heads(names)
     mode = f''';;; lyra-mode.el --- Major mode for Lyra -*- lexical-binding: t -*-
@@ -303,7 +332,8 @@ def emacs_files(names):
     ({json.dumps(number)} (0 'font-lock-number-face))
     (,(concat "(" (regexp-opt '({strings(definers)})) " +\\\\(\\\\(?:\\\\sw\\\\|\\\\s_\\\\)+\\\\)")
      1 font-lock-function-name-face)
-    ({json.dumps(chr(92) + "(?:" + (chr(92) + "|").join(errors) + chr(92) + ")")} . font-lock-warning-face)))
+    ({json.dumps(chr(92) + "(?:" + (chr(92) + "|").join(errors) + chr(92) + ")")} . font-lock-warning-face)
+    ({json.dumps(field)} (0 'font-lock-property-use-face))))
 
 (defun lyra-indent-function (_indent-point state)
   "Indent a later line of a body form two columns; nil for any other list."

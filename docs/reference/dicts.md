@@ -49,7 +49,7 @@ The value stored under `key` in dict `d`, or [`missing`](#missing) (or `default`
 
 [`missing`](#missing) is distinct from a stored [`nil`](lists.md#nil). Not for sets: use [`contains`](#contains) to test membership.
 
-If `d` is a value of a type defined with [`type`](definitions.md#type), `(get d 'x)` reads its field `x`. A field the value doesn't have panics, and a `default` isn't allowed, since the type says which fields there are.
+If `d` is a value of a type defined with [`type`](definitions.md#type), `(get d 'x)` reads its field `x`, as `d.x` does (see [`.`](definitions.md#dot)). A field the value doesn't have panics, and a `default` isn't allowed, since the type says which fields there are.
 
 <a id="assoc"></a>
 

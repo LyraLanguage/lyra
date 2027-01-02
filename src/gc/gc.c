@@ -341,6 +341,8 @@ static void gc_trace(GC *gc, void *obj, GCObjectType type) {
                 push_value(gc, derived->locals);
             } else if (callable->type == CONSTRUCTOR) {
                 push_object(gc, callable->data.as_constructor);
+            } else if (callable->type == FIELD_READER) {
+                push_value(gc, callable->data.as_field);
             }
             break;
         }

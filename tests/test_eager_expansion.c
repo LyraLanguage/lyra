@@ -1358,7 +1358,7 @@ START_TEST(test_special_forms_cannot_be_bound)
         }
         interp_free(&in);
     }
-    ck_assert_uint_eq(names, 18);
+    ck_assert_uint_eq(names, 19);
 
     // Reported at the name, also when a macro puts it there
     Interp in;

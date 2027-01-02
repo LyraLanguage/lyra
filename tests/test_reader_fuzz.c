@@ -29,7 +29,7 @@ static uint32_t rng_next(void) {
 // letters (and any byte that isn't a delimiter), string literals and `@"..."`
 // escaped symbols, whose name can't hold a NUL (#93). A `;`, or a `<` followed
 // by a letter, at the start of a token is an error (#103), and so is the
-// symbol token `nan` (#93).
+// symbol token `nan` (#93). Fields after a form, `a.b`, and alone, `.b` (#479).
 typedef struct { const unsigned char *s; size_t n, pos; } Ref;
 
 static int ref_peek(Ref *r) { return r->pos < r->n ? r->s[r->pos] : -1; }
@@ -43,6 +43,43 @@ static void ref_skip(Ref *r) {
         else if (c == '#') { while (ref_peek(r) != -1 && ref_peek(r) != '\n' && ref_peek(r) != '\r' && ref_peek(r) != 0) r->pos++; }
         else return;
     }
+}
+
+static bool ref_is_delim(int c) {
+    return c <= 0 || ref_is_ws(c) || c == '(' || c == ')' || c == '"' || c == '#' || c == ';';
+}
+
+// The literals, and `nan`: no name, so neither a field's nor what a field is read of
+static bool ref_is_reserved(const unsigned char *t, size_t n) {
+    static const char *const RESERVED[] = {"true", "false", "nil", "inf", "-inf", "nan"};
+    for (size_t i = 0; i < sizeof RESERVED / sizeof *RESERVED; i++) {
+        if (n == strlen(RESERVED[i]) && memcmp(t, RESERVED[i], n) == 0) return true;
+    }
+    return false;
+}
+
+// A field (#479): a dot, then a name that reads as a plain symbol and ends at the
+// next dot. At the dot; false if what follows it is no such name.
+static bool ref_field(Ref *r) {
+    r->pos++;
+    size_t start = r->pos;
+    while (ref_peek(r) != '.' && !ref_is_delim(ref_peek(r))) r->pos++;
+    const unsigned char *t = r->s + start;
+    size_t n = r->pos - start;
+    if (n == 0 || ref_is_reserved(t, n)) return false;
+    if (t[0] == '\'' || t[0] == '`' || t[0] == ',') return false;
+    size_t sign = t[0] == '-';
+    if (n > sign && t[sign] >= '0' && t[sign] <= '9') return false;
+    if (n > 1 && (t[0] == '*' || (t[0] == '<' && (t[1] | 0x20) >= 'a' && (t[1] | 0x20) <= 'z'))) return false;
+    return !(n == 1 && t[0] == '@' && ref_peek(r) == '"');
+}
+
+// The fields directly after a form.
+static ParseStatus ref_fields(Ref *r) {
+    while (ref_peek(r) == '.') {
+        if (!ref_field(r)) return PARSE_ERROR;
+    }
+    return PARSE_OK;
 }
 
 // Parse one form from the model. Returns a ParseStatus; PARSE_EOF only if no
@@ -62,7 +99,7 @@ static ParseStatus ref_form(Ref *r, bool top) {
             ref_skip(r);
             int d = ref_peek(r);
             if (d == -1) return PARSE_INCOMPLETE;
-            if (d == ')') { r->pos++; return PARSE_OK; }
+            if (d == ')') { r->pos++; return ref_fields(r); }
             ParseStatus st = ref_form(r, false);
             if (st != PARSE_OK) return st;
         }
@@ -79,8 +116,7 @@ static ParseStatus ref_form(Ref *r, bool top) {
     if (c == '*' && r->pos + 1 < r->n) {
         int d = r->s[r->pos + 1];
         if (d == '(' || d == '"') return PARSE_ERROR;  // `*(` and `*"` are reserved (Q6, Q8)
-        bool delim = d == 0 || ref_is_ws(d) || d == '(' || d == ')' || d == '"' || d == '#' || d == ';';
-        if (!delim) {
+        if (!ref_is_delim(d)) {
             if (d == '*') return PARSE_ERROR;
             r->pos++;
             return ref_form(r, false);
@@ -97,7 +133,7 @@ static ParseStatus ref_form(Ref *r, bool top) {
         for (;;) {
             int d = ref_peek(r);
             if (d == -1) return PARSE_ERROR;          // unterminated: an error, not incomplete
-            if (d == '"') { r->pos++; return escaped_symbol && has_nul ? PARSE_ERROR : PARSE_OK; }
+            if (d == '"') { r->pos++; return escaped_symbol && has_nul ? PARSE_ERROR : ref_fields(r); }
             if (d == '\n' || d == '\r') return PARSE_ERROR;
             if (d == 0) has_nul = true;
             r->pos++;
@@ -111,13 +147,18 @@ static ParseStatus ref_form(Ref *r, bool top) {
             }
         }
     }
-    // symbol
+    if (c == '.') {
+        if (ref_is_delim(r->pos + 1 < r->n ? r->s[r->pos + 1] : -1)) { r->pos++; return PARSE_OK; }  // the symbol `.`
+        // One field, a function: `.a.b` is an error
+        return ref_field(r) && ref_peek(r) != '.' ? PARSE_OK : PARSE_ERROR;
+    }
+    // symbol: `#` and `;` end it (#200, #103), and so does a dot (#479)
     size_t start = r->pos;
-    while (ref_peek(r) != -1 && ref_peek(r) != 0 && !ref_is_ws(ref_peek(r)) &&
-           ref_peek(r) != '(' && ref_peek(r) != ')' && ref_peek(r) != '"' && ref_peek(r) != '#' &&
-           ref_peek(r) != ';') r->pos++;  // `#` and `;` end a symbol (#200, #103)
-    if (r->pos - start == 3 && memcmp(r->s + start, "nan", 3) == 0) return PARSE_ERROR;  // no NaN (#93)
-    return PARSE_OK;
+    while (ref_peek(r) != '.' && !ref_is_delim(ref_peek(r))) r->pos++;
+    size_t n = r->pos - start;
+    if (n == 3 && memcmp(r->s + start, "nan", 3) == 0) return PARSE_ERROR;  // no NaN (#93)
+    if (ref_peek(r) == '.' && ref_is_reserved(r->s + start, n)) return PARSE_ERROR;  // a literal has no fields
+    return ref_fields(r);
 }
 
 // ---- generator ----
@@ -127,7 +168,7 @@ static const char *const FRAGMENTS[] = {
     "\x01", "#", ";", "'", " ", "a", "b", "ab", "\"x\"", "\"a\\nb\"", "\xc3\xa9", "\xff", "\x80",
     "\t", "(a ", "\"ab", "#c\n", "#", "<f>", "<=", "<",
     "@", "@\"", "@\"a b\"", "nan", "na", "n", "true", "nil",
-    "*", "**", "*a", "a*", "*(", "*\"",
+    "*", "**", "*a", "a*", "*(", "*\"", ".", ".", ".a", "a.b", "-",
 };
 #define NFRAG (sizeof FRAGMENTS / sizeof FRAGMENTS[0])
 

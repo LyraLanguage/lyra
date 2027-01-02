@@ -89,6 +89,10 @@ def grammar_tokens(grammar, text):
                     tokens[-1] = "nil"  # `()` reads as nil does
                 else:
                     tokens.append(found)
+            elif scope.startswith("entity.other.attribute-name.field"):
+                tokens.append("field")  # `.b` right after a value
+            elif scope.startswith("entity.other.attribute-name"):
+                tokens.append("getter")  # `.b` alone
             elif scope.startswith(("keyword.operator.quote", "keyword.operator.spread")):
                 tokens.append("prefix")
             else:
@@ -117,19 +121,34 @@ def nests(tokens):
 
 def expand(tokens):
     """`tokens` with each prefix written out, as the reader reads it: `'x` is
-    `(quote x)`. Only for tokens that `nests`."""
+    `(quote x)`, and `a.b.c` is `(. a b c)`. Only for tokens that `nests`."""
     out, closing = [], [0]  # how many prefixes each open list is waiting to close
-    for t in tokens:
+    starts = []  # where in `out` each open list starts
+    for i, t in enumerate(tokens):
         if t == "prefix":
             out += ["(", "symbol"]
             closing[-1] += 1
             continue
-        out.append(t)
+        start = len(out)
+        if t == "field":
+            out.append("symbol")
+        elif t == "getter":
+            out += ["(", "symbol", "symbol", ")"]
+        else:
+            out.append(t)
         if t == "(":
             closing.append(0)
+            starts.append(start)
             continue
         if t == ")":
             closing.pop()
+            start = starts.pop()
+        if tokens[i + 1:i + 2] == ["field"]:
+            if t != "field":  # the value: the list starts before it
+                out[start:start] = ["(", "symbol"]
+            continue
+        if t == "field":
+            out.append(")")
         out += [")"] * closing[-1]
         closing[-1] = 0
     return out
@@ -184,7 +203,13 @@ CASES = [
     "(*(f))", '(*"s")', "(* (f) 2)", "(* 2 3)", "(f *xs)", "(f *,x)", "*true", "a*b", "a*", "*", "**x", "** x",
     "true false nil inf -inf missing", "True -nil +inf -nan", "nan", "(nan)", "banana nan? annan",
     "0 -0 7 1_000 0x1F 0o17 0b1 1.5 1. 1e5 1.5E-3", "017", "08", "1__0", "1_", "0x", "0X1", "12abc", "1e",
-    "-", "- 1", "-x", "-5x", ".5", "+5", "1'2", "1#c", "1;",
+    "-", "- 1", "-x", "-5x", ".5", "-.5", "+.5", "x.5", "1.x", "+5", "1'2", "1#c", "1;",
+    "a.b", "a.b.c d", ".b", "(map .b c)", "(f x).b", "(f).b.c", "().b", '"s".b', '@"a b".c', "'a.b", "`(,a.b ,@c.d)",
+    "*a.b", "*.b", "'.b", "'.", "(. a b)", "((. b) a)", "if.x", "missing.x", "-.b", "+.b", "a.*", "a.-", "a'.b", "a.b'c",
+    "a.b#c", 'a.b"s".c', "(define .b 1)", "(define a.b 1)", "(define . 1)", "(a.b c)", "'(a).b", "(\n).b", "(a)\n.b",
+    "a.", "(f).", '"s".', "a..b", "..", "...", ".a.b", "a.b.", "a.(f)", 'a."s"', 'a.@"s"', "a.@s", "a.,b", "a.'b", "a.*b",
+    "a.<b", "a.< b", "a.-5", "a.nil", "a.nil.b", "a.nile", "a.nan", "nil.a", "true.a", "inf.0", "-inf.a", "nan.a", "nanx.a",
+    "1.5.a", "1.5 .a", "-1.a",
     "'a `b ,c ,@d", "a'b a`b a,b", "a'", "(a . b)",
     '"s" "a\\"b" "\\n\\t\\r\\\\\\0"', '"\\q"', '"unclosed', '"a\nb"', 'a"b"', '@"x" @x @ a@"x"', ',@"x"', '@"\\q"',
     "<function>", "<a", "< <= << <- a<b <1",

@@ -211,6 +211,37 @@ static void m_linecol(Model *m, size_t pos, size_t *line, size_t *col) {
     }
 }
 
+// A field (#479): a dot, then a name that reads as a plain symbol, and ends at
+// the next dot. Whether the one at the dot `at` is that; *end is where it ends.
+static bool m_field(const Model *m, size_t at, size_t *end) {
+    const unsigned char *t = m->s + at + 1;
+    size_t n = 0, most = m->n - at - 1;
+    while (n < most && t[n] != '.' && !number_delims(t[n])) n++;
+    *end = at + 1 + n;
+    if (n == 0) return false;
+    size_t sign = t[0] == '-';
+    if (n > sign && t[sign] >= '0' && t[sign] <= '9') return false;
+    if (strchr("'`,", t[0]) != NULL && t[0] != 0) return false;
+    if (n > 1 && (t[0] == '*' || (t[0] == '<' && (t[1] | 0x20) >= 'a' && (t[1] | 0x20) <= 'z'))) return false;
+    if (n == 1 && t[0] == '@' && n < most && t[1] == '"') return false;
+    static const char *const RESERVED[] = {"true", "false", "nil", "inf", "-inf", "nan"};
+    for (size_t i = 0; i < sizeof RESERVED / sizeof *RESERVED; i++) {
+        if (n == strlen(RESERVED[i]) && memcmp(t, RESERVED[i], n) == 0) return false;
+    }
+    return true;
+}
+
+// The fields directly after a form that is no number.
+static ParseStatus m_fields(Model *m) {
+    while (m_peek(m) == '.') {
+        if (!m_field(m, m->pos, &m->pos)) {
+            if (!m->first_err) m->first_err = K_OTHER;
+            return PARSE_ERROR;
+        }
+    }
+    return PARSE_OK;
+}
+
 // Form results: PARSE_OK / PARSE_EOF (nothing there, top level) / PARSE_ERROR / PARSE_INCOMPLETE
 static ParseStatus m_form(Model *m, bool top) {
     m_skip(m);
@@ -227,7 +258,7 @@ static ParseStatus m_form(Model *m, bool top) {
             m_skip(m);
             int d = m_peek(m);
             if (d == -1) return PARSE_INCOMPLETE;
-            if (d == ')') { m->pos++; return PARSE_OK; }
+            if (d == ')') { m->pos++; return m_fields(m); }
             ParseStatus st = m_form(m, false);
             if (st != PARSE_OK) return st;
         }
@@ -237,10 +268,13 @@ static ParseStatus m_form(Model *m, bool top) {
         while (m_peek(m) != -1 && m_peek(m) != '"') m->pos++;
         if (m_peek(m) == -1) { if (!m->first_err) m->first_err = K_OTHER; return PARSE_ERROR; }
         m->pos++;
-        return PARSE_OK;
+        return m_fields(m);
     }
     bool starts_number = (c >= '0' && c <= '9') ||
                          (c == '-' && m->pos + 1 < m->n && m->s[m->pos + 1] >= '0' && m->s[m->pos + 1] <= '9');
+    // `.5`, `-.5` and `+.5` are malformed numbers, not fields (#479)
+    size_t dot = m->pos + (c == '-' || c == '+');
+    if (dot + 1 < m->n && m->s[dot] == '.' && m->s[dot + 1] >= '0' && m->s[dot + 1] <= '9') starts_number = true;
     if (starts_number) {
         size_t start = m->pos;
         while (m_peek(m) != -1 && !number_delims(m_peek(m))) m->pos++;
@@ -278,9 +312,18 @@ static ParseStatus m_form(Model *m, bool top) {
         if (d == ')') { if (!m->first_err) m->first_err = K_OTHER; return PARSE_ERROR; }
         return m_form(m, false);
     }
+    if (c == '.') {
+        m->pos++;
+        if (m_peek(m) == -1 || number_delims(m_peek(m))) return PARSE_OK;  // the symbol `.`
+        m->pos--;
+        // One field, a function: `.a.b` is an error
+        if (m_field(m, m->pos, &m->pos) && m_peek(m) != '.') return PARSE_OK;
+        if (!m->first_err) m->first_err = K_OTHER;
+        return PARSE_ERROR;
+    }
     // symbol
-    while (m_peek(m) != -1 && !number_delims(m_peek(m))) m->pos++;
-    return PARSE_OK;
+    while (m_peek(m) != -1 && m_peek(m) != '.' && !number_delims(m_peek(m))) m->pos++;
+    return m_fields(m);
 }
 
 static ParseStatus model_run(Model *m, const unsigned char *s, size_t n) {

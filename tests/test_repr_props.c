@@ -108,7 +108,7 @@ static Value *gen_string(GC *gc) {
 static Value *gen_symbol(GC *gc) {
     static const char *OPS[] = {"+", "-", "*", "/", "<", "<=", "<<", "<-", ">=", "->", "=", "x"};
     static const char *ODD[] = {"true", "false", "nil", "inf", "-inf", "nan", "", "1x", "-1", "'a",
-                                "`a", ",a", "<ab", "a b", "a\"b", "a#b", "a;b", "(", ")", "@", "@\"",
+                                "`a", ",a", ".", ".a", "a.", "..", "<ab", "a b", "a\"b", "a#b", "a;b", "(", ")", "@", "@\"",
                                 "\\", "\n", "\t", "\r", "a\xc3\xa9"};
     static const char REST[] = "abcdefghijklmnopqrstuvwxyz0123456789-_+*/<>=!?%&$.:~^";
     char name[16];
