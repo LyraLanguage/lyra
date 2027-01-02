@@ -64,33 +64,29 @@ static Value *prelude_eval(GC *gc, Closure *closure, const char *code) {
     return eval_top_level(gc, closure, form);
 }
 
-// (expect name what v): panic unless `v` is a list, which nil is. The check of
-// the list functions written in Lyra below; no program can name it.
-static Value *intrinsic_expect_list(GC *gc, Closure *closure, Value *args) {
+// (refuse name what v): panic that `name` expects `what`, but got `v`. For the
+// list functions written in Lyra below; no program can name it.
+static Value *intrinsic_refuse(GC *gc, Closure *closure, Value *args) {
     (void)closure;
-    Value *v = list_index(args, 2);
-    if (v->type != TYPE_CONS) {
-        // Both strings, from the prelude's own calls
-        panic_expected(gc, utstring_body(list_index(args, 0)->data.as_string),
-                       utstring_body(list_index(args, 1)->data.as_string), v);
-    }
-    return NIL;
+    // `name` and `what` are strings, from the prelude's own calls
+    panic_expected(gc, utstring_body(list_index(args, 0)->data.as_string),
+                   utstring_body(list_index(args, 1)->data.as_string), list_index(args, 2));
 }
 
 // `foldl`, `reverse`, `foldr`, `map` and `filter`. The list comes first in all
 // but `reverse`, which has nothing else (#478). Each checks it before using it,
 // so that a call with the function first complains by the name the user wrote,
-// not as `car` or `cdr` further in. They are defined in a frame of their own,
-// under `closure`, which keeps `expect-list` and `walk` out of every program's
-// sight, and then bound in `closure` like any other.
+// not as `car` or `cdr` further in. (`is-list` is true for nil.) They are
+// defined in a frame of their own, under `closure`, which keeps their helpers
+// out of every program's sight, and then bound in `closure` like any other.
+// Each checks once and calls the helpers, so that no check is paid twice.
 static void define_list_functions(GC *gc, Closure *closure) {
     size_t roots = gc_root_depth(gc);
     Closure *own = make_closure(gc, closure);
     GC_ROOT(gc, own);
-    define_intrinsic_function(gc, own, "expect-list", &intrinsic_expect_list);
+    define_intrinsic_function(gc, own, "refuse", &intrinsic_refuse);
 
-    // foldl checks once and then loops in `walk`, so an element costs nothing
-    // for the check
+    // foldl's loop
     prelude_eval(gc, own,
         "(fn walk (lst f acc) "
         "  (if (is-nil lst) "
@@ -98,36 +94,43 @@ static void define_list_functions(GC *gc, Closure *closure) {
         "    (walk (cdr lst) f (f acc (car lst)))))"
     );
 
+    prelude_eval(gc, own, "(fn push (acc item) (cons item acc))");
+
     prelude_eval(gc, own,
         "(fn foldl (lst f acc) "
-        "  (expect-list \"foldl\" \"a list as its first argument\" lst) "
-        "  (walk lst f acc))"
+        "  (if (is-list lst)"
+        "    (walk lst f acc)"
+        "    (refuse \"foldl\" \"a list as its first argument\" lst)))"
     );
 
     prelude_eval(gc, own,
         "(fn reverse (lst)"
-        "  (expect-list \"reverse\" \"a list\" lst)"
-        "  (foldl lst (lambda (acc item) (cons item acc)) nil))"
+        "  (if (is-list lst)"
+        "    (walk lst push nil)"
+        "    (refuse \"reverse\" \"a list\" lst)))"
     );
 
     // foldr is foldl over the reversed list, so it runs in constant stack
     // (#278); f still applies to the last element first, as (f elem acc).
     prelude_eval(gc, own,
         "(fn foldr (lst f acc) "
-        "  (expect-list \"foldr\" \"a list as its first argument\" lst)"
-        "  (foldl (reverse lst) (lambda (a item) (f item a)) acc))"
+        "  (if (is-list lst)"
+        "    (walk (walk lst push nil) (lambda (a item) (f item a)) acc)"
+        "    (refuse \"foldr\" \"a list as its first argument\" lst)))"
     );
 
     prelude_eval(gc, own,
         "(fn map (lst f) "
-        "  (expect-list \"map\" \"a list as its first argument\" lst)"
-        "  (reverse (foldl lst (lambda (acc item) (cons (f item) acc)) nil)))"
+        "  (if (is-list lst)"
+        "    (walk (walk lst (lambda (acc item) (cons (f item) acc)) nil) push nil)"
+        "    (refuse \"map\" \"a list as its first argument\" lst)))"
     );
 
     prelude_eval(gc, own,
         "(fn filter (lst f)"
-        "  (expect-list \"filter\" \"a list as its first argument\" lst)"
-        "  (reverse (foldl lst (lambda (acc item) (if (f item) (cons item acc) acc)) nil)))"
+        "  (if (is-list lst)"
+        "    (walk (walk lst (lambda (acc item) (if (f item) (cons item acc) acc)) nil) push nil)"
+        "    (refuse \"filter\" \"a list as its first argument\" lst)))"
     );
 
     const char *names[] = {"foldl", "reverse", "foldr", "map", "filter"};

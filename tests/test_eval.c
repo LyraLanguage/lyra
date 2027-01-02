@@ -1158,7 +1158,8 @@ START_TEST(test_list_first_old_order_panics)
 
     // The helpers behind these functions aren't names a program has
     ck_assert_panics(&gc, closure, "walk", "undefined variable: `walk`");
-    ck_assert_panics(&gc, closure, "expect-list", "undefined variable: `expect-list`");
+    ck_assert_panics(&gc, closure, "push", "undefined variable: `push`");
+    ck_assert_panics(&gc, closure, "refuse", "undefined variable: `refuse`");
 
     // An empty list is a list: nothing is called, whatever stands for `f`
     assert_eval_repr(&gc, closure, "(list (map nil car) (filter nil car) (reverse nil))", "(() () ())");
