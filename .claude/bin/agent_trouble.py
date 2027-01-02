@@ -8,7 +8,9 @@ reported without their message.
 
 Columns, all about Bash and PowerShell commands:
     runs         agent logs with a command in the period
-    cut output   output too long to show whole (in brackets: runs it hit)
+    cut output   long output saved to a file, which bashOutputMaxChars limits
+                 (in brackets: runs it hit)
+    cut failed   a failed command's output cut in the middle; that setting doesn't help
     sandbox      refused by the worktree sandbox
     denied       refused by a permission rule, auto mode or the user
     our scripts  refused by shell_guard.py, or by open_pr.py, merge.py and the like
@@ -35,7 +37,7 @@ import shell_guard  # noqa: E402
 BUILT_IN = ("claude", "general-purpose", "Explore", "Plan", "web-fetch", "claude-code-guide",
             "statusline-setup", "fork")
 SHELLS = ("Bash", "PowerShell")
-COLUMNS = ("cut", "sandbox", "denied", "scripts")
+COLUMNS = ("cut", "cut failed", "sandbox", "denied", "scripts")
 FAILED_CUT = re.compile(r"^\.\.\. \[\d+ characters truncated\] \.\.\.$", re.M)
 HOOK = (shell_guard.SLEEP_MESSAGE[:30], shell_guard.GIT_MESSAGE[:30])
 NAMES = r"(?:open_pr|merge|comment|board|relay|lang|bot_token)"
@@ -63,8 +65,10 @@ def seconds_between(start, end):
 def trouble(command, text, error, denial):
     """The columns one command's result counts in."""
     found = set()
-    if text.startswith("<persisted-output>") or (error and FAILED_CUT.search(text)):
+    if text.startswith("<persisted-output>"):
         found.add("cut")
+    elif error and FAILED_CUT.search(text):
+        found.add("cut failed")
     if error and any(h in text for h in HOOK):
         found.add("scripts")
     elif error and "is isolated in the worktree" in text[:200]:
@@ -143,7 +147,7 @@ def count(dirs, since, known):
 
 
 def table(rows):
-    head = ("agent", "runs", "commands", "cut output", "sandbox", "denied", "our scripts", "waiting")
+    head = ("agent", "runs", "commands", "cut output", "cut failed", "sandbox", "denied", "our scripts", "waiting")
     total = collections.Counter()
     for c in rows.values():
         total.update(c)

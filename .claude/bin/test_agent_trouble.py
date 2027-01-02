@@ -51,7 +51,7 @@ class Counting(unittest.TestCase):
 
     def test_cut_output(self):
         self.assertEqual(self.one("cat a", "<persisted-output>\nToo large")[0], {"cut"})
-        self.assertEqual(self.one("x", "Exit code 1\n\n... [20 characters truncated] ...\n", True)[0], {"cut"})
+        self.assertEqual(self.one("x", "Exit code 1\n\n... [20 characters truncated] ...\n", True)[0], {"cut failed"})
         self.assertEqual(self.one("grep t", "a line says characters truncated")[0], set())
 
     def test_refusals(self):
