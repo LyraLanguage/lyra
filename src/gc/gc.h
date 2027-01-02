@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include "types/value.h"
+#include "types/record.h"
 
 // Mark-and-sweep collector with precise roots (gc/README.md, "The
 // rooting rule"). Any allocation may run a collection, so every GC object a C
@@ -28,6 +29,12 @@ Variable *gc_alloc_variable(GC *gc);
 UT_string *gc_alloc_string(GC *gc);
 // A dict/set trie node with room for `nslots` slots.
 ChampNode *gc_alloc_champ_node(GC *gc, size_t nslots);
+// A value of a user-defined type (types/record.h): a TYPE_RECORD Value and its
+// Record, in one GC object, with every field NULL. The caller fills them in
+// before it allocates again. Keeps `variant` alive.
+Value *gc_alloc_record_value(GC *gc, Variant *variant);
+RecordType *gc_alloc_record_type(GC *gc);
+Variant *gc_alloc_variant(GC *gc);
 
 // Whether `v` is one of the static Values (nil, true, false, missing), which
 // have no GCObject header and are shared by everything.

@@ -1,0 +1,74 @@
+# Count the words in a text file, and draw the most common ones as a bar chart:
+#
+#   lyra word_count.lyra house.txt
+
+## The lower-case form of a letter. Letters are bytes, and in ASCII each small
+## letter comes 32 places after its capital. Any other byte is unchanged.
+(fn lower-case (byte)
+  (if (and (>= byte 65) (<= byte 90)) (+ byte 32) byte))
+
+(fn is-letter (byte)
+  (and (>= byte 97) (<= byte 122)))
+
+## The words of `text` in lower case, last word first.
+##
+## This reads the text one letter at a time, keeping two things as it goes: the
+## letters of the word it is in, newest first, and the words finished so far.
+(fn words (text)
+  (fn finish-word (letters found)
+    (if (is-nil letters)
+        found
+        (cons (from-bytes (reverse letters)) found)))
+  (fn step ((letters found) byte)
+    (let ((letter (lower-case byte)))
+      (if (is-letter letter)
+          (list (cons letter letters) found)
+          (list nil (finish-word letters found)))))
+  (let (((letters found) (foldl step (list nil nil) (bytes text))))
+    (finish-word letters found)))
+
+## A dict from each word to the number of times it appears.
+(fn tally (words)
+  (foldl (lambda (counts word) (assoc counts word (+ 1 (get counts word 0))))
+         (dict)
+         words))
+
+## Sort a list. `(comes-before a b)` says whether `a` belongs before `b`.
+(fn sort (comes-before items)
+  (match items
+    (() nil)
+    ((pivot *others)
+     (let ((is-early (lambda (item) (comes-before item pivot)))
+           (early (sort comes-before (filter is-early others)))
+           (late (sort comes-before
+                       (filter (lambda (item) (not (is-early item))) others))))
+       (list *early pivot *late)))))
+
+## Most common first, and in alphabetical order when the counts are the same.
+(fn is-more-common ((word-a count-a) (word-b count-b))
+  (if (= count-a count-b)
+      (< word-a word-b)
+      (> count-a count-b)))
+
+## The first `n` items of a list, or all of them if there are fewer.
+(fn take (n items)
+  (if (or (= n 0) (is-nil items))
+      nil
+      (cons (car items) (take (- n 1) (cdr items)))))
+
+(fn repeat (text times)
+  (if (<= times 0) "" (string text (repeat text (- times 1)))))
+
+## One line of the chart: `house   #### 4`.
+(fn chart-line ((word times))
+  (string word (repeat " " (- 7 (count word))) " " (repeat "#" times) " " times))
+
+(match (cdr (command-line-args))
+  ((path)
+   (let ((text (read-file path)))
+     (if (is-nil text) (panic "can't read " path))
+     (define counts (tally (words text)))
+     (print (foldl + 0 (values counts)) " words, " (count counts) " different")
+     (map (lambda (entry) (print (chart-line entry)))
+          (take 8 (sort is-more-common (entries counts))))))
+  (_ (print "usage: lyra word_count.lyra FILE")))

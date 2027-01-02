@@ -5,9 +5,9 @@
 //     with any name, `@"..."` included, and nested lists) are compared straight after
 //     `read`. Dicts and sets are documented exceptions (src/types/README.md, printing):
 //     `read` doesn't evaluate, so they come back as `(dict ...)`/`(set ...)` lists, and
-//     the printed text has to be evaluated to rebuild them. Those are generated as
-//     top-level values or nested in other dicts and sets only, never inside a list (a
-//     quoted list can't hold them).
+//     the printed text has to be evaluated to rebuild them. Inside one,
+//     a list that holds another must print as `(list ...)` (#409 Q8). They are never
+//     generated in a list at the top, which prints as data.
 //  2. `string` agrees with `repr`: for a value that is not a string, symbol or int,
 //     `(string v)` is `(repr v)`, and so is every non-string, non-symbol, non-int element
 //     nested in a collection. Strings, symbols and ints keep their bare text.
@@ -191,7 +191,22 @@ static Value *gen_key(GC *gc, int depth) {
 }
 
 // A value whose printed text must be evaluated to rebuild it: dicts and sets, which
-// may nest (and, at the top, true/false, which also read back as themselves). Their parts are plain values (a quoted list holds no dict).
+// may nest, directly or in lists (and, at the top, true/false, which also read back as
+// themselves). Their other parts are plain values.
+static Value *gen_evaluable(GC *gc, int depth);
+
+// What a dict or set can hold: an evaluable value, or a list of such parts and plain ones.
+static Value *gen_part(GC *gc, int depth) {
+    if (rng_below(2)) return gen_evaluable(gc, depth);
+    Value *list = NIL;
+    for (uint32_t n = rng_below(4); n > 0; n--) {
+        Value *item = depth > 0 && rng_below(2) ? gen_part(gc, depth - 1)
+                    : rng_below(2) ? gen_evaluable(gc, depth) : gen_plain(gc, 1);
+        list_push(gc, item, &list);
+    }
+    return list;
+}
+
 static Value *gen_evaluable(GC *gc, int depth) {
     uint32_t pick = rng_below(depth > 0 ? 5 : 2);
     if (pick == 0) return rng_below(2) ? TRUE : FALSE;
@@ -200,8 +215,8 @@ static Value *gen_evaluable(GC *gc, int depth) {
         int n = (int)rng_below(7);
         for (int i = 0; i < n; i++) {
             Value *k;
-            if (rng_below(4) == 0 && depth > 0) {  // a dict or set as a member
-                k = gen_evaluable(gc, depth - 1);
+            if (rng_below(4) == 0 && depth > 0) {  // a dict or set as a member, or in it
+                k = gen_part(gc, depth - 1);
             } else {
                 k = gen_key(gc, 1);
             }
@@ -213,7 +228,7 @@ static Value *gen_evaluable(GC *gc, int depth) {
     int n = (int)rng_below(7);
     for (int i = 0; i < n; i++) {
         Value *k = gen_key(gc, 1);
-        Value *v = rng_below(3) == 0 ? gen_evaluable(gc, depth - 1) : gen_plain(gc, 2);
+        Value *v = rng_below(3) == 0 ? gen_part(gc, depth - 1) : gen_plain(gc, 2);
         root = champ_insert(gc, root, k, v, champ_hash(k));
     }
     return make_dict(gc, root);

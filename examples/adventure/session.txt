@@ -1,0 +1,30 @@
+$ lyra adventure.lyra commands.txt
+> look
+You are in a garden. A door leads north. You see: rake.
+> go north
+You are in a kitchen. Stairs lead down, and a door south. You see: lamp, spoon.
+> go down
+It is too dark to see. Stairs lead up.
+> take pie
+You see no pie here.
+> go up
+You are in a kitchen. Stairs lead down, and a door south. You see: lamp, spoon.
+> take lamp
+You take the lamp.
+> go down
+You are in a cellar. Stairs lead up. You see: pie.
+> take pie
+You take the pie.
+> inventory
+You have: pie, lamp.
+> dance
+I don't understand that.
+> go up
+You are in a kitchen. Stairs lead down, and a door south. You see: spoon.
+> drop lamp
+You drop the lamp.
+> go west
+You can't go that way.
+> go south
+You are in a garden. A door leads north. You see: rake.
+You sit down in the garden and eat the pie. You win!

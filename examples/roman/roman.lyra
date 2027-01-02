@@ -1,0 +1,61 @@
+# Roman numerals, both ways, in a program that checks itself.
+
+(define numerals
+  '((1000 "M") (900 "CM") (500 "D") (400 "CD")
+    (100 "C") (90 "XC") (50 "L") (40 "XL")
+    (10 "X") (9 "IX") (5 "V") (4 "IV") (1 "I")))
+
+## The Roman numeral for `n`: take the largest value that fits, again and again.
+(fn to-roman (n)
+  (fn convert (n numerals)
+    (match numerals
+      (() "")
+      (((value letters) *smaller)
+       (if (>= n value)
+           (string letters (convert (- n value) numerals))
+           (convert n smaller)))))
+  (convert n numerals))
+
+## The number a Roman numeral stands for, or `missing` if `text` isn't one.
+## Unusual spellings are fine: "IIII" is 4, as on many clocks.
+(fn from-roman (text)
+  (fn add-up (text numerals total)
+    (match numerals
+      (() (if (= text "") total missing))
+      (((value letters) *smaller)
+       (if (starts-with text letters)
+           (add-up (slice text (count letters) (count text))
+                   numerals
+                   (+ total value))
+           (add-up text smaller total)))))
+  (add-up text numerals 0))
+
+# `check` runs a test and prints it with its result:
+#
+#   (check (= (to-roman 4) "IV"))    prints    ok    (= (to-roman 4) "IV")
+#
+# A function couldn't do this, because it would only be given the test's value,
+# `true`. A macro is given the code of its argument and returns code to run in
+# its place, so it can use that code twice: once quoted, as data to print, and
+# once to run. The check above becomes
+#
+#   (report '(= (to-roman 4) "IV") (= (to-roman 4) "IV"))
+
+(fn report (code passed)
+  (print (if passed "ok    " "FAIL  ") code))
+
+(define-macro check
+  (lambda (test) `(report ',test ,test)))
+
+(check (= (to-roman 4) "IV"))
+(check (= (to-roman 1987) "MCMLXXXVII"))
+(check (= (from-roman "MMXXVI") 2026))
+(check (= (from-roman "pumpkin") missing))
+
+## `true` if every number from 1 to `n` survives the trip there and back.
+(fn round-trips (n)
+  (or (= n 0)
+      (and (= (from-roman (to-roman n)) n)
+           (round-trips (- n 1)))))
+
+(check (round-trips 50))

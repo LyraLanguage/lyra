@@ -286,6 +286,27 @@ if(Python3_Interpreter_FOUND)
     endforeach()
 endif()
 
+# The example programs: each directory in examples/ that holds a .lyra file is
+# a test, which compares what the program prints with its session.txt
+# (examples/README.md).
+file(GLOB EXAMPLE_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/examples/*/*.lyra")
+set(EXAMPLE_DIRS)
+foreach(EXAMPLE_SRC ${EXAMPLE_SOURCES})
+    get_filename_component(EXAMPLE_DIR ${EXAMPLE_SRC} DIRECTORY)
+    list(APPEND EXAMPLE_DIRS ${EXAMPLE_DIR})
+endforeach()
+list(REMOVE_DUPLICATES EXAMPLE_DIRS)
+foreach(EXAMPLE_DIR ${EXAMPLE_DIRS})
+    get_filename_component(EXAMPLE_NAME ${EXAMPLE_DIR} NAME)
+    add_test(NAME example_${EXAMPLE_NAME}
+        COMMAND ${CMAKE_COMMAND} -DLYRA=$<TARGET_FILE:lyra> -DEXAMPLE=${EXAMPLE_DIR}
+                -DWORK=${CMAKE_BINARY_DIR}/examples/${EXAMPLE_NAME}
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/examples/run_session.cmake)
+    if(LYRA_TEST_ENV)
+        set_tests_properties(example_${EXAMPLE_NAME} PROPERTIES ENVIRONMENT "${LYRA_TEST_ENV}")
+    endif()
+endforeach()
+
 # Running out of memory inside utstring, utarray and uthash (#394): a probe
 # that makes each one's allocation fail (see the script). Not a Check binary,
 # since each case ends the process.
