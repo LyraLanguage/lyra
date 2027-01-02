@@ -1,0 +1,2 @@
+(import "mod/answer.lyra" (Yes))
+(print (match (Yes 1) ((Yes x) x)))

@@ -603,6 +603,43 @@
 <stdin>:54:1: panic: < cannot compare (1) and (2): only numbers, strings and values of a type that derives `Order` have an order
     (< (Wrap '(1)) (Wrap '(2)))
     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+<stdin>:57:1: panic: this `match` can miss (None): add a clause for it, or one for `_`
+    (match (None) ((Some x) x))
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+<stdin>:59:3: panic: this `match` can miss (Unit): add a clause for it, or one for `_`
+    (match v
+    ^^^^^^^^
+<stdin>:62:18: panic: this `match` can miss (_ (None)): add a clause for it, or one for `_`
+    (lambda (v) (+ 1 (match v ((list-of (Some x)) x))))
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+<stdin>:63:29: panic: `None` is a constructor, so a pattern can't bind it as a variable: write (None) to match its values
+    (match (None) ((Some x) x) (None 0))
+                                ^^^^
+<stdin>:64:16: panic: `Some` is a constructor, so a pattern can't bind it as a variable: write (Some _) to match its values
+    (match (None) (Some 0) (_ 1))
+                   ^^^^
+<stdin>:65:17: panic: `Some` is a constructor, so a pattern can't bind it as a variable: write (Some _) to match its values
+    (match (None) (*Some 0) (_ 1))
+                    ^^^^
+<stdin>:68:4: panic: the pattern for the constructor `Rect` needs a pattern for each field, as in (Rect width height), but has 1
+    ((Rect w) w))
+     ^^^^^^^^
+<stdin>:69:16: panic: the pattern for the constructor `None` needs a pattern for each field, as in (None), but has 1
+    (match (None) ((None x) x) (_ 1))
+                   ^^^^^^^^
+<stdin>:70:16: panic: the pattern for the constructor `Rect` can't have a rest pattern: it needs one pattern for each field
+    (match (None) ((Rect *all) all) (_ 1))
+                   ^^^^^^^^^^^
+<stdin>:71:1: panic: match pattern binds `a` more than once
+    (match (Circle 1) ((Rect a a) 1) (_ 2))
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+<stdin>:72:35: panic: this `match` can miss (None): add a clause for it, or one for `_`
+    (define-macro unwrap (lambda (m) `(match ,m ((Some x) x))))
+                                      ^^^^^^^^^^^^^^^^^^^^^^^
+  in expansion of `unwrap` at <stdin>:73:1
+<stdin>:74:17: panic: this `match` can miss (None), but `None` means something else here: rename that, or add a clause for `_`
+    (let ((None 1)) (match (Some 1) ((Some x) x)))
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 ==== lyra < values.lyra (exit status 0)
 <stdin>:2:1: panic: + expects numbers, but got "a"
@@ -749,6 +786,11 @@
 <stdin>:49:17: panic: car expects a list, but got 5
     (print "❤️" (car 5))
 
+==== lyra constructor-after-pattern.lyra (exit status 1)
+constructor-after-pattern.lyra:3:12: panic: `Later` becomes a constructor only here, but a pattern above already uses the name (first at constructor-after-pattern.lyra:1:22): move this definition above it
+    (make-type Later)
+               ^^^^^
+
 ==== lyra constructor-defined-twice.lyra (exit status 1)
 constructor-defined-twice.lyra:2:10: panic: `A` is defined twice at the top level (first at constructor-defined-twice.lyra:1:10); only the REPL allows redefinition
     (type U (A))
@@ -836,6 +878,11 @@ panic: main must be a function to be run, but it is 5
 
 ==== lyra main-takes-an-argument.lyra (exit status 1)
 panic: wrong number of arguments: expected 1, but got 0
+
+==== lyra match-not-imported.lyra (exit status 1)
+match-not-imported.lyra:2:8: panic: this `match` can miss (No), but `No` isn't in scope here: import it, or add a clause for `_`
+    (print (match (Yes 1) ((Yes x) x)))
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 ==== lyra nothing-after-quote.lyra (exit status 1)
 nothing-after-quote.lyra:2:9: syntax error: `'` has no expression after it
