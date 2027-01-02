@@ -583,7 +583,11 @@ LYRA_NOINLINE static Value *constructor_in_scope(GC *gc, Closure *closure, Scan 
         Closure *home = closure;
         UT_string view = name_locate(&home, key);
         if (home == closure && name_tag(&view) == NAME_PLAIN) {
-            module_note_pattern_name(gc, closure, name_datum(gc, name));
+            Value *datum = name_datum(gc, name);
+            size_t roots = gc_root_depth(gc);
+            GC_ROOT(gc, datum);
+            module_note_pattern_name(gc, closure, datum);
+            gc_root_restore(gc, roots);
         }
     }
     return NULL;
