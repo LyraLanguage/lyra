@@ -1,6 +1,7 @@
 #include "builtins/prelude.h"
 #include "eval/closure.h"
 #include "builtins/intrinsics.h"
+#include "builtins/intrinsics_args.h"
 #include "builtins/intrinsics_type.h"
 #include "types/boolean.h"
 #include "types/list.h"
@@ -61,6 +62,81 @@ static Value *prelude_eval(GC *gc, Closure *closure, const char *code) {
     if (status != PARSE_OK) lyra_panic_unreadable(NULL);
     gc_root_restore(gc, roots);
     return eval_top_level(gc, closure, form);
+}
+
+// (expect name what v): panic unless `v` is a list, which nil is. The check of
+// the list functions written in Lyra below; no program can name it.
+static Value *intrinsic_expect_list(GC *gc, Closure *closure, Value *args) {
+    (void)closure;
+    Value *v = list_index(args, 2);
+    if (v->type != TYPE_CONS) {
+        // Both strings, from the prelude's own calls
+        panic_expected(gc, utstring_body(list_index(args, 0)->data.as_string),
+                       utstring_body(list_index(args, 1)->data.as_string), v);
+    }
+    return NIL;
+}
+
+// `foldl`, `reverse`, `foldr`, `map` and `filter`. The list comes first in all
+// but `reverse`, which has nothing else (#478). Each checks it before using it,
+// so that a call with the function first complains by the name the user wrote,
+// not as `car` or `cdr` further in. They are defined in a frame of their own,
+// under `closure`, which keeps `expect-list` and `walk` out of every program's
+// sight, and then bound in `closure` like any other.
+static void define_list_functions(GC *gc, Closure *closure) {
+    size_t roots = gc_root_depth(gc);
+    Closure *own = make_closure(gc, closure);
+    GC_ROOT(gc, own);
+    define_intrinsic_function(gc, own, "expect-list", &intrinsic_expect_list);
+
+    // foldl checks once and then loops in `walk`, so an element costs nothing
+    // for the check
+    prelude_eval(gc, own,
+        "(fn walk (lst f acc) "
+        "  (if (is-nil lst) "
+        "    acc "
+        "    (walk (cdr lst) f (f acc (car lst)))))"
+    );
+
+    prelude_eval(gc, own,
+        "(fn foldl (lst f acc) "
+        "  (expect-list \"foldl\" \"a list as its first argument\" lst) "
+        "  (walk lst f acc))"
+    );
+
+    prelude_eval(gc, own,
+        "(fn reverse (lst)"
+        "  (expect-list \"reverse\" \"a list\" lst)"
+        "  (foldl lst (lambda (acc item) (cons item acc)) nil))"
+    );
+
+    // foldr is foldl over the reversed list, so it runs in constant stack
+    // (#278); f still applies to the last element first, as (f elem acc).
+    prelude_eval(gc, own,
+        "(fn foldr (lst f acc) "
+        "  (expect-list \"foldr\" \"a list as its first argument\" lst)"
+        "  (foldl (reverse lst) (lambda (a item) (f item a)) acc))"
+    );
+
+    prelude_eval(gc, own,
+        "(fn map (lst f) "
+        "  (expect-list \"map\" \"a list as its first argument\" lst)"
+        "  (reverse (foldl lst (lambda (acc item) (cons (f item) acc)) nil)))"
+    );
+
+    prelude_eval(gc, own,
+        "(fn filter (lst f)"
+        "  (expect-list \"filter\" \"a list as its first argument\" lst)"
+        "  (reverse (foldl lst (lambda (acc item) (if (f item) (cons item acc) acc)) nil)))"
+    );
+
+    const char *names[] = {"foldl", "reverse", "foldr", "map", "filter"};
+    for (size_t i = 0; i < sizeof names / sizeof names[0]; i++) {
+        UT_string *key = gc_alloc_string(gc);
+        utstring_printf(key, "%s", names[i]);
+        define_intrinsic_value(gc, closure, (char *)names[i], get_own_var(own, key));
+    }
+    gc_root_restore(gc, roots);
 }
 
 void prelude(GC *gc, Closure *closure) {
@@ -210,53 +286,7 @@ void prelude(GC *gc, Closure *closure) {
         "  `(define ,name ((lambda () (define ,name (lambda ,params ,@body)) ,name)))))"
     );
 
-    // The list comes first in foldl, foldr, map and filter (#478). Each
-    // checks it itself, so that a call with the function first complains by
-    // the name the user wrote, not as `car` or `cdr` further in. (`is-list`
-    // is true for nil.) foldl checks once and then loops in `walk`, which is
-    // private to it, so an element costs nothing for the check.
-    prelude_eval(gc, closure,
-        "(define foldl ((lambda () "
-        "  (define walk (lambda (lst f acc) "
-        "    (if (is-nil lst) "
-        "      acc "
-        "      (walk (cdr lst) f (f acc (car lst)))))) "
-        "  (define foldl (lambda (lst f acc) "
-        "    (if (is-list lst) "
-        "      (walk lst f acc) "
-        "      (panic (string \"foldl expects a list as its first argument, but got \" (repr lst)))))) "
-        "  foldl)))"
-    );
-
-    prelude_eval(gc, closure,
-        "(fn reverse (lst)"
-        "  (if (is-list lst)"
-        "    (foldl lst (lambda (acc item) (cons item acc)) nil)"
-        "    (panic (string \"reverse expects a list, but got \" (repr lst)))))"
-    );
-
-    // foldr is foldl over the reversed list, so it runs in constant stack
-    // (#278); f still applies to the last element first, as (f elem acc).
-    prelude_eval(gc, closure,
-        "(fn foldr (lst f acc) "
-        "  (if (is-list lst)"
-        "    (foldl (reverse lst) (lambda (a item) (f item a)) acc)"
-        "    (panic (string \"foldr expects a list as its first argument, but got \" (repr lst)))))"
-    );
-
-    prelude_eval(gc, closure,
-        "(fn map (lst f) "
-        "  (if (is-list lst)"
-        "    (reverse (foldl lst (lambda (acc item) (cons (f item) acc)) nil))"
-        "    (panic (string \"map expects a list as its first argument, but got \" (repr lst)))))"
-    );
-
-    prelude_eval(gc, closure,
-        "(fn filter (lst f)"
-        "  (if (is-list lst)"
-        "    (reverse (foldl lst (lambda (acc item) (if (f item) (cons item acc) acc)) nil))"
-        "    (panic (string \"filter expects a list as its first argument, but got \" (repr lst)))))"
-    );
+    define_list_functions(gc, closure);
 
     // Last: copy the builtin docs (doc_builtins.c) onto everything above.
     doc_attach_builtins(gc, closure);

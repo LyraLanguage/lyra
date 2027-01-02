@@ -70,14 +70,14 @@ _
 (define same-as-two two)
 (same-as-two 1)
 (let ((f (lambda (x) x))) (f))
-(map two '(1))
+(map '(1) two)
 (let (((a b) '(1))) a)
 (let (((a *b) '())) a)
 # A long value is cut
 (car "0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789")
 # A function without a name of its own, called by a built-in one's parameter
-(map (lambda (x y) x) '(1))
-(foldl (lambda (x) x) 0 '(1))
+(map '(1) (lambda (x y) x))
+(foldl '(1) (lambda (x) x) 0)
 (apply (lambda (x) x) '())
 (let ((local-name (lambda (x) x))) (local-name))
 # Bound to a name later, which isn't its own

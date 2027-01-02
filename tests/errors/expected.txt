@@ -367,7 +367,7 @@
     (let ((f (lambda (x) x))) (f))
                               ^^^
 <stdin>:73:1: panic: two expects exactly 2 arguments, but got 1
-    (map two '(1))
+    (map '(1) two)
     ^^^^^^^^^^^^^^
 <stdin>:74:1: panic: the pattern `(a b)` expects a list of 2 elements, but got (1)
     (let (((a b) '(1))) a)
@@ -379,10 +379,10 @@
     (car "0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 0123456789 ...
     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 <stdin>:79:1: panic: a function expects exactly 2 arguments, but got 1
-    (map (lambda (x y) x) '(1))
+    (map '(1) (lambda (x y) x))
     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
 <stdin>:80:1: panic: a function expects exactly 1 argument, but got 2
-    (foldl (lambda (x) x) 0 '(1))
+    (foldl '(1) (lambda (x) x) 0)
     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 <stdin>:81:1: panic: a function expects exactly 1 argument, but got 0
     (apply (lambda (x) x) '())

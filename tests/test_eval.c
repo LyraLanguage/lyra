@@ -1149,7 +1149,16 @@ START_TEST(test_list_first_old_order_panics)
     ck_assert_panics(&gc, closure, "(foldl (dict) car 0)", NOT_A_LIST("foldl", "(dict)"));
     ck_assert_panics(&gc, closure, "(foldr 5 cons nil)", NOT_A_LIST("foldr", "5"));
     ck_assert_panics(&gc, closure, "(reverse 5)", "reverse expects a list, but got 5");
+    // A long value is cut, as in the C functions' messages
+    ck_assert_panics(&gc, closure, "(map \"0123456789012345678901234567890123456789012345678901234567890123456789"
+                     "012345678901234567890123456789\" car)",
+                     NOT_A_LIST("map", "\"0123456789012345678901234567890123456789012345678901234567890123456789"
+                                "012345..."));
 #undef NOT_A_LIST
+
+    // The helpers behind these functions aren't names a program has
+    ck_assert_panics(&gc, closure, "walk", "undefined variable: `walk`");
+    ck_assert_panics(&gc, closure, "expect-list", "undefined variable: `expect-list`");
 
     // An empty list is a list: nothing is called, whatever stands for `f`
     assert_eval_repr(&gc, closure, "(list (map nil car) (filter nil car) (reverse nil))", "(() () ())");
