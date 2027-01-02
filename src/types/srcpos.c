@@ -8,7 +8,7 @@
 #include <uthash.h>
 
 // Process-wide tables: positions are plain numbers in values, so every
-// interpreter (GC) in the process shares one set of ids. Neither table holds
+// interpreter (GC) in the process shares one set of ids. No table holds
 // GC pointers. Their memory lives until the process exits.
 
 SrcLoc srcpos_current = {0, 0, 0};
@@ -27,11 +27,13 @@ static void *checked_alloc(void *p) {
 typedef struct Name {
     char *text;        // the hash key
     uint32_t id;       // index into `names`, from 1
+    uint16_t bare_source;    // the source of this name without a text, 0 if none yet
+    uint16_t newest_source;  // the last one added with a text, 0 if none
     UT_hash_handle hh;
 } Name;
 
 static Name *names_by_text = NULL;
-static const char **names = NULL;  // names[id]; names[0] unused
+static Name **names = NULL;  // names[id]; names[0] unused
 static size_t names_count = 1;
 static size_t names_capacity = 0;
 
@@ -41,7 +43,7 @@ static uint32_t intern_name(const char *text) {
     if (found) return found->id;
     if (names_count >= names_capacity) {
         size_t capacity = names_capacity ? names_capacity * 2 : 64;
-        names = checked_alloc(realloc((void *)names, capacity * sizeof *names));
+        names = checked_alloc(realloc(names, capacity * sizeof *names));
         names_capacity = capacity;
     }
     Name *name = checked_alloc(malloc(sizeof *name));
@@ -49,24 +51,86 @@ static uint32_t intern_name(const char *text) {
     name->text = checked_alloc(malloc(length + 1));
     memcpy(name->text, text, length + 1);
     name->id = (uint32_t)names_count;
-    names[names_count++] = name->text;
+    name->bare_source = name->newest_source = 0;
+    names[names_count++] = name;
     HASH_ADD_KEYPTR(hh, names_by_text, name->text, length, name);
     return name->id;
 }
 
 static const char *name_text(uint32_t id) {
-    return id != 0 && id < names_count ? names[id] : NULL;
+    return id != 0 && id < names_count ? names[id]->text : NULL;
 }
 
-// Source ids share the name table but must fit GCObject.source (16 bits).
+// ---- Sources ---------------------------------------------------------------
+
+typedef struct Source {
+    uint32_t name;      // intern_name
+    char *text;         // a copy, NULL if the text isn't known
+    size_t length;
+    size_t first_line;  // the number of the text's first line
+} Source;
+
+static Source *sources = NULL;  // sources[id]; sources[0] unused
+static size_t sources_count = 1;
+static size_t sources_capacity = 0;
+
+static Source *source_record(uint16_t id) {
+    return id != 0 && id < sources_count ? &sources[id] : NULL;
+}
+
+// Ids only a source without a text can get, so that a program that has read
+// very many texts can still name the files it imports after that.
+#define SOURCES_KEPT_FOR_NAMES 1024
+
+// Returns 0 if the table is full: ids must fit GCObject.source (16 bits).
+static uint16_t new_source(Source source) {
+    if (sources_count > UINT16_MAX - (source.text != NULL ? SOURCES_KEPT_FOR_NAMES : 0)) return 0;
+    if (sources_count >= sources_capacity) {
+        size_t capacity = sources_capacity ? sources_capacity * 2 : 64;
+        sources = checked_alloc(realloc(sources, capacity * sizeof *sources));
+        sources_capacity = capacity;
+    }
+    sources[sources_count] = source;
+    return (uint16_t)sources_count++;
+}
+
 uint16_t srcpos_source_id(const char *name) {
-    uint32_t id = intern_name(name);
-    return id <= UINT16_MAX ? (uint16_t)id : 0;
+    uint32_t name_id = intern_name(name);  // before reading `names`, which it may move
+    Name *n = names[name_id];
+    if (n->bare_source == 0) n->bare_source = new_source((Source){n->id, NULL, 0, 1});
+    return n->bare_source;
+}
+
+uint16_t srcpos_add_source(const char *name, const char *text, size_t length, size_t first_line) {
+    uint32_t name_id = intern_name(name);  // before reading `names`, which it may move
+    Name *n = names[name_id];
+    const Source *newest = source_record(n->newest_source);
+    if (newest != NULL && newest->length == length && newest->first_line == first_line &&
+        memcmp(newest->text, text, length) == 0) {
+        return n->newest_source;
+    }
+    char *copy = checked_alloc(malloc(length > 0 ? length : 1));
+    memcpy(copy, text, length);
+    uint16_t id = new_source((Source){n->id, copy, length, first_line});
+    if (id == 0) {
+        free(copy);
+        return srcpos_source_id(name);
+    }
+    n->newest_source = id;
+    return id;
 }
 
 const char *srcpos_source_name(uint16_t id) {
-    const char *name = name_text(id);
-    return name != NULL ? name : "<string>";
+    const Source *source = source_record(id);
+    return source != NULL ? name_text(source->name) : "<string>";
+}
+
+const char *srcpos_source_text(uint16_t id, size_t *length, size_t *first_line) {
+    const Source *source = source_record(id);
+    if (source == NULL || source->text == NULL) return NULL;
+    *length = source->length;
+    *first_line = source->first_line;
+    return source->text;
 }
 
 // ---- Values ------------------------------------------------------------------

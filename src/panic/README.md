@@ -37,14 +37,18 @@ Lyra's error model is **panic** for programmer errors and, later, ok/err **resul
 - **Every error is one `Diagnostic`** ([diagnostic.h](diagnostic.h), #106), filled in by a panic or by the parser, and `diagnostic_report` is the only code that prints one, always to stderr:
   ```
   shapes.lyra:41:3: panic: / expects numbers, but got "two"
+      (/ x "two")
+      ^^^^^^^^^^^
     in expansion of `area` at shapes.lyra:50:1
     hint: ...
   ```
   The first line is `file:line:column: category: message`, the GNU form that editors and terminals can jump to. The category is `panic`, `syntax error`, or `parse error` for valid syntax past a limit of the parser. Without a known position the line starts at the category.
 - **One error, one diagnostic.** Code that loads text and finds a syntax error panics with the parser's diagnostic, at its own position, and adds a note saying what was loading it (`imported at app.lyra:1:1`), rather than a second message.
 - **Text that isn't in a file has a name in angle brackets:** `<repl>`, `<stdin>` (piped into the REPL, lines counted through), `<command>` (`lyra -c`) and `<string>` (a string the program read or evaluated).
-- **Everything is in fixed buffers,** since a panic can't allocate. Don't put a `Diagnostic` (about 5 KiB) in a frame that recurses with the program.
-- **tests/errors/expected.txt holds the exact text of the errors,** all but the ones no fixed input gives in every build: running out of stack (`stack overflow`, `nesting too deep`), whose position depends on the stack's size and which tests/cli_process_test.cmake covers, a failing read or `malloc`, and the `internal error`s. Give a new one a line in the `.lyra` file next to it that it belongs to, and update the expected text (tests/errors/errors_test.cmake says how).
+- **The source line comes from the text that was read, or is left out** ([excerpt.c](excerpt.c)). The parser shows it from the text it is reading. A panic takes it from the copy kept with the source (`srcpos_add_source`, [types/srcpos.h](../types/srcpos.h)), never from the file, which may have changed; a string the program evaluated has no copy, so a panic in one shows none. A position says only where a form starts, so `reader_form_span` finds its end by reading the form again; a form over several lines is underlined on its first.
+- **The underline counts what a terminal shows,** not bytes: a tab is shown as one space, wide characters count two (types/char_width.h), and what would move the cursor or reorder the line is shown as U+FFFD. A long line is cut around the spot. Terminals disagree on how wide some sequences are, such as an emoji with a skin tone, so with one of those before the end of the spot the line is shown without an underline.
+- **Everything is in fixed buffers,** since a panic can't allocate. Don't put a `Diagnostic` (over 5 KiB) in a frame that recurses with the program.
+- **tests/errors/expected.txt holds the exact text of the errors,** all but the ones no fixed input gives in every build: running out of stack (`stack overflow`, `nesting too deep`), whose position depends on the stack's size and which tests/cli_process_test.cmake covers, a failing read or `malloc`, and the `internal error`s. Also missing is a `match` too big to check, which takes a very long input (tests/test_match_types.c). Give a new one a line in the `.lyra` file next to it that it belongs to, and update the expected text (tests/errors/errors_test.cmake says how).
 
 ## The stack guard
 - **Any C function that can recurse to a depth the Lyra program controls calls `stack_guard_check()` on entry.** Today: `run` (once per C frame, so tail calls never reach it again), the quasiquote walker `qq_template`, the macro expander's walkers in eval/body.c, `repr`, `values_equal` and the two walkers in `types/value_hash.c`. Add the check to any **new** recursion over Lyra data. Recursion bounded by the source text or a fixed structure (parameter patterns, `match` patterns, CHAMP trie walks, the scope chain) doesn't need it.

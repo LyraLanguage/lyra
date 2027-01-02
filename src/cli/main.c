@@ -82,7 +82,7 @@ typedef struct EntrySource {
 static void entry_source_init(ParseSource *src, EntrySource from, const char *text, size_t length) {
     parse_source_init(src, text, length);
     src->source_id = from.id;
-    src->line = from.line;
+    src->line = src->first_line = from.line;
 }
 
 // Classify the entry without evaluating it. What is wrong with an invalid or
@@ -127,6 +127,8 @@ static Value *parse_all(GC *gc, ParseSource *src) {
 // literal imports go first (module_hoist_imports: each entry is a unit). A
 // panic abandons the rest of the entry, as it would in a file.
 static void eval_entry(GC *gc, Closure *global, EntrySource from, const char *text, size_t length) {
+    // Its own source, so that a function defined here still shows its line later
+    from.id = srcpos_add_source(srcpos_source_name(from.id), text, length, from.line);
     ParseSource src;
     entry_source_init(&src, from, text, length);
     Value *forms = parse_all(gc, &src);
@@ -231,7 +233,7 @@ static void eval_source(GC *gc, Closure *global, const char *source, size_t leng
                         const char *context, char *owned) {
     ParseSource src;
     parse_source_init(&src, source, length);
-    src.source_id = srcpos_source_id(context ? context : "<command>");
+    src.source_id = srcpos_add_source(context ? context : "<command>", source, length, 1);
     // The whole source is parsed first: a syntax error anywhere stops it
     // before any of it runs (#122 Q26), and its literal imports are resolved
     // before anything else (module_hoist_imports, Q25).

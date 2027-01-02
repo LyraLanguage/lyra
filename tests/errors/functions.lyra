@@ -55,3 +55,14 @@ _
 (%eval-string "(+ 1")
 (%eval-string "(+ 1 2)\n(car 5)")
 (%source-position)
+# A function defined by an earlier entry shows that entry's line
+(define tail-of (lambda (x) (cdr x)))
+(list
+  1 2)
+(tail-of 5)
+# A form over several lines
+(car (+ 1 2)  # not a list
+     )
+(print "	"	(car 5))
+(print "é日本語" (car "é日本語"))
+(list 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 (car 5) 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40)

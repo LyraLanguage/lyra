@@ -1,0 +1,2 @@
+(export Yes No)
+(type Answer (Yes x) (No))

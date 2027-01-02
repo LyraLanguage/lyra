@@ -449,6 +449,21 @@ static void note_symbol_position(Value *symbol) {
     if (symbol->pos != 0) srcpos_current = srcpos_of(symbol);
 }
 
+// Whether the head `name` of the call being evaluated was written in that call,
+// or in the use of a macro that built it. The rest are quoted symbols a macro put
+// there, and reporting one at its place in the macro would hide the use.
+static bool is_written_in_call(Value *name) {
+    SrcLoc at = srcpos_of(name);
+    SrcLoc form = srcpos_current;
+    if (at.expansion == form.expansion && at.source == form.source) return true;
+    SrcExpansion expansion;
+    while (srcpos_expansion(form.expansion, &expansion)) {
+        form = expansion.call_site;
+        if (is_inside_form(at, form)) return true;
+    }
+    return false;
+}
+
 // `_` is a throwaway: it binds nothing, so evaluating it (as a value or as a
 // call head) is always a mistake, even if a global `_` happens to exist. A
 // runtime check because a definition-time scan can't tell a read from `_`
@@ -561,6 +576,7 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
                                    "argument, or a rest parameter or pattern",
                                    utstring_body(repr(gc, operand)));
                     }
+                    if (is_written_in_call(head)) note_symbol_position(head);
                     lyra_panic("undefined variable used as function/macro: `%s`%s", utstring_body(head->data.as_symbol),
                                module_type_note(gc, closure, head));
                 }

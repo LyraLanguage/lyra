@@ -1,6 +1,7 @@
 #include "panic/panic.h"
 #include "gc/gc.h"
 #include "panic/exec_context.h"
+#include "reader/parser.h"
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -82,6 +83,36 @@ LYRA_NORETURN static void panic_raise(int status) {
     longjmp(handler->env, 1);
 }
 
+// Find the end of the form at `line`/`column` of a source's text (NULL: unknown).
+static bool find_form(const char *text, size_t length, size_t first_line, size_t line, size_t column, FormSpan *span) {
+    size_t start;
+    return text != NULL && column < SRCPOS_MAX_COLUMN  // a column this far right isn't exact
+           && source_find(text, length, first_line, line, column, &start)
+           && reader_form_span(text, length, start, line, column, span);
+}
+
+bool is_inside_form(SrcLoc at, SrcLoc form) {
+    if (at.source != form.source || at.expansion != form.expansion || at.pos < form.pos) return false;
+    size_t length, first_line;
+    const char *text = srcpos_source_text(form.source, &length, &first_line);
+    FormSpan span;
+    if (!find_form(text, length, first_line, srcpos_line(form.pos), srcpos_column(form.pos), &span)) return false;
+    size_t line = srcpos_line(at.pos);
+    return line < span.end_line || (line == span.end_line && srcpos_column(at.pos) < span.end_column);
+}
+
+// Show the form `d` is at, if its text is known (types/srcpos.h). A position
+// says only where the form starts, so its end is read from the text again.
+static void show_form(Diagnostic *d) {
+    size_t length, first_line;
+    const char *text = srcpos_source_text(d->source, &length, &first_line);
+    FormSpan span;
+    if (!find_form(text, length, first_line, d->line, d->column, &span)) return;
+    d->end_line = span.end_line;
+    d->end_column = span.end_column;
+    diagnostic_set_excerpt(d, text, length, first_line, span.first_line_size);
+}
+
 // The message is set: add where it happened, while the evaluator's state
 // still says (#66), and unwind.
 LYRA_NORETURN static void panic_here(int status) {
@@ -91,6 +122,7 @@ LYRA_NORETURN static void panic_here(int status) {
         d->source = srcpos_current.source;
         d->line = srcpos_line(srcpos_current.pos);
         d->column = srcpos_column(srcpos_current.pos);
+        show_form(d);
     }
     note_expansions(d);
     panic_raise(status);
