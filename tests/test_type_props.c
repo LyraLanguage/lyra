@@ -13,7 +13,9 @@
 //  5. `<`, `<=`, `>` and `>=` agree with it, on a type that derives Order.
 //
 // The values mix constructors of two types with lists, dicts, sets and atoms at any
-// depth. Seeded; a failure prints the seed, the round and the code.
+// depth. Seeded; a failure prints the seed, the round and the code. The hash key is
+// random per process, so a failure that depends on it may not repeat: set
+// LYRA_HASH_SEED, and try several values.
 //
 // Printing of values without types is in test_repr_props.c, and which `match`es are
 // complete is checked at random in test_match_types.c.
@@ -274,7 +276,10 @@ static void check_code(GC *gc, Closure *global, const char *code, const char *ex
         snprintf(got, sizeof got, "%s", panic_message());
     }
     gc_root_restore(gc, roots);
-    ck_assert_msg(!panicked && strcmp(got, expected) == 0, "seed %llu, round %d: expected %s, got %s%s from\n%s",
+    bool ok = !panicked && strcmp(got, expected) == 0;
+    // Check cuts its message at 512 characters on Windows, so print all of the code first.
+    if (!ok) fprintf(stderr, "%s\n", code);
+    ck_assert_msg(ok, "seed %llu, round %d: expected %s, got %s%s from\n%s",
                   (unsigned long long)seed, round, expected, panicked ? "the panic " : "", got, code);
 }
 
