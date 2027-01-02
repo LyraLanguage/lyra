@@ -3,7 +3,7 @@
     (car 5)
     ^^^^^^^
 
-==== lyra < forms.lyra (exit status 0)
+==== lyra_keeps_going < forms.lyra (exit status 0)
 <stdin>:2:1: panic: lambda expects a parameter list, but got 0 arguments
     (lambda)
     ^^^^^^^^
@@ -185,7 +185,7 @@
               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   hint: a macro that calls itself must stop by testing its arguments, because it expands before the code runs
 
-==== lyra < functions.lyra (exit status 0)
+==== lyra_keeps_going < functions.lyra (exit status 0)
 <stdin>:2:1: panic: undefined variable: `undefined-name`
     undefined-name
     ^^^^^^^^^^^^^^
@@ -410,7 +410,7 @@
                                                     ^^^^
   in expansion of `define-gensym` at <stdin>:91:1
 
-==== lyra < modules.lyra (exit status 0)
+==== lyra_keeps_going < modules.lyra (exit status 0)
 <stdin>:2:1: panic: import expects a module and a list of names, but got 1 argument
     (import "m.lyra")
     ^^^^^^^^^^^^^^^^^
@@ -456,7 +456,7 @@
   in expansion of `import-unique` at <stdin>:15:1
   hint: use an ordinary symbol or a path string
 
-==== lyra < syntax.lyra (exit status 0)
+==== lyra_keeps_going < syntax.lyra (exit status 0)
 <stdin>:2:1: syntax error: unmatched `)`: there is no open `(` for it to close
     )
     ^
@@ -531,7 +531,7 @@
              ^
   hint: the escapes are `\n`, `\t`, `\r`, `\\`, `\"` and `\0`
 
-==== lyra < types.lyra (exit status 0)
+==== lyra_keeps_going < types.lyra (exit status 0)
 <stdin>:2:1: panic: type expects a name and one or more constructors, but got 0 arguments
     (type)
     ^^^^^^
@@ -747,7 +747,7 @@
     (type P (A) (deriving Eq true))
                 ^^^^^^^^^^^^^^^^^^
 
-==== lyra < values.lyra (exit status 0)
+==== lyra_keeps_going < values.lyra (exit status 0)
 <stdin>:2:1: panic: + expects numbers, but got "a"
     (+ 1 "a")
     ^^^^^^^^^

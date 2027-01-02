@@ -143,20 +143,27 @@ else()
 endif()
 
 add_executable(lyra src/cli/main.c)
-target_link_libraries(lyra PRIVATE lyra_core replxx::replxx)
-# replxx is a C++ library and vcpkg builds it static, but its exported target
-# doesn't declare a dependency on the C++ standard library. Linking with the
-# C++ driver pulls that in (libstdc++/libc++ on Linux/macOS; a no-op on MSVC).
-set_target_properties(lyra PROPERTIES LINKER_LANGUAGE CXX)
-if(MSVC)
-    # MSVC executables default to a 1 MiB main-thread stack, Linux to 8 MiB.
-    # Match Linux so ordinary non-tail recursion (foldr over 10k elements, ...)
-    # works on both. Only the CLI gets it: the unit tests size their deep inputs
-    # from the real stack (depth_to_exhaust_stack), so an 8x stack would make
-    # them ~8x slower for no extra coverage. The stack guard reads the real size
-    # at run time (src/platform/platform_stack.c); cli_process_test covers it on this exe.
-    target_link_options(lyra PRIVATE /STACK:8388608)
-endif()
+# The same program, except that piped input goes on after an error, as the
+# prompt does, which can't be tested on Windows otherwise. For tests that need
+# several errors in one session.
+add_executable(lyra_keeps_going src/cli/main.c)
+target_compile_definitions(lyra_keeps_going PRIVATE LYRA_REPL_KEEPS_GOING)
+foreach(PROGRAM lyra lyra_keeps_going)
+    target_link_libraries(${PROGRAM} PRIVATE lyra_core replxx::replxx)
+    # replxx is a C++ library and vcpkg builds it static, but its exported target
+    # doesn't declare a dependency on the C++ standard library. Linking with the
+    # C++ driver pulls that in (libstdc++/libc++ on Linux/macOS; a no-op on MSVC).
+    set_target_properties(${PROGRAM} PROPERTIES LINKER_LANGUAGE CXX)
+    if(MSVC)
+        # MSVC executables default to a 1 MiB main-thread stack, Linux to 8 MiB.
+        # Match Linux so ordinary non-tail recursion (foldr over 10k elements, ...)
+        # works on both. Only the CLI gets it: the unit tests size their deep inputs
+        # from the real stack (depth_to_exhaust_stack), so an 8x stack would make
+        # them ~8x slower for no extra coverage. The stack guard reads the real size
+        # at run time (src/platform/platform_stack.c); cli_process_test covers it on this exe.
+        target_link_options(${PROGRAM} PRIVATE /STACK:8388608)
+    endif()
+endforeach()
 
 if(WIN32)
     # BCryptGenRandom, for the per-process hash key (src/platform/platform_random.c)
@@ -259,6 +266,7 @@ endif()
 # Process-level CLI tests: run the real lyra executable (see the script).
 add_test(NAME cli_process_test
     COMMAND ${CMAKE_COMMAND} -DLYRA=$<TARGET_FILE:lyra> -DWORK=${CMAKE_BINARY_DIR}/cli_process_test
+            -DLYRA_KEEPS_GOING=$<TARGET_FILE:lyra_keeps_going>
             -DGC_STRESS=${LYRA_GC_STRESS}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/cli_process_test.cmake)
 if(LYRA_TEST_ENV)
@@ -268,22 +276,27 @@ endif()
 # The exact text of every error (see the script).
 add_test(NAME errors_test
     COMMAND ${CMAKE_COMMAND} -DLYRA=$<TARGET_FILE:lyra> -DWORK=${CMAKE_BINARY_DIR}/errors_test
+            -DLYRA_KEEPS_GOING=$<TARGET_FILE:lyra_keeps_going>
             -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/errors/errors_test.cmake)
 if(LYRA_TEST_ENV)
     set_tests_properties(errors_test PROPERTIES ENVIRONMENT "${LYRA_TEST_ENV}")
 endif()
 
-# The REPL at a real prompt, through a pseudo-terminal, which Python has on
-# Unix only.
-if(UNIX)
-    find_package(Python3 COMPONENTS Interpreter)
-    if(Python3_Interpreter_FOUND)
-        add_test(NAME repl_prompt_test
-            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/repl_prompt_test.py $<TARGET_FILE:lyra>)
-        if(LYRA_TEST_ENV)
-            set_tests_properties(repl_prompt_test PROPERTIES ENVIRONMENT "${LYRA_TEST_ENV}")
-        endif()
+# The REPL as another program sees it: through a live pipe, and at a real prompt
+# through a pseudo-terminal, which Python has on Unix only.
+find_package(Python3 COMPONENTS Interpreter)
+if(Python3_Interpreter_FOUND)
+    set(REPL_TESTS piped_input_test)
+    if(UNIX)
+        list(APPEND REPL_TESTS repl_prompt_test)
     endif()
+    foreach(TEST_NAME ${REPL_TESTS})
+        add_test(NAME ${TEST_NAME}
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/${TEST_NAME}.py $<TARGET_FILE:lyra>)
+        if(LYRA_TEST_ENV)
+            set_tests_properties(${TEST_NAME} PROPERTIES ENVIRONMENT "${LYRA_TEST_ENV}")
+        endif()
+    endforeach()
 endif()
 
 # The example programs: each directory in examples/ that holds a .lyra file is
