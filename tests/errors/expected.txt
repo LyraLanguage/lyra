@@ -153,9 +153,10 @@
 <stdin>:50:1: panic: %spread expects exactly 1 argument, but got 0
     (%spread)
     ^^^^^^^^^
-<stdin>:52:1: panic: `forever` expands to a form it was itself expanded from, so its expansion would never end
+<stdin>:52:1: panic: `forever` is still expanding after 1024 levels
     (forever)
     ^^^^^^^^^
+  hint: a macro that calls itself must stop by testing its arguments, because it expands before the code runs
 <stdin>:54:1: panic: undefined variable: `undefined-function`
     (built-by-hand)
     ^^^^^^^^^^^^^^^
@@ -179,34 +180,38 @@
     (define (関数関数関数関数関数関数関数関数関数関数関数関数関数関数関数関数関数 a) a)
     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   hint: to define a function, write `(fn 関数関数関数関数関数関数関数関数関数関数関数関数関... (...) ...)`
-<stdin>:63:14: panic: a name can't have a dot in it where it is defined
+<stdin>:63:11: panic: `while` is still expanding after 1024 levels
+    (fn f (x) (while (< x 3) (map (fn g (y) y) nil)))
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  hint: a macro that calls itself must stop by testing its arguments, because it expands before the code runs
+<stdin>:65:14: panic: a name can't have a dot in it where it is defined
     (define point.x 1)
                  ^^
   hint: a dot reads a field of a value, as in `point.x`
-<stdin>:64:16: panic: a name can't have a dot in it where it is defined
+<stdin>:66:16: panic: a name can't have a dot in it where it is defined
     (lambda (*point.x) 1)
                    ^^
   hint: a dot reads a field of a value, as in `point.x`
-<stdin>:65:12: panic: let expects each binding to be `(name value)`, but got (. point x)
+<stdin>:67:12: panic: let expects each binding to be `(name value)`, but got (. point x)
     (let (point.x) 1)
                ^^
-<stdin>:66:15: panic: match expects each clause to be `(pattern body ...)`, but got (. point x)
+<stdin>:68:15: panic: match expects each clause to be `(pattern body ...)`, but got (. point x)
     (match 1 point.x)
                   ^^
-<stdin>:67:1: panic: dict expects `(key value)` pairs, but got (. x)
+<stdin>:69:1: panic: dict expects `(key value)` pairs, but got (. x)
     (dict .x)
     ^^^^^^^^^
-<stdin>:68:10: panic: `.` expects the name of a field, a symbol, but got "x"
+<stdin>:70:10: panic: `.` expects the name of a field, a symbol, but got "x"
     (. point "x")
              ^^^
-<stdin>:69:9: panic: `.` has no value of its own
+<stdin>:71:9: panic: `.` has no value of its own
     (list 1 . 2)
             ^
   hint: a field read has no spaces around its dot, as in `point.x`
-<stdin>:70:49: panic: `.x` expects a value of a type defined with `type`, but got p
+<stdin>:72:49: panic: `.x` expects a value of a type defined with `type`, but got p
     (define-macro x-of (lambda (point) `(+ 1 ,point.x)))
                                                     ^
-  while expanding `x-of` at <stdin>:71:1
+  while expanding `x-of` at <stdin>:73:1
   hint: to read the field when the code runs, write `(. ,form x)` in the template
 
 ==== lyra_keeps_going < functions.lyra (exit status 0)

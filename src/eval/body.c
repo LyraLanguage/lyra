@@ -49,14 +49,37 @@ typedef struct Scan {
     bool is_file;     // the outermost scope of a top-level form (file_scan)...
     Value *mentions;  // ...with the prelude's names its file has used, or NULL: not looked up, or not a file
     Value *noted;     // ...and the ones the file knows of already
+    ExpansionDepth depth;  // how many expansions the code now being expanded in this scope came out of
+    size_t forms;     // how many body-level forms scan_form, then walk_body_forms, has been through
+    UT_string *deep;  // the BodyForms, for the ones that are expansions, or NULL
+    size_t deep_read; // how many bytes of `deep` walk_body_forms has read
 } Scan;
+
+// A body-level form that came out of more expansions than the body around it:
+// scan_form expands them all at the head before walk_body_forms expands the
+// rest of each, which counts on from there.
+typedef struct BodyForm {
+    size_t index;  // its place among the body's forms, those in a `begin` counted one by one
+    ExpansionDepth depth;
+} BodyForm;
+
+// A scope inside `outer` (or on its own, if NULL) that binds nothing yet,
+// `bound_as` being what its parameters are called. Every Scan starts here, so
+// a new field needs setting only where it isn't zero.
+static Scan new_scan(Scan *outer, bool expand, const char *bound_as) {
+    Scan scan = {.outer = outer, .expand = expand, .bound_as = bound_as,
+                 .params = NIL, .bindings = NIL, .locals = NIL, .expanded = NIL};
+    if (outer != NULL) scan.depth = outer->depth;
+    return scan;
+}
 
 // The outermost scope of a top-level form. It binds nothing, but collects the
 // prelude's names the form uses, which a macro call further down the file
 // then can't define (#400). The user roots `mentions` and `expanded`, and
 // calls keep_mentions when the form has been expanded.
 static Scan file_scan(void) {
-    Scan scan = {NULL, true, NIL, NULL, NIL, "", NIL, 0, NIL, true, NULL, NULL};
+    Scan scan = new_scan(NULL, true, "");
+    scan.is_file = true;
     return scan;
 }
 
@@ -143,70 +166,12 @@ static bool is_macro_own_name(Callable *macro, Value *symbol) {
     return name != NULL && key_eq(name, symbol->data.as_symbol);
 }
 
-// A call's expansion may be a macro call again, and so on: a chain of
-// expansions, which never ends if a form comes back, e.g. when two macros
-// each return a quoted call of the other (#342). That assumes a transformer
-// depends only on its arguments: one that keeps state, and so would return
-// something else the next time, is reported as a cycle all the same.
-//
-// A chain can be long without a cycle (a macro that counts down), so rather
-// than every form it remembers one at a time, for ever longer stretches of
-// the chain, and compares each new form with that one.
-//
-// In a cycle of p macros, perhaps only one returns the same list each time,
-// while the others build theirs afresh. So a form of every one of the p
-// positions must get its turn, for p steps. Remembering `limit` forms in a
-// row for `limit` steps each does that by the time `limit` is p + 1: each is
-// then one position further round the cycle than the last. (Doubling the
-// limit each time, as Brent's cycle detection does, can miss that one macro
-// forever.) That is about p^3 / 3 steps: 14 for two macros, 500 for ten.
-//
-// What is compared is the list each transformer returned, before
-// expand_derived_macro replaced its unpositioned parts by fresh copies, so a
-// shared list built with `list` is recognized too. If every macro in the
-// cycle builds a new call each time, nothing comes back to be found (#370).
-typedef struct Chain {
-    Value *seen;       // the form remembered: rooted, so its address can't be reused
-    uint32_t steps;    // expansions since `seen`...
-    uint32_t limit;    // ...and how many until the next form is remembered
-    uint32_t held;     // how many forms were remembered for `limit` steps
-    SrcLoc call_site;  // where the first call is, for the panic
-} Chain;
-
-// The chain that starts at the call `form`. The caller roots `seen`.
-static Chain chain_start(Value *form) {
-    Chain chain = {form, 0, 1, 0, form->pos != 0 ? srcpos_of(form) : srcpos_current};
-    return chain;
-}
-
-// The expansion of the call `form` (rooted by the caller) to `macro`, the
-// next step of `chain`. A cycle is reported where the chain started: `form`
-// is usually some macro's quoted constant.
-static Value *chain_expand(GC *gc, Chain *chain, Callable *macro, Value *form) {
-    Value *returned = NULL;
-    Value *expansion = expand_derived_macro(gc, macro, form, &returned);
-    if (returned == chain->seen && returned->type == TYPE_CONS && !is_nil(returned)) {
-        srcpos_current = chain->call_site;
-        lyra_panic("`%s` expands to a form it was itself expanded from, so its expansion would never end",
-                   macro->name != NULL ? utstring_body(macro->name) : "?");
-    }
-    if (++chain->steps == chain->limit) {
-        chain->seen = returned;
-        chain->steps = 0;
-        if (++chain->held == chain->limit) {
-            chain->limit++;
-            chain->held = 0;
-        }
-    }
-    return expansion;
-}
-
+// What `form` is (resolve_form). With `expand`, `scan` isn't NULL, and its
+// depth is left at that of the last expansion: the caller restores it.
 static FormKind resolve(GC *gc, Closure *closure, Value *form, bool expand, Scan *scan, Value **resolved) {
-    Chain chain = chain_start(form);
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, closure);
     GC_ROOT(gc, form);
-    GC_ROOT(gc, chain.seen);
     FormKind kind = FORM_EXPRESSION;
     for (;;) {
         if (form->type != TYPE_CONS || is_nil(form) || list_head(form)->type != TYPE_SYMBOL) break;
@@ -238,13 +203,11 @@ static FormKind resolve(GC *gc, Closure *closure, Value *form, bool expand, Scan
         // Any other head is noted when the form is walked, once all of the
         // body's definitions are known
         note_mention(gc, closure, scan, head);
-        if (scan != NULL) {
-            scan->expanded = gc_alloc_cons_value(gc, head, scan->expanded);
-        }
+        scan->expanded = gc_alloc_cons_value(gc, head, scan->expanded);
         // A panic in the transformer is reported at the call
         SrcLoc saved = srcpos_current;
         if (form->pos != 0) srcpos_current = srcpos_of(form);
-        form = chain_expand(gc, &chain, value->data.as_macro, form);
+        form = expand_one_level(gc, value->data.as_macro, form, &scan->depth);
         srcpos_current = saved;
     }
     gc_root_restore(gc, roots);
@@ -252,14 +215,16 @@ static FormKind resolve(GC *gc, Closure *closure, Value *form, bool expand, Scan
     return kind;
 }
 
-FormKind resolve_form(GC *gc, Closure *closure, Value *form, bool expand, Value **resolved) {
+FormKind resolve_form(GC *gc, Closure *closure, Value *form, bool expand, ExpansionDepth *depth, Value **resolved) {
     Scan file = file_scan();
+    file.depth = *depth;
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, closure);
     GC_ROOT(gc, file.expanded);
     GC_ROOT(gc, file.mentions);
     FormKind kind = resolve(gc, closure, form, expand, &file, resolved);
     GC_ROOT(gc, *resolved);
+    *depth = file.depth;
     keep_mentions(gc, closure, &file);
     gc_root_restore(gc, roots);
     return kind;
@@ -369,6 +334,28 @@ LYRA_NORETURN static void panic_define_macro_not_top_level(Value *form) {
     lyra_panic("define-macro is " DEFINE_MACRO_PLACE);
 }
 
+// Remember the depth of the body-level form scan_form has just expanded at
+// the head, unless it is the body's own, for walk_body_forms.
+static void note_body_form(GC *gc, Scan *scan) {
+    size_t index = scan->forms++;
+    if (scan->depth.levels == scan->outer->depth.levels) return;
+    BodyForm entry = {index, scan->depth};
+    if (scan->deep == NULL) scan->deep = gc_alloc_string(gc);
+    utstring_bincpy(scan->deep, &entry, sizeof entry);
+}
+
+// Set the depth of `scope` to that of the next body-level form, in the order
+// scan_form went through them.
+static void next_body_form(Scan *scope) {
+    size_t index = scope->forms++;
+    if (scope->deep == NULL || scope->deep_read == utstring_len(scope->deep)) return;
+    BodyForm entry;
+    memcpy(&entry, utstring_body(scope->deep) + scope->deep_read, sizeof entry);
+    if (entry.index != index) return;
+    scope->depth = entry.depth;
+    scope->deep_read += sizeof entry;
+}
+
 static Value *scan_form(GC *gc, Closure *closure, Scan *scan, Value *form);
 
 // `list` with its forms, from its cell `from` on, scanned as body-level ones
@@ -390,13 +377,22 @@ static Value *scan_forms(GC *gc, Closure *closure, Scan *scan, Value *list, Valu
 static Value *scan_form(GC *gc, Closure *closure, Scan *scan, Value *form) {
     stack_guard_check();  // recursion follows `begin` nesting
     Value *resolved = NULL;
+    ExpansionDepth depth = scan->depth;
     FormKind kind = resolve(gc, closure, form, scan->expand, scan, &resolved);
-    if (kind == FORM_BEGIN) return scan_forms(gc, closure, scan, resolved, list_tail(resolved));
-    if (kind == FORM_EXPRESSION) return resolved;
-    if (kind == FORM_DEFINE_MACRO) panic_define_macro_not_top_level(resolved);
-    if (kind == FORM_TYPE) panic_type_not_top_level(resolved);
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, resolved);
+    if (kind == FORM_BEGIN) {
+        resolved = scan_forms(gc, closure, scan, resolved, list_tail(resolved));
+    } else if (scan->expand) {
+        note_body_form(gc, scan);
+    }
+    scan->depth = depth;
+    if (kind == FORM_BEGIN || kind == FORM_EXPRESSION) {
+        gc_root_restore(gc, roots);
+        return resolved;
+    }
+    if (kind == FORM_DEFINE_MACRO) panic_define_macro_not_top_level(resolved);
+    if (kind == FORM_TYPE) panic_type_not_top_level(resolved);
 
     // A malformed definition panics here, with its own message, at
     // definition time rather than when the body runs
@@ -450,17 +446,20 @@ static Value *scan(GC *gc, Closure *closure, Scan scan, Value *body, size_t *cou
 }
 
 Value *scan_body(GC *gc, Closure *closure, Value *params, Value *body, size_t *count) {
-    Scan state = {NULL, false, params, NULL, NIL, "a parameter", NIL, 0, NIL, false, NULL, NULL};
+    Scan state = new_scan(NULL, false, "a parameter");
+    state.params = params;
     return scan(gc, closure, state, body, count);
 }
 
 Value *scan_let_body(GC *gc, Closure *closure, Value *bindings, Value *body, size_t *count) {
-    Scan state = {NULL, false, NIL, NULL, bindings, LET_BOUND_AS, NIL, 0, NIL, false, NULL, NULL};
+    Scan state = new_scan(NULL, false, LET_BOUND_AS);
+    state.bindings = bindings;
     return scan(gc, closure, state, body, count);
 }
 
 Value *scan_clause_body(GC *gc, Closure *frame, Value *body, size_t *count) {
-    Scan state = {NULL, false, NIL, frame, NIL, "a variable of the clause's pattern", NIL, 0, NIL, false, NULL, NULL};
+    Scan state = new_scan(NULL, false, "a variable of the clause's pattern");
+    state.frame = frame;
     return scan(gc, frame, state, body, count);
 }
 
@@ -699,6 +698,8 @@ static Value *walk_body_forms(GC *gc, Closure *closure, Scan *scope, Value *list
     for (; from->type == TYPE_CONS && !is_nil(from); from = list_tail(from)) {
         Value *form = list_head(from);  // scan_form has expanded its head
         FormKind kind = resolve(gc, closure, form, false, scope, &form);
+        ExpansionDepth depth = scope->depth;
+        if (kind != FORM_BEGIN) next_body_form(scope);
         if (kind == FORM_DEFINE) {
             if (list_length(form) == 3) form = walk_from(gc, closure, scope, form, list_tail(list_tail(form)));
         } else if (kind == FORM_BEGIN) {
@@ -706,6 +707,7 @@ static Value *walk_body_forms(GC *gc, Closure *closure, Scan *scope, Value *list
         } else {
             form = walk(gc, closure, scope, form);
         }
+        scope->depth = depth;
         rebuild_set(gc, &rb, from, form);
     }
     gc_root_restore(gc, roots);
@@ -718,12 +720,15 @@ static Value *walk_body_forms(GC *gc, Closure *closure, Scan *scope, Value *list
 // and checked, in order (scan_form, as scan_body does); then each form is
 // walked with all of them in scope.
 static Value *walk_body(GC *gc, Closure *closure, Scan *outer, Value *names, const char *bound_as, Value *body) {
-    Scan scope = {outer, true, names, NULL, NIL, bound_as, NIL, 0, NIL, false, NULL, NULL};
+    Scan scope = new_scan(outer, true, bound_as);
+    scope.params = names;
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, scope.params);
     GC_ROOT(gc, scope.locals);
     GC_ROOT(gc, scope.expanded);
+    GC_ROOT(gc, scope.deep);
     body = scan_forms(gc, closure, &scope, body, body);
+    scope.forms = 0;
     body = walk_body_forms(gc, closure, &scope, body, body);
     gc_root_restore(gc, roots);
     return body;
@@ -896,7 +901,7 @@ LYRA_NOINLINE static Value *walk_let(GC *gc, Closure *closure, Scan *scope, Valu
             lyra_panic("let binds `%s` more than once", utstring_body(name->data.as_symbol));
         }
     }
-    Scan before = {scope, true, NIL, NULL, NIL, LET_BOUND_AS, NIL, 0, NIL, false, NULL, NULL};  // the names bound so far
+    Scan before = new_scan(scope, true, LET_BOUND_AS);  // the names bound so far
     GC_ROOT(gc, before.params);
     for (Value *b = rb.list; !is_nil(b); b = list_tail(b)) {
         Value *binding = list_head(b);
@@ -1051,13 +1056,9 @@ typedef enum HeadKind {
 
 // Expand the expression `*form` (rooted by the caller) at its head until
 // that is no macro call, and say what the form left in `*form` is, with the
-// special form in `*special` if it is one. Separate from `walk` so the chain
-// isn't in each of the C frames that follow the code's nesting. Leaves
-// srcpos_current at the last positioned form of the chain.
+// special form in `*special` if it is one. Leaves srcpos_current at the last
+// positioned form on the way, and the depth of `scope` at that of `*form`.
 LYRA_NOINLINE static HeadKind expand_head(GC *gc, Closure *closure, Scan *scope, Value **form, Callable **special) {
-    Chain chain = chain_start(*form);
-    size_t roots = gc_root_depth(gc);
-    GC_ROOT(gc, chain.seen);
     HeadKind kind = HEAD_INERT;
     while ((*form)->type == TYPE_CONS && !is_nil(*form)) {
         if ((*form)->pos != 0) srcpos_current = srcpos_of(*form);
@@ -1094,9 +1095,8 @@ LYRA_NOINLINE static HeadKind expand_head(GC *gc, Closure *closure, Scan *scope,
         note_mention(gc, closure, scope, head);
         // The expansion takes the call's place; a panic in the transformer
         // is reported at the call
-        *form = chain_expand(gc, &chain, macro, *form);
+        *form = expand_one_level(gc, macro, *form, &scope->depth);
     }
-    gc_root_restore(gc, roots);
     return kind;
 }
 
@@ -1116,6 +1116,7 @@ static Value *walk(GC *gc, Closure *closure, Scan *scope, Value *form) {
     if (form->type != TYPE_CONS || is_nil(form)) return form;
     stack_guard_check();  // recursion follows the code's nesting
     SrcLoc saved = srcpos_current;
+    ExpansionDepth depth = scope->depth;
     Callable *special = NULL;
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, form);
@@ -1141,21 +1142,25 @@ static Value *walk(GC *gc, Closure *closure, Scan *scope, Value *form) {
     }
     gc_root_restore(gc, roots);
     srcpos_current = saved;
+    scope->depth = depth;
     return form;
 }
 
 Value *expand_expression(GC *gc, Closure *closure, Value *form) {
+    Scan scope = file_scan();
+    scope.is_file = false;  // the names it uses aren't collected
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, closure);
-    form = walk(gc, closure, NULL, form);
+    form = walk(gc, closure, &scope, form);
     gc_root_restore(gc, roots);
     return form;
 }
 
-// expand_expression for the code of a top-level form, whose mentions of the
-// prelude's names are noted for its file.
-static Value *expand_top_level(GC *gc, Closure *closure, Value *form) {
+// expand_expression for the code of a top-level form that came out of `depth`
+// expansions, whose mentions of the prelude's names are noted for its file.
+static Value *expand_top_level(GC *gc, Closure *closure, Value *form, const ExpansionDepth *depth) {
     Scan file = file_scan();
+    file.depth = *depth;
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, closure);
     GC_ROOT(gc, file.mentions);
@@ -1167,6 +1172,8 @@ static Value *expand_top_level(GC *gc, Closure *closure, Value *form) {
 }
 
 // ---- Running a body or a top-level form --------------------------------------
+
+static const ExpansionDepth no_expansions = {0};
 
 // Perform the definition `resolved` (of kind `kind`) in `closure`, reported
 // at its position if it has one.
@@ -1184,8 +1191,9 @@ static Value *eval_definition(GC *gc, Closure *closure, Value *resolved, FormKin
 // eval_tail instead, if it is an expression. `top_level`: the forms are a
 // top level's, so macro calls are expanded as they are reached (a body's
 // were expanded with the top-level form it is in) and definitions are checked against the
-// file's earlier ones.
-static Value *run_forms(GC *gc, Closure *closure, Value *forms, bool tail, bool top_level) {
+// file's earlier ones. `outer`: how many expansions `forms` came out of.
+static Value *run_forms(GC *gc, Closure *closure, Value *forms, bool tail, bool top_level,
+                        const ExpansionDepth *outer) {
     stack_guard_check();  // recursion follows `begin` nesting
     Value *result = NIL;
     Value *resolved = NULL;
@@ -1196,7 +1204,8 @@ static Value *run_forms(GC *gc, Closure *closure, Value *forms, bool tail, bool 
     GC_ROOT(gc, resolved);
     for (; forms->type == TYPE_CONS && !is_nil(forms); forms = list_tail(forms)) {
         bool last = is_nil(list_tail(forms));
-        FormKind kind = top_level ? resolve_form(gc, closure, list_head(forms), true, &resolved)
+        ExpansionDepth depth = *outer;  // each form's own: they don't add up
+        FormKind kind = top_level ? resolve_form(gc, closure, list_head(forms), true, &depth, &resolved)
                                   : resolve(gc, closure, list_head(forms), false, NULL, &resolved);
         // A macro call's definitions are only known now (#400)
         if (top_level) module_declare_form(gc, closure, resolved);
@@ -1205,7 +1214,7 @@ static Value *run_forms(GC *gc, Closure *closure, Value *forms, bool tail, bool 
             // body's forms were expanded with the top-level form it is in
             if (top_level && list_length(resolved) == 3) {
                 Value *cell = list_tail(list_tail(resolved));
-                resolved = with_item(gc, resolved, cell, expand_top_level(gc, closure, list_head(cell)));
+                resolved = with_item(gc, resolved, cell, expand_top_level(gc, closure, list_head(cell), &depth));
             }
             result = eval_definition(gc, closure, resolved, kind, top_level);
         } else if (kind == FORM_TYPE) {
@@ -1213,9 +1222,9 @@ static Value *run_forms(GC *gc, Closure *closure, Value *forms, bool tail, bool 
         } else if (kind == FORM_BEGIN) {
             // A top-level `begin` is split: each form is expanded and run
             // before the next is expanded (#167, Q1)
-            result = run_forms(gc, closure, list_tail(resolved), tail && last, top_level);
+            result = run_forms(gc, closure, list_tail(resolved), tail && last, top_level, &depth);
         } else {
-            if (top_level) resolved = expand_top_level(gc, closure, resolved);
+            if (top_level) resolved = expand_top_level(gc, closure, resolved, &depth);
             if (tail && last) {
                 result = eval_tail(gc, closure, resolved);  // nothing may run after this
             } else {
@@ -1248,28 +1257,32 @@ Value *eval_scoped_body(GC *gc, Closure *frame, Value *body, Value *locals, bool
         declare_local(gc, frame, list_head(local)->data.as_symbol);
     }
     gc_root_restore(gc, roots);
-    return run_forms(gc, frame, body, tail, false);
+    return run_forms(gc, frame, body, tail, false, &no_expansions);
 }
 
 Value *eval_lambda_body(GC *gc, Closure *frame, Derived *derived, bool tail) {
     return eval_scoped_body(gc, frame, derived->definition, derived->locals, tail);
 }
 
-static Value *top_level(GC *gc, Closure *closure, Value *form, bool tail) {
+static Value *top_level(GC *gc, Closure *closure, Value *form, bool tail, const ExpansionDepth *depth) {
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, closure);
     GC_ROOT(gc, form);
     Value *forms = gc_alloc_cons_value(gc, form, NIL);
     GC_ROOT(gc, forms);
-    Value *result = run_forms(gc, closure, forms, tail, true);
+    Value *result = run_forms(gc, closure, forms, tail, true, depth);
     gc_root_restore(gc, roots);
     return result;
 }
 
 Value *eval_top_level(GC *gc, Closure *closure, Value *form) {
-    return top_level(gc, closure, form, false);
+    return top_level(gc, closure, form, false, &no_expansions);
+}
+
+Value *eval_top_level_expansion(GC *gc, Closure *closure, Value *form, const ExpansionDepth *depth) {
+    return top_level(gc, closure, form, false, depth);
 }
 
 Value *eval_top_level_tail(GC *gc, Closure *closure, Value *form) {
-    return top_level(gc, closure, form, true);
+    return top_level(gc, closure, form, true, &no_expansions);
 }

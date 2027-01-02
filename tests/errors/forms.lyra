@@ -59,6 +59,8 @@
 (fn)
 (fn f)
 (define (関数関数関数関数関数関数関数関数関数関数関数関数関数関数関数関数関数 a) a)
+(define-macro while (lambda (c *body) `(if ,c (begin ,@body (while ,c ,@body)) nil)))
+(fn f (x) (while (< x 3) (map (fn g (y) y) nil)))
 # A name with a dot where one is defined (#479)
 (define point.x 1)
 (lambda (*point.x) 1)

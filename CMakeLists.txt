@@ -225,6 +225,19 @@ foreach(TEST_SRC ${TEST_SOURCES})
     if(TEST_NAME STREQUAL "test_platform_console")
         set_tests_properties(${TEST_NAME} PROPERTIES RUN_SERIAL TRUE)
     endif()
+    # If the expansion depth limit (#370) breaks, this test's memory grows
+    # until it is stopped, and Check's own timeouts don't work on Windows.
+    if(TEST_NAME STREQUAL "test_eager_expansion")
+        # As for `lyra`: the limit must come before the stack runs out
+        if(MSVC)
+            target_link_options(${TEST_NAME} PRIVATE /STACK:8388608)
+        endif()
+        if(LYRA_GC_STRESS OR LYRA_SANITIZE)
+            set_tests_properties(${TEST_NAME} PROPERTIES TIMEOUT 1200)
+        else()
+            set_tests_properties(${TEST_NAME} PROPERTIES TIMEOUT 120)
+        endif()
+    endif()
     # Heavy tier (tests/test_support.h): a test whose source uses
     # TEST_TIER_HEAVY also gets a `<name>_heavy` entry running its heavy
     # TCases, labelled `heavy`. Off by default so plain `ctest` stays fast;
