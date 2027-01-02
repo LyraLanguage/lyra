@@ -42,7 +42,7 @@ def run_case(lyra, text, out, err, status):
     got_err = done.stderr.decode()
     if got_out == out and err in got_err and (err or not got_err) and done.returncode == status:
         return None
-    return f"stdout {got_out!r}, stderr {got_err!r}, status {done.returncode}"
+    return f"stdout {got_out!a}, stderr {got_err!a}, status {done.returncode}"
 
 
 def answers_line_by_line(lyra):
