@@ -4,8 +4,7 @@
 // the REPL, imported modules) is in tests/cli_process_test.cmake.
 //
 // Also covered: `%source-position`, the state after a panic, the expansion
-// table staying bounded, and loop macros and capped chains (#288; the heavy
-// tier runs 300,000 iterations).
+// table staying bounded, and loop macros and capped chains (#288).
 
 #include <check.h>
 #include <stdlib.h>
@@ -519,7 +518,7 @@ static size_t loop_macro_records(Interp *in, long n, int line) {
 #ifdef LYRA_GC_STRESS
 #define LOOP_ITERATIONS (SRCPOS_EXPANSION_DEPTH_MAX + 50)
 #else
-#define LOOP_ITERATIONS (SRCPOS_EXPANSION_DEPTH_MAX * 8)
+#define LOOP_ITERATIONS (EXPANSION_DEPTH_MAX / 2 - 1)  // twice as many stay within the limit (#370)
 #endif
 
 // A full chain holds SRCPOS_EXPANSION_DEPTH_MAX records, and its trimmed
@@ -541,7 +540,7 @@ START_TEST(test_self_reexpanding_macro_is_bounded)
     run(&in, "(define-macro count-down (lambda (n) (if (= n 0) nil `(count-down ,(- n 1)))))");
     size_t before = srcpos_expansion_count();
     char loop[64];
-    snprintf(loop, sizeof loop, "\n\n\n(count-down %d)", LOOP_ITERATIONS);
+    snprintf(loop, sizeof loop, "\n\n\n(count-down %d)", 2 * LOOP_ITERATIONS);
     run(&in, loop);
     ck_assert_uint_le(srcpos_expansion_count() - before, LOOP_RECORDS_MAX);
     interp_free(&in);
@@ -551,7 +550,9 @@ END_TEST
 // A loop macro whose loop stops only at run time, in the branch of an `if`
 // the expansion contains, worked when macros were expanded on first run.
 // Now every call is expanded before the code runs (#167), so its expansion
-// never ends: the stack guard stops it, with the expansion chain.
+// never ends. It is stopped at EXPANSION_DEPTH_MAX (#370, test_eager_expansion.c),
+// or, as here, by the stack guard if the stack is too small for that, with
+// the expansion chain.
 START_TEST(test_runtime_loop_macro_never_stops_expanding)
 {
     Interp in; interp_init(&in);
@@ -570,21 +571,6 @@ START_TEST(test_runtime_loop_macro_never_stops_expanding)
     ck_assert(panicked);
     ck_assert_str_eq(panic_message(), "stack overflow: recursion too deep");
     ck_assert_msg(strstr(panic_location(), "while expanding `run-loop`") != NULL, "%s", panic_location());
-    interp_free(&in);
-}
-END_TEST
-
-// The #288 reproduction: 300,000 iterations, which before the cap added
-// 300,000 records (about 35 MB).
-START_TEST(test_long_loop_macro_is_bounded)
-{
-    Interp in; interp_init(&in);
-#ifdef LYRA_GC_STRESS
-    long n = 3000;
-#else
-    long n = 300000;
-#endif
-    ck_assert_uint_le(loop_macro_records(&in, n, 1), LOOP_RECORDS_MAX);
     interp_free(&in);
 }
 END_TEST
@@ -671,11 +657,6 @@ static Suite *srcpos_suite(void) {
     tcase_add_test(tc, test_capped_chains_keep_the_innermost_lines);
     suite_add_tcase(s, tc);
 
-    TCase *tc_heavy = tcase_create("SourcePositionsHeavy");
-    tcase_set_tags(tc_heavy, TEST_TIER_HEAVY);
-    tcase_set_timeout(tc_heavy, 900);
-    tcase_add_test(tc_heavy, test_long_loop_macro_is_bounded);
-    suite_add_tcase(s, tc_heavy);
     return s;
 }
 
