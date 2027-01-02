@@ -485,6 +485,7 @@ Value *name_plain_code(GC *gc, Closure *closure, Value *form) {
     ChampNode *empty = champ_empty(CHAMP_DICT_STRIDE);
     Reading r = {closure, empty, empty, empty, empty, empty};
     Env top = {NULL, NIL, NIL, true};
+    Value *forms = NIL;
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, form);
     GC_ROOT(gc, r.closure);
@@ -495,11 +496,11 @@ Value *name_plain_code(GC *gc, Closure *closure, Value *form) {
     GC_ROOT(gc, r.constructors);
     GC_ROOT(gc, top.names);
     GC_ROOT(gc, top.maybe);
+    GC_ROOT(gc, forms);
     if (closure == NULL) {
         name_rewrite(gc, form, note_name, &r);  // changes nothing
     } else {
-        Value *forms = gc_alloc_cons_value(gc, form, NIL);
-        GC_ROOT(gc, forms);
+        forms = gc_alloc_cons_value(gc, form, NIL);
         bind_definitions(gc, &r, &top, forms);
         form = read_form(gc, &r, &top, form);
     }

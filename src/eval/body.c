@@ -930,11 +930,13 @@ static const char *constructor_name_problem(GC *gc, Value *constructor, void *ct
     // the name means what it means there
     Value *name = name_like(gc, own, context->named);
     GC_ROOT(gc, name);
-    bool usable = constructor_in_scope(gc, context->closure, context->scope, name) == constructor;
-    gc_root_restore(gc, roots);
-    if (usable) return NULL;
+    if (constructor_in_scope(gc, context->closure, context->scope, name) == constructor) {
+        gc_root_restore(gc, roots);
+        return NULL;
+    }
     *fix = NULL;
-    const char *text = repr_of(gc, name_datum(gc, own));  // nothing below allocates
+    const char *text = repr_of(gc, name_datum(gc, own));
+    gc_root_restore(gc, roots);  // nothing below allocates
     if (name_tag(own->data.as_symbol) != NAME_PLAIN) {
         snprintf(context->problem, sizeof context->problem, "`%s` is private to a macro's template", text);
         return context->problem;
