@@ -11,26 +11,32 @@
 //  3. The text `repr` gives evaluates to an equal value, which prints as that text.
 //  4. A value written as a `match` pattern matches exactly the values equal to it.
 //  5. `<`, `<=`, `>` and `>=` agree with it, on a type that derives Order.
+//  6. A dict with such values as keys holds what was put in it: a reference, searched
+//     with that comparison, says what `get` and `count` give after many `assoc`s
+//     and `dissoc`s, and a set made from the keys has as many members.
 //
 // The values mix constructors of two types with lists, dicts, sets and atoms at any
-// depth. Seeded; a failure prints the seed, the round and the code. The hash key is
-// random per process, so a failure that depends on it may not repeat: set
-// LYRA_HASH_SEED, and try several values.
+// depth. Seeded; a failure prints the seed, the round and the code, and the hash key
+// of the run, which decides the shape of the dicts. Set LYRA_HASH_SEED to it to see
+// the failure again.
 //
 // Printing of values without types is in test_repr_props.c, and which `match`es are
 // complete is checked at random in test_match_types.c.
 
 #include <check.h>
+#include <inttypes.h>
 #include <setjmp.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <utstring.h>
 #include "builtins/module.h"
 #include "eval/body.h"
 #include "gc/gc.h"
 #include "panic/panic.h"
+#include "platform/platform_random.h"
 #include "reader/parser.h"
 #include "test_support.h"
 #include "types/repr.h"
@@ -39,9 +45,13 @@
 #ifdef LYRA_GC_STRESS
 #define ROUNDS 15
 #define ROUNDS_HEAVY 100
+#define KEY_ROUNDS 2
+#define KEY_ROUNDS_HEAVY 10
 #else
 #define ROUNDS 400
 #define ROUNDS_HEAVY 2000
+#define KEY_ROUNDS 50
+#define KEY_ROUNDS_HEAVY 400
 #endif
 
 static const char TYPES[] =
@@ -87,7 +97,7 @@ typedef struct Tree {
     struct Tree *parts[3];
 } Tree;
 
-static Tree trees[4000];
+static Tree trees[10000];
 static int tree_count;
 static uint64_t random_state;
 
@@ -251,6 +261,24 @@ static void write_pattern(UT_string *out, const Tree *tree) {
     utstring_printf(out, ")");
 }
 
+// ---- The hash key -------------------------------------------------------------------
+
+// Lyra draws a random hash key for each process. Draw a seed for it here instead,
+// unless the caller has set one, so that a failure can name it. Before the first hash.
+static void choose_hash_seed(void) {
+    const char *given = getenv("LYRA_HASH_SEED");
+    if (given != NULL && given[0] != '\0') return;
+    uint32_t seed = 0;
+    platform_random_bytes(&seed, sizeof seed);
+    char text[16];
+    snprintf(text, sizeof text, "%" PRIu32, seed);
+#ifdef _WIN32
+    _putenv_s("LYRA_HASH_SEED", text);
+#else
+    setenv("LYRA_HASH_SEED", text, 1);
+#endif
+}
+
 // ---- Checking -----------------------------------------------------------------------------
 
 // Run the forms of `code` and check the last one's repr.
@@ -279,8 +307,8 @@ static void check_code(GC *gc, Closure *global, const char *code, const char *ex
     bool ok = !panicked && strcmp(got, expected) == 0;
     // Check cuts its message at 512 characters on Windows, so print all of the code first.
     if (!ok) fprintf(stderr, "%s\n", code);
-    ck_assert_msg(ok, "seed %llu, round %d: expected %s, got %s%s from\n%s",
-                  (unsigned long long)seed, round, expected, panicked ? "the panic " : "", got, code);
+    ck_assert_msg(ok, "LYRA_HASH_SEED=%s, seed %llu, round %d: expected %s, got %s%s from\n%s",
+                  getenv("LYRA_HASH_SEED"), (unsigned long long)seed, round, expected, panicked ? "the panic " : "", got, code);
 }
 
 static const char *yes_no(bool value) { return value ? "true" : "false"; }
@@ -345,6 +373,87 @@ static void run_properties(uint64_t seed, int rounds) {
     ck_assert_int_gt(less, 0);
 }
 
+// Each round fills a dict, usually with more keys than the 32 places of a node of the
+// trie, and then asks for them, written another way.
+#define KEYS 120
+#define PROBES 12
+
+static void run_dict_keys(uint64_t seed, int rounds) {
+    random_state = seed;
+    GC gc;
+    gc_init(&gc);
+    Closure *global = module_new_program(&gc);
+    GC_ROOT(&gc, global);
+    check_code(&gc, global, TYPES, "()", seed, -1);
+    check_code(&gc, global, "(fn fill (d steps) (match steps (() d) (((key value) *rest)"
+                            " (fill (if (= value -1) (dissoc d key) (assoc d key value)) rest))))", "<function>", seed, -1);
+    int replaced = 0, removed = 0, absent = 0;
+    UT_string code;
+    utstring_init(&code);
+    for (int round = 0; round < rounds; round++) {
+        tree_count = 0;
+        // Every key there has been, no two of them equal, with its value now or -1
+        Tree *keys[KEYS];
+        int values[KEYS], key_count = 0, size = 0;
+        utstring_clear(&code);
+        utstring_printf(&code, "(let ((d (fill (dict) (list");
+        for (int step = 0; step < KEYS; step++) {
+            Tree *key = random_tree(1 + below(3));
+            if (key_count > 0 && below(3) == 0) key = keys[below(key_count)];
+            else if (key_count > 0 && below(3) == 0) key = copy_changed(keys[below(key_count)], false);
+            int value = below(5) == 0 ? -1 : step, i = 0;
+            while (i < key_count && !same(keys[i], key)) i++;
+            if (i == key_count) {
+                keys[key_count] = key;
+                values[key_count++] = -1;
+            }
+            replaced += values[i] >= 0 && value >= 0;
+            removed += values[i] >= 0 && value < 0;
+            size += (value >= 0) - (values[i] >= 0);
+            values[i] = value;
+            utstring_printf(&code, " (list");
+            write_value(&code, key);
+            utstring_printf(&code, " %d)", value);
+        }
+        utstring_printf(&code, ")))) (list (count d) (count (apply set (keys d)))");
+        char expected[300];
+        int n = snprintf(expected, sizeof expected, "(%d %d", size, size);
+        swap_zeros = true;
+        for (int probe = 0; probe < PROBES; probe++) {
+            Tree *key = keys[below(key_count)];
+            if (below(3) == 0) key = copy_changed(key, false);
+            int i = 0;
+            while (i < key_count && !same(keys[i], key)) i++;
+            int value = i < key_count ? values[i] : -1;
+            absent += value < 0;
+            utstring_printf(&code, " (get d");
+            write_value(&code, key);
+            utstring_printf(&code, " -1)");
+            n += snprintf(expected + n, sizeof expected - (size_t)n, " %d", value);
+        }
+        swap_zeros = false;
+        utstring_printf(&code, "))");
+        snprintf(expected + n, sizeof expected - (size_t)n, ")");
+        check_code(&gc, global, utstring_body(&code), expected, seed, round);
+    }
+    utstring_done(&code);
+    gc_free_all(&gc);
+    // Otherwise the checks prove little
+    ck_assert_int_gt(replaced, 0);
+    ck_assert_int_gt(removed, 0);
+    ck_assert_int_gt(absent, 0);
+}
+
+START_TEST(test_typed_values_as_keys) {
+    run_dict_keys(0x489, KEY_ROUNDS);
+}
+END_TEST
+
+START_TEST(test_typed_values_as_keys_long) {
+    for (uint64_t seed = 1; seed <= 4; seed++) run_dict_keys(seed * 104729, KEY_ROUNDS_HEAVY);
+}
+END_TEST
+
 START_TEST(test_typed_value_properties) {
     run_properties(0x409, ROUNDS);
 }
@@ -360,17 +469,20 @@ static Suite *type_props_suite(void) {
     TCase *tc = tcase_create("Properties");
     tcase_set_timeout(tc, 120);
     tcase_add_test(tc, test_typed_value_properties);
+    tcase_add_test(tc, test_typed_values_as_keys);
     suite_add_tcase(s, tc);
 
     TCase *heavy = tcase_create("PropertiesHeavy");
     tcase_set_tags(heavy, TEST_TIER_HEAVY);
     tcase_set_timeout(heavy, 1200);
     tcase_add_test(heavy, test_typed_value_properties_long);
+    tcase_add_test(heavy, test_typed_values_as_keys_long);
     suite_add_tcase(s, heavy);
     return s;
 }
 
 int main(int argc, char **argv) {
+    choose_hash_seed();
     SRunner *sr = srunner_create(type_props_suite());
     int failed = run_test_tier(sr, argc, argv);
     srunner_free(sr);
