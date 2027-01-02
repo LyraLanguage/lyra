@@ -172,6 +172,10 @@ START_TEST(test_eval_shadowing_leaves_prelude_alone)
 {
     Interp in; interp_init(&in);
     run(&in, "(define e (%make-eval-env))");
+    // The list functions look `is-list` up in the prelude's root, so this one
+    // would make them panic if it reached them
+    run(&in, "(%eval '(define is-list (lambda (l) false)) e)");
+    ASSERT_TRUE(&in, "(= (%eval '(is-list '(1 2)) e) false)");
     run(&in, "(%eval '(define reverse (lambda (l) 42)) e)");
     ASSERT_TRUE(&in, "(= (%eval '(map '(1 2 3) (lambda (x) (* x 10))) e) '(10 20 30))");
     ASSERT_TRUE(&in, "(= (%eval '(reverse '(1 2)) e) 42)");

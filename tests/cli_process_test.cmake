@@ -683,24 +683,25 @@ run("REPL: a built-in name works until it is redefined, also within one entry" E
     EXPECT_OUT "(2 1)\n5\n5" STDIN "(reverse '(1 2)) (define reverse 5)\nreverse\n")
 
 # ---- user definitions shadow prelude names without breaking the prelude (#286) ----
-# The prelude's `map` calls its own `reverse`; a user's `reverse` lives in the
-# program's frame under the prelude's root, so only the user's code sees it.
-file(WRITE "${WORK}/shadow-reverse.lyra" "(define reverse (lambda (l) 42))\n(print (map '(1 2 3) (lambda (x) (* x 10))))\n(print (reverse '(1 2)))\n")
+# The prelude's `map` looks `is-list` up in the prelude's root; a user's
+# `is-list` lives in the program's frame under it, so only the user's code sees
+# it. It answers false, so that `map` would panic if it reached it.
+file(WRITE "${WORK}/shadow-name.lyra" "(define is-list (lambda (l) false))\n(print (map '(1 2 3) (lambda (x) (* x 10))))\n(print (is-list '(1 2)))\n")
 run("file: redefining a prelude function shadows it for the script only" EXPECT_STATUS 0
-    EXPECT_OUT "(10 20 30)\n42" ARGS shadow-reverse.lyra)
-file(WRITE "${WORK}/shadow-module.lyra" "(define reverse (lambda (l) 42))\n(fn main () (print (map '(1 2 3) (lambda (x) (* x 10))) (reverse '(1 2))))\n")
+    EXPECT_OUT "(10 20 30)\nfalse" ARGS shadow-name.lyra)
+file(WRITE "${WORK}/shadow-module.lyra" "(define is-list (lambda (l) false))\n(fn main () (print (map '(1 2 3) (lambda (x) (* x 10))) (is-list '(1 2))))\n")
 run("file: a module run directly shadows a prelude function the same way" EXPECT_STATUS 0
-    EXPECT_OUT "(10 20 30)42" ARGS shadow-module.lyra)
-run("-c: redefining a prelude function shadows it for the code only" EXPECT_STATUS 0 EXPECT_OUT "(10 20 30)42"
-    ARGS -c "(define reverse (lambda (l) 42)) (print (map '(1 2 3) (lambda (x) (* x 10))) (reverse '(1 2)))")
+    EXPECT_OUT "(10 20 30)false" ARGS shadow-module.lyra)
+run("-c: redefining a prelude function shadows it for the code only" EXPECT_STATUS 0 EXPECT_OUT "(10 20 30)false"
+    ARGS -c "(define is-list (lambda (l) false)) (print (map '(1 2 3) (lambda (x) (* x 10))) (is-list '(1 2)))")
 run("REPL: redefining a prelude function shadows it for the session only" EXPECT_STATUS 0
-    EXPECT_OUT "<function>\n(10 20 30)\n42\n<function>\n(10 20 30)\n7"
-    STDIN "(define reverse (lambda (l) 42))\n(map '(1 2 3) (lambda (x) (* x 10)))\n(reverse '(1 2))\n(define reverse (lambda (l) 7))\n(map '(1 2 3) (lambda (x) (* x 10)))\n(reverse '(1 2))\n")
+    EXPECT_OUT "<function>\n(10 20 30)\nfalse\n<function>\n(10 20 30)\n()"
+    STDIN "(define is-list (lambda (l) false))\n(map '(1 2 3) (lambda (x) (* x 10)))\n(is-list '(1 2))\n(define is-list (lambda (l) nil))\n(map '(1 2 3) (lambda (x) (* x 10)))\n(is-list '(1 2))\n")
 file(MAKE_DIRECTORY "${WORK}/shadowmod")
-file(WRITE "${WORK}/shadowmod/m.lyra" "(export twice-all)\n(define reverse (lambda (l) 42))\n(define twice-all (lambda (l) (map l (lambda (x) (* 2 x)))))\n")
-file(WRITE "${WORK}/shadowmod/main.lyra" "(import \"m.lyra\" (twice-all))\n(print (twice-all '(1 2)) (reverse '(1 2)))\n")
+file(WRITE "${WORK}/shadowmod/m.lyra" "(export twice-all)\n(define is-list (lambda (l) false))\n(define twice-all (lambda (l) (map l (lambda (x) (* 2 x)))))\n")
+file(WRITE "${WORK}/shadowmod/main.lyra" "(import \"m.lyra\" (twice-all))\n(print (twice-all '(1 2)) (is-list '(1 2)))\n")
 run("file: a module's prelude shadowing stays in the module" EXPECT_STATUS 0
-    EXPECT_OUT "(2 4)(2 1)" ARGS shadowmod/main.lyra)
+    EXPECT_OUT "(2 4)true" ARGS shadowmod/main.lyra)
 run("-c: defining a prelude name once is not a duplicate definition" EXPECT_STATUS 0 EXPECT_OUT "3"
     ARGS -c "(define list 3) (print list)")
 run("-c: defining a prelude name twice is" EXPECT_STATUS 1

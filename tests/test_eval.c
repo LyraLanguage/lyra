@@ -1106,7 +1106,7 @@ START_TEST(test_foldr_argument_order)
     // (foldr lst f acc), like foldl; f takes (elem acc). Subtraction is
     // order-sensitive: 1 - (2 - (3 - 0)) = 2.
     ck_assert_int_eq(eval_string(&gc, closure, "(foldr '(1 2 3) - 0)")->data.as_int, 2);
-    // The accumulator is the middle argument, and is returned for an empty list.
+    // The accumulator is the last argument, and is returned for an empty list.
     ck_assert_int_eq(eval_string(&gc, closure, "(foldr '() - 7)")->data.as_int, 7);
     // foldl takes (acc elem): ((0 - 1) - 2) - 3 = -6.
     ck_assert_int_eq(eval_string(&gc, closure, "(foldl '(1 2 3) - 0)")->data.as_int, -6);
@@ -5246,8 +5246,8 @@ static void define_range(TailInterp *in, const char *name, int n) {
     gc_root_restore(&in->gc, roots);
 }
 
-// map and filter are accumulate-then-reverse over foldl, so they run in
-// constant C stack too. (foldr is genuinely non-tail and isn't tested here.)
+// map and filter accumulate and then reverse, in foldl's loop, so they run
+// in constant C stack too. (foldr is genuinely non-tail and isn't tested here.)
 START_TEST(test_tail_map_filter_long_list)
 {
     TailInterp in;

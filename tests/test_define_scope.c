@@ -473,9 +473,10 @@ END_TEST
 
 // Case 9: a program (as main.c builds one: module_new_program, tracked like
 // a script or -c code) that defines a prelude name shadows it for its own
-// code only; the prelude's `map` keeps its own `reverse` (#286). Defining
-// the prelude name is a first definition, not a duplicate; defining it
-// again is.
+// code only (#286). The prelude's list functions look `is-list` up in the
+// prelude's root, so a shadow that answers false would make them panic if it
+// reached them. Defining a prelude name is a first definition, not a
+// duplicate; defining it again is.
 START_TEST(test_case9_program_shadows_prelude_names)
 {
     Interp in;
@@ -483,6 +484,8 @@ START_TEST(test_case9_program_shadows_prelude_names)
     in.global = module_new_program(&in.gc);
     GC_ROOT(&in.gc, in.global);
     module_track_definitions(&in.gc, in.global);
+    ASSERT_REPR(&in, "(define is-list (lambda (l) false)) (map '(1 2 3) (lambda (x) (* x 10)))", "(10 20 30)");
+    ASSERT_REPR(&in, "(is-list '(1 2))", "false");
     ASSERT_REPR(&in, "(define reverse (lambda (l) 42)) (map '(1 2 3) (lambda (x) (* x 10)))", "(10 20 30)");
     ASSERT_REPR(&in, "(reverse '(1 2))", "42");
     ASSERT_REPR(&in, "(fn twice-rev (l) (reverse (reverse l))) (twice-rev '(1 2))", "42");
@@ -585,7 +588,7 @@ END_TEST
 // Only the file's code is affected: the prelude's functions keep theirs.
 START_TEST(test_file_definitions_do_not_reach_the_prelude)
 {
-    assert_file_repr("(define a (map '(1 2 3) (lambda (x) (* x 10)))) (define reverse 1) a", "(10 20 30)");
+    assert_file_repr("(define a (map '(1 2 3) (lambda (x) (* x 10)))) (define is-list 1) (define reverse 1) a", "(10 20 30)");
 }
 END_TEST
 

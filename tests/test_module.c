@@ -530,7 +530,9 @@ END_TEST
 // Every program shares the prelude's code (#346). A module or a context that
 // shadows the prelude's macros, and the functions their transformers use,
 // changes nothing for the prelude or for the next module, whichever loads
-// first: expanding code never writes into it (#355).
+// first: expanding code never writes into it (#355). The prelude's list
+// functions look `is-list` up in its root, so a shadow that answers false
+// would make them panic if it reached them.
 START_TEST(test_shadowed_prelude_macros_stay_in_module)
 {
     dir("modt_shadow");
@@ -538,6 +540,7 @@ START_TEST(test_shadowed_prelude_macros_stay_in_module)
                "(export a-result)\n"
                "(define map (lambda (l f) 'a-map))\n"
                "(define car (lambda (l) 'a-car))\n"
+               "(define is-list (lambda (l) false))\n"
                "(define-macro fn (lambda (*xs) '(define a-fn 'a-fn)))\n"
                "(fn ignored (x) x)\n"
                "(define a-result (list a-fn (map '((1)) car)\n"
@@ -559,6 +562,7 @@ START_TEST(test_shadowed_prelude_macros_stay_in_module)
     run(&in, "(define e (%make-eval-env))");
     run(&in, "(%eval '(define-macro fn (lambda (*xs) ''e-fn)) e)");
     run(&in, "(%eval '(define map (lambda (l f) 'e-map)) e)");
+    run(&in, "(%eval '(define is-list (lambda (l) false)) e)");
     ASSERT_REPR(&in, "(%eval '(list (fn x () 1) (map '((1)) car) (foldr '(1 2) cons nil)) e)",
                 "(e-fn e-map (1 2))");
     ASSERT_REPR(&in, "(%eval '(let ((x 1)) (map '(1 2) (lambda (y) (+ x y)))) (%make-eval-env))", "(2 3)");
