@@ -19,9 +19,10 @@
 
 // ---- Reading the form ---------------------------------------------------------
 
-#define TYPE_USAGE "(type Point (Point x y))"
+#define TYPE_HINT "for example, `(type Point (Point x y))`"
 
-// Report what follows at `form`, if it has a position.
+// Report what follows at `form`, if it has a position. A literal such as `true` and
+// `()` have none, so call it with the form around them first.
 static void at_form(Value *form) {
     if (form->pos != 0) srcpos_current = srcpos_of(form);
 }
@@ -30,9 +31,10 @@ static const char *name_text(Value *symbol) {
     return utstring_body(symbol->data.as_symbol);
 }
 
-LYRA_NORETURN static void panic_at(GC *gc, Value *form, const char *what) {
+// `hint` is NULL if there is none.
+LYRA_NORETURN static void panic_at(GC *gc, Value *form, const char *what, const char *hint) {
     at_form(form);
-    lyra_panic("%s, but got %s", what, utstring_body(repr(gc, form)));
+    lyra_panic_with_hint(hint, "%s, but got %s", what, repr_of(gc, form));
 }
 
 static bool is_list_form(Value *form) {
@@ -47,9 +49,9 @@ static void check_defined_name(GC *gc, Value *name, const char *what) {
     reject_special_form_binding(name);
     if (name->type != TYPE_SYMBOL) {
         snprintf(expects, sizeof expects, "type expects a symbol as %s's name", what);
-        panic_at(gc, name, expects);
+        panic_at(gc, name, expects, NULL);
     }
-    if (is_throwaway_param(name)) lyra_panic("%s can't be called `_`: it is a throwaway and cannot be read", what);
+    if (is_throwaway_param(name)) lyra_panic("%s can't be called `_`: it is a throwaway and can't be read", what);
 }
 
 static bool symbols_contain(Value *symbols, Value *symbol) {
@@ -62,21 +64,21 @@ static bool symbols_contain(Value *symbols, Value *symbol) {
 // The name of the field `field`, which is a name or a `(name Type)` pair. The
 // type can be any form.
 static Value *check_field(GC *gc, Value *field) {
-    static const char expects[] = "a field is a name or a pair (name Type)";
+    static const char expects[] = "a field must be a name or a pair `(name Type)`";
     Value *name = field;
     if (field->type == TYPE_CONS) {
         // `'x`, `,x` and `*x` read as pairs too
-        if (!is_list_form(field) || list_length(field) != 2) panic_at(gc, field, expects);
+        if (!is_list_form(field) || list_length(field) != 2) panic_at(gc, field, expects, NULL);
         name = list_head(field);
         if (symbol_is(name, "quote") || symbol_is(name, "quasiquote") || symbol_is(name, "unquote") ||
             symbol_is(name, "unquote-splicing")) {
-            panic_at(gc, field, expects);
+            panic_at(gc, field, expects, NULL);
         }
     }
     at_form(name);
     reject_literal_binding(name);
-    if (name->type != TYPE_SYMBOL) panic_at(gc, field, expects);
-    if (is_throwaway_param(name)) lyra_panic("a field can't be called `_`: it is a throwaway and cannot be read");
+    if (name->type != TYPE_SYMBOL) panic_at(gc, field, expects, NULL);
+    if (is_throwaway_param(name)) lyra_panic("a field can't be called `_`: it is a throwaway and can't be read");
     return name;
 }
 
@@ -87,6 +89,7 @@ static Value *read_fields(GC *gc, Value *clause) {
     GC_ROOT(gc, clause);
     GC_ROOT(gc, names);
     for (Value *f = list_tail(clause); !is_nil(f); f = list_tail(f)) {
+        at_form(clause);
         Value *name = check_field(gc, list_head(f));
         if (symbols_contain(names, name)) {
             lyra_panic("the constructor `%s` has two fields called `%s`", name_text(list_head(clause)), name_text(name));
@@ -121,23 +124,29 @@ static void reject_near_deriving(GC *gc, Value *clauses) {
         }
     }
     at_form(clause);
-    UT_string *names = gc_alloc_string(gc);
+    UT_string *hint = gc_alloc_string(gc);
+    utstring_printf(hint, "write `(deriving");
+    bool is_empty = true;
     for (Value *n = list_tail(bare ? clauses : clause); !is_nil(n) && derive_flag(list_head(n)) != 0; n = list_tail(n)) {
-        utstring_printf(names, " %s", name_text(list_head(n)));
+        utstring_printf(hint, " %s", name_text(list_head(n)));
+        is_empty = false;
     }
-    lyra_panic("what a type derives is written as (deriving%s), in parentheses at the end of the `type` form",
-               utstring_len(names) ? utstring_body(names) : " Eq");
+    utstring_printf(hint, is_empty ? " Eq)`" : ")`");
+    lyra_panic_with_hint(utstring_body(hint), "what a type derives must be in parentheses, at the end of the `type` form");
 }
 
 // The Derive flags of the clause `(deriving name ...)`.
 static unsigned read_deriving(GC *gc, Value *clause) {
-    static const char expects[] = "deriving expects one or more of Eq, Hash, Repr and Order";
+    static const char expects[] = "deriving expects one or more of `Eq`, `Hash`, `Repr` and `Order`";
     unsigned derives = 0;
-    if (is_nil(list_tail(clause))) panic_at(gc, clause, expects);
+    if (is_nil(list_tail(clause))) panic_at(gc, clause, expects, NULL);
     for (Value *n = list_tail(clause); !is_nil(n); n = list_tail(n)) {
         Value *name = list_head(n);
         unsigned flag = derive_flag(name);
-        if (flag == 0) panic_at(gc, name, expects);
+        if (flag == 0) {
+            at_form(clause);
+            panic_at(gc, name, expects, NULL);
+        }
         if (derives & flag) {
             at_form(name);
             lyra_panic("deriving lists `%s` twice", name_text(name));
@@ -155,13 +164,15 @@ static unsigned read_deriving(GC *gc, Value *clause) {
 // Add the constructor the clause `clause` defines to `type` (rooted by the
 // caller). `type->constructors` is kept latest first meanwhile.
 static void add_constructor(GC *gc, RecordType *type, Value *clause, size_t index) {
+    at_form(type->form);
     if (!is_list_form(clause)) {
-        at_form(clause);
-        if (clause->type == TYPE_SYMBOL) {
-            lyra_panic("a constructor is written as a list, even one with no fields: (%s)", name_text(clause));
-        }
-        panic_at(gc, clause, "type expects each constructor as a list of its name and its fields, as in " TYPE_USAGE);
+        static const char expects[] = "type expects each constructor as a list of its name and its fields";
+        if (clause->type != TYPE_SYMBOL) panic_at(gc, clause, expects, TYPE_HINT);
+        char hint[REPR_SHORT_MAX + 32];
+        snprintf(hint, sizeof hint, "write `(%s)`, in parentheses even without fields", repr_of(gc, clause));
+        panic_at(gc, clause, expects, hint);
     }
+    at_form(clause);
     Value *name = list_head(clause);
     check_defined_name(gc, name, "a constructor");
     for (Value *c = type->constructors; !is_nil(c); c = list_tail(c)) {
@@ -192,7 +203,7 @@ RecordType *read_type_form(GC *gc, Value *form, Value *module) {
     SrcLoc saved = srcpos_current;
     at_form(form);
     Value *args = list_tail(form);
-    if (is_nil(args)) lyra_panic("type expects a name and one or more constructors, as in " TYPE_USAGE);
+    if (is_nil(args)) lyra_panic_with_hint(TYPE_HINT, "type expects a name and one or more constructors, but got 0 arguments");
     check_defined_name(gc, list_head(args), "a type");
 
     size_t roots = gc_root_depth(gc);
@@ -220,7 +231,7 @@ RecordType *read_type_form(GC *gc, Value *form, Value *module) {
     }
     if (count == 0) {
         at_form(form);
-        lyra_panic("the type `%s` has no constructors: give it one or more, as in " TYPE_USAGE, utstring_body(type->name));
+        lyra_panic_with_hint(TYPE_HINT, "the type `%s` needs one or more constructors", utstring_body(type->name));
     }
     type->constructors = list_reverse(gc, type->constructors);
     gc_root_restore(gc, roots);

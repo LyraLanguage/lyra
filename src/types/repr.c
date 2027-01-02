@@ -327,6 +327,19 @@ UT_string *repr(GC *gc, Value *val) {
     gc_root_restore(gc, roots);
     return repr_internal(val, result);
 }
+
+UT_string *repr_short(GC *gc, Value *val) {
+    UT_string *text = repr(gc, val);
+    if (utstring_len(text) > REPR_SHORT_MAX) {
+        char *body = utstring_body(text);
+        size_t end = REPR_SHORT_MAX - 3;
+        while (end > 0 && ((unsigned char)body[end] & 0xC0) == 0x80) end--;  // not inside a UTF-8 sequence
+        memcpy(body + end, "...", 4);
+        text->i = end + 3;
+    }
+    return text;
+}
+
 void repr_append(Value *val, UT_string *out) {
     repr_internal(val, out);
 }

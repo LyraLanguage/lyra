@@ -302,7 +302,7 @@ static int nknown;
 static char known_name[MAX_KNOWN][NAME_CAP];
 static char known_repr[MAX_KNOWN][512];
 
-static const char *repr_of(const char *name) {
+static const char *repr_in(const char *name) {
     for (int i = 0; i < nknown; i++) {
         if (strcmp(known_name[i], name) == 0) return known_repr[i];
     }
@@ -467,9 +467,9 @@ static void gen_graph(int max_mods) {
             for (int k = 0; k < nbound && f->nnames < MAX_NAMES; k++) {
                 if (strncmp(bound[k], "nope", 4) == 0 || bound[k][0] == 'p' || strcmp(bound[k], "gone") == 0) continue;
                 size_t len = strlen(text);
-                if (!chance(60) || len + strlen(repr_of(bound[k])) + 4 > sizeof text) continue;
+                if (!chance(60) || len + strlen(repr_in(bound[k])) + 4 > sizeof text) continue;
                 snprintf(f->names[f->nnames++], NAME_CAP, "%s", bound[k]);
-                snprintf(text + len, sizeof text - len, "%s%s", f->nnames > 2 ? " " : "", repr_of(bound[k]));
+                snprintf(text + len, sizeof text - len, "%s%s", f->nnames > 2 ? " " : "", repr_in(bound[k]));
             }
             if (f->nnames == 1) {
                 snprintf(text, sizeof text, "()");
@@ -707,7 +707,7 @@ static bool model_run_form(int j, const Form *f, int index, const char *display,
         }
         return model_import(f, display, chain, depth + 1, bound, nbound);
     case FK_NONDEF:
-        FAIL("a module may contain only definitions (define, define-macro, fn, type, export, import) at its top level, "
+        FAIL("a module may contain only definitions (`define`, `define-macro`, `fn`, `type`, `export`, `import`) at its top level, "
              "but got (write \"N%d\")",
              j);
     case FK_PANIC:
@@ -722,8 +722,8 @@ static bool model_load(int j, const char *display, ChainEntry *chain, int depth)
         if (chain[k].mod != j) continue;
         // The cycle starts where `j` first appears
         char text[4096] = "";
-        for (int c = k; c < depth; c++) append(text, sizeof text, "%s -> ", chain[c].display);
-        FAIL("import cycle: %s%s", text, display);
+        for (int c = k; c < depth; c++) append(text, sizeof text, "\"%s\" -> ", chain[c].display);
+        FAIL("import: files can't import each other in a cycle: %s\"%s\"", text, display);
     }
     Mod *m = &mods[j];
     if (m->parse_error) FAIL("unmatched `)`: there is no open `(` for it to close");
@@ -838,7 +838,7 @@ static void run_scenario(const char *ctx) {
             if (model_ok) {
                 ck_assert_msg(!p, "attempt %d: reading `%s` panicked: %s\n%s", attempt, entry.names[k], msg,
                               scenario);
-                const char *want = repr_of(entry.names[k]);
+                const char *want = repr_in(entry.names[k]);
                 ck_assert_msg(strcmp(got, want) == 0, "attempt %d: `%s` is %s, model says %s\n%s", attempt,
                               entry.names[k], got, want, scenario);
             } else {
@@ -851,7 +851,7 @@ static void run_scenario(const char *ctx) {
         if (attempt == 0) {
             if (model_ok) tally_ok++;
             else tally_fail++;
-            if (strncmp(model.err, "import cycle", 12) == 0) tally_cycle++;
+            if (strstr(model.err, " in a cycle: ") != NULL) tally_cycle++;
         }
     }
     interp_free(&in);
@@ -925,9 +925,6 @@ typedef struct Arg {
 } Arg;
 
 enum { A_STRING, A_EMPTY, A_NUL, A_LIB, A_SYMBOL, A_UNDERSCORE, A_LITERAL, A_RESERVED_NAN, A_OTHER, A_LIST, A_NIL };
-
-static const char *usage =
-    "(import \"file.lyra\" (name ...)) or (import library (name ...))";
 
 static Arg pick_module_arg(char *buf, size_t cap) {
     switch (rnd(10)) {
@@ -1009,17 +1006,16 @@ static void gen_import_form(char *src, size_t cap, char *want, size_t want_cap) 
     append(src, cap, ")");
 
     if (argc != 2) {
-        snprintf(want, want_cap, "import expects a module and a list of names, as %s, but got %d arguments", usage,
-                 argc);
+        snprintf(want, want_cap, "import expects a module and a list of names, but got %d argument%s", argc,
+                 argc == 1 ? "" : "s");
         return;
     }
     if (mod.kind == A_OTHER) {
-        snprintf(want, want_cap, "import expects a file path string or a library name, as %s, but got %s", usage,
-                 mod.repr);
+        snprintf(want, want_cap, "import expects a file path string or a library name, but got %s", mod.repr);
         return;
     }
     if (names_shape < 3) {
-        snprintf(want, want_cap, "import expects a list of names to import, as %s, but got %s", usage, names_src);
+        snprintf(want, want_cap, "import expects a list of names to import, but got %s", names_src);
         return;
     }
     for (int i = 0; i < nnames; i++) {
@@ -1029,7 +1025,7 @@ static void gen_import_form(char *src, size_t cap, char *want, size_t want_cap) 
             return;
         }
         if (names[i].kind == A_UNDERSCORE) {
-            snprintf(want, want_cap, "import cannot import `_`: it is a throwaway and cannot be read");
+            snprintf(want, want_cap, "import can't import `_`: it is a throwaway and can't be read");
             return;
         }
         for (int j = i + 1; j < nnames; j++) {
@@ -1040,7 +1036,7 @@ static void gen_import_form(char *src, size_t cap, char *want, size_t want_cap) 
         }
     }
     switch (mod.kind) {
-    case A_NUL: snprintf(want, want_cap, "import: a path cannot contain a NUL byte"); return;
+    case A_NUL: snprintf(want, want_cap, "import: a path can't contain a NUL byte"); return;
     case A_EMPTY: snprintf(want, want_cap, "import expects a file path, but got an empty string"); return;
     case A_LIB:
         snprintf(want, want_cap, "import: no library `nolib_zz` (looked for \"lib/nolib_zz.lyra\")");
@@ -1067,7 +1063,7 @@ static void gen_export_form(char *src, size_t cap, char *want, size_t want_cap) 
             return;
         }
         if (names[i].kind == A_UNDERSCORE) {
-            snprintf(want, want_cap, "export cannot export `_`: it is a throwaway and cannot be read");
+            snprintf(want, want_cap, "export can't export `_`: it is a throwaway and can't be read");
             return;
         }
     }

@@ -33,7 +33,7 @@
 //
 // The message shows a case that is missed. `check` says whether a clause for it
 // could be written: it returns NULL if the name of `constructor` means it in the
-// `match`, and otherwise what stands in the way and what to do about that, to
-// go between "but" and "or add a clause for `_`".
-typedef const char *(*ConstructorNameCheck)(GC *gc, Value *constructor, void *ctx);
+// `match`, and otherwise what stands in the way, with what to do about that in
+// `*fix`, both to go in the middle of a sentence.
+typedef const char *(*ConstructorNameCheck)(GC *gc, Value *constructor, void *ctx, const char **fix);
 void check_match_covers(GC *gc, Value *clauses, ConstructorNameCheck check, void *ctx);

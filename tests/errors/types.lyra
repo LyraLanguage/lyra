@@ -72,3 +72,13 @@ Color
 (define-macro unwrap (lambda (m) `(match ,m ((Some x) x))))
 (unwrap (Some 1))
 (let ((None 1)) (match (Some 1) ((Some x) x)))
+# What to add to a deriving clause
+(type Shown (Shown x) (deriving Repr))
+(= (Shown 1) (Shown 1))
+(set (Shown 1))
+# A literal has no position of its own
+(type P (A x)
+  ())
+(type P (A x true))
+(type P (nil))
+(type P (A) (deriving Eq true))
