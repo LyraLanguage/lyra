@@ -12,6 +12,10 @@
 //  4. A value written as a `match` pattern matches exactly the values equal to it.
 //  5. `<`, `<=`, `>` and `>=` agree with it, on a type that derives Order.
 //
+//  6. A dict with such values as keys holds what was put in it: a reference, searched
+//     with that comparison, says what `get` and `count` give after many `assoc`s
+//     and `dissoc`s, and a set made from the keys has as many members.
+//
 // The values mix constructors of two types with lists, dicts, sets and atoms at any
 // depth. Seeded; a failure prints the seed, the round and the code.
 //
@@ -37,9 +41,13 @@
 #ifdef LYRA_GC_STRESS
 #define ROUNDS 15
 #define ROUNDS_HEAVY 100
+#define KEY_ROUNDS 2
+#define KEY_ROUNDS_HEAVY 10
 #else
 #define ROUNDS 400
 #define ROUNDS_HEAVY 2000
+#define KEY_ROUNDS 50
+#define KEY_ROUNDS_HEAVY 400
 #endif
 
 static const char TYPES[] =
@@ -340,6 +348,86 @@ static void run_properties(uint64_t seed, int rounds) {
     ck_assert_int_gt(less, 0);
 }
 
+// Each round fills a dict, with far more keys than one node of the trie holds, and
+// then asks for them, written another way.
+#define KEYS 60
+#define PROBES 12
+
+static void run_dict_keys(uint64_t seed, int rounds) {
+    random_state = seed;
+    GC gc;
+    gc_init(&gc);
+    Closure *global = module_new_program(&gc);
+    GC_ROOT(&gc, global);
+    check_code(&gc, global, TYPES, "()", seed, -1);
+    int replaced = 0, removed = 0, absent = 0;
+    UT_string code;
+    utstring_init(&code);
+    for (int round = 0; round < rounds; round++) {
+        tree_count = 0;
+        // Every key there has been, no two of them equal, with its value now or -1
+        Tree *keys[KEYS];
+        int values[KEYS], key_count = 0, size = 0;
+        utstring_clear(&code);
+        utstring_printf(&code, "(let ((d (foldl (lambda (d (key value)) (if (= value -1) (dissoc d key) (assoc d key value)))"
+                               " (dict) (list");
+        for (int step = 0; step < KEYS; step++) {
+            Tree *key = random_tree(1 + below(3));
+            if (key_count > 0 && below(3) == 0) key = keys[below(key_count)];
+            else if (key_count > 0 && below(3) == 0) key = copy_changed(keys[below(key_count)], false);
+            int value = below(5) == 0 ? -1 : step, i = 0;
+            while (i < key_count && !same(keys[i], key)) i++;
+            if (i == key_count) {
+                keys[key_count] = key;
+                values[key_count++] = -1;
+            }
+            replaced += values[i] >= 0 && value >= 0;
+            removed += values[i] >= 0 && value < 0;
+            size += (value >= 0) - (values[i] >= 0);
+            values[i] = value;
+            utstring_printf(&code, " (list");
+            write_value(&code, key);
+            utstring_printf(&code, " %d)", value);
+        }
+        utstring_printf(&code, ")))) (list (count d) (count (apply set (keys d)))");
+        char expected[300];
+        int n = snprintf(expected, sizeof expected, "(%d %d", size, size);
+        swap_zeros = true;
+        for (int probe = 0; probe < PROBES; probe++) {
+            Tree *key = keys[below(key_count)];
+            if (below(3) == 0) key = copy_changed(key, false);
+            int i = 0;
+            while (i < key_count && !same(keys[i], key)) i++;
+            int value = i < key_count ? values[i] : -1;
+            absent += value < 0;
+            utstring_printf(&code, " (get d");
+            write_value(&code, key);
+            utstring_printf(&code, " -1)");
+            n += snprintf(expected + n, sizeof expected - (size_t)n, " %d", value);
+        }
+        swap_zeros = false;
+        utstring_printf(&code, "))");
+        snprintf(expected + n, sizeof expected - (size_t)n, ")");
+        check_code(&gc, global, utstring_body(&code), expected, seed, round);
+    }
+    utstring_done(&code);
+    gc_free_all(&gc);
+    // Otherwise the checks prove little
+    ck_assert_int_gt(replaced, 0);
+    ck_assert_int_gt(removed, 0);
+    ck_assert_int_gt(absent, 0);
+}
+
+START_TEST(test_typed_values_as_keys) {
+    run_dict_keys(0x489, KEY_ROUNDS);
+}
+END_TEST
+
+START_TEST(test_typed_values_as_keys_long) {
+    for (uint64_t seed = 1; seed <= 4; seed++) run_dict_keys(seed * 104729, KEY_ROUNDS_HEAVY);
+}
+END_TEST
+
 START_TEST(test_typed_value_properties) {
     run_properties(0x409, ROUNDS);
 }
@@ -355,12 +443,14 @@ static Suite *type_props_suite(void) {
     TCase *tc = tcase_create("Properties");
     tcase_set_timeout(tc, 120);
     tcase_add_test(tc, test_typed_value_properties);
+    tcase_add_test(tc, test_typed_values_as_keys);
     suite_add_tcase(s, tc);
 
     TCase *heavy = tcase_create("PropertiesHeavy");
     tcase_set_tags(heavy, TEST_TIER_HEAVY);
     tcase_set_timeout(heavy, 1200);
     tcase_add_test(heavy, test_typed_value_properties_long);
+    tcase_add_test(heavy, test_typed_values_as_keys_long);
     suite_add_tcase(s, heavy);
     return s;
 }

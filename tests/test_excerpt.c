@@ -1,6 +1,7 @@
 // The source line a diagnostic shows and what it underlines (#443):
 // diagnostic_set_excerpt, reader_form_span, which finds the end of the form a
-// panic is at, and the kept source texts both are taken from.
+// panic is at, and the kept source texts both are taken from. test_random_lines
+// checks the first on random lines of every kind of character.
 
 #include <check.h>
 #include <stdint.h>
@@ -323,6 +324,130 @@ START_TEST(test_form_span_agrees_with_the_parser_heavy)
 }
 END_TEST
 
+// ---- Random lines ----
+
+// One character of a line, and how it must be shown.
+typedef struct Piece {
+    const char *bytes, *shown;
+    size_t width;
+    bool varies;  // no underline once the line has one before the end of the spot
+} Piece;
+
+#define REPLACEMENT "\xEF\xBF\xBD"
+// No dots, so that any in an excerpt say that the line was cut.
+static const Piece PIECES[] = {
+    {"a", "a", 1, false},
+    {" ", " ", 1, false},
+    {"\t", " ", 1, false},
+    {"\xC3\xA9", "\xC3\xA9", 1, false},
+    {"e\xCC\x81", "e\xCC\x81", 1, false},                  // with a combining accent
+    {"\xE6\x97\xA5", "\xE6\x97\xA5", 2, false},
+    {"\xF0\x9F\x98\x80", "\xF0\x9F\x98\x80", 2, false},  // an emoji
+    {"\x1B", REPLACEMENT, 1, false},
+    {"\x7F", REPLACEMENT, 1, false},
+    {"\xC2\x85", REPLACEMENT, 1, false},                   // a control character of two bytes
+    {"\xE2\x80\xAE", REPLACEMENT, 1, false},               // right-to-left override
+    {"\xE2\x80\xA8", REPLACEMENT, 1, false},               // a line separator, which ends no line in Lyra
+    {"\xFF", REPLACEMENT, 1, false},                        // not UTF-8
+    {"\xC3", REPLACEMENT, 1, false},                        // cut off
+    {"\xF0\x9F\x87\xB3", "\xF0\x9F\x87\xB3", 1, true},   // half a flag
+};
+#define PIECE_COUNT (sizeof PIECES / sizeof PIECES[0])
+#define MAX_PIECES 400
+
+// The excerpt of a random line shows a run of its characters that holds the spot,
+// all of them if they fit, each as its Piece says, with the carets under the spot.
+static void check_random_lines(uint64_t seed, int rounds) {
+    rng_state = seed;
+    int cut_lines = 0, underlined = 0;
+    for (int round = 0; round < rounds; round++) {
+        static char text[4 * MAX_PIECES + 64];
+        static const char *const breaks[] = {"\n", "\r\n", "\r"};
+        const Piece *line[MAX_PIECES + 1];
+        size_t n = 0, line_number = 1, column = 1, spot_bytes = 0;
+        for (uint32_t before = rng_below(4); before > 0; before--, line_number++) {
+            n += (size_t)snprintf(text + n, 16, "%s%s", rng_below(2) ? " " : "(a)", breaks[rng_below(3)]);
+        }
+        // The indentation isn't shown
+        for (uint32_t spaces = rng_below(4); spaces > 0; spaces--, column++) text[n++] = rng_below(2) ? ' ' : '\t';
+        size_t count = 1 + rng_below(rng_below(2) ? 30 : MAX_PIECES), spot = rng_below((uint32_t)count + 1);
+        size_t spot_end = spot + rng_below(rng_below(2) ? 5 : 200);
+        if (spot_end > count) spot_end = count;
+        // Most lines have only a few kinds of characters, and few have one whose width varies
+        uint32_t first_kind = rng_below(PIECE_COUNT), kinds = 1 + rng_below(PIECE_COUNT);
+        size_t columns = 0, from = 0, to = 0;
+        bool varies = false;
+        for (size_t i = 0; i < count; i++) {
+            line[i] = &PIECES[(first_kind + rng_below(kinds)) % PIECE_COUNT];
+            if (i == 0 || (line[i]->varies && rng_below(20) > 0)) line[i] = &PIECES[0];  // the first ends the indentation
+            size_t size = strlen(line[i]->bytes);
+            memcpy(text + n, line[i]->bytes, size);
+            n += size;
+            if (i < spot) column += size, from += line[i]->width;
+            if (i >= spot && i < spot_end) spot_bytes += size;
+            if (i < spot_end) to = columns + line[i]->width, varies = varies || line[i]->varies;
+            columns += line[i]->width;
+        }
+        if (to <= from) to = from + 1;
+        if (rng_below(2)) n += (size_t)snprintf(text + n, 16, "%s(b)", breaks[rng_below(3)]);
+
+        static Diagnostic d;
+        diagnostic_reset(&d, DIAGNOSTIC_PANIC);
+        d.line = line_number;
+        d.column = column;
+        diagnostic_set_excerpt(&d, text, n, 1, spot_bytes);
+
+#define CHECK(condition)                                                                                         \
+    ck_assert_msg(condition, "seed %llu, round %d: not " #condition ": %zu carets at %zu of \"%s\", for column %zu", \
+                  (unsigned long long)seed, round, d.underline_width, d.underline_start, d.excerpt, column)
+        const char *shown = d.excerpt;
+        bool cut_left = strncmp(shown, "...", 3) == 0;
+        if (cut_left) shown += 3;
+        size_t length = strlen(shown);
+        bool cut_right = length >= 3 && strcmp(shown + length - 3, "...") == 0;
+        if (cut_right) length -= 3;
+        CHECK((cut_left || cut_right) == (columns > 100));
+
+        // Which character it starts with, by the carets or by what is shown
+        bool found = false;
+        size_t left = 0;  // the column of the line it starts at
+        for (size_t first = 0; first <= spot && !found; left += first < count ? line[first]->width : 0, first++) {
+            if (!cut_left && first > 0) break;
+            size_t used = 0, i = first, right = left;
+            while (i < count && used < length) {
+                size_t size = strlen(line[i]->shown);
+                if (size > length - used || memcmp(shown + used, line[i]->shown, size) != 0) break;
+                used += size;
+                right += line[i++]->width;
+            }
+            if (used != length || cut_right != (i < count) || i < spot || (i == spot && i < count)) continue;
+            size_t dots = cut_left ? 3 : 0;
+            if (right - left + dots + (cut_right ? 3 : 0) > 100) continue;
+            size_t carets = (to < right || !cut_right ? to : right) - from;
+            found = varies ? d.underline_width == 0
+                           : d.underline_start == dots + from - left && d.underline_width == carets;
+        }
+        CHECK(found);
+#undef CHECK
+        cut_lines += cut_left;
+        underlined += !varies;
+    }
+    ck_assert_int_gt(cut_lines, rounds / 20);  // otherwise this proves little
+    ck_assert_int_gt(underlined, rounds / 4);
+}
+
+START_TEST(test_random_lines)
+{
+    check_random_lines(489, 2000);
+}
+END_TEST
+
+START_TEST(test_random_lines_heavy)
+{
+    for (uint64_t seed = 1; seed <= 5; seed++) check_random_lines(seed * 104729, 50000);
+}
+END_TEST
+
 // ---- Kept texts ----
 
 START_TEST(test_source_texts)
@@ -391,7 +516,14 @@ static Suite *excerpt_suite(void) {
     tcase_add_test(tc, test_long_lines_are_cut_around_the_spot);
     tcase_add_test(tc, test_long_lines_of_other_widths);
     tcase_add_test(tc, test_char_width);
+    tcase_add_test(tc, test_random_lines);
     suite_add_tcase(s, tc);
+
+    TCase *tc_heavy = tcase_create("ExcerptHeavy");
+    tcase_set_tags(tc_heavy, TEST_TIER_HEAVY);
+    tcase_set_timeout(tc_heavy, 900);
+    tcase_add_test(tc_heavy, test_random_lines_heavy);
+    suite_add_tcase(s, tc_heavy);
 
     TCase *tc_span = tcase_create("FormSpan");
     tcase_add_test(tc_span, test_form_span);
