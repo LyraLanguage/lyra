@@ -8,7 +8,7 @@
 # A new language is a `version` line, a `run` branch and an entry in `list`.
 set -e
 
-export PATH=/opt/racket/bin:/opt/clojure/bin:/opt/julia/bin:/opt/zig:/opt/janet/bin:/opt/node/bin:/opt/dotnet:/opt/kotlin/bin:/opt/scala/bin:/opt/nim/bin:/opt/lean/bin:/opt/roc:/opt/swift/bin:$PATH
+export PATH=/opt/racket/bin:/opt/clojure/bin:/opt/julia/bin:/opt/zig:/opt/janet/bin:/opt/node/bin:/opt/dotnet:/opt/kotlin/bin:/opt/scala/bin:/opt/nim/bin:/opt/lean/bin:/opt/roc:/opt/swift/bin:/opt/dmd/linux/bin64:$PATH
 export ZIG_GLOBAL_CACHE_DIR=/tmp/zig-global ZIG_LOCAL_CACHE_DIR=/tmp/zig-local
 export JULIA_DEPOT_PATH=/tmp/julia-depot
 export GOCACHE=/tmp/gocache GOPATH=/tmp/gopath GOFLAGS=-buildvcs=false GOTOOLCHAIN=local
@@ -27,7 +27,7 @@ SCALA_CP=$(cat /opt/jvm-libs/scala.cp 2>/dev/null)
 export OPAMROOT=/opt/opam OCAMLPATH=/opt/opam/default/lib CAML_LD_LIBRARY_PATH=/opt/opam/default/lib/stublibs OCAMLFIND_CONF=/opt/opam/default/lib/findlib.conf
 export PATH=/opt/opam/default/bin:$PATH
 
-LANGS="racket rhombus clojure julia zig sbcl chez go rust ocaml erlang elixir janet gleam c cpp python java kotlin scala csharp fsharp haskell swift nim ruby node typescript lean roc fennel hy crystal r coalton carp"
+LANGS="racket rhombus clojure julia zig sbcl chez go rust ocaml erlang elixir janet gleam c cpp python java kotlin scala csharp fsharp haskell swift nim ruby node typescript lean roc fennel hy crystal r coalton carp d"
 
 lang=${1:-list}
 mode=${2:-run}
@@ -77,6 +77,7 @@ if [ "$mode" = version ]; then
         r)       R --version | head -n1 ;;
         coalton) echo "Coalton $(cat /opt/coalton/version) on $(sbcl --version)" ;;
         carp)    echo "Carp $(cat /opt/carp/version)" ;;
+        d)       dmd --version | head -n1 ;;
         *) echo "unknown language: $lang" >&2; exit 64 ;;
     esac
     exit 0
@@ -188,5 +189,6 @@ case $lang in
              # -lm before the source file, which Debian's --as-needed linker would drop.
              sed 's/\r$//' > snippet.carp
              CARP_DIR=/opt/carp exec /opt/carp/carp --eval-preload '(Project.config "compiler" "gcc -Wl,--no-as-needed")' -x snippet.carp ;;
+    d)       cat > snippet.d; dmd -of=snippet snippet.d; exec ./snippet ;;
     *) echo "unknown language: $lang" >&2; exit 64 ;;
 esac

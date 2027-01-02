@@ -61,7 +61,7 @@ After `(define-macro twice (lambda (x) (list '+ x x)))`, `(expand-macro-once '(t
 
 Expand `form` repeatedly at its head until the head is no longer a macro.
 
-Only the head is ever expanded: subforms are never touched, so a macro call nested inside the result stays unexpanded. Like [`expand-macro-once`](#expand-macro-once), special forms, calls and atoms come back unchanged, and it always uses the macros' current definitions.
+Only the head is ever expanded: subforms are never touched, so a macro call nested inside the result stays unexpanded. Like [`expand-macro-once`](#expand-macro-once), special forms, calls and atoms come back unchanged, and it always uses the macros' current definitions. Panics if `form` is still a macro call after 1024 expansions.
 
 <a id="read"></a>
 

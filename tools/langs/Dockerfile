@@ -292,6 +292,14 @@ RUN fetch https://github.com/ocaml/opam-repository/archive/${OPAM_REPO_COMMIT}.t
  && eval "$(opam env)" && opam install eio_main.${EIO_VERSION} \
  && opam clean -a -c -r && rm -rf /opt/opam/download-cache /opt/opam/repo/*/packages /tmp/opam-repo
 
+# D: DMD, the reference compiler (gcc, above, does the linking). Only the 64-bit compiler, its
+# libraries and the druntime and Phobos sources it imports are kept.
+ARG DMD_VERSION=2.114.0
+ARG DMD_SHA256=9bf481ccf099e56d2acbde45fdcab8bcad86d7e134ad1fd1faa8e00b807e13e9
+RUN fetch https://downloads.dlang.org/releases/2.x/${DMD_VERSION}/dmd.${DMD_VERSION}.linux.tar.xz ${DMD_SHA256} /tmp/dmd.txz \
+ && mkdir /opt/dmd && tar xJf /tmp/dmd.txz -C /opt/dmd --strip-components=1 dmd2/license.txt dmd2/linux/bin64 dmd2/linux/lib64 dmd2/src/druntime/import dmd2/src/phobos \
+ && rm /tmp/dmd.txz
+
 # Coalton (an SBCL core, built above) and Carp (built above; it runs on the gcc and libgmp installed here)
 COPY --from=coalton-build /opt/coalton /opt/coalton
 COPY --from=carp-build /opt/carp /opt/carp

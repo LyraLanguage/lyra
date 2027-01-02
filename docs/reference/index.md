@@ -107,7 +107,7 @@ Every built-in name: special forms, functions, macros, values and literals. From
 | [`not`](logic.md#not) | function | [`true`](logic.md#true) if `x` is falsy ([`false`](logic.md#false) or [`nil`](lists.md#nil)), otherwise [`false`](logic.md#false). |
 | [`or`](logic.md#or) | special form | Evaluate operands left to right and return the first truthy one's value, else the last one's. |
 | [`panic`](process.md#panic) | function | Stop evaluation with an error message: `(panic "bad value: " (repr x))`. |
-| [`panic-with-status`](process.md#panic-with-status) | function | Like [`panic`](process.md#panic), but a script exits with `status` (an int 1-255) instead of 1. |
+| [`panic-with-status`](process.md#panic-with-status) | function | Like [`panic`](process.md#panic), but a script or piped program exits with `status` (an int 1-255) instead of 1. |
 | [`parse-int`](strings.md#parse-int) | function | The int written in string `s`, or [`missing`](dicts.md#missing) if it isn't one. |
 | [`print`](io.md#print) | function | Write the values to stdout, then a newline. Returns [`nil`](lists.md#nil). |
 | [`quasiquote`](quoting.md#quasiquote) | special form | Build a structure from a template, filling in holes. A backquote before a form is shorthand. |

@@ -1,7 +1,11 @@
+#define _POSIX_C_SOURCE 200809L
 #include "platform/platform_console.h"
 
 #ifdef _WIN32
 #include <windows.h>
+#include <fcntl.h>
+#include <io.h>
+#include <stdio.h>
 #include <stdlib.h>
 
 static UINT saved_output_cp = 0;  // 0: nothing to restore
@@ -38,10 +42,20 @@ void platform_no_abort_dialog(void) {
 #endif
 }
 
+bool platform_input_is_terminal(void) {
+    DWORD mode;
+    return GetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), &mode) != 0;
+}
+
+void platform_input_use_binary(void) { _setmode(_fileno(stdin), _O_BINARY); }
+
 #else
+#include <unistd.h>
 
 bool platform_console_use_utf8(void) { return false; }
 void platform_console_restore(void) {}
 void platform_no_abort_dialog(void) {}
+bool platform_input_is_terminal(void) { return isatty(STDIN_FILENO) != 0; }
+void platform_input_use_binary(void) {}
 
 #endif
