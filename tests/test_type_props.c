@@ -11,7 +11,6 @@
 //  3. The text `repr` gives evaluates to an equal value, which prints as that text.
 //  4. A value written as a `match` pattern matches exactly the values equal to it.
 //  5. `<`, `<=`, `>` and `>=` agree with it, on a type that derives Order.
-//
 //  6. A dict with such values as keys holds what was put in it: a reference, searched
 //     with that comparison, says what `get` and `count` give after many `assoc`s
 //     and `dissoc`s, and a set made from the keys has as many members.
@@ -305,7 +304,10 @@ static void check_code(GC *gc, Closure *global, const char *code, const char *ex
         snprintf(got, sizeof got, "%s", panic_message());
     }
     gc_root_restore(gc, roots);
-    ck_assert_msg(!panicked && strcmp(got, expected) == 0, "LYRA_HASH_SEED=%s, seed %llu, round %d: expected %s, got %s%s from\n%s",
+    bool ok = !panicked && strcmp(got, expected) == 0;
+    // Check cuts its message at 512 characters on Windows, so print all of the code first.
+    if (!ok) fprintf(stderr, "%s\n", code);
+    ck_assert_msg(ok, "LYRA_HASH_SEED=%s, seed %llu, round %d: expected %s, got %s%s from\n%s",
                   getenv("LYRA_HASH_SEED"), (unsigned long long)seed, round, expected, panicked ? "the panic " : "", got, code);
 }
 
