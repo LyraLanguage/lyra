@@ -340,7 +340,10 @@ static void add_text(Text *out, const char *text) {
     out->used += length;
 }
 
-// Patterns that combine in very many ways: each is about three of the fields.
+// Few enough that the test also ends, in seconds, if the check doesn't give up
+#define NESTED_LISTS 12
+
+// Patterns that combine in very many ways: at first, each is about three of the fields.
 START_TEST(test_gives_up) {
 #ifndef LYRA_GC_STRESS  // the search takes about a second without
     static Text src;
@@ -361,6 +364,25 @@ START_TEST(test_gives_up) {
         add_text(&src, ") 1)");
     }
     size_t clauses_end = src.used;
+    add_text(&src, "))");
+    assert_panics(src.chars, "the patterns of this `match` combine in too many ways to check whether it misses a case: "
+                             "add a clause for `_`");
+    src.used = clauses_end;
+    add_text(&src, " (_ 2)))");
+    assert_result(src.chars, "<function>");
+
+    // Lists in lists, where each clause has an exact length at another level. The
+    // kinds of value double with each level, so it must stop while listing them.
+    src.used = 0;
+    add_text(&src, TYPES "(lambda (v) (match v");
+    for (int exact = 0; exact < NESTED_LISTS; exact++) {
+        add_text(&src, " (");
+        for (int i = 0; i < NESTED_LISTS; i++) add_text(&src, "(");
+        add_text(&src, "(Some _)");
+        for (int i = 0; i < NESTED_LISTS; i++) add_text(&src, i == exact ? " _)" : " *_)");
+        add_text(&src, " 1)");
+    }
+    clauses_end = src.used;
     add_text(&src, "))");
     assert_panics(src.chars, "the patterns of this `match` combine in too many ways to check whether it misses a case: "
                              "add a clause for `_`");
