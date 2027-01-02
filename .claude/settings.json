@@ -1,5 +1,9 @@
 {
   "agent": "coordinator",
+  "bashOutputMaxChars": 60000,
+  "env": {
+    "PYTHONUTF8": "1"
+  },
   "permissions": {
     "deny": ["Agent(coordinator)"]
   },

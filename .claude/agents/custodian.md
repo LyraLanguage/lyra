@@ -44,6 +44,11 @@ Both dates are inclusive UTC days, and `--to` defaults to today. It prints each 
 - **Update churn.** "Merge branch" commits and interaction re-checks per merged PR. The merge queue (#413) should keep the first near zero.
 - **Reverts and follow-up fixes on mechanical merges.** A problem can surface weeks after a merge, so the script lists what cross-referenced, during the window, any `tier: mechanical` PR merged in the 60 days up to `--to`, and the revert commits on `main`. These are candidates. Read each one and count it only if it reverts the mechanical PR or fixes something that PR broke (implementers write `Fixes a regression from #N` for those, `implementer.md`). Bug issues that blame a mechanical PR without linking it are found only by reading; mention any you know of.
 
+## Trouble in the agents' logs
+
+- **Every run,** run `python .claude/bin/agent_trouble.py --since <previous report's end date>` and add its table to your metrics comment. It prints only counts: the logs hold private chats, so don't open or quote them.
+- **Every month or two,** suggest in your report a closer reading of the logs, like [#492](https://github.com/LyraLanguage/lyra/issues/492), if none has been done since.
+
 ## What you don't do
 
 You don't make design changes in passing. If tidying something would change behaviour, an error message, a name in the public API, or a documented decision, open an issue for it (state the problem, the options you see, and your lean) and move on. If documentation and code disagree and it's not obvious which one is wrong, that's an issue too, not a fix.

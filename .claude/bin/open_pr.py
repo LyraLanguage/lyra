@@ -13,7 +13,8 @@ attribution footer. qa and custodian PRs use it unchanged.
 
 Input is a Markdown file of `## Heading` sections (fenced code is not split):
 
-    ## Questions        `None.`, or bullets `- **Q1. <topic>:** <question>`
+    ## Questions        `None.`, or bullets `- **Q1. <topic>:** <question>` (the topic may
+                        end in `?` or `.` instead); leaving the section out means `None.`
     ## Summary          2-4 sentences plus a size line
     ## Tier             mechanical | specified | design, then why
     ## Judgment calls   `None.` if there are none
@@ -21,8 +22,9 @@ Input is a Markdown file of `## Heading` sections (fenced code is not split):
     ## Concerns         optional
     ## Ergonomics       optional
 
-Everything is checked before anything is pushed or created: all of the above
-but the last two are required, the Q-IDs must be bold and increasing (they are
+Everything is checked before anything is pushed or created: Summary, Tier,
+Judgment calls and Testing are required, a Questions heading can't be empty
+for a new PR, the Q-IDs must be bold and increasing (they are
 never renumbered, so the first may be Q3 and gaps are fine; `- **#198 Q1. ...`
 is allowed for another thread's question; a trailing `**Answered:**` list is not
 checked), and the tier must be one of the three. A new PR needs --closes or --refs.
@@ -70,13 +72,13 @@ FOOTER = "\U0001F916 Generated with [Claude Code](https://claude.com/claude-code
 START, END = "<!-- reviewer-summary -->", "<!-- /reviewer-summary -->"
 PLACEHOLDER = "_awaiting review._"
 SECTIONS = {  # key -> required
-    "questions": True, "summary": True, "tier": True, "judgment calls": True,
+    "questions": False, "summary": True, "tier": True, "judgment calls": True,
     "testing": True, "concerns": False, "ergonomics": False,
 }
 ALIASES = {"open questions": "questions", "open questions for ysanne": "questions",
            "proposed tier": "tier"}
 # `- **Q4. topic:** text`, or `- **#198 Q1. topic:** text` for a question on another thread
-QUESTION = re.compile(r"^- \*\*(#\d+ )?Q(\d+)\. [^*\n]+?:\*\*\s*\S")
+QUESTION = re.compile(r"^- \*\*(#\d+ )?Q(\d+)\. [^*\n]+?[:?.]\*\*\s*\S")
 KEY = re.compile(r"^- \*\*(#\d+ )?(Q\d+)")
 ANSWERED = "**Answered:**"
 BOARD_STATUS = "In progress"  # not "Needs attention": that waits for the reviewer, not Ysanne yet
@@ -152,7 +154,7 @@ def check_questions(text):
             last, seen = int(m.group(2)), True
         elif line.startswith("- "):
             raise Invalid("questions: bullet isn't '- **Q<n>. <topic>:** <text>' "
-                          "(bold, with the period after the number and the colon inside the bold): "
+                          "(bold, with a period after the number and the topic's ':', '?' or '.' inside the bold): "
                           + line[:70])
         elif not seen or not line.startswith((" ", "\t")):
             # unindented prose after a bullet would be read as part of it
@@ -233,9 +235,10 @@ def merge_questions(old, new, replace=()):
 
 
 def validate(sections, need_questions=True):
+    # a Questions heading with nothing under it may have lost its questions
     missing = [f"## {k.title()}" for k, req in SECTIONS.items()
-               if req and not sections.get(k)
-               and not (k == "questions" and not need_questions)]
+               if not sections.get(k)
+               and (req or (k == "questions" and k in sections and need_questions))]
     if missing:
         raise Invalid("missing or empty required section(s): " + ", ".join(missing))
     if sections.get("questions"):
@@ -248,7 +251,7 @@ def validate(sections, need_questions=True):
 
 
 def build_body(sections, model, closes, refs, questions=None, reviewer=PLACEHOLDER):
-    questions = questions or sections["questions"]
+    questions = questions or sections.get("questions") or "None."
     parts = [
         START, "### Open questions for Ysanne", "", questions, "",
         "### Reviewer's summary", "", reviewer, END, "",
