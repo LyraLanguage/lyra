@@ -4,7 +4,9 @@
 #include "eval/names.h"
 #include "eval/body.h"
 #include "builtins/intrinsics.h"
+#include "builtins/module.h"
 #include "types/list.h"
+#include "types/record.h"
 #include "types/symbol.h"
 #include <limits.h>
 #include <stdio.h>
@@ -37,10 +39,10 @@ static Value *eval_spread(GC *gc, Closure *closure, Value *form) {
     if (list->type != TYPE_CONS) {
         // The panic drops these roots (gc/README.md)
         GC_ROOT(gc, list);
-        UT_string *written = repr_code(gc, closure, operand);
+        UT_string *written = repr_short(gc, name_plain_code(gc, closure, operand));
         GC_ROOT(gc, written);
-        lyra_panic("spread *%s expects a list, but got %s",
-                   utstring_body(written), utstring_body(repr(gc, list)));
+        lyra_panic("the spread `*%s` expects a list, but got %s",
+                   utstring_body(written), repr_of(gc, list));
     }
     return list;
 }
@@ -159,7 +161,7 @@ static Value *qq_eval_splice(GC *gc, Closure *closure, Value *splice_form) {
     Value *spliced_list = eval_s_expr(gc, closure, list_index(splice_form, 1));
     if (spliced_list->type != TYPE_CONS) {
         lyra_panic("unquote-splicing expects a list, but got %s",
-                   utstring_body(repr(gc, spliced_list)));
+                   repr_of(gc, spliced_list));
     }
     return spliced_list;
 }
@@ -300,7 +302,7 @@ static Value *qq_template(GC *gc, Closure *closure, Template *t, Value *expr, in
         // At depth 0 the enclosing list splices it (qq_list); reaching it
         // here means it is not in a list, e.g. `,@xs
         if (depth == 0) {
-            lyra_panic("unquote-splicing used outside a list");
+            lyra_panic("unquote-splicing (`,@`) is only allowed inside a list");
         }
         arg_depth = depth - 1;
     } else if (depth < t->quoted && symbol_is(head, "quote") && list_length(expr) == 2) {
@@ -488,6 +490,21 @@ static void note_symbol_position(Value *symbol) {
     if (symbol->pos != 0) srcpos_current = srcpos_of(symbol);
 }
 
+// Whether the head `name` of the call being evaluated was written in that call,
+// or in the use of a macro that built it. The rest are quoted symbols a macro put
+// there, and reporting one at its place in the macro would hide the use.
+static bool is_written_in_call(Value *name) {
+    SrcLoc at = srcpos_of(name);
+    SrcLoc form = srcpos_current;
+    if (at.expansion == form.expansion && at.source == form.source) return true;
+    SrcExpansion expansion;
+    while (srcpos_expansion(form.expansion, &expansion)) {
+        form = expansion.call_site;
+        if (is_inside_form(at, form)) return true;
+    }
+    return false;
+}
+
 // `_` is a throwaway: it binds nothing, so evaluating it (as a value or as a
 // call head) is always a mistake, even if a global `_` happens to exist. A
 // runtime check because a definition-time scan can't tell a read from `_`
@@ -495,20 +512,22 @@ static void note_symbol_position(Value *symbol) {
 static void reject_throwaway_read(Value *symbol) {
     if (is_throwaway_param(symbol)) {
         note_symbol_position(symbol);
-        lyra_panic("`_` is a throwaway and cannot be read");
+        lyra_panic("`_` is a throwaway and can't be read");
     }
 }
 
-// Panic for `symbol`, which is bound nowhere in `closure`; `what` starts the
-// message. A macro's template may have defined the name for itself only.
-LYRA_NORETURN static void panic_undefined(Closure *closure, const char *what, Value *symbol) {
+// Panic for `symbol`, which is bound nowhere in `closure`. It may be a type's
+// name, or a macro's template may have defined it for itself only.
+LYRA_NORETURN static void panic_undefined(GC *gc, Closure *closure, Value *symbol) {
     UT_string *key = symbol->data.as_symbol;
     const char *name = utstring_body(key);
-    if (name_has_private(closure, key)) {
-        lyra_panic("%s: `%s`: a macro's template defines a `%s` here, but only for that use of the macro; "
-                   "in the template, write ,'%s to define it for the code around", what, name, name, name);
+    const char *note = module_type_note(gc, closure, symbol);
+    if (note[0] == '\0' && name_has_private(closure, key)) {
+        lyra_panic_with_hint(name_hint(gc, key, "to define it for the code around"),
+                             "undefined variable: `%s`: what a macro's template defines is private to that use of the "
+                             "macro", name);
     }
-    lyra_panic("%s: `%s`", what, name);
+    lyra_panic("undefined variable: `%s`%s", name, note);
 }
 
 // A definition covers its whole body (#121) or file (#400), so a use before
@@ -531,6 +550,22 @@ void panic_used_before_definition(Closure *closure, Value *symbol) {
         why = ": a definition in a file covers the whole file, so the built-in one isn't visible here";
     }
     lyra_panic("`%s` is used before its definition%s", utstring_body(key), why);
+}
+
+// What to call `function`, applied by the call `form` (NULL if by `apply` or an
+// intrinsic), in a message: the name it was defined under, else the one it is
+// called by here if that was written in the program's text. A call without a
+// position is the prelude's, whose names mean nothing to the user, and so does
+// the name of a gensym.
+static const char *function_name(Callable *function, Value *form) {
+    if (function->name != NULL) return utstring_body(function->name);
+    if (form != NULL && form->type == TYPE_CONS && !is_nil(form)) {
+        Value *head = list_head(form);
+        if (head->type == TYPE_SYMBOL && head->pos != 0 && symbol_is_interned(head)) {
+            return utstring_body(head->data.as_symbol);
+        }
+    }
+    return "a function";
 }
 
 static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Value *args) {
@@ -560,7 +595,7 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
                 Value *value = get_var_binding(closure, expr->data.as_symbol, &is_local);
                 if (value == NULL) {
                     note_symbol_position(expr);
-                    panic_undefined(closure, "undefined variable", expr);
+                    panic_undefined(gc, closure, expr);
                 }
                 if (value == UNINITIALIZED) {
                     panic_used_before_definition(closure, expr);
@@ -600,19 +635,20 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
                         // function call's argument (#295), e.g. `(define x *xs)`
                         // or an operand of a special form such as `if`.
                         Value *operand = spread_operand(expr);
-                        lyra_panic("*%s can't be used here: a spread can only be a function call's "
+                        lyra_panic("`*%s` can't be used here: a spread can only be a function call's "
                                    "argument, or a rest parameter or pattern",
-                                   utstring_body(repr_code(gc, closure, operand)));
+                                   code_of(gc, closure, operand));
                     }
-                    panic_undefined(closure, "undefined variable used as function/macro", head);
+                    if (is_written_in_call(head)) note_symbol_position(head);
+                    panic_undefined(gc, closure, head);
                 }
             } else if (head->type == TYPE_CONS) {
                 value = eval_s_expr(gc, closure, head);
                 if (value == NULL) {
-                    lyra_panic("call head evaluated to no value: %s", utstring_body(repr_code(gc, closure, head)));
+                    lyra_panic("internal error: a call head evaluated to no value: %s", code_of(gc, closure, head));
                 }
             } else {
-                lyra_panic("not callable: %s", utstring_body(repr_code(gc, closure, head)));
+                lyra_panic("a call expects a function, but got %s", code_of(gc, closure, head));
             }
 
             // Call `value` with the rest of `expr`: evaluated arguments for a
@@ -643,14 +679,14 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
                     // then: the macro was defined later (Q3). Never expand
                     // here, so an entry point that skips the expander
                     // fails loudly instead of silently expanding lazily.
-                    lyra_panic("`%s` is a macro defined after this code was expanded: "
-                               "define macros before using them",
-                               utstring_body(head->data.as_symbol));
+                    lyra_panic_with_hint("define a macro before the code that uses it",
+                                         "`%s` is a macro defined after this code was expanded",
+                                         utstring_body(head->data.as_symbol));
                 }
                 callable = macro;  // a special form: applied to its unevaluated arguments
                 args = list_tail(expr);
             } else {
-                lyra_panic("not callable: %s", utstring_body(repr(gc, value)));
+                lyra_panic("a call expects a function, but got %s", repr_of(gc, value));
             }
             continue;
         }
@@ -668,7 +704,8 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
                 Derived *derived = &target->data.as_derived;
                 closure = frame != NULL
                         ? frame
-                        : bind_args(gc, derived->closure, derived->params, args, derived->local_count);
+                        : bind_args(gc, derived->closure, derived->params, args, derived->local_count,
+                                    function_name(target, expr));
                 frame = NULL;
                 result = eval_lambda_body(gc, closure, derived, true);
                 break;
@@ -680,6 +717,9 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
             case INTRINSIC_FUNCTION:
             case INTRINSIC_MACRO:
                 result = target->data.as_intrinsic(gc, closure, args);
+                break;
+            case CONSTRUCTOR:
+                result = make_record(gc, target->data.as_constructor, args);
                 break;
             default:
                 lyra_panic("internal error: unknown callable type %d", target->type);
@@ -713,7 +753,11 @@ Value *call(GC *gc, Closure *closure, Callable *callable, Value *args) {
 Value *eval(GC *gc, Closure *closure, char *lyra) {
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, closure);
-    Value *s_expr = parse(gc, lyra);
+    ParseSource src;
+    parse_source_init(&src, lyra, strlen(lyra));
+    ParseStatus status;
+    Value *s_expr = parse_next(gc, &src, &status, panic_diagnostic());
+    if (status != PARSE_OK) lyra_panic_unreadable(NULL);
     gc_root_restore(gc, roots);
     Value *value = eval_top_level(gc, closure, s_expr);
     return value;

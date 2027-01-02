@@ -6,8 +6,9 @@
 // costs no memory on 64-bit targets:
 //   - `Value.pos` (value.h): line and column, packed into 32 bits; 0 = none.
 //   - `GCObject.source` (the Value's header): which named source the line
-//     and column are in (a file path), 0 = unnamed (`-c` code, the REPL,
-//     `read` strings).
+//     and column are in: a file path, or a name in angle brackets for text
+//     that isn't in a file (`<repl>`, `<stdin>`, `<command>`). 0 = a string
+//     the program read or evaluated, shown as `<string>`.
 //   - `GCObject.expansion`: 0 for a form written in the source, otherwise the
 //     id of the macro expansion that produced the value. The expansion table
 //     records each expansion's macro name, the position of its call, and so
@@ -36,10 +37,9 @@
 //
 // Panics: `run` tracks the innermost positioned form being evaluated
 // (srcpos_current) and expand_derived_macro the expansion whose transformer
-// is running (srcpos_expanding). A panic formats both into its location
-// lines (srcpos_format_location, called from panic.c, which never
-// allocates), and a panic handler restores them to their values when it
-// was installed.
+// is running (srcpos_expanding). A panic records both in its diagnostic
+// (panic/diagnostic.h), and a panic handler restores them to their values
+// when it was installed.
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -91,13 +91,28 @@ static inline SrcLoc srcpos_of(const Value *v) {
 // false, missing), which are shared and have no header.
 void srcpos_set(Value *v, SrcLoc loc);
 
-// The id of the source named `name` (a file path), registering it on first
-// use. Ids are never reused, and the same name always gets the same id, so
-// the table grows only with distinct names. 0 (unnamed) if the table is full.
+// ---- Sources: where code came from ----
+
+// The id of the source named `name` (a file path, or a name such as
+// `<repl>`) whose text isn't known, registering it on first use. The same name
+// always gets the same id. Ids are never reused; 0 if the table is full.
 uint16_t srcpos_source_id(const char *name);
 
-// The name registered for `id`, or NULL for 0 or an unknown id.
+// The same with a copy of its text, for the line an error shows
+// (panic/excerpt.c); `first_line` is the number of the text's first line. The
+// copy is kept until the process exits: an error can come from any code read so
+// far, and by then the file may have changed. So use it for text the user wrote
+// or named, not for strings the program makes. Adding the same text under the
+// same name again gives the same id, and other text a new one, so positions
+// already given out keep their line. Once the table is nearly full, the id
+// without a text.
+uint16_t srcpos_add_source(const char *name, const char *text, size_t length, size_t first_line);
+
+// The name of source `id`, or "<string>" for 0 or an unknown id.
 const char *srcpos_source_name(uint16_t id);
+
+// The text of source `id`, or NULL if it isn't known.
+const char *srcpos_source_text(uint16_t id, size_t *length, size_t *first_line);
 
 // The most records one expansion chain keeps. Opening an expansion inside a
 // chain this deep drops the chain's outermost record, so a macro that
@@ -105,9 +120,6 @@ const char *srcpos_source_name(uint16_t id);
 // iterations (#288), at the cost of an approximate count past the lines a
 // panic prints ("... and at least N more expansions").
 #define SRCPOS_EXPANSION_DEPTH_MAX 256
-
-// A copy of `text` that lasts until the process exits, the same one each time.
-const char *srcpos_intern_name(const char *text);
 
 // Record that macro `name` (its print name) is being expanded at the call
 // whose position is `call_site`, and return the expansion's id. A record
@@ -134,19 +146,22 @@ extern SrcLoc srcpos_current;
 // The expansion whose transformer is running, 0 if none.
 extern uint32_t srcpos_expanding;
 
-// Write the location lines of a panic raised now into `buf` (capacity
-// `cap`, always NUL-terminated): "  at <where>", then one
-// "  in expansion of `m` at <where>" per enclosing expansion, then
-// "  while expanding `m` at <where>" if a transformer is running. Each chain
-// of expansion lines stops after 32 with "  ... and N more expansions" (or
-// "at least N" if the chain was cut at SRCPOS_EXPANSION_DEPTH_MAX). Lines are
-// separated by '\n' with none after the last; empty if nothing is known.
-// Never allocates. Returns the length written.
-size_t srcpos_format_location(char *buf, size_t cap);
+// ---- Reading positions back ----
 
-// Format one position as it appears in those lines: "FILE:LINE:COLUMN" for
-// a named source, "line LINE, column COLUMN" otherwise. For tests.
-size_t srcpos_format_where(char *buf, size_t cap, SrcLoc loc);
+// One macro expansion, as recorded by srcpos_open_expansion.
+typedef struct SrcExpansion {
+    const char *name;  // the macro's print name; lasts until the process exits
+    SrcLoc call_site;  // of its call; call_site.expansion is the enclosing expansion
+    size_t depth;      // expansions in the chain from this one out, itself included
+    bool truncated;    // outer ones were dropped (SRCPOS_EXPANSION_DEPTH_MAX)
+} SrcExpansion;
+
+// Fill `out` for expansion `id`; false for 0 or an unknown id.
+bool srcpos_expansion(uint32_t id, SrcExpansion *out);
+
+// Write "NAME:LINE:COLUMN" for a known position into `buf` (capacity `cap`,
+// always NUL-terminated).
+void srcpos_format_where(char *buf, size_t cap, SrcLoc loc);
 
 // " (first at WHERE)" for the position of `first`, the earlier of two uses of
 // a name, or "" if it has none. For messages.

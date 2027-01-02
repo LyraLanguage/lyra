@@ -1,0 +1,2 @@
+(export T)
+(type T (A))

@@ -13,7 +13,7 @@ Value *call(GC *gc, Closure *closure, Callable *callable, Value *arguments);
 
 // Bind a derived callable's processed parameter list to `args` in `closure`
 // (destructuring, variadics). Panics on an arity or destructuring mismatch.
-void assign_args(GC *gc, Closure *closure, Value *params, Value *args);
+void assign_args(GC *gc, Closure *closure, Value *params, Value *args, const char *callee);
 
 // The operand `x` of the spread form `(%spread x)` (reader_is_spread in
 // reader/parser.h), panicking if the form doesn't have exactly one: only a
@@ -28,10 +28,14 @@ bool is_throwaway_param(Value *param);
 // patterns counted by their leaves): the inline slots its call frame needs.
 size_t count_param_slots(Value *params);
 
+// How many values `params`, a processed parameter list or pattern, takes;
+// `*at_least` if a rest parameter takes any more.
+int count_params(Value *params, bool *at_least);
+
 // A new frame under `parent`, sized for `params` plus `extra_slots` (the
 // body's definitions, Derived.local_count), with `args` bound to them
 // (assign_args).
-Closure *bind_args(GC *gc, Closure *parent, Value *params, Value *args, size_t extra_slots);
+Closure *bind_args(GC *gc, Closure *parent, Value *params, Value *args, size_t extra_slots, const char *callee);
 
 // Run derived macro `macro`'s body against the (unevaluated) arguments of
 // the call `form`, written in `closure`, in a child of its definition closure and return the
@@ -39,8 +43,9 @@ Closure *bind_args(GC *gc, Closure *parent, Value *params, Value *args, size_t e
 // expansion gets an expansion record (types/srcpos.h), the transformer runs
 // with it as srcpos_expanding, and the expansion's unpositioned lists and
 // symbols are replaced by copies positioned at the call (srcpos_stamp_expansion).
-// Doesn't count towards the limit: expand_one_level does.
-Value *expand_derived_macro(GC *gc, Closure *closure, Callable *macro, Value *form);
+// `*record` gets the id of that record, or 0. Doesn't count towards the limit:
+// expand_one_level does.
+Value *expand_derived_macro(GC *gc, Closure *closure, Callable *macro, Value *form, uint32_t *record);
 
 // How deep macro expansion may go (#370). An expansion that never ends always
 // goes ever deeper, along a chain at one position or nested in itself.
@@ -49,12 +54,20 @@ Value *expand_derived_macro(GC *gc, Closure *closure, Callable *macro, Value *fo
 // How many expansions some code came out of, one inside or after the other.
 // It belongs to the code, not to the interpreter: calls side by side don't
 // add up, and code that runs while other code is expanded starts at zero.
+//
+// For the panic, the levels are split into runs, each belonging to a call the
+// user wrote: a call from a template is in the run of the call whose
+// expansion it is in, and a call the user wrote in that one's arguments
+// starts a run of its own. The panic blames the longest run. A macro that
+// calls itself keeps its run going, whatever it repeats of its arguments on
+// the way, while the calls in those arguments make short runs.
 typedef struct ExpansionDepth {
     uint32_t levels;
-    // The innermost of those calls that no template wrote, for the panic: where
-    // it is and what it calls. Its expansion is the one that hasn't ended.
-    SrcLoc call;
-    const char *macro;  // interned (srcpos_intern_name), so nothing to root; NULL at zero levels
+    uint32_t run_levels;      // those of the current run
+    uint32_t longest_levels;  // those of the longest run before it, 0 if none
+    uint32_t run;             // the expansion record (types/srcpos.h) of the current run's first call
+    uint32_t longest;         // that of the longest run before it
+    SrcLoc call;              // where the current run's first call is
 } ExpansionDepth;
 
 // expand_derived_macro for a call that came out of `*depth` expansions, which

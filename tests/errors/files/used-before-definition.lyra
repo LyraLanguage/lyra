@@ -1,0 +1,3 @@
+(print "runs")
+(print (reverse '(1 2)))
+(fn reverse (x) x)

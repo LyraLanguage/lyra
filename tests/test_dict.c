@@ -649,11 +649,11 @@ START_TEST(test_dict_bad_arguments)
 {
     Interp in;
     interp_init(&in);
-    ck_assert_panics(&in, "(dict 5)", "dict expects (key value) pairs, but got 5");
-    ck_assert_panics(&in, "(dict ('a 1 2))", "dict expects (key value) pairs, but got ((quote a) 1 2)");
+    ck_assert_panics(&in, "(dict 5)", "dict expects `(key value)` pairs, but got 5");
+    ck_assert_panics(&in, "(dict ('a 1 2))", "dict expects `(key value)` pairs, but got ((quote a) 1 2)");
     ck_assert_panics(&in, "(get '(a) 'a)", "get expects a dict, but got (a)");
     ck_assert_panics(&in, "(get (set 'a) 'a)", "get expects a dict, but got (set 'a)");
-    ck_assert_panics(&in, "(get (dict))", "get expects a dict, a key and an optional default, but got 1 arguments");
+    ck_assert_panics(&in, "(get (dict))", "get expects a dict, a key and an optional default, but got 1 argument");
     ck_assert_panics(&in, "(assoc (dict) 'a)", "assoc expects exactly 3 arguments, but got 2");
     ck_assert_panics(&in, "(count 5)", "count expects a dict, set, list or string, but got 5");
     ck_assert_panics(&in, "(set-add (dict) 1)", "set-add expects a set, but got (dict)");
@@ -674,12 +674,19 @@ START_TEST(test_dict_printing)
     ck_assert_str_eq(run_repr(&in, "(dict (\"k\" '(1 b)))"), "(dict (\"k\" '(1 b)))");
     ck_assert_str_eq(run_repr(&in, "(dict (1 nil))"), "(dict (1 ()))");
     ck_assert_str_eq(run_repr(&in, "(set (dict (true (set))))"), "(set (dict (true (set))))");
+    // A list with a dict or a set inside prints as a call, since a quoted one would hold code (#409 Q8)
+    ck_assert_str_eq(run_repr(&in, "(dict (1 (list (dict) 'a '(b) nil)))"), "(dict (1 (list (dict) 'a '(b) ())))");
+    ck_assert_str_eq(run_repr(&in, "(set (list 1 (list 'a (list (set 2)))))"), "(set (list 1 (list 'a (list (set 2)))))");
+    ck_assert_str_eq(run_repr(&in, "(dict ((list (set)) 1))"), "(dict ((list (set)) 1))");
+    // Outside of one, a list prints as data
+    ck_assert_str_eq(run_repr(&in, "(list 'a (list (dict (1 (list (set))))))"), "(a ((dict (1 (list (set))))))");
 
     // The printed form reads back as an equal value
     const char *exprs[] = {
         "(dict ('a 1) ('b \"two\") (3 '(x y)) ('(1 2) 'sym))",
         "(set 1 2 3 'four \"five\" '(6 7))",
         "(dict ('inner (dict ('x (set 1 2)))))",
+        "(dict ('a (list (dict ('b 'c)) 'd '(e (f)) (list \"g\" (set nil '(h))))))",
     };
     Value *v = NULL;
     UT_string *printed_str = NULL;

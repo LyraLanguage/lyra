@@ -40,12 +40,12 @@ static void check_round_trip(GC *gc, Value *v) {
     ParseSource src;
     parse_source_init(&src, body, len);
     ParseStatus status;
-    Value *back = parse_next(gc, &src, &status, true);
+    Value *back = parse_next(gc, &src, &status, NULL);
     FUZZ_CHECK(status == PARSE_OK, "repr printed `%.*s`, which reads with status %d", (int)len,
                body, (int)status);
     GC_ROOT(gc, back);
     ParseStatus rest;
-    (void)parse_next(gc, &src, &rest, true);
+    (void)parse_next(gc, &src, &rest, NULL);
     FUZZ_CHECK(rest == PARSE_EOF, "repr printed `%.*s`, which is more than one form", (int)len,
                body);
     FUZZ_CHECK(values_equal(v, back), "`%.*s` reads back as a different value", (int)len, body);
@@ -63,7 +63,7 @@ static void forms(GC *gc, const uint8_t *data, size_t size) {
     parse_source_init(&src, (const char *)data, size);
     for (;;) {
         ParseStatus status;
-        Value *form = parse_next(gc, &src, &status, true);
+        Value *form = parse_next(gc, &src, &status, NULL);
         if (status != PARSE_OK) return;
         size_t roots = gc_root_depth(gc);
         GC_ROOT(gc, form);
@@ -113,7 +113,7 @@ static void float_bits(GC *gc, const uint8_t *data, size_t size) {
     ParseSource src;
     parse_source_init(&src, utstring_body(text), utstring_len(text));
     ParseStatus status;
-    Value *back = parse_next(gc, &src, &status, true);
+    Value *back = parse_next(gc, &src, &status, NULL);
     FUZZ_CHECK(status == PARSE_OK && back->type == TYPE_FLOAT,
                "float printed as `%s` doesn't read back as a float", utstring_body(text));
     FUZZ_CHECK(memcmp(&back->data.as_float, &f, sizeof f) == 0,

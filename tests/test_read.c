@@ -170,8 +170,8 @@ START_TEST(test_unterminated_string_is_syntax_error)
     ParseSource src;
     ParseStatus status;
     parse_source_init(&src, "1 \"abc", 6);
-    ck_assert_ptr_nonnull(parse_next(&in.gc, &src, &status, false));
-    ck_assert_ptr_null(parse_next(&in.gc, &src, &status, false));
+    ck_assert_ptr_nonnull(parse_next(&in.gc, &src, &status, NULL));
+    ck_assert_ptr_null(parse_next(&in.gc, &src, &status, NULL));
     ck_assert_int_eq(status, PARSE_ERROR);  // a literal can't span lines, so more text can't close it
     ck_assert_ptr_nonnull(parse(&in.gc, "\"abc\""));
     ck_assert(eval_panics(&in, "(%eval-string \"\\\"abc\")"));
@@ -310,8 +310,8 @@ START_TEST(test_nesting_too_deep_is_parse_failure)
     bool panicked = eval_panics(&in, src);
     free(src);
     ck_assert(panicked);
-    const char *prefix = "%eval-string: parse error: nesting too deep (depth ";
-    ck_assert_msg(strncmp(panic_message(), prefix, strlen(prefix)) == 0, "panicked with \"%s\"", panic_message());
+    ck_assert_str_eq(panic_message(), "nesting too deep");
+    ck_assert_int_eq(panic_diagnostic()->category, DIAGNOSTIC_PARSE_ERROR);
 
     // The interpreter is still usable afterwards
     ASSERT_TRUE(&in, "(= (read \"((1))\") '((1)))");

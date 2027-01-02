@@ -24,6 +24,7 @@
 #define remove_dir(path) rmdir(path)
 #endif
 #include "builtins/module.h"
+#include "doc/doc.h"
 #include "eval/body.h"
 #include "eval/closure.h"
 #include "eval/names.h"
@@ -72,11 +73,28 @@ static const struct { const char *path, *code; } files[] = {
     {DIR "/mk.lyra",
      "(export mk-b)\n(define hid list)\n(define-macro mk-b (lambda (n) `(define-macro ,n (lambda (x) `(hid ,x)))))\n"},
     {DIR "/e.lyra",
-     "(export two)\n(define h 3)\n(define-macro two (lambda () `(begin (print h) (let ((h 1)) (print h)))))\n"},
+     "(export two bind-h)\n(define h 3)\n(define-macro bind-h (lambda (v) `(match ,v (h h))))\n(define-macro two (lambda () `(begin (print h) (let ((h 1)) (print h)))))\n"},
     {DIR "/re.lyra", "(import \"chk.lyra\" (my-assert))\n(export my-assert)\n"},
     {DIR "/hidden.lyra",
      "(define-macro defzz (lambda () `(define zz 1)))\n(defzz)\n(export zz)\n"},
     {DIR "/exports.lyra", "(define-macro ex (lambda () `(begin (define zz 1) (export zz))))\n(ex)\n"},
+    {DIR "/shapes.lyra",
+     "(export area make-square is-round show-it aux-type)\n"
+     "(type Shape (Circle radius) (Square side) (deriving Eq Repr))\n"
+     "(define-macro area (lambda (s) `(match ,s ((Circle r) (* 3 (* r r))) ((Square a) (* a a)))))\n"
+     "(define-macro make-square (lambda (a) `(Square ,a)))\n"
+     "(define-macro is-round (lambda (s) `(match ,s ((Circle _) true))))\n"
+     "(define-macro show-it (lambda (s) `(match ,s (Square 1))))\n"
+     "(define-macro aux-type (lambda () `Shape))\n"},
+    {DIR "/round.lyra",
+     "(export Round radius-of)\n(type Ball (Round r) (deriving Eq Repr))\n(define radius-of (lambda (b) (get b 'r)))\n"},
+    {DIR "/y.lyra", "(export z)\n(define z 'y-z)\n"},
+    {DIR "/a.lyra",
+     "(export imp def-ml def-type)\n(define z 'mod-z)\n"
+     "(define-macro imp (lambda () `(begin (import \"y.lyra\" (z)) (print z))))\n"
+     "(define-macro def-ml (lambda ()\n"
+     "  `(begin (define-macro ml (lambda (n v b) (list 'let (list (list n v)) b))) (ml z 1 (print z)))))\n"
+     "(define-macro def-type (lambda () `(begin (type z (z z) (deriving Eq)) (match (z 1) ((z y) y)))))\n"},
     {DIR "/not-def.lyra", "(define-macro show (lambda (x) `(helper ,x)))\n(define helper list)\n(show 1)\n"},
 };
 
@@ -186,12 +204,10 @@ static void check_case(const Case *c, bool as_file) {
     }
 
 #define CHK "(import \"" DIR "/chk.lyra\" "
-#define UNBOUND(name)                                                                                            \
-    "panic: undefined variable: `" name "`: a name in a macro's template means what it means where the template " \
-    "is written, and no `" name "` is defined there; for one where the macro is used, write ,'" name
-#define PRIVATE(what, name)                                                                                  \
-    "panic: " what ": `" name "`: a macro's template defines a `" name "` here, but only for that use of the " \
-    "macro; in the template, write ,'" name " to define it for the code around"
+#define UNBOUND(name) \
+    "panic: undefined variable: `" name "`: a name in a macro's template means what it means in the template's file"
+#define PRIVATE(name)                                                                                             \
+    "panic: undefined variable: `" name "`: what a macro's template defines is private to that use of the macro"
 
 // ---- Free names ----------------------------------------------------------------
 
@@ -254,7 +270,7 @@ START_TEST(test_unbound_template_name_is_an_error_at_expansion)
         // The transformer's own locals aren't there when the expansion runs
         {"(define-macro m (lambda (x) `(+ x 1))) (m 1)", UNBOUND("x")},
         // Not a template, so it is the caller's
-        {CHK "(quoted-list)) (quoted-list 1)", "panic: undefined variable used as function/macro: `helper`"},
+        {CHK "(quoted-list)) (quoted-list 1)", "panic: undefined variable: `helper`"},
         {CHK "(quoted-list)) (define helper list) (quoted-list 1)", "(1)"},
         // How to name a private function without a template
         {CHK "(named-list)) (define helper 5) (named-list helper)", "(helped 5)"},
@@ -303,9 +319,7 @@ START_TEST(test_bound_names_are_private_to_the_use)
         // One of the prelude's names, bound by the template
         {"(define-macro m (lambda (x) `((lambda (list) (cons ,x list)) nil))) (m (list 1 2))", "((1 2))"},
         // The caller can't see them...
-        {"(define-macro m (lambda (e) `(let ((secret 1)) ,e))) (m secret)", "panic: undefined variable: `secret`: a macro's "
-         "template defines a `secret` here, but only for that use of the macro; in the template, write ,'secret to "
-         "define it for the code around"},
+        {"(define-macro m (lambda (e) `(let ((secret 1)) ,e))) (m secret)", PRIVATE("secret")},
         // ...unless the template says so
         {"(define-macro aif (lambda (c then) `(let ((,'it ,c)) (if ,'it ,then nil)))) (aif (+ 1 2) (* it 10))", "30"},
         // In one template, one name twice is one name
@@ -360,14 +374,14 @@ START_TEST(test_top_level_definitions_are_private_to_the_use)
         {"(define-macro def (lambda (n) `(begin (define ,n (lambda () (later))) (define later (lambda () 1)))))\n"
          "(def go) (go)", "1"},
         {"(define-macro def (lambda (n) `(begin (fn ,n () (later)) (fn later () 1)))) (def go) (go)", "1"},
-        {"(define-macro defzz (lambda (v) `(define zz ,v))) (defzz 5) zz", PRIVATE("undefined variable", "zz")},
+        {"(define-macro defzz (lambda (v) `(define zz ,v))) (defzz 5) zz", PRIVATE("zz")},
         {"(define-macro deff (lambda () `(fn f () 1))) (deff) (f)",
-         PRIVATE("undefined variable used as function/macro", "f")},
+         PRIVATE("f")},
         {"(define-macro defzz (lambda (v) `(define ,'zz ,v))) (defzz 5) zz", "5"},
         // In a body
         {"(define-macro defzz (lambda (v) `(define zz ,v))) ((lambda () (defzz 5) (defzz 6) 7))", "7"},
         {"(define-macro defzz (lambda (v) `(define zz ,v))) ((lambda () (defzz 5) zz))",
-         PRIVATE("undefined variable", "zz")},
+         PRIVATE("zz")},
         {"(define-macro defzz (lambda (v) `(define zz ,v))) (define zz 1) (defzz 5) zz", "1"},
         // A prelude name: the caller's code above and below means the built-in
         {"(define before (map car '((1)))) (define-macro m (lambda () `(define map 5))) (m) (map car '((1)))", "(1)"},
@@ -380,7 +394,7 @@ START_TEST(test_import_and_export_in_a_template)
 {
     static const Case cases[] = {
         {"(define-macro imp (lambda () `(import \"" DIR "/chk.lyra\" (my-assert)))) (imp) (my-assert 1)",
-         PRIVATE("undefined variable used as function/macro", "my-assert")},
+         PRIVATE("my-assert")},
         {"(define-macro imp (lambda () `(import \"" DIR "/chk.lyra\" (,'my-assert)))) (imp) (my-assert 1)", "(helped 1)"},
         {"(define-macro imp (lambda (n) `(import \"" DIR "/chk.lyra\" (,n)))) (imp my-assert) (my-assert 1)", "(helped 1)"},
         // The rest of the template sees it
@@ -390,13 +404,97 @@ START_TEST(test_import_and_export_in_a_template)
          "panic: import: \"" DIR "/chk.lyra\" does not export `nope` (it exports `my-assert`, `when-ok`, `sq-list`, "
          "`my-or`, `use-imp`, `deep`, `count-up`, `def-with-aux`, `inc`, `quoted-list`, `named-list`)"},
         {"(import \"" DIR "/exports.lyra\" (zz))",
-         "panic: export: this `zz` is a macro's template's own, private to that use of the macro; in the template, "
-         "write ,'zz for the one of the file the macro is used in"},
+         "panic: export can't export `zz`: the macro's template wrote it, so it is private to that use of the macro"},
         {"(import \"" DIR "/hidden.lyra\" (zz))",
-         "panic: export: `zz` is not defined in \"" DIR "/hidden.lyra\": a macro's template defines a `zz` there, but "
-         "only for that use of the macro; in the template, write ,'zz to define it for the file"},
+         "panic: export: `zz` is not defined in \"" DIR "/hidden.lyra\": what a macro's template defines is private to "
+         "that use of the macro"},
     };
     CHECK_CASES(cases);
+}
+END_TEST
+
+// A `type` that a template writes, and constructors in its code and patterns
+START_TEST(test_types_in_templates)
+{
+#define SHAPES "(import \"" DIR "/shapes.lyra\" "
+#define DEF_BOX                                                                                          \
+    "(define-macro def-box (lambda (n)\n"                                                                \
+    "  `(begin (type Box (Box item) (deriving Eq Hash Repr)) (define ,n (lambda (x) (Box x))))))\n"
+    static const Case cases[] = {
+        // Constructors of the macro's own module, which the caller doesn't see
+        {SHAPES "(area make-square)) (area (make-square 2))", "4"},
+        // ...or has others of the same names
+        {SHAPES "(area make-square)) (type Mine (Circle x y) (Square)) (area (make-square 2))", "4"},
+        {SHAPES "(area make-square)) (define Circle 1) (let ((Square 2)) (area (make-square Square)))", "4"},
+        // A template's variable isn't the caller's constructor
+        {SHAPES "(area make-square)) (type T (r) (a x)) (area (make-square 2))", "4"},
+        // ...but it can't be its own module's
+        {SHAPES "(show-it)) (show-it 1)", "panic: `Square` is a constructor, so a pattern can't bind it as a variable"},
+        // What is missing could be named by the template
+        {SHAPES "(is-round)) (is-round 1)", "panic: match can miss `(Square _)`"},
+        {SHAPES "(aux-type)) (aux-type)",
+         "panic: undefined variable: `Shape` (it is a type, whose constructors are `Circle`, `Square`)"},
+        // The constructors of a file that it declares further down
+        {"(define-macro m (lambda (v) `(match ,v ((A y) y)))) (type T (A x)) (m (A 1))", "1"},
+        // A whole type of its own: each use's is another
+        {DEF_BOX "(def-box a) (def-box b) (list (a 1) (= (a 1) (a 1)) (= (a 1) (b 1)) (get (a 1) 'item))",
+         "((Box 1) true false 1)"},
+        {DEF_BOX "(def-box a) (get (dict ((a 1) 'found)) (a 1))", "found"},
+        {DEF_BOX "(def-box a) (Box 1)", PRIVATE("Box")},
+        {DEF_BOX "(type Box (Box x y)) (def-box a) (def-box b) (list (get (a 1) 'item) (get (Box 1 2) 'y))", "(1 2)"},
+        // Used above its definition
+        {"(define-macro m (lambda (n) `(begin (define ,n (lambda (x) (match (Box x) ((Box i) i)))) (type Box (Box item)))))\n"
+         "(m f) (f 5)", "5"},
+        {"(define-macro m (lambda (n) `(begin (define ,n (lambda () (Box 5))) (type Box (Box item) (deriving Repr)))))\n"
+         "(m f) (f)", "(Box 5)"},
+        // For the code around, named by the caller or with `,'`
+        {"(define-macro def-rec (lambda (name *fields) `(type ,name (,name ,@fields) (deriving Eq Repr))))\n"
+         "(def-rec Point x y) (list (Point 1 2) (match (Point 1 2) ((Point a b) (+ a b))) (get (Point 1 2) 'y))",
+         "((Point 1 2) 3 2)"},
+        {"(define-macro m (lambda () `(type Box (,'Box item)))) (m) (match (Box 3) ((Box i) i))", "3"},
+        // Fields are data, whoever writes them
+        {"(define-macro m (lambda (f) `(type T (,'T x ,f)))) (m y) (match (T 1 2) ((T a b) (+ a b)))", "3"},
+        {"(define-macro m (lambda (f) `(type T (,'T x ,f)))) (m x)", "panic: the constructor `T` has two fields called `x`"},
+        // Some constructors private, and a match outside that misses one
+        {"(define-macro m (lambda () `(type T (,'A) (B)))) (m) (match (A) ((A) 1))",
+         "panic: match can miss `(B)`, but `B` is private to a macro's template"},
+        {"(define-macro m (lambda () `(begin (type T (,'A) (B)) (match (B) ((,'A) 1) ((B) 2))))) (m)", "2"},
+        // An import in a template
+        {"(define-macro m (lambda (n) `(begin (import \"" DIR "/round.lyra\" (Round radius-of))\n"
+         "  (define ,n (match (Round 4) ((Round r) (list r (radius-of (Round 5))))))))) (m v) v", "(4 5)"},
+        // A name that only a later part of the expansion makes a constructor
+        {"(define-macro def-type (lambda (n) `(type ,n (,n x)))) (define-macro m (lambda (v)\n"
+         "  `(begin (def-type A) (match (A ,v) ((A x) x))))) (m 7)", "7"},
+    };
+    CHECK_CASES(cases);
+    static const Case in_file = {
+        "(define-macro def-type (lambda (n) `(type ,n (,n x))))\n"
+        "(define-macro m (lambda () `(begin (define f (lambda (v) (match v ((A x) x) (_ 1)))) (def-type A)))) (m)",
+        "panic: `A` becomes a constructor only here, but a pattern above already uses the name (first at <string>:2:69)"};
+    check_case(&in_file, true);
+}
+END_TEST
+
+// A file loaded for two contexts has one type of each name, a template's too.
+START_TEST(test_private_type_in_two_contexts)
+{
+    static const Case same = {
+        "(define run (lambda () (%eval '(begin\n"
+        "  (define-macro def-box (lambda (n) `(begin (type Box (Box item) (deriving Eq Hash)) (define ,n Box))))\n"
+        "  (def-box a) (def-box b) (list (a 1) (b 1))) (%make-eval-env))))\n"
+        "(list (= (car (run)) (car (cdr (run)))) (get (car (run)) 'item))", "(false 1)"};
+    check_case(&same, false);
+    FILE *file = fopen(DIR "/two.lyra", "wb");
+    ck_assert_ptr_nonnull(file);
+    fputs("(export a b)\n" DEF_BOX "(def-box a)\n(def-box b)\n", file);
+    fclose(file);
+    static const Case loaded = {
+        "(define run (lambda () (%eval '(begin (import \"" DIR "/two.lyra\" (a b)) (list (a 1) (b 1))) (%make-eval-env))))\n"
+        "(define x (run)) (define y (run))\n"
+        "(list (= (car x) (car y)) (= (car x) (car (cdr y))) (get (dict ((car x) 'found)) (car y)))", "(true false found)"};
+    const char *got = outcome(loaded.src, false);
+    remove(DIR "/two.lyra");
+    ck_assert_str_eq(got, loaded.expected);
 }
 END_TEST
 
@@ -407,8 +505,7 @@ START_TEST(test_template_mentions_a_built_in)
     static const Case in_file = {
         "(define-macro m (lambda (x) `(map car ,x))) (define-macro def (lambda (n) `(define ,n 5)))\n"
         "(m '((1))) (def map)",
-        "panic: `map` is defined by a macro here, but code above already uses the built-in one (first at line 1, "
-        "column 31): move this definition above it"};
+        "panic: `map` is defined by a macro here, but code above already uses the built-in one (first at <string>:1:31)"};
     check_case(&in_file, true);
     // Another module's template is that module's affair
     static const Case other = {
@@ -481,19 +578,40 @@ START_TEST(test_printing)
         {"(define-macro defzz (lambda (v) `(define zz ,v))) (expand-macro '(defzz 5))", "(define <name zz 1> 5)"},
         {"(define-macro defs (lambda (v) `(begin (fn f () g) (define g ,v)))) (expand-macro '(defs 5))",
          "(begin (fn <name f 1> () <name g 1>) (define <name g 1> 5))"},
+        // ...also by an `import`, and a macro that the same template defines
+        // may bind what it is given
+        {"(import \"" DIR "/a.lyra\" (imp)) (expand-macro '(imp))",
+         "(begin (import \"y.lyra\" (<name z 1>)) (print <name z 1>))"},
+        {"(import \"" DIR "/a.lyra\" (def-ml)) (expand-macro '(def-ml))",
+         "(begin (define-macro <name ml 1> (lambda (n v b) (list (quote let) (list (list n v)) b))) "
+         "(<name ml 1> <name z 1> 1 (print <name z 1>)))"},
+        // Types: the fields and what they derive are data
+        {"(import \"" DIR "/a.lyra\" (def-type)) (expand-macro '(def-type))",
+         "(begin (type <name z 1> (<name z 1> z) (deriving Eq)) (match (<name z 1> 1) ((<name z 1> y) y)))"},
+        {"(type T (A x)) (define-macro m (lambda (v) `(match ,v ((A y) y)))) (expand-macro '(m 1))",
+         "(match 1 ((A y) y))"},
+        {"(type T (A x)) (define-macro m (lambda (v) `(match ,v ((A y) y)))) (let ((A 1)) (expand-macro '(m A)))",
+         "(match A ((<name A> y) y))"},
+        {SHAPES "(is-round)) (type S (Circle)) (expand-macro '(is-round 1))",
+         "(match 1 ((<name Circle \"" DIR "/shapes.lyra\"> _) true))"},
+        // Plain, the variable would be a constructor here
+        {"(define-macro m (lambda (v) `(match ,v ((a b) (list a b))))) (expand-macro '(m 1))",
+         "(match 1 ((a b) (list a b)))"},
+        {"(import \"" DIR "/e.lyra\" (bind-h)) (type T (h x)) (expand-macro '(bind-h 1))",
+         "(match 1 (<name h 1> <name h 1>))"},
         // Evaluating the result means the same as the call
         {CHK "(my-assert)) (define helper 5) (%eval (expand-macro '(my-assert helper)) (%make-eval-env))",
          "panic: undefined variable: `helper`"},
         {CHK "(my-assert)) (%eval (expand-macro '(my-assert 1)) (%make-eval-env))", "(helped 1)"},
         // Messages that show an expansion
         {"(import \"" DIR "/not-def.lyra\" (x))",
-         "panic: a module may contain only definitions (define, define-macro, fn, export, import) at its top level, but "
-         "got (helper 1)"},
-        {"(define-macro m (lambda () `(let (x) 1))) (m)", "panic: let expects each binding to be (name value), but got x"},
+         "panic: a module may contain only definitions (`define`, `define-macro`, `fn`, `type`, `export`, `import`) "
+         "at its top level, but got (helper 1)"},
+        {"(define-macro m (lambda () `(let (x) 1))) (m)", "panic: let expects each binding to be `(name value)`, but got x"},
         {"(define-macro m (lambda () `(define (f x) 1))) (m)",
-         "panic: define expects a symbol as its name, but got (f x); to define a function, write (fn f (...) ...)"},
-        {"(define-macro m (lambda () `(match 1 (2 1) y))) (m)", "panic: match: invalid clause y (expected a list)"},
-        {"(define-macro m (lambda () `(lambda (x 5) 1))) (m)", "panic: invalid parameter: 5"},
+         "panic: define expects a symbol as its name, but got (f x)"},
+        {"(define-macro m (lambda () `(match 1 (2 1) y))) (m)", "panic: match expects each clause to be `(pattern body ...)`, but got y"},
+        {"(define-macro m (lambda () `(lambda (x 5) 1))) (m)", "panic: a parameter must be a name or a pattern, but got 5"},
     };
     CHECK_CASES(cases);
 }
@@ -540,6 +658,10 @@ static const Shape shapes[] = {
     {"`(begin (define h 'own) (list h ,x))", true, true, false},
     {"`(begin (fn h () 'own) (list (h) ,x))", true, true, false},
     {"`(begin (define ,x 'arg) (list h ,x))", true, true, false},
+    {"`(begin (define-macro h (lambda (a) (list 'list a))) (list (h 1) ,x))", true, true, false},
+    {"`(begin (define-macro ml (lambda (n b) (list 'let (list (list n 1)) b))) (list h (ml h (list h ,x))))",
+     true, true, false},
+    {"`(begin (type T (h a)) (list (get (h 1) 'a) (match (h 2) ((h v) v)) ,x))", true, true, false},
     {"`(my-let h 'own (list h ,x))", false, true, false},
     {"`(list h (my-let h 'own (list h ,x)))", false, true, false},
     {"`(list h (my-let k 'own (list k h ,x)))", false, true, true},
@@ -629,6 +751,26 @@ START_TEST(test_printed_expansion_means_what_runs)
     // Both happen a lot, or this tests nothing
     ck_assert_int_gt(tagged, 30);
     ck_assert_int_gt(untagged, 30);
+}
+END_TEST
+
+// name_plain_code reads each special form as the walker in body.c does.
+START_TEST(test_printing_knows_every_special_form)
+{
+    Interp in;
+    interp_init(&in);
+    int seen = 0;
+    for (size_t i = 0; i < builtin_doc_count; i++) {
+        if (builtin_docs[i].kind != DOC_SPECIAL_FORM) continue;
+        char src[200];
+        snprintf(src, sizeof src, "(define-macro m (lambda () `(%s (h) (h) (h)))) (define h 1) (string (expand-macro-once '(m)))",
+                 builtin_docs[i].name);
+        const char *got = outcome_in(&in, src, false);
+        ck_assert_msg(strstr(got, "internal error") == NULL, "%s: %s", builtin_docs[i].name, got);
+        seen++;
+    }
+    ck_assert_int_ge(seen, 15);
+    gc_free_all(&in.gc);
 }
 END_TEST
 
@@ -759,9 +901,12 @@ static Suite *template_names_suite(void)
     tcase_add_test(tc, test_macro_defining_macros);
     tcase_add_test(tc, test_top_level_definitions_are_private_to_the_use);
     tcase_add_test(tc, test_import_and_export_in_a_template);
+    tcase_add_test(tc, test_types_in_templates);
+    tcase_add_test(tc, test_private_type_in_two_contexts);
     tcase_add_test(tc, test_template_mentions_a_built_in);
     tcase_add_test(tc, test_names_as_data);
     tcase_add_test(tc, test_printing);
+    tcase_add_test(tc, test_printing_knows_every_special_form);
     tcase_add_test(tc, test_expand_macro_in_a_macro);
     tcase_add_test(tc, test_expanded_names_are_stable);
     tcase_add_test(tc, test_name_keeps_its_module);

@@ -2,6 +2,8 @@
 #include "types/hash.h"
 #include "types/champ.h"
 #include "types/list.h"
+#include "types/record.h"
+#include "eval/names.h"
 #include "panic/stack_guard.h"
 #include <assert.h>
 #include <string.h>
@@ -17,6 +19,7 @@ enum {
     HASH_TAG_DICT = 6,
     HASH_TAG_SET = 7,
     HASH_TAG_FLOAT = 8,
+    HASH_TAG_RECORD = 9,
 };
 
 static void hash_into(Hasher *h, Value *v);
@@ -35,6 +38,7 @@ static void add_entry_hash(void *ctx, Value *key, Value *value) {
 
 static void hash_into(Hasher *h, Value *v) {
     stack_guard_check();
+again:
     switch (v->type) {
         case TYPE_CONS: {
             hasher_write_u8(h, HASH_TAG_LIST);
@@ -85,6 +89,22 @@ static void hash_into(Hasher *h, Value *v) {
             hasher_write_u64(h, acc.sum);
             break;
         }
+        case TYPE_RECORD: {
+            // The type's name but not its module: equal values always agree
+            // on it, and two types of one name in one dict are rare
+            const Record *record = v->data.as_record;
+            const Variant *variant = record->variant;
+            hasher_write_u8(h, HASH_TAG_RECORD);
+            UT_string name = name_spelling(variant->type->name);
+            hasher_write_u64(h, (uint64_t)utstring_len(&name));
+            hasher_write(h, utstring_body(&name), utstring_len(&name));
+            hasher_write_u64(h, (uint64_t)variant->index);
+            hasher_write_u64(h, (uint64_t)variant->field_count);
+            if (variant->field_count == 0) break;
+            for (size_t i = 0; i + 1 < variant->field_count; i++) hash_into(h, record->fields[i]);
+            v = record->fields[variant->field_count - 1];  // a chain nested in the last field takes no stack
+            goto again;
+        }
         default:
             assert(!"value_hash of an unhashable value");
             break;
@@ -110,6 +130,7 @@ static void check_dict_value(void *ctx, Value *key, Value *value) {
 
 Value *value_unhashable_part(Value *v) {
     stack_guard_check();
+again:
     switch (v->type) {
         case TYPE_INT:
         case TYPE_FLOAT:
@@ -129,6 +150,18 @@ Value *value_unhashable_part(Value *v) {
             FirstUnhashable acc = {NULL};
             champ_foreach(v->data.as_champ, check_dict_value, &acc);
             return acc.found;
+        }
+        case TYPE_RECORD: {
+            const Record *record = v->data.as_record;
+            size_t count = record->variant->field_count;
+            if (!(record->variant->type->derives & DERIVE_HASH)) return v;
+            if (count == 0) return NULL;
+            for (size_t i = 0; i + 1 < count; i++) {
+                Value *bad = value_unhashable_part(record->fields[i]);
+                if (bad) return bad;
+            }
+            v = record->fields[count - 1];
+            goto again;
         }
         default:  // TYPE_FUNCTION, TYPE_MACRO, TYPE_VARIADIC_MARKER, TYPE_EVAL_ENV
             return v;

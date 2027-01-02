@@ -190,13 +190,19 @@ static void fuzz_reader(uint64_t seed, int iterations) {
         while ((want = ref_form(&r, true)) == PARSE_OK) want_forms++;
 
         // Reader
+        static Diagnostic diag;
         ParseSource src;
         parse_source_init(&src, (const char *)buf, n);
         int got_forms = 0;
         ParseStatus got;
         size_t last_pos = 0;
         for (;;) {
-            Value *v = parse_next(&gc, &src, &got, true);
+            Value *v = parse_next(&gc, &src, &got, &diag);
+            if (got != PARSE_OK && got != PARSE_EOF) {
+                ck_assert_msg(diag.line >= 1 && diag.line <= src.line && diag.column >= 1 && diag.message_length > 0,
+                              "seed %llu iter %d: status %d without a diagnostic on \"%s\"",
+                              (unsigned long long)seed, it, (int)got, shown);
+            }
             ck_assert_msg((v != NULL) == (got == PARSE_OK),
                           "seed %llu iter %d: value/status mismatch on \"%s\"",
                           (unsigned long long)seed, it, shown);
@@ -249,7 +255,7 @@ START_TEST(test_every_byte_in_every_string_position)
             ParseSource src;
             parse_source_init(&src, (const char *)buf, n);
             ParseStatus got;
-            parse_next(&gc, &src, &got, true);
+            parse_next(&gc, &src, &got, NULL);
             ck_assert_int_le(src.pos, n);
             if (p == 1 || p == 2) {
                 // An unterminated string is never INCOMPLETE

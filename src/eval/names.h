@@ -119,6 +119,18 @@ Value *name_datum_all(GC *gc, Value *form);
 // Whether `key` is `name`, or `name` with tags.
 bool name_is(const UT_string *key, const UT_string *name);
 
+// Whether `value` is a symbol spelled `text`, with tags or without: for the
+// words of a form's syntax that aren't special forms' names.
+bool name_spelled(Value *value, const char *text);
+
+// Whether `a` and `b` are the same name, also if the files that tagged them
+// were loaded once for each: the same spelling, from the same use of a macro.
+bool name_same_written(const UT_string *a, const UT_string *b);
+
+// The name `sym` as the author of the symbol `like` would write it there: with
+// that one's tags.
+Value *name_like(GC *gc, Value *sym, Value *like);
+
 // Whether `closure` or a frame around it binds a name that a template wrote,
 // spelled like the plain `key`: a definition private to a use of a macro.
 bool name_has_private(const Closure *closure, const UT_string *key);
@@ -132,6 +144,15 @@ bool name_has_private(const Closure *closure, const UT_string *key);
 // module's. `closure` may be NULL for a message about a form's shape, where
 // only two different names spelled the same are kept apart.
 Value *name_plain_code(GC *gc, Closure *closure, Value *form);
+
+// The repr of name_plain_code, cut for a message as repr_of cuts it. Valid
+// until the next allocation.
+const char *code_of(GC *gc, Closure *closure, Value *form);
+
+// The hint of a message about the name `key` in a template, for which the macro's
+// author may have meant the caller's: "write `,'key` in the template " and then
+// `purpose`. Valid until the next allocation.
+const char *name_hint(GC *gc, const UT_string *key, const char *purpose);
 
 // The repr of name_plain_code.
 UT_string *repr_code(GC *gc, Closure *closure, Value *form);

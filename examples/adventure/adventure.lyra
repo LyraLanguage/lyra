@@ -1,0 +1,33 @@
+# A tiny text adventure, split into modules:
+#
+#   world.lyra      the rooms and the things in them
+#   game.lyra       the rules
+#   text.lyra       a helper for cutting up text
+#   adventure.lyra  this file, which plays a game
+#
+# Lyra can't read from the keyboard yet, so the player's commands come from a
+# file, one on each line:
+#
+#   lyra adventure.lyra commands.txt
+(import "text.lyra" (split))
+(import "game.lyra" (new-game play is-won))
+
+## Play `commands` one after another, until they run out or the game is won.
+(fn play-all (game commands)
+  (match commands
+    (() (print "You go home without any pie."))
+    ((command *rest)
+     (print "> " command)
+     (let (((next-game message) (play game command)))
+       (print message)
+       (if (is-won next-game)
+           (print "You sit down in the garden and eat the pie. You win!")
+           (play-all next-game rest))))))
+
+(match (cdr (command-line-args))
+  ((path)
+   (let ((text (read-file path)))
+     (if (is-nil text) (panic "can't read " path))
+     (play-all new-game
+               (filter (lambda (line) (not (= line ""))) (split text "\n")))))
+  (_ (print "usage: lyra adventure.lyra FILE")))

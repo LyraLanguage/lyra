@@ -1,0 +1,2 @@
+(define-macro define-and-export (lambda () `(begin (define hidden 1) (export hidden))))
+(define-and-export)

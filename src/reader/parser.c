@@ -9,6 +9,7 @@
 #include "types/decimal.h"
 #include "panic/stack_guard.h"
 #include "types/srcpos.h"
+#include "panic/diagnostic.h"
 #include "gc/gc.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -23,32 +24,48 @@
 // literal it's an ordinary character; anywhere else it's a syntax error
 // (reported by next_token), never a silent end of input.
 
-// Parse diagnostics go to stderr unless suppressed (see parse_next's `quiet`).
-// A file-static flag rather than a parameter threaded through every helper;
-// the interpreter is single-threaded. A later version that returns positions
-// can replace this with a diagnostic record filled in at the failure site.
-static bool diagnostics_enabled = true;
-
 // Set when the current parse failed only because the input ended early (an
 // open list, a quote with nothing after it); reset by
-// each parse_next_impl. It becomes PARSE_INCOMPLETE.
+// each parse_next. It becomes PARSE_INCOMPLETE.
 static bool hit_end_of_input = false;
 
 // Set when the current parse failed because the stack guard tripped; reset
-// by each parse_next_impl. It becomes PARSE_TOO_DEEP.
+// by each parse_next. It becomes PARSE_TOO_DEEP.
 static bool hit_stack_limit = false;
 
-// How many parse_expr levels are active now (reset by each parse_next_impl);
+// How many parse_expr levels are active now (reset by each parse_next);
 // the depth at which the stack guard trips is reported through ParseSource.
 static size_t nesting_depth = 0;
 
-static void parse_diag(const char *fmt, ...) {
-    if (!diagnostics_enabled) return;
-    va_list ap;
-    va_start(ap, fmt);
-    vfprintf(stderr, fmt, ap);
-    va_end(ap);
+// Record what is wrong with the text at `line`/`column` in the caller's
+// diagnostic, if it wants one (parse_next's `diagnostic`). A parse stops at
+// its first error, so this runs at most once per form. `size` is how many bytes
+// from there on are wrong, all on that line.
+LYRA_PRINTF_FORMAT(7, 8)
+static void report(Lexer *lex, DiagnosticCategory category, const char *kind, size_t line, size_t column,
+                   size_t size, const char *fmt, ...) {
+    Diagnostic *d = lex->diagnostic;
+    if (d == NULL) return;
+    diagnostic_reset(d, category);
+    d->kind = kind;
+    d->source = lex->source_id;
+    d->line = line;
+    d->column = column;
+    d->end_line = line;
+    d->end_column = column + size;
+    va_list args;
+    va_start(args, fmt);
+    diagnostic_vset_message(d, fmt, args);
+    va_end(args);
+    diagnostic_set_excerpt(d, lex->input, lex->length, lex->first_line, size);
 }
+
+#define syntax_error(lex, kind, line, column, size, ...) \
+    report((lex), DIAGNOSTIC_SYNTAX_ERROR, (kind), (line), (column), (size), __VA_ARGS__)
+
+// Say what to do about the error just reported.
+#define error_hint(lex, ...) \
+    do { if ((lex)->diagnostic != NULL) diagnostic_set_hint((lex)->diagnostic, __VA_ARGS__); } while (0)
 
 // Helper to create tokens (takes ownership of value)
 static Token make_token(TokenType type, UT_string *value, size_t line, size_t column) {
@@ -115,7 +132,7 @@ static void advance_into(Lexer *lex, UT_string *buf) {
     buffer_append(buf, &c, 1);
 }
 
-// Longest source excerpt a diagnostic prints, in bytes.
+// The most of a token a diagnostic quotes, in bytes.
 #define EXCERPT_MAX 40
 
 // Whether `c` (a peek result) ends a number or symbol token: the end of
@@ -200,11 +217,12 @@ static void skip_whitespace(Lexer* lex) {
     }
 }
 
-// Report a raw line break at the lexer's position inside a string literal.
+// Report a raw line break inside the string literal that starts at
+// `start_line`/`start_col`.
 static Token string_line_break_error(Lexer* lex, UT_string *buffer, size_t start_line, size_t start_col) {
-    parse_diag("Syntax error: line break inside string literal (line %zu, column %zu): "
-            "write \\n for a newline in a string\n",
-            lex->line, lex->column);
+    syntax_error(lex, "line-break-in-string", start_line, start_col, lex->column - start_col,
+                 "line break inside a string literal");
+    error_hint(lex, "write `\\n` for a newline in a string");
     utstring_free(buffer);
     return make_token(TOKEN_ERROR, NULL, start_line, start_col);
 }
@@ -233,6 +251,7 @@ static Token lex_string(Lexer* lex) {
         }
         if (c == '\\' && peek(lex) != LEX_EOF) {
             // Handle escape sequences
+            size_t escape_col = lex->column - 1;  // the backslash
             char next = advance(lex);
             switch (next) {
                 case 'n': buffer_append(buffer, "\n", 1); break;
@@ -245,12 +264,14 @@ static Token lex_string(Lexer* lex) {
                     // Unknown escapes are errors, so a meaning can be added
                     // later without breaking existing programs.
                     if (ascii_is_printable((unsigned char)next)) {
-                        parse_diag("Unknown escape sequence in string literal: \\%c (line %zu)\n",
-                                next, lex->line);
+                        syntax_error(lex, "unknown-escape", start_line, escape_col, 2,
+                                     "unknown escape sequence `\\%c` in a string literal", next);
                     } else {
-                        parse_diag("Unknown escape sequence in string literal: \\ followed by byte 0x%02X (line %zu)\n",
-                                (unsigned char)next, lex->line);
+                        syntax_error(lex, "unknown-escape", start_line, escape_col, 2,
+                                     "unknown escape sequence in a string literal: `\\` followed by byte 0x%02X",
+                                     (unsigned char)next);
                     }
+                    error_hint(lex, "the escapes are `\\n`, `\\t`, `\\r`, `\\\\`, `\\\"` and `\\0`");
                     utstring_free(buffer);
                     return make_token(TOKEN_ERROR, NULL, start_line, start_col);
             }
@@ -263,7 +284,8 @@ static Token lex_string(Lexer* lex) {
         // Ran off the end of the input: an unterminated literal is a syntax
         // error. Not PARSE_INCOMPLETE: a literal can't span lines, so more
         // REPL lines could never close it.
-        parse_diag("Unterminated string literal (line %zu)\n", start_line);
+        syntax_error(lex, "unterminated-string", start_line, start_col, lex->column - start_col,
+                     "unterminated string literal");
         utstring_free(buffer);
         return make_token(TOKEN_ERROR, NULL, start_line, start_col);
     }
@@ -303,8 +325,8 @@ static bool scan_digits(const char **tp, int radix) {
 }
 
 static const char *const NUMBER_SHAPE_HINT =
-    "a number is digits with optional '.' and exponent, or a 0x/0o/0b prefix "
-    "(lower-case) and digits; '_' may only separate two digits";
+    "a number is digits with optional `.` and exponent, or a `0x`/`0o`/`0b` prefix "
+    "(lower-case) and digits; `_` may only separate two digits";
 
 // Check that `t` (NUL-terminated, all the token's bytes) is a number literal.
 // Returns NULL if so, else the reason it is not. Grammar:
@@ -348,12 +370,12 @@ static const char *number_shape_error(const char *t, char *buf, size_t buf_size)
         }
         rest[n] = '\0';
         if (n == 0) {
-            snprintf(buf, buf_size, "leading zeros are not allowed in decimal integers (write 0)");
+            snprintf(buf, buf_size, "leading zeros are not allowed in decimal integers (write `0`)");
         } else if (octal) {
             snprintf(buf, buf_size, "leading zeros are not allowed in decimal integers "
-                     "(a leading 0 could be mistaken for octal; write 0o%s for octal, or %s for decimal)", rest, rest);
+                     "(a leading 0 could be mistaken for octal; write `0o%s` for octal, or `%s` for decimal)", rest, rest);
         } else {
-            snprintf(buf, buf_size, "leading zeros are not allowed in decimal integers (write %s)", rest);
+            snprintf(buf, buf_size, "leading zeros are not allowed in decimal integers (write `%s`)", rest);
         }
         return buf;
     }
@@ -413,8 +435,9 @@ static Token lex_number(Lexer* lex) {
     if (why) {
         char excerpt[NUMBER_ECHO_SIZE];
         token_excerpt(utstring_body(buffer), excerpt);
-        parse_diag("Syntax error: malformed number literal '%s' (line %zu, column %zu): %s\n",
-                   excerpt, start_line, start_col, why);
+        syntax_error(lex, "malformed-number", start_line, start_col, utstring_len(buffer),
+                     "malformed number literal `%s`", excerpt);
+        error_hint(lex, "%s", why);
         utstring_free(buffer);
         return make_token(TOKEN_ERROR, NULL, start_line, start_col);
     }
@@ -455,7 +478,7 @@ static Token next_token(Lexer* lex) {
     if (c == '\0') {
         // Outside a string literal a raw NUL is never valid source. Say so
         // rather than treating it as the end of the input.
-        parse_diag("Syntax error: NUL byte in source (line %zu, column %zu)\n", line, col);
+        syntax_error(lex, "nul-byte", line, col, 1, "NUL byte outside a string literal");
         return make_token(TOKEN_ERROR, NULL, line, col);
     }
 
@@ -480,8 +503,8 @@ static Token next_token(Lexer* lex) {
         // Not a comment (#103 Q12): Lyra comments start with `#`. An error
         // rather than a symbol character, so a `;` comment from another Lisp
         // is caught instead of being read as code.
-        parse_diag("Syntax error: ';' is not a comment (line %zu, column %zu): "
-                   "Lyra comments start with '#'\n", line, col);
+        syntax_error(lex, "semicolon-comment", line, col, 1, "`;` is not a comment");
+        error_hint(lex, "Lyra comments start with `#`");
         return make_token(TOKEN_ERROR, NULL, line, col);
     }
 
@@ -498,10 +521,10 @@ static Token next_token(Lexer* lex) {
             // Don't cut a UTF-8 sequence in half
             while (shown > 1 && ((unsigned char)text[shown] & 0xC0) == 0x80) shown--;
         }
-        parse_diag("Syntax error: %.*s%s is a printed value that can't be read back (line %zu, column %zu): "
-                   "functions, macros, unique symbols and other values with no source form print as "
-                   "<...>, so no symbol may start with '<' and a letter\n",
-                   shown, text, shown < (int)utstring_len(tok.value) ? "..." : "", line, col);
+        syntax_error(lex, "printed-value", line, col, utstring_len(tok.value),
+                     "`%.*s%s` is a printed value that can't be read back", shown, text, shown < (int)utstring_len(tok.value) ? "..." : "");
+        error_hint(lex, "functions, macros, unique symbols and other values with no source form print as "
+                   "`<...>`, so no symbol may start with `<` and a letter");
         free_token(&tok);
         return make_token(TOKEN_ERROR, NULL, line, col);
     }
@@ -540,8 +563,8 @@ static Token next_token(Lexer* lex) {
         if (tok.type != TOKEN_STRING) return tok;  // lex_string reported it
         if (memchr(utstring_body(tok.value), '\0', utstring_len(tok.value))) {
             // Interned names never hold a NUL (types/symbol.h)
-            parse_diag("Syntax error: a symbol name cannot contain a NUL byte (line %zu, column %zu)\n",
-                       line, col);
+            syntax_error(lex, "nul-in-symbol", line, col, lex->column - col,
+                         "a symbol name can't contain a NUL byte");
             free_token(&tok);
             return make_token(TOKEN_ERROR, NULL, line, col);
         }
@@ -557,10 +580,9 @@ static Token next_token(Lexer* lex) {
         // is an error, so that spreading an expression's value can be added
         // later. `(* (+ 1 2) 4)`, with a space, is unaffected.
         // `*"` likewise (Q8): `*"s"` would read as the symbol `*` then a string
-        parse_diag("Syntax error: `*%c` is reserved (line %zu, column %zu): "
-                   "for multiplication write `(* ...)` with a space after the `*`; "
-                   "to spread a value, bind it to a name first and write *name\n",
-                   (char)peek_at(lex, 1), line, col);
+        syntax_error(lex, "reserved-star", line, col, 2, "`*%c` is reserved", (char)peek_at(lex, 1));
+        error_hint(lex, "for multiplication write `(* ...)` with a space after the `*`; "
+                   "to spread a value, bind it to a name first and write `*name`");
         return make_token(TOKEN_ERROR, NULL, line, col);
     }
 
@@ -581,9 +603,9 @@ static Token next_token(Lexer* lex) {
                 // Don't cut a UTF-8 sequence in half
                 while (shown > 1 && ((unsigned char)name[shown] & 0xC0) == 0x80) shown--;
             }
-            parse_diag("Syntax error: `**` is reserved (line %zu, column %zu): "
-                       "write a rest parameter or a spread with one star, as *%.*s%s\n",
-                       line, col, shown, name, shown < (int)strlen(name) ? "..." : "");
+            syntax_error(lex, "reserved-star", line, col, len, "`**` is reserved");
+            error_hint(lex, "write a rest parameter or a spread with one star, as `*%.*s%s`",
+                       shown, name, shown < (int)strlen(name) ? "..." : "");
             free_token(&tok);
             return make_token(TOKEN_ERROR, NULL, line, col);
         }
@@ -596,8 +618,8 @@ static Token next_token(Lexer* lex) {
     if (token_is(&tok, "nan")) {
         // Reserved so that nothing binds it meanwhile (#93): floats are
         // never NaN (#255), so there is no value for it to read as.
-        parse_diag("Syntax error: nan is not a value (line %zu, column %zu): Lyra has no NaN; "
-                   "a float operation whose result would be NaN panics instead\n", line, col);
+        syntax_error(lex, "nan", line, col, 3, "`nan` is not a value");
+        error_hint(lex, "Lyra has no NaN; a float operation whose result would be NaN panics instead");
         free_token(&tok);
         return make_token(TOKEN_ERROR, NULL, line, col);
     }
@@ -608,71 +630,32 @@ static Token next_token(Lexer* lex) {
 // When a list runs into the end of the input, the useful thing to report is
 // where an unclosed '(' opened, not where the input ended. Finding it takes a
 // second pass over the failing top-level form: report_unclosed re-lexes it
-// from form_start (set by parse_next_impl), tracking open parens. Nothing
+// from form_start (set by parse_next), tracking open parens. Nothing
 // here runs unless parsing has already failed, so it can't affect valid code.
 
 // Where the top-level form currently being parsed starts (its first token).
 static ParseSource form_start;
 
 typedef struct {
-    size_t pos, line, column;
+    size_t line, column;
 } OpenParen;
-
-// Print the head of the list whose '(' is at `open`: the paren plus up to two
-// atoms that follow it on the same line, e.g. `(fn sum-checks`, or
-// `((lambda` when the head is itself a list.
-static void print_excerpt(const ParseSource *src, OpenParen open) {
-    Lexer lex = *src;
-    lex.pos = open.pos;
-    lex.line = open.line;
-    lex.column = open.column;
-    advance(&lex);  // the '('
-    size_t end = lex.pos;
-    int atoms = 0;
-    while (atoms < 2) {
-        Token tok = next_token(&lex);
-        TokenType type = tok.type;
-        free_token(&tok);
-        if (lex.line != open.line) break;  // stop at a line break
-        if (type == TOKEN_SYMBOL || type == TOKEN_ESCAPED_SYMBOL || type == TOKEN_NUMBER ||
-            type == TOKEN_STRING) {
-            atoms++;
-        } else if (type != TOKEN_LPAREN || atoms > 0) {
-            break;  // stop at nesting after the head, a ')' or a quote
-        }
-        end = lex.pos;
-    }
-    size_t len = end - open.pos;
-    const char *more = "";
-    if (len > EXCERPT_MAX) {
-        len = EXCERPT_MAX - 3;
-        // Don't cut a UTF-8 sequence in half
-        while (len > 1 && ((unsigned char)src->input[open.pos + len] & 0xC0) == 0x80) len--;
-        more = "...";
-    }
-    fprintf(stderr, "`%.*s%s`", (int)len, src->input + open.pos, more);
-}
 
 // Report a list left open at the end of the input. With an open top-level
 // form, a '(' at column 1 almost always starts a new top-level form, so the
 // innermost list open at that point is probably the one missing its ')'
 // (the indentation heuristic of parinfer and friends). Without one, report
 // the innermost list still open at the end.
-static void report_unclosed(void) {
-    if (!diagnostics_enabled) return;
-    // The form already lexed cleanly up to the end of the input, so the
-    // rescan can't hit a lexer error; silence it all the same.
-    diagnostics_enabled = false;
-
+static void report_unclosed(Lexer *failed) {
+    if (failed->diagnostic == NULL) return;
     Lexer lex = form_start;
+    lex.diagnostic = NULL;  // the form already lexed cleanly up to the end
     OpenParen *stack = NULL;   // the lists open at the current token
     size_t depth = 0, cap = 0;
     size_t new_form_line = 0;  // nonzero once the heuristic fires
 
     for (;;) {
-        skip_whitespace(&lex);
-        OpenParen here = {lex.pos, lex.line, lex.column};
         Token tok = next_token(&lex);
+        OpenParen here = {tok.line, tok.column};
         TokenType type = tok.type;
         free_token(&tok);
         if (type == TOKEN_EOF || type == TOKEN_ERROR) break;
@@ -682,40 +665,29 @@ static void report_unclosed(void) {
                 break;
             }
             if (depth == cap) {
-                size_t new_cap = cap ? cap * 2 : 16;
-                OpenParen *grown = realloc(stack, new_cap * sizeof *grown);
-                if (!grown) { depth = 0; break; }  // fall back to the plain message
-                stack = grown;
-                cap = new_cap;
+                cap = cap ? cap * 2 : 16;
+                stack = realloc(stack, cap * sizeof *stack);
+                if (!stack) lyra_out_of_memory("looking for an unclosed `(`");
             }
             stack[depth++] = here;
         } else if (type == TOKEN_RPAREN && depth > 0) {
             depth--;
         }
     }
-    diagnostics_enabled = true;
 
-    if (depth == 0) {
-        // Only if the stack couldn't grow: the parse failed with a list open.
-        fprintf(stderr, "Syntax error: unclosed '(' at end of input\n");
-        free(stack);
-        return;
-    }
-    OpenParen culprit = stack[depth - 1];
-    fprintf(stderr, "Syntax error: unclosed '(' (line %zu, column %zu): ", culprit.line, culprit.column);
-    print_excerpt(&form_start, culprit);
-    if (new_form_line != 0) {
-        fprintf(stderr, " is still open at line %zu, which starts a new form at column 1;"
-                " it probably needs a ')' before that line", new_form_line);
-    } else {
-        fprintf(stderr, " is still open at end of input");
-    }
-    if (depth > 1) {
-        // How many ')' are missing, by this count
-        fprintf(stderr, " (%zu lists are unclosed %s)", depth, new_form_line ? "there" : "in all");
-    }
-    fprintf(stderr, "\n");
+    OpenParen culprit = stack[depth - 1];  // the parse failed with a list open
     free(stack);
+    char count[64] = "";  // how many `)` are missing, by this count
+    if (depth > 1) snprintf(count, sizeof count, " (%zu lists are unclosed)", depth);
+    if (new_form_line != 0) {
+        syntax_error(failed, "unclosed-paren", culprit.line, culprit.column, 1,
+                     "unclosed `(`: still open at line %zu, which starts a new form at column 1%s",
+                     new_form_line, count);
+        error_hint(failed, "it probably needs a `)` before line %zu", new_form_line);
+    } else {
+        syntax_error(failed, "unclosed-paren", culprit.line, culprit.column, 1,
+                     "unclosed `(`: still open at the end of the input%s", count);
+    }
 }
 
 // Forward declarations for parser
@@ -740,10 +712,7 @@ static Value* parse_atom(GC *gc, Lexer *lex, Token* tok) {
             // text without its '_' separators, so the C conversions see plain digits.
             const char *src = utstring_body(tok->value);
             char *text = malloc(strlen(src) + 1);
-            if (!text) {
-                parse_diag("Out of memory reading a number literal\n");
-                return NULL;
-            }
+            if (!text) lyra_out_of_memory("reading a number literal");
             char *w = text;
             for (const char *r = src; *r; r++) if (*r != '_') *w++ = *r;
             *w = '\0';
@@ -766,8 +735,9 @@ static Value* parse_atom(GC *gc, Lexer *lex, Token* tok) {
                 if (errno == ERANGE || m > max) {
                     char excerpt[NUMBER_ECHO_SIZE];
                     number_excerpt(src, excerpt);
-                    parse_diag("Syntax error: integer literal %s is out of range for int, which holds %" PRId64 " to %" PRId64 " (line %zu, column %zu)\n",
-                               excerpt, INT64_MIN, INT64_MAX, tok->line, tok->column);
+                    syntax_error(lex, "int-out-of-range", tok->line, tok->column, strlen(src),
+                                 "integer literal %s is out of range for int, which holds %" PRId64 " to %" PRId64,
+                                 excerpt, INT64_MIN, INT64_MAX);
                     free(text);
                     return NULL;
                 }
@@ -805,12 +775,12 @@ static Value* parse_atom(GC *gc, Lexer *lex, Token* tok) {
         case TOKEN_RPAREN:
             // Only reachable at top level: inside a list a ')' ends the list,
             // and parse_expr catches one right after a quote prefix.
-            parse_diag("Syntax error: unmatched ')' (line %zu, column %zu): there is no open '(' for it to close\n",
-                       tok->line, tok->column);
+            syntax_error(lex, "unmatched-paren", tok->line, tok->column, 1,
+                         "unmatched `)`: there is no open `(` for it to close");
             break;
 
         default:
-            parse_diag("Unexpected token type in parse_atom\n");
+            syntax_error(lex, NULL, tok->line, tok->column, 1, "internal error: unexpected token type %d", tok->type);
             break;
     }
 
@@ -842,7 +812,7 @@ static Value* parse_list(GC *gc, Lexer* lex, size_t line, size_t column) {
         if (tok.type == TOKEN_EOF) {
             free_token(&tok);
             hit_end_of_input = true;
-            report_unclosed();
+            report_unclosed(lex);
             gc_root_restore(gc, roots);
             return NULL;
         }
@@ -904,11 +874,10 @@ static Value* parse_expr_level(GC *gc, Lexer *lex, Token *current) {
     // frees its own on the way out. (An iterative parser would bound nesting
     // by memory instead, #54.)
     if (stack_guard_exhausted()) {
-        parse_diag("Parse error: nesting too deep (line %zu, column %zu)\n",
-                   current->line, current->column);
+        report(lex, DIAGNOSTIC_PARSE_ERROR, "nesting-too-deep", current->line, current->column, 1,
+               "nesting too deep");
         hit_stack_limit = true;
         lex->too_deep_depth = nesting_depth;
-        lex->too_deep_line = current->line;
         free_token(current);
         return NULL;
     }
@@ -921,11 +890,11 @@ static Value* parse_expr_level(GC *gc, Lexer *lex, Token *current) {
     char *wrapper = NULL;
     const char *shorthand = NULL;
     switch (current->type) {
-        case TOKEN_QUOTE: wrapper = "quote"; shorthand = "'"; break;
-        case TOKEN_QUASIQUOTE_BACKTICK: wrapper = "quasiquote"; shorthand = "`"; break;
-        case TOKEN_UNQUOTE_COMMA: wrapper = "unquote"; shorthand = ","; break;
-        case TOKEN_UNQUOTE_SPLICING_COMMA_AT: wrapper = "unquote-splicing"; shorthand = ",@"; break;
-        case TOKEN_SPREAD: wrapper = READER_SPREAD_HEAD; shorthand = "*"; break;
+        case TOKEN_QUOTE: wrapper = "quote"; shorthand = "`'`"; break;
+        case TOKEN_QUASIQUOTE_BACKTICK: wrapper = "quasiquote"; shorthand = "a backquote"; break;
+        case TOKEN_UNQUOTE_COMMA: wrapper = "unquote"; shorthand = "`,`"; break;
+        case TOKEN_UNQUOTE_SPLICING_COMMA_AT: wrapper = "unquote-splicing"; shorthand = "`,@`"; break;
+        case TOKEN_SPREAD: wrapper = READER_SPREAD_HEAD; shorthand = "`*`"; break;
         default: break;
     }
 
@@ -936,8 +905,9 @@ static Value* parse_expr_level(GC *gc, Lexer *lex, Token *current) {
         if (next.type == TOKEN_RPAREN || next.type == TOKEN_EOF) {
             if (next.type == TOKEN_EOF) hit_end_of_input = true;
             // Without this, a ')' here would be reported as unmatched.
-            parse_diag("Syntax error: %s has no expression after it (line %zu, column %zu)\n",
-                       shorthand, current->line, current->column);
+            syntax_error(lex, "nothing-after-prefix", current->line, current->column,
+                         current->type == TOKEN_UNQUOTE_SPLICING_COMMA_AT ? 2 : 1,
+                         "%s has no expression after it", shorthand);
             free_token(&next);
             free_token(current);
             return NULL;
@@ -959,20 +929,20 @@ void parse_source_init(ParseSource *src, const char *data, size_t length) {
     src->input = data;
     src->length = length;
     src->pos = 0;
-    src->line = 1;
+    src->line = src->first_line = 1;
     src->column = 1;
     src->source_id = 0;
     src->positions = true;
     src->too_deep_depth = 0;
-    src->too_deep_line = 0;
+    src->diagnostic = NULL;
 }
 
-static Value *parse_next_impl(GC *gc, ParseSource *src, ParseStatus *status) {
+Value *parse_next(GC *gc, ParseSource *src, ParseStatus *status, Diagnostic *diagnostic) {
+    src->diagnostic = diagnostic;
     hit_end_of_input = false;
     hit_stack_limit = false;
     nesting_depth = 0;
     src->too_deep_depth = 0;
-    src->too_deep_line = 0;
     skip_whitespace(src);
     form_start = *src;  // for report_unclosed
     Token tok = next_token(src);
@@ -993,18 +963,10 @@ static Value *parse_next_impl(GC *gc, ParseSource *src, ParseStatus *status) {
     return result;
 }
 
-Value *parse_next(GC *gc, ParseSource *src, ParseStatus *status, bool quiet) {
-    bool saved = diagnostics_enabled;
-    diagnostics_enabled = !quiet;
-    Value *result = parse_next_impl(gc, src, status);
-    diagnostics_enabled = saved;
-    return result;
-}
-
 Value *parse_bytes(GC *gc, const char *data, size_t length) {
     ParseSource src;
     parse_source_init(&src, data, length);
-    return parse_next(gc, &src, NULL, false);
+    return parse_next(gc, &src, NULL, NULL);
 }
 
 Value *parse(GC *gc, const char *input) {
@@ -1012,8 +974,6 @@ Value *parse(GC *gc, const char *input) {
 }
 
 size_t parse_open_depth(const char *data, size_t length) {
-    bool saved = diagnostics_enabled;
-    diagnostics_enabled = false;
     ParseSource src;
     parse_source_init(&src, data, length);
     size_t depth = 0;
@@ -1028,6 +988,75 @@ size_t parse_open_depth(const char *data, size_t length) {
             depth--;
         }
     }
-    diagnostics_enabled = saved;
     return depth;
+}
+
+// ---- The extent of a form (for the underline of a panic) ----
+// A value's position says only where it starts. These find where the form there
+// ends, by the lexer's rules but without its tokens: a panic can't allocate.
+
+// Pass over the token at `lex`, which isn't blank or the end. false if it isn't
+// a well-formed one. Sets `opens` to 1 for `(`, -1 for `)`, else 0, and `prefix`
+// for one that is part of the form after it.
+static bool pass_token(Lexer *lex, int *opens, bool *prefix) {
+    int c = peek(lex);
+    *opens = c == '(' ? 1 : c == ')' ? -1 : 0;
+    *prefix = false;
+    if (c == '\0' || c == ';') return false;
+    if (c == '(' || c == ')') {
+        advance(lex);
+        return true;
+    }
+    if (c == '\'' || c == '`' || c == ',') {
+        *prefix = true;
+        advance(lex);
+        if (c == ',' && peek(lex) == '@') advance(lex);
+        return true;
+    }
+    if (c == '*' && peek_at(lex, 1) != '*' && at_token_prefix(lex, "*", 1)) {
+        *prefix = true;
+        advance(lex);
+        return true;
+    }
+    if (c == '@' && peek_at(lex, 1) == '"') {
+        advance(lex);
+        c = '"';
+    }
+    if (c != '"') {
+        while (!is_delimiter(peek(lex))) advance(lex);
+        return true;
+    }
+    advance(lex);
+    while (peek(lex) != '"') {
+        if (peek(lex) == '\\') advance(lex);
+        if (peek(lex) == LEX_EOF || peek(lex) == '\n' || peek(lex) == '\r') return false;
+        advance(lex);
+    }
+    advance(lex);
+    return true;
+}
+
+bool reader_form_span(const char *text, size_t length, size_t start, size_t line, size_t column, FormSpan *span) {
+    Lexer lex;
+    parse_source_init(&lex, text, length);
+    lex.pos = start;
+    lex.line = line;
+    lex.column = column;
+    size_t depth = 0;
+    if (start >= length || ascii_is_space(peek(&lex)) || peek(&lex) == '#' || peek(&lex) == ')') return false;
+    for (;;) {
+        skip_whitespace(&lex);
+        if (peek(&lex) == LEX_EOF) return false;
+        bool on_first_line = lex.line == line;
+        int opens;
+        bool prefix;
+        if (!pass_token(&lex, &opens, &prefix)) return false;
+        if (on_first_line) span->first_line_size = lex.pos - start;
+        if (opens < 0 && depth == 0) return false;
+        depth = opens > 0 ? depth + 1 : opens < 0 ? depth - 1 : depth;
+        if (depth == 0 && !prefix) break;
+    }
+    span->end_line = lex.line;
+    span->end_column = lex.column;
+    return true;
 }

@@ -86,9 +86,9 @@ run("exit with a code" EXPECT_STATUS 7 EXPECT_OUT "" ARGS -c "(exit 7)")
 run("exit stops evaluation, keeps earlier output" EXPECT_STATUS 3 EXPECT_OUT "a"
     ARGS -c "(begin (write \"a\") (exit 3) (write \"b\"))")
 run("exit with a status whose low 32 bits are 0 does not report success (#398)" EXPECT_STATUS 1
-    EXPECT_ERR_CONTAINS "exit status must be between" ARGS -c "(exit 4294967296)")
+    EXPECT_ERR_CONTAINS "exit expects an exit status from" ARGS -c "(exit 4294967296)")
 run("exit ends a file's run" EXPECT_STATUS 4 EXPECT_OUT "x" ARGS -c "(begin (write \"x\") (exit 4))")
-run("exit with a non-int panics" EXPECT_STATUS 1 EXPECT_ERR_CONTAINS "exit expects an int exit code, but got \"1\""
+run("exit with a non-int panics" EXPECT_STATUS 1 EXPECT_ERR_CONTAINS "exit expects an int exit status, but got \"1\""
     ARGS -c "(exit \"1\")")
 
 # ---- panics keep their statuses ----
@@ -143,36 +143,37 @@ b()"
     STDIN "(write \"a\") (write \"b\"
 )
 ")
-run("REPL: a string literal can't span lines (#149)" EXPECT_STATUS 0 EXPECT_OUT "Parse error
-\"ok\""
-    EXPECT_ERR_CONTAINS "Unterminated string literal (line 1)" STDIN "\"a
+run("REPL: a string literal can't span lines (#149)" EXPECT_STATUS 0 EXPECT_OUT "\"ok\""
+    EXPECT_ERR_CONTAINS "<stdin>:1:1: syntax error: unterminated string literal" STDIN "\"a
 \"ok\"
 ")
 run("REPL: a literal with an escaped newline still works" EXPECT_STATUS 0 EXPECT_OUT "\"a\\nb\""
     STDIN "\"a\\nb\"\n")
 run("-c: a backslash before a raw newline is the same error, on the right line (#149)" EXPECT_STATUS 1
-    EXPECT_ERR_CONTAINS "Syntax error: line break inside string literal (line 1, column 11)"
+    EXPECT_ERR_CONTAINS "<command>:1:8: syntax error: line break inside a string literal"
     ARGS -c "(print \"a\\
 b\")")
 run("-c: a raw newline in a string literal names the line and suggests \\n (#149)" EXPECT_STATUS 1
-    EXPECT_ERR_CONTAINS "Syntax error: line break inside string literal (line 1, column 10)"
+    EXPECT_ERR_CONTAINS "<command>:1:8: syntax error: line break inside a string literal
+    (print \"a
+           ^^
+  hint: write `\\n` for a newline in a string"
     ARGS -c "(print \"a
 b\")")
-run("REPL: a stray ) is reported at once" EXPECT_STATUS 0 EXPECT_OUT "Parse error
-3"
-    EXPECT_ERR_CONTAINS "Syntax error: unmatched ')'" STDIN ")
+run("REPL: a stray ) is reported at once" EXPECT_STATUS 0 EXPECT_OUT "3"
+    EXPECT_ERR_CONTAINS "<stdin>:1:1: syntax error: unmatched `)`" STDIN ")
 (+ 1 2)
 ")
 run("REPL: an error inside an open entry is reported without waiting" EXPECT_STATUS 0
-    EXPECT_ERR_CONTAINS "Unknown escape sequence" STDIN "(quote 1
+    EXPECT_ERR_CONTAINS "<stdin>:2:2: syntax error: unknown escape sequence" STDIN "(quote 1
 \"\\q\"
 ")
-run("REPL: end of input mid-entry reports the unclosed form" EXPECT_STATUS 0 EXPECT_OUT "Parse error"
-    EXPECT_ERR_CONTAINS "Syntax error: unclosed '(' (line 1, column 1): `(+ 1` is still open" STDIN "(+ 1
+run("REPL: end of input mid-entry reports the unclosed form" EXPECT_STATUS 0 EXPECT_OUT ""
+    EXPECT_ERR_CONTAINS "<stdin>:1:1: syntax error: unclosed `(`" STDIN "(+ 1
 2
 ")
-run("REPL: an unfinished entry is a parse error, not evaluated" EXPECT_STATUS 0 EXPECT_OUT "x()
-Parse error"
+run("REPL: an unfinished entry is a parse error, not evaluated" EXPECT_STATUS 0 EXPECT_OUT "x()"
+    EXPECT_ERR_CONTAINS "<stdin>:2:1: syntax error: unclosed `(`"
     STDIN "(write \"x\")
 (list
 ")
@@ -194,16 +195,22 @@ file(WRITE "${WORK}/hash.lyra" "# a whole-line comment\n(print (repr (quote (1# 
 run("file: # comments in every position" EXPECT_STATUS 0 EXPECT_OUT "(1 2 a)" ARGS hash.lyra)
 file(WRITE "${WORK}/semicolon.lyra" "(print 1)\n(+ 1 2) ; an old-style comment\n(print 2)\n")
 run("file: ; is a syntax error that points to #, and nothing runs" EXPECT_STATUS 1 EXPECT_OUT ""
-    EXPECT_ERR_CONTAINS "is not a comment (line 2, column 9): Lyra comments start with '#'"
+    EXPECT_ERR_CONTAINS "  hint: Lyra comments start with `#`"
     ARGS semicolon.lyra)
 run("-c: nan is a syntax error, since Lyra has no NaN (#93)" EXPECT_STATUS 1
-    EXPECT_ERR_CONTAINS "Syntax error: nan is not a value (line 1, column 9): Lyra has no NaN; a float operation whose result would be NaN panics instead"
+    EXPECT_ERR_CONTAINS "<command>:1:9: syntax error: `nan` is not a value"
     ARGS -c "(list 1 nan)")
 run("-c: ** is reserved, and the error suggests one star (#295)" EXPECT_STATUS 1
-    EXPECT_ERR_CONTAINS "Syntax error: `**` is reserved (line 1, column 12): write a rest parameter or a spread with one star, as *opts"
+    EXPECT_ERR_CONTAINS "<command>:1:12: syntax error: `**` is reserved
+    (lambda (a **opts) a)
+               ^^^^^^
+  hint: write a rest parameter or a spread with one star, as `*opts`"
     ARGS -c "(lambda (a **opts) a)")
 run("-c: a bare ** suggests *rest (#295)" EXPECT_STATUS 1
-    EXPECT_ERR_CONTAINS "Syntax error: `**` is reserved (line 1, column 2): write a rest parameter or a spread with one star, as *rest"
+    EXPECT_ERR_CONTAINS "<command>:1:2: syntax error: `**` is reserved
+    (**)
+     ^^
+  hint: write a rest parameter or a spread with one star, as `*rest`"
     ARGS -c "(**)")
 run("-c: *xs spreads a list into a call (#295)" EXPECT_STATUS 0
     EXPECT_OUT "(1 2 3 4 5 6)"
@@ -215,7 +222,7 @@ run("-c: an escaped symbol prints escaped (#93)" EXPECT_STATUS 0
     EXPECT_OUT "(@\"true\" @\"a b\" true)"
     ARGS -c "(print (repr (list (symbol \"true\") '@\"a b\" true)))")
 run("-c: a printed function can't be read back" EXPECT_STATUS 1
-    EXPECT_ERR_CONTAINS "Syntax error: <function> is a printed value that can't be read back (line 1, column 7): functions, macros, unique symbols and other values with no source form print as <...>, so no symbol may start with '<' and a letter"
+    EXPECT_ERR_CONTAINS "<command>:1:7: syntax error: `<function>` is a printed value that can't be read back"
     ARGS -c "(list <function> 1)")
 # A long <letter token is cut to 37 bytes plus "...", and never inside a UTF-8
 # sequence: in the second, the cut would split the é, so it backs off to 36.
@@ -223,9 +230,9 @@ string(REPEAT "a" 59 a59)
 string(REPEAT "a" 36 a36)
 string(REPEAT "a" 35 a35)
 run("-c: a long <letter token is cut in the message" EXPECT_STATUS 1
-    EXPECT_ERR_CONTAINS "Syntax error: <${a36}... is a printed value" ARGS -c "<${a59}")
+    EXPECT_ERR_CONTAINS "syntax error: `<${a36}...` is a printed value" ARGS -c "<${a59}")
 run("-c: the cut doesn't split a UTF-8 character" EXPECT_STATUS 1
-    EXPECT_ERR_CONTAINS "Syntax error: <${a35}... is a printed value" ARGS -c "<${a35}é${a36}")
+    EXPECT_ERR_CONTAINS "syntax error: `<${a35}...` is a printed value" ARGS -c "<${a35}é${a36}")
 run("REPL: an unreadable value echoes in <...> form" EXPECT_STATUS 0 EXPECT_OUT "<intrinsic>
 <unique missing>"
     STDIN "car\nmissing\n")
@@ -235,47 +242,54 @@ run("-c: < and <= are still symbols" EXPECT_STATUS 0 EXPECT_OUT "true true"
 run("write a source file containing a NUL" EXPECT_STATUS 0
     ARGS -c "(write-file \"nul.lyra\" \"(write \\\"a\\\")\\n(write \\\"b\\\") \\0 (write \\\"c\\\")\")")
 run("file: a NUL in source is a syntax error with its position, and nothing runs" EXPECT_STATUS 1 EXPECT_OUT ""
-    EXPECT_ERR_CONTAINS "Syntax error: NUL byte in source (line 2, column 13)" ARGS nul.lyra)
+    EXPECT_ERR_CONTAINS "nul.lyra:2:13: syntax error: NUL byte outside a string literal" ARGS nul.lyra)
 
 # ---- unbalanced parens say where to look (#101) ----
-# (Expected texts stop short of the "; it probably needs" part: a ; would
-# split the CMake argument.)
 file(WRITE "${WORK}/swallowed.lyra"
     "(fn f (x)\n  (let (y 1)\n    (+ x y))\n\n(fn g (x)\n  (* x 2))\n\n(g 3)\n")
 run("file: a dropped ) is located by the next column-1 form" EXPECT_STATUS 1
-    EXPECT_ERR_CONTAINS "Syntax error: unclosed '(' (line 1, column 1): `(fn f` is still open at line 5, which starts a new form at column 1"
+    EXPECT_ERR_CONTAINS "swallowed.lyra:1:1: syntax error: unclosed `(`: still open at line 5, which starts a new form at column 1
+    (fn f (x)
+    ^
+  hint: it probably needs a `)` before line 5"
     ARGS swallowed.lyra)
 file(WRITE "${WORK}/swallowed2.lyra" "(fn f (x)\n  (let (y 1)\n    (+ x y)\n(fn g (x) x)\n")
 run("file: the innermost open list is named, with the count" EXPECT_STATUS 1
-    EXPECT_ERR_CONTAINS "(2 lists are unclosed there)" ARGS swallowed2.lyra)
+    EXPECT_ERR_CONTAINS "(2 lists are unclosed)" ARGS swallowed2.lyra)
 file(WRITE "${WORK}/unclosed.lyra" "(write \"a\")\n(fn sum-checks (xs)\n  (if (empty? xs)\n      0\n      (+ (car xs) (sum-checks (cdr xs)))\n")
 run("file: an unclosed ( at EOF names the innermost open list, and nothing runs" EXPECT_STATUS 1 EXPECT_OUT ""
-    EXPECT_ERR_CONTAINS "Syntax error: unclosed '(' (line 3, column 3): `(if` is still open at end of input (2 lists are unclosed in all)"
+    EXPECT_ERR_CONTAINS "unclosed.lyra:3:3: syntax error: unclosed `(`: still open at the end of the input (2 lists are unclosed)"
     ARGS unclosed.lyra)
 file(WRITE "${WORK}/unclosed-string.lyra" "(list \"a\n(b\" 1\n")
 run("file: a line break inside a string is the error, not the open (list (#149)" EXPECT_STATUS 1
-    EXPECT_ERR_CONTAINS "Syntax error: line break inside string literal (line 1, column 9): write \\n for a newline in a string"
+    EXPECT_ERR_CONTAINS "unclosed-string.lyra:1:7: syntax error: line break inside a string literal"
     ARGS unclosed-string.lyra)
 run("-c: an unclosed ( names its opener" EXPECT_STATUS 1
-    EXPECT_ERR_CONTAINS "Syntax error: unclosed '(' (line 1, column 9): `(+ 3` is still open at end of input"
+    EXPECT_ERR_CONTAINS "<command>:1:9: syntax error: unclosed `(`: still open at the end of the input"
     ARGS -c "(+ 1 2) (+ 3")
 run("-c: an extra ) is reported where it is" EXPECT_STATUS 1
-    EXPECT_ERR_CONTAINS "Syntax error: unmatched ')' (line 1, column 8): there is no open '(' for it to close"
+    EXPECT_ERR_CONTAINS "<command>:1:8: syntax error: unmatched `)`: there is no open `(` for it to close"
     ARGS -c "(+ 1 2))")
 run("-c: a quote before ) has no expression" EXPECT_STATUS 1
-    EXPECT_ERR_CONTAINS "Syntax error: ' has no expression after it (line 1, column 9)"
+    EXPECT_ERR_CONTAINS "<command>:1:9: syntax error: `'` has no expression after it"
     ARGS -c "(list 1 ')")
 run("-c: a malformed number names its position and why (#175)" EXPECT_STATUS 1
-    EXPECT_ERR_CONTAINS "Syntax error: malformed number literal '0x' (line 1, column 7): "
+    EXPECT_ERR_CONTAINS "<command>:1:7: syntax error: malformed number literal `0x`"
     ARGS -c "(list 0x)")
 run("-c: a leading zero explains itself (#175)" EXPECT_STATUS 1
-    EXPECT_ERR_CONTAINS "Syntax error: malformed number literal '017' (line 1, column 7): leading zeros are not allowed in decimal integers (a leading 0 could be mistaken for octal; write 0o17 for octal, or 17 for decimal)"
+    EXPECT_ERR_CONTAINS "<command>:1:7: syntax error: malformed number literal `017`
+    (list 017)
+          ^^^
+  hint: leading zeros are not allowed in decimal integers"
     ARGS -c "(list 017)")
 run("-c: a leading zero on a non-octal literal does not suggest octal (#175)" EXPECT_STATUS 1
-    EXPECT_ERR_CONTAINS "Syntax error: malformed number literal '08' (line 1, column 7): leading zeros are not allowed in decimal integers (write 8)"
+    EXPECT_ERR_CONTAINS "<command>:1:7: syntax error: malformed number literal `08`
+    (list 08)
+          ^^
+  hint: leading zeros are not allowed in decimal integers (write `8`)"
     ARGS -c "(list 08)")
 run("-c: an out-of-range int names its position and the range (#175)" EXPECT_STATUS 1
-    EXPECT_ERR_CONTAINS "Syntax error: integer literal 0xFFFFFFFFFFFFFFFF is out of range for int, which holds -9223372036854775808 to 9223372036854775807 (line 1, column 7)"
+    EXPECT_ERR_CONTAINS "<command>:1:7: syntax error: integer literal 0xFFFFFFFFFFFFFFFF is out of range for int, which holds -9223372036854775808 to 9223372036854775807"
     ARGS -c "(list 0xFFFFFFFFFFFFFFFF)")
 
 # ---- stack overflow (#54) ----
@@ -298,8 +312,11 @@ else()
             "(begin 1 (m))")
         file(WRITE "${WORK}/endless.lyra" "(define-macro m (lambda () `${template}))\n(m)\n")
         run("file: a macro that expands to ${template} stops at the depth limit" EXPECT_STATUS 1
-            EXPECT_ERR_CONTAINS "panic: `m` is still expanding after 1024 levels: a macro that calls itself must stop by testing its arguments, because it expands before the code runs
-  at endless.lyra:2:1" ARGS endless.lyra)
+            EXPECT_ERR_CONTAINS "endless.lyra:2:1: panic: `m` is still expanding after 1024 levels
+    (m)
+    ^^^
+  hint: a macro that calls itself must stop by testing its arguments, because it expands before the code runs
+" ARGS endless.lyra)
     endforeach()
     # `m` comes back by way of `fn` or `my-when`, which must not be blamed,
     # whichever of the two is the one past the limit.
@@ -309,8 +326,9 @@ else()
             string(FIND "${call}" "(m)" column)
             math(EXPR column "${column} + 1")
             run("file: ${call} blames `m`, which expands to ${template}" EXPECT_STATUS 1
-                EXPECT_ERR_CONTAINS "panic: `m` is still expanding after 1024 levels: a macro that calls itself must stop by testing its arguments, because it expands before the code runs
-  at endless.lyra:3:${column}" ARGS endless.lyra)
+                EXPECT_ERR_CONTAINS "endless.lyra:3:${column}: panic: `m` is still expanding after 1024 levels
+    ${call}
+" ARGS endless.lyra)
         endforeach()
     endforeach()
     # The status proves the session kept going (and kept `deep`) after the panic.
@@ -332,7 +350,7 @@ string(REPEAT "(" 1000000 deep_open)
 string(REPEAT ")" 1000000 deep_close)
 file(WRITE "${WORK}/deep.lyra" "(write \"a\")\n${deep_open}1${deep_close}\n")
 run("file: nesting too deep is a parse error, and nothing runs" EXPECT_STATUS 1 EXPECT_OUT ""
-    EXPECT_ERR_CONTAINS "Parse error: nesting too deep (line 2" ARGS deep.lyra)
+    EXPECT_ERR_CONTAINS "parse error: nesting too deep" ARGS deep.lyra)
 # The 1000000-level cases above don't depend on the stack size: that many
 # levels need more than 8 MiB even for the smallest frames (Release builds
 # included, which is where 30000 levels stopped being enough, #131).
@@ -349,10 +367,10 @@ if(WIN32)
     file(WRITE "${WORK}/deep-arg.lyra" "${deep_arg}")
     execute_process(COMMAND "${LYRA}" deep-arg.lyra WORKING_DIRECTORY "${WORK}"
                     ERROR_VARIABLE probe_err OUTPUT_QUIET)
-    string(FIND "${probe_err}" "Parse error: nesting too deep" probe_pos)
+    string(FIND "${probe_err}" "parse error: nesting too deep" probe_pos)
     if(probe_pos EQUAL -1)
         set(deep_arg_works FALSE)
-        string(FIND "${probe_err}" "Syntax error: unclosed '('" unclosed_pos)
+        string(FIND "${probe_err}" "syntax error: unclosed `(`" unclosed_pos)
         if(unclosed_pos EQUAL -1)
             message("FAIL: -c nesting probe: neither a nesting nor an unclosed-paren error [${probe_err}]")
             math(EXPR failures "${failures} + 1")
@@ -363,19 +381,19 @@ else()
 endif()
 if(deep_arg_works)
     run("-c: nesting too deep is a parse error" EXPECT_STATUS 1
-        EXPECT_ERR_CONTAINS "Parse error: nesting too deep" ARGS -c "${deep_arg}")
+        EXPECT_ERR_CONTAINS "parse error: nesting too deep" ARGS -c "${deep_arg}")
 else()
     message("skip: -c: nesting too deep is a parse error (a 32767-character argument does not "
             "exhaust the stack in this build; the file and REPL cases cover the guard)")
 endif()
 # The status proves the REPL read the next line after the parse failure.
 run("REPL: nesting too deep is a parse error, then the session goes on" EXPECT_STATUS 9
-    EXPECT_OUT "Parse error" EXPECT_ERR_CONTAINS "Parse error: nesting too deep (line 1"
+    EXPECT_OUT "" EXPECT_ERR_CONTAINS "parse error: nesting too deep"
     STDIN "${deep_open}1${deep_close}\n(exit 9)\n")
 # Spread over lines, the entry must fail at the guard, not be read on as
 # "still open": a lone "(" on line 1 (incomplete), then the deep line.
 run("REPL: a deeply nested multi-line entry hits the nesting error at once" EXPECT_STATUS 9
-    EXPECT_OUT "Parse error" EXPECT_ERR_CONTAINS "Parse error: nesting too deep"
+    EXPECT_OUT "" EXPECT_ERR_CONTAINS "parse error: nesting too deep"
     STDIN "(\n${deep_open}\n(exit 9)\n")
 
 # ---- lyra doc ----
@@ -452,7 +470,7 @@ file(WRITE "${WORK}/bom-import.lyra" "﻿(import \"bommod/m.lyra\" (bom-val))\n(
 file(WRITE "${WORK}/bom-load.lyra" "(%eval-string (load-file \"bom.lyra\"))\n(print (repr (> (count (read-file \"bom.lyra\")) (count (load-file \"bom.lyra\")))))\n")
 run("file: a leading BOM is skipped" EXPECT_STATUS 0 EXPECT_OUT "bom ok" ARGS bom.lyra)
 run("file: positions do not count the BOM" EXPECT_STATUS 1
-    EXPECT_ERR_CONTAINS "Syntax error: unmatched ')' (line 1, column 1)" ARGS bom-bad.lyra)
+    EXPECT_ERR_CONTAINS "bom-bad.lyra:1:1: syntax error: unmatched `)`" ARGS bom-bad.lyra)
 run("file: an imported module may start with a BOM" EXPECT_STATUS 0 EXPECT_OUT "42" ARGS bom-import.lyra)
 run("file: load-file skips a BOM, read-file keeps it" EXPECT_STATUS 0 EXPECT_OUT "bom ok
 true" ARGS bom-load.lyra)
@@ -468,27 +486,25 @@ false" ARGS bom-read.lyra)
 # ---- a CR-only file reports positions by line (#179) ----
 file(WRITE "${WORK}/cr-only.lyra" "(print 1)\r# a comment\r)\r")
 run("file: a CR-only file counts lines in an error position" EXPECT_STATUS 1
-    EXPECT_ERR_CONTAINS "Syntax error: unmatched ')' (line 3, column 1)" ARGS cr-only.lyra)
+    EXPECT_ERR_CONTAINS "cr-only.lyra:3:1: syntax error: unmatched `)`" ARGS cr-only.lyra)
 
 # ---- panics say where they happened (#66) ----
 file(WRITE "${WORK}/pos-macro.lyra" "(define-macro add-one (lambda (x)\n  `(+ ,x one)))\n\n(define-macro twice (lambda (x)\n  `(begin (add-one ,x) (add-one ,x))))\n\n(twice 5)\n")
 run("file: a panic in a macro expansion names the template and the calls" EXPECT_STATUS 1
-    EXPECT_ERR_CONTAINS "no `one` is defined there; for one where the macro is used, write ,'one
-  at pos-macro.lyra:2:10
+    EXPECT_ERR_CONTAINS "pos-macro.lyra:2:10: panic: undefined variable: `one`: a name in a macro's template means what it means in the template's file
+    `(+ ,x one)))
+           ^^^
   in expansion of `add-one` at pos-macro.lyra:5:11
   in expansion of `twice` at pos-macro.lyra:7:1" ARGS pos-macro.lyra)
-run("-c: a panic location has no file name" EXPECT_STATUS 1
-    EXPECT_ERR_CONTAINS "panic: car expects a list, but got 5
-  at line 2, column 3" ARGS -c "(print 1)\n  (car 5)")
-run("REPL: lines count from the start of each entry" EXPECT_STATUS 0
-    EXPECT_ERR_CONTAINS "panic: car expects a list, but got 5
-  at line 1, column 5" STDIN "(print 1)\n1 2 (car 5)\n")
+run("-c: a panic location says <command>" EXPECT_STATUS 1
+    EXPECT_ERR_CONTAINS "<command>:2:3: panic: car expects a list, but got 5" ARGS -c "(print 1)\n  (car 5)")
+run("REPL: piped lines are counted through" EXPECT_STATUS 0
+    EXPECT_ERR_CONTAINS "<stdin>:2:5: panic: car expects a list, but got 5" STDIN "(print 1)\n1 2 (car 5)\n")
 file(MAKE_DIRECTORY "${WORK}/posmod")
 file(WRITE "${WORK}/posmod/m.lyra" "(export bad)\n  (define bad (lambda (x)\n    (car x)))\n")
 file(WRITE "${WORK}/pos-import.lyra" "(import \"posmod/m.lyra\" (bad))\n(bad 5)\n")
 run("file: a panic in an imported module names the module file" EXPECT_STATUS 1
-    EXPECT_ERR_CONTAINS "panic: car expects a list, but got 5
-  at posmod/m.lyra:3:5" ARGS pos-import.lyra)
+    EXPECT_ERR_CONTAINS "posmod/m.lyra:3:5: panic: car expects a list, but got 5" ARGS pos-import.lyra)
 # ---- modules are files, resolved from the importing file (#122) ----
 file(MAKE_DIRECTORY "${WORK}/modapp/util")
 file(MAKE_DIRECTORY "${WORK}/modapp/lib")
@@ -501,12 +517,11 @@ run("file: imports are relative to the importing file, libraries to lib/ beside 
 file(WRITE "${WORK}/modapp/top.lyra" "(export x)\n(define x 1)\n\n  (print x)\n")
 file(WRITE "${WORK}/modapp/use-top.lyra" "(import \"top.lyra\" (x))\n")
 run("file: a module's non-definition is reported at its position" EXPECT_STATUS 1
-    EXPECT_ERR_CONTAINS "panic: a module may contain only definitions (define, define-macro, fn, export, import) at its top level, but got (print x)
-  at modapp/top.lyra:4:3" ARGS modapp/use-top.lyra)
+    EXPECT_ERR_CONTAINS "modapp/top.lyra:4:3: panic: a module may contain only definitions (`define`, `define-macro`, `fn`, `type`, `export`, `import`) at its top level, but got (print x)" ARGS modapp/use-top.lyra)
 file(WRITE "${WORK}/modapp/cyc-main.lyra" "(import \"cyc-mod.lyra\" (m))\n")
 file(WRITE "${WORK}/modapp/cyc-mod.lyra" "(import \"cyc-main.lyra\" (z))\n(export m)\n(define m 1)\n")
 run("file: importing the entry file back is a cycle" EXPECT_STATUS 1
-    EXPECT_ERR_CONTAINS "panic: import cycle: modapp/cyc-main.lyra -> modapp/cyc-mod.lyra -> modapp/cyc-main.lyra" ARGS modapp/cyc-main.lyra)
+    EXPECT_ERR_CONTAINS "panic: import: files can't import each other in a cycle: \"modapp/cyc-main.lyra\" -> \"modapp/cyc-mod.lyra\" -> \"modapp/cyc-main.lyra\"" ARGS modapp/cyc-main.lyra)
 # ---- a file's content decides its kind: module or script (#122, Q20 (d)) ----
 file(MAKE_DIRECTORY "${WORK}/kinds")
 file(WRITE "${WORK}/kinds/with-main.lyra" "(export twice)\n(define twice (lambda (x) (* 2 x)))\n(fn main () (begin (print \"main ran: \" (twice 21)) 99))\n")
@@ -519,21 +534,19 @@ run("file: a panic in main exits as any panic" EXPECT_STATUS 1
     EXPECT_ERR_CONTAINS "panic: car expects a list, but got 5" ARGS kinds/main-panics.lyra)
 file(WRITE "${WORK}/kinds/main-args.lyra" "(fn main (x) x)\n")
 run("file: main is called with no arguments" EXPECT_STATUS 1
-    EXPECT_ERR_CONTAINS "panic: wrong number of arguments: expected 1, but got 0" ARGS kinds/main-args.lyra)
+    EXPECT_ERR_CONTAINS "panic: `main` is called without arguments, but it expects 1" ARGS kinds/main-args.lyra)
 file(WRITE "${WORK}/kinds/main-value.lyra" "(define main 5)\n")
 run("file: a main that isn't a function is an error" EXPECT_STATUS 1
-    EXPECT_ERR_CONTAINS "panic: main must be a function to be run, but it is 5" ARGS kinds/main-value.lyra)
+    EXPECT_ERR_CONTAINS "panic: `main` must be a function, but it is 5" ARGS kinds/main-value.lyra)
 file(WRITE "${WORK}/kinds/script.lyra" "(fn main () (print \"main ran\"))\n(print \"script ran\")\n")
 run("file: a script runs top to bottom and its main is not called" EXPECT_STATUS 0
     EXPECT_OUT "script ran" ARGS kinds/script.lyra)
 file(WRITE "${WORK}/kinds/export-then-code.lyra" "(export f)\n(define f 1)\n\n(print \"should not run\")\n")
 run("file: a file that exports and has a non-definition is an error, before the code runs" EXPECT_STATUS 1
-    EXPECT_OUT "" EXPECT_ERR_CONTAINS "panic: export: this file exports names, so it is a module, but this is not a definition: (print \"should not run\")
-  at kinds/export-then-code.lyra:4:1" ARGS kinds/export-then-code.lyra)
+    EXPECT_OUT "" EXPECT_ERR_CONTAINS "kinds/export-then-code.lyra:4:1: panic: export: a file that exports names is a module, which may contain only definitions, but got (print \"should not run\")" ARGS kinds/export-then-code.lyra)
 file(WRITE "${WORK}/kinds/code-then-export.lyra" "(print \"ran first\")\n(define f 1)\n(export f)\n")
 run("file: a non-definition before export is the same error" EXPECT_STATUS 1
-    EXPECT_OUT "ran first" EXPECT_ERR_CONTAINS "panic: export: this file exports names, so it is a module, but this is not a definition: (print \"ran first\")
-  at kinds/code-then-export.lyra:1:1" ARGS kinds/code-then-export.lyra)
+    EXPECT_OUT "ran first" EXPECT_ERR_CONTAINS "kinds/code-then-export.lyra:1:1: panic: export: a file that exports names is a module, which may contain only definitions, but got (print \"ran first\")" ARGS kinds/code-then-export.lyra)
 run("-c: export does nothing alongside other code" EXPECT_STATUS 0 EXPECT_OUT "ok" ARGS -c "(export x) (print \"ok\")")
 run("REPL: export does nothing alongside other code" EXPECT_STATUS 0 EXPECT_OUT "()\nok\n()" STDIN "(export x)\n(print \"ok\")\n")
 file(WRITE "${WORK}/kinds/macro-script.lyra" "(define-macro show (lambda (x) `(print ,x)))\n(show \"expression ran\")\n(fn main () (print \"main ran\"))\n")
@@ -541,7 +554,7 @@ run("file: a macro that expands to an expression makes the file a script" EXPECT
     EXPECT_OUT "expression ran" ARGS kinds/macro-script.lyra)
 file(WRITE "${WORK}/kinds/import-script.lyra" "(import \"macro-script.lyra\" (main))\n")
 run("file: importing a script is an error" EXPECT_STATUS 1
-    EXPECT_ERR_CONTAINS "panic: a module may contain only definitions (define, define-macro, fn, export, import) at its top level, but got (print \"expression ran\")" ARGS kinds/import-script.lyra)
+    EXPECT_ERR_CONTAINS "panic: a module may contain only definitions (`define`, `define-macro`, `fn`, `type`, `export`, `import`) at its top level, but got (print \"expression ran\")" ARGS kinds/import-script.lyra)
 file(WRITE "${WORK}/kinds/macro-defs.lyra" "(define-macro defs (lambda (a b) `(begin (define ,a 1) (define ,b 2))))\n(defs p q)\n(fn main () (print (+ p q)))\n")
 run("file: a macro that expands to definitions keeps the file a module" EXPECT_STATUS 0
     EXPECT_OUT "3" ARGS kinds/macro-defs.lyra)
@@ -565,7 +578,7 @@ run("hoist: a missing module fails before the script prints" EXPECT_STATUS 1 EXP
 file(WRITE "${WORK}/kinds/before-cycle.lyra" "(print \"before\")\n(import \"cycle-back.lyra\" (y))\n")
 file(WRITE "${WORK}/kinds/cycle-back.lyra" "(export y)\n(import \"before-cycle.lyra\" (z))\n(define y 1)\n")
 run("hoist: an import cycle fails before the script prints" EXPECT_STATUS 1 EXPECT_OUT ""
-    EXPECT_ERR_CONTAINS "panic: import cycle: kinds/before-cycle.lyra -> kinds/cycle-back.lyra -> kinds/before-cycle.lyra" ARGS kinds/before-cycle.lyra)
+    EXPECT_ERR_CONTAINS "panic: import: files can't import each other in a cycle: \"kinds/before-cycle.lyra\" -> \"kinds/cycle-back.lyra\" -> \"kinds/before-cycle.lyra\"" ARGS kinds/before-cycle.lyra)
 file(WRITE "${WORK}/kinds/before-unexported.lyra" "(print \"before\")\n(import \"hoist-lib.lyra\" (secret))\n")
 run("hoist: an unexported name fails before the script prints" EXPECT_STATUS 1 EXPECT_OUT ""
     EXPECT_ERR_CONTAINS "secret" ARGS kinds/before-unexported.lyra)
@@ -588,28 +601,29 @@ run("hoist: an import inside a top-level begin takes effect where it is" EXPECT_
 # A syntax error anywhere in a unit stops it before any of it runs (#122 Q26)
 file(WRITE "${WORK}/kinds/syntax-late.lyra" "(print \"before\")\n(define x 1)\n(print x\n")
 run("syntax: an error at the end of a file runs none of it" EXPECT_STATUS 1 EXPECT_OUT ""
-    EXPECT_ERR_CONTAINS "Syntax error: unclosed '(' (line 3, column 1)" ARGS kinds/syntax-late.lyra)
+    EXPECT_ERR_CONTAINS "kinds/syntax-late.lyra:3:1: syntax error: unclosed `(`" ARGS kinds/syntax-late.lyra)
 file(WRITE "${WORK}/kinds/syntax-module.lyra" "(export x)\n(define x (begin (print \"initializer\") 1))\n(define y ))\n")
 file(WRITE "${WORK}/kinds/syntax-importer.lyra" "(import \"syntax-module.lyra\" (x))\n(print x)\n")
 run("syntax: an error at the end of an imported module runs none of it" EXPECT_STATUS 1 EXPECT_OUT ""
-    EXPECT_ERR_CONTAINS "unmatched ')'" ARGS kinds/syntax-importer.lyra)
+    EXPECT_ERR_CONTAINS "kinds/syntax-module.lyra:3:12: syntax error: unmatched `)`: there is no open `(` for it to close
+    (define y ))
+               ^
+  imported at kinds/syntax-importer.lyra:1:1" ARGS kinds/syntax-importer.lyra)
 run("syntax: an error at the end of a -c string runs none of it" EXPECT_STATUS 1 EXPECT_OUT ""
-    EXPECT_ERR_CONTAINS "unclosed '('" ARGS -c "(print \"before\") (print 1")
+    EXPECT_ERR_CONTAINS "unclosed `(`" ARGS -c "(print \"before\") (print 1")
 
 run("file: an error in a prelude function is reported at the user's call" EXPECT_STATUS 1
-    EXPECT_ERR_CONTAINS "panic: car expects a list, but got 1
-  at line 1, column 1" ARGS -c "(map car (list 1 2))")
+    EXPECT_ERR_CONTAINS "<command>:1:1: panic: car expects a list, but got 1" ARGS -c "(map car (list 1 2))")
 
 # ---- a name is defined once per file; only the REPL may redefine (#121) ----
 file(WRITE "${WORK}/redefine.lyra" "(fn helper () \"old\")\n(fn user () (helper))\n(fn helper () \"new\")\n(print (user))\n")
 run("file: defining a name twice at the top level is an error" EXPECT_STATUS 1 EXPECT_OUT ""
-    EXPECT_ERR_CONTAINS "panic: `helper` is defined twice at the top level (first at redefine.lyra:1:5)\; only the REPL allows redefinition
-  at redefine.lyra:3:5" ARGS redefine.lyra)
+    EXPECT_ERR_CONTAINS "redefine.lyra:3:5: panic: `helper` is defined twice at the top level (first at redefine.lyra:1:5)\; only the REPL allows redefinition" ARGS redefine.lyra)
 file(WRITE "${WORK}/redefine-module.lyra" "(define x 1)\n(define x 2)\n")
 run("file: a module run directly defines each name once too" EXPECT_STATUS 1
     EXPECT_ERR_CONTAINS "`x` is defined twice at the top level (first at redefine-module.lyra:1:9)" ARGS redefine-module.lyra)
 run("-c: defining a name twice is an error" EXPECT_STATUS 1 EXPECT_OUT ""
-    EXPECT_ERR_CONTAINS "`x` is defined twice at the top level (first at line 1, column 9)" ARGS -c "(define x 1) (define x 2)")
+    EXPECT_ERR_CONTAINS "`x` is defined twice at the top level (first at <command>:1:9)" ARGS -c "(define x 1) (define x 2)")
 run("REPL: may redefine a name" EXPECT_STATUS 0 EXPECT_OUT "<function>
 <function>
 <function>
@@ -624,12 +638,10 @@ run("file: a function above the file's own reverse calls that one" EXPECT_STATUS
     ARGS whole-file.lyra)
 file(WRITE "${WORK}/too-early.lyra" "(print \"start\")\n(print (reverse '(1 2)))\n(fn reverse (x) x)\n")
 run("file: a built-in name the file defines later is an error" EXPECT_STATUS 1 EXPECT_OUT "start"
-    EXPECT_ERR_CONTAINS "panic: `reverse` is used before its definition: a definition in a file covers the whole file, so the built-in one isn't visible here
-  at too-early.lyra:2:9" ARGS too-early.lyra)
+    EXPECT_ERR_CONTAINS "too-early.lyra:2:9: panic: `reverse` is used before its definition: a definition in a file covers the whole file, so the built-in one isn't visible here" ARGS too-early.lyra)
 file(WRITE "${WORK}/macro-late.lyra" "(define-macro def (lambda (n v) `(define ,n ,v)))\n(fn f () (reverse '(1 2)))\n(def reverse (lambda (l) 42))\n(print (f))\n")
 run("file: a macro can't define a built-in name that code above uses" EXPECT_STATUS 1 EXPECT_OUT ""
-    EXPECT_ERR_CONTAINS "panic: `reverse` is defined by a macro here, but code above already uses the built-in one (first at macro-late.lyra:2:11): move this definition above it
-  at macro-late.lyra:3:6" ARGS macro-late.lyra)
+    EXPECT_ERR_CONTAINS "macro-late.lyra:3:6: panic: `reverse` is defined by a macro here, but code above already uses the built-in one (first at macro-late.lyra:2:11)" ARGS macro-late.lyra)
 run("-c: a definition covers all of the code" EXPECT_STATUS 1 EXPECT_OUT ""
     EXPECT_ERR_CONTAINS "`reverse` is used before its definition" ARGS -c "(print (reverse '(1 2))) (define reverse 1)")
 run("REPL: a built-in name works until it is redefined, also within one entry" EXPECT_STATUS 0

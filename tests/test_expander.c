@@ -21,7 +21,7 @@
 static void expand_one(GC *gc, Closure *global, const char *src, Value **form, Value **expanded) {
     ParseSource ps;
     parse_source_init(&ps, src, strlen(src));
-    *form = parse_next(gc, &ps, NULL, false);
+    *form = parse_next(gc, &ps, NULL, NULL);
     *expanded = expand_expression(gc, global, *form);
 }
 

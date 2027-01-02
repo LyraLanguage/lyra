@@ -30,8 +30,8 @@ const DocGroup doc_groups[] = {
      "9223372036854775807, and wrap around on overflow. Floats are 64-bit (IEEE 754 double precision) and never NaN: an operation "
      "whose result would be NaN, such as `inf` minus `inf`, panics. Infinities are allowed."},
     {"comparison", "Equality and comparison",
-     "`=` compares any two values; `<`, `<=`, `>` and `>=` order two numbers of the same type or two "
-     "strings."},
+     "`=` compares any two values; `<`, `<=`, `>` and `>=` order two numbers of the same type, two "
+     "strings, or two values of a type that derives `Order`."},
     {"conversion", "Conversion",
      "Turning one type into another. Conversions are named after the type they produce."},
     {"predicates", "Type predicates",
@@ -43,7 +43,7 @@ const DocGroup doc_groups[] = {
     {"dicts", "Dicts and sets",
      "Persistent (immutable) hash maps and sets: every operation returns a new value and leaves its "
      "arguments unchanged. Keys and members must have total equality, so functions and macros "
-     "(also nested inside a list) are rejected. Floats are fine, since they are never NaN; `0.0` and "
+     "(also nested inside a list) are rejected, and so are values of a type that doesn't derive `Hash` (see `type`). Floats are fine, since they are never NaN; `0.0` and "
      "`-0.0` are the same key, and `1` and `1.0` are different keys."},
     {"strings", "Strings",
      "UTF-8 text addressed by byte offset. There is no character type: a byte is an int 0-255. "
@@ -140,7 +140,7 @@ const BuiltinDoc builtin_docs[] = {
      "in. So an exported macro can use that file's private functions and macros, and a caller's `list` "
      "doesn't get in the way of the template's. If the file has no such name, that is an error when the "
      "macro is expanded.\n"
-     "- **A name the template binds**, with `let`, `lambda`, `match` or `define`, belongs to that use of "
+     "- **A name the template binds**, with `let`, `lambda`, `match`, `define` or `type`, belongs to that use of "
      "the macro. The caller's code can't see it, and a variable of the caller's with the same name stays "
      "the caller's: after `(define-macro my-or (lambda (a b) `(let ((t ,a)) (if t t ,b))))`, "
      "`(let ((t 7)) (my-or false t))` is `7`.\n"
@@ -148,6 +148,11 @@ const BuiltinDoc builtin_docs[] = {
      "`(define-macro aif (lambda (c then) `(let ((,'it ,c)) (if ,'it ,then nil))))`, "
      "`(aif (+ 1 2) (* it 10))` is `30`. A name that comes in as an argument needs nothing: "
      "`(define ,name 1)` defines the name the caller gave.\n"
+     "\n"
+     "Constructors are names like any other, in a pattern too: a template's `((Circle r) r)` matches the "
+     "`Circle` of the file the template is in. A `type` that a template writes, with its constructors, is "
+     "private to that use of the macro, unless it says `,'Circle` or gets the name as an argument. Its "
+     "fields aren't variables, so `(get p 'x)` reads one wherever it is.\n"
      "\n"
      "Special forms, `_` and quoted data (`'(a b)`) are the same everywhere. All of this is about "
      "templates. In code built with `list` or `cons`, `'helper` is a plain symbol, which the caller's "
@@ -183,6 +188,51 @@ const BuiltinDoc builtin_docs[] = {
      "parameter, a `let` binding or a `match` variable, whatever its name (`(map twice xs)` panics), "
      "or through a `define` under another name (an alias). An imported macro is called by its own "
      "name and works like any other."},
+    {"type", "definitions", DOC_SPECIAL_FORM, "(type name *constructors)\n(type name *constructors (deriving *names))",
+     "Define a type: its constructors, the fields each holds, and what the type can do.\n"
+     "\n"
+     "`(type Point (Point x y))` defines the type `Point` with one constructor, also called "
+     "`Point`, and `(type Shape (Circle radius) (Rect width height))` a type with two. A "
+     "constructor is a function that takes a value for each field, in order: `(Point 1 2)`, `(map "
+     "Circle '(1 2))`. One with no fields is called with no arguments: after `(type Light (Red) "
+     "(Green))`, `(Red)` is a value and `Red` is the function.\n"
+     "\n"
+     "A field is a name or a pair `(name Type)`, and the two can be mixed: `(Circle (radius "
+     "Float))`. The type can be any form. It is kept as written, and nothing checks it yet.\n"
+     "\n"
+     "`match` takes values apart, with patterns that look like the calls: `(match s ((Circle r) r) ((Rect w h) w))`.\n"
+     "\n"
+     "Values can't be changed, and have only the fields declared. `(get p 'x)` reads a field and "
+     "`(assoc p 'x 10)` gives a copy with another value in it; both panic if the value's "
+     "constructor has no such field. A type with one field is still a type of its own: a `(Money "
+     "3)` is never equal to `3`, and never prints as `3`.\n"
+     "\n"
+     "The last clause may be `(deriving ...)`, which asks for any of these:\n"
+     "\n"
+     "- `Eq`: `=` compares two values by constructor and fields. Without it, `=` on two values of "
+     "the type panics.\n"
+     "- `Hash`: the values can be dict keys and set members, which panic without it. Needs `Eq`.\n"
+     "- `Repr`: a value prints as the call that makes it, `(Point 1 2)`. Without it, one prints as "
+     "`<Point>`, the type's name.\n"
+     "- `Order`: `<`, `<=`, `>` and `>=` compare two values, first by constructor, in the order "
+     "the type lists them, then by the fields from first to last. Without it, they panic. Needs "
+     "`Eq`.\n"
+     "\n"
+     "Each applies to the fields too: `=` on a type that derives `Eq` panics when it gets to a "
+     "field whose type doesn't.\n"
+     "\n"
+     "A `type` form must stand at the top level of a file, the REPL or `-c` code, or in a `begin` "
+     "there; anywhere else it is an error when that code is expanded. It is a definition, so a "
+     "module may contain it, and its constructors are names like any other: a file defines each "
+     "once, can use it in a function above the `type` form, and exports it to be imported. A "
+     "module that doesn't export a constructor keeps to itself how its values are made. The type's "
+     "own name is not a variable, so it isn't exported and may be the same as a constructor's or a "
+     "function's, but a file can't define two types of one name. A malformed `type` form stops the "
+     "file before any of it runs.\n"
+     "\n"
+     "A type is identified by its file and its name. Defining a type again at the REPL makes a new "
+     "type: values of the old one are not equal to its values, and a `match` in a function defined "
+     "before still means the old one. Returns `nil`."},
     {"let", "definitions", DOC_SPECIAL_FORM, "(let (*bindings) *body)",
      "Bind local names, then evaluate a body: `(let ((x 1) (y 2)) (+ x y))` is `3`.\n"
      "\n"
@@ -223,6 +273,17 @@ const BuiltinDoc builtin_docs[] = {
      "collects the remaining elements, and `*rest` alone matches any list\n"
      "- `,expr` evaluates `expr` in the surrounding scope and matches a value `=` to it, without binding "
      "(use this for uninterned symbols from `unique`); `,@` panics\n"
+     "- `(Circle r)`, a list headed by the name of a constructor (see `type`), matches a value that "
+     "constructor made, with a pattern for each field, in order; `(None)` matches one with no fields\n"
+     "\n"
+     "A `match` with a constructor in some pattern must cover every case, or it is an error when the "
+     "code is expanded, with a case it can miss: every constructor of the type, and for each field, "
+     "every value it could hold, so `(Circle 0)` alone leaves out the other circles. A clause for `_` "
+     "covers the rest. Around constructor patterns, a list is taken as a tuple: "
+     "`(((Some a) (Some b)) ...)` must cover the other options, but not a list of a length that no clause "
+     "accepts. A name counts as a constructor if it is one in the scope of the `match`, also when its `type` "
+     "stands further down the file, but not if a local variable hides it. A pattern can't use one as "
+     "a variable: a bare `None` is an error.\n"
      "\n"
      "A pattern may not bind a name twice. Example: `(match '(add 1 2) (('add a b) (+ a b)) (_ 0))` is "
      "`3`."},
@@ -248,15 +309,14 @@ const BuiltinDoc builtin_docs[] = {
     {"unquote", "quoting", DOC_SPECIAL_FORM, "(unquote expr)",
      "In a `quasiquote` template, a hole filled with the value of `expr`. `,expr` is shorthand.\n"
      "\n"
-     "In a `match` pattern, `,expr` is a value pattern instead. Anywhere else, "
-     "evaluating it panics with `unquote (,) used outside a quasiquote template`."},
+     "In a `match` pattern, `,expr` is a value pattern instead. Anywhere else it panics."},
     {"unquote-splicing", "quoting", DOC_SPECIAL_FORM, "(unquote-splicing expr)",
      "In a `quasiquote` template, splice the elements of the list `expr` into the surrounding list. "
      "`,@expr` is shorthand.\n"
      "\n"
      "Panics if `expr` isn't a list, or if it isn't directly inside a list in the template (one in a "
      "nested template is kept as written instead). Not allowed in `match` patterns. Outside a template "
-     "it panics with `unquote-splicing (,@) used outside a quasiquote template`."},
+     "it panics."},
 
     // ---- Booleans and logic ---------------------------------------------------
     {"true", "logic", DOC_LITERAL, NULL,
@@ -345,12 +405,14 @@ const BuiltinDoc builtin_docs[] = {
      "Values of different types are never equal: `(= 1 1.0)` is `false`. Numbers, strings and "
      "booleans compare by value, interned symbols by name, uninterned symbols (`gensym`, `unique`) by "
      "identity. Lists compare structurally, dicts and sets by contents (regardless of insertion order). "
-     "A function or macro equals only itself. Exactly two arguments. `match` uses the same equality."},
+     "A function or macro equals only itself. Values of a type defined with `type` compare by "
+     "constructor and fields if the type derives `Eq`; if it doesn't, comparing two of them panics. "
+     "Exactly two arguments. `match` uses the same equality."},
     {"<", "comparison", DOC_FUNCTION, "(< a b)",
      "`true` if `a` is less than `b`.\n"
      "\n"
-     "Takes two ints, two floats, or two strings (compared bytewise, not by locale). Mixing types "
-     "panics. Exactly two arguments."},
+     "Takes two ints, two floats, or two strings (compared bytewise, not by locale), or two values "
+     "of a type that derives `Order` (see `type`). Mixing types panics. Exactly two arguments."},
     {"<=", "comparison", DOC_FUNCTION, "(<= a b)",
      "`true` if `a` is less than or equal to `b`.\n"
      "\n"
@@ -404,15 +466,21 @@ const BuiltinDoc builtin_docs[] = {
      "The text form of any value, as the REPL prints it; the inverse of `read`.\n"
      "\n"
      "`(repr \"a\")` is `\"\\\"a\\\"\"`, while `(string \"a\")` is `\"a\"`. `(read (repr x))` equals `x` for "
-     "ints, floats, booleans, strings, symbols and lists. Floats print the shortest text that reads back "
+     "ints, floats, booleans, strings, symbols, and lists of these. Floats print the shortest text that reads back "
      "exactly (`0.1`, `3.0`). They are written out in full from `0.000001` up to below `1e21` "
      "(`1e10` prints as `10000000000.0`), and with an exponent outside that range (`1e21`, `1.5e-7`); "
      "infinities print as `inf` and `-inf`. A symbol whose name wouldn't read back as that symbol (`(symbol \"a b\")`, "
      "`(symbol \"true\")`, `(symbol \"1x\")`) prints escaped, as `@\"a b\"`. Dicts and sets print in "
-     "constructor form, `(dict ('a 1))`. Exactly one argument.\n"
+     "constructor form, `(dict ('a 1))`, and so do values of a type that derives `Repr` (see `type`): "
+     "`(Point 1 'a)`. That text is code, which evaluates to an equal value, so a list inside one prints "
+     "quoted, or as `(list ...)` if it holds another: `(dict ('path (list (Point 1 2))))`. "
+     "A list that isn't inside one prints as data, even if it holds one: `((Point 1 2))`. `read` then gives "
+     "back a list of code. "
+     "Exactly one argument.\n"
      "\n"
      "Values with no source form print in angle brackets: functions and macros as `<function>`, "
-     "`<macro>`, `<intrinsic>` or `<intrinsic-macro>`, an evaluation context as `<eval-env>`, and an "
+     "`<macro>`, `<intrinsic>` or `<intrinsic-macro>`, an evaluation context as `<eval-env>`, a "
+     "value of a type that doesn't derive `Repr` as its type's name, `<Point>`, and an "
      "uninterned symbol as `<unique name serial>`, such as `<unique G__0 3>`. The serial tells apart "
      "two uninterned symbols with the same name; `missing` has none and prints as `<unique missing>`. "
      "The reader rejects `<` followed by a letter, so none of these reads back as anything."},
@@ -521,9 +589,16 @@ const BuiltinDoc builtin_docs[] = {
     {"get", "dicts", DOC_FUNCTION, "(get d key)\n(get d key default)",
      "The value stored under `key` in dict `d`, or `missing` (or `default`, if given) when absent.\n"
      "\n"
-     "`missing` is distinct from a stored `nil`. Dicts only: use `contains` to test set membership."},
+     "`missing` is distinct from a stored `nil`. Not for sets: use `contains` to test membership.\n"
+     "\n"
+     "If `d` is a value of a type defined with `type`, `(get d 'x)` reads its field `x`. A field the "
+     "value doesn't have panics, and a `default` isn't allowed, since the type says which fields there "
+     "are."},
     {"assoc", "dicts", DOC_FUNCTION, "(assoc d key value)",
-     "A copy of dict `d` with `key` bound to `value` (added or replaced)."},
+     "A copy of dict `d` with `key` bound to `value` (added or replaced).\n"
+     "\n"
+     "If `d` is a value of a type defined with `type`, `(assoc d 'x 10)` is a copy with `10` in its "
+     "field `x`, and panics if it has no such field."},
     {"dissoc", "dicts", DOC_FUNCTION, "(dissoc d key)",
      "A copy of dict `d` without `key`; `d` itself if `key` is absent."},
     {"contains", "dicts", DOC_FUNCTION, "(contains coll x)",
@@ -736,7 +811,7 @@ const BuiltinDoc builtin_docs[] = {
      "module by the time it has loaded, by a definition or by an `import` (so a module can re-export "
      "what it imports), or importing the module panics. Returns `nil`.\n"
      "\n"
-     "A module may contain only definitions at its top level: `define`, `define-macro`, `fn` (or "
+     "A module may contain only definitions at its top level: `define`, `define-macro`, `type`, `fn` (or "
      "another macro that expands to definitions), `export` and `import`, and `begin` around them. Any "
      "other top-level form makes the file a script, and importing it panics. A definition's value "
      "should be computed without effects (no printing or file I/O), since it runs when the module "

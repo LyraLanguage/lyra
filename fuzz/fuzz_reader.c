@@ -25,23 +25,26 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size);
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     GC gc;
     gc_init(&gc);
+    static Diagnostic diag;
     ParseSource src;
     parse_source_init(&src, (const char *)data, size);
     for (;;) {
         size_t before = src.pos;
         ParseStatus status = (ParseStatus)-1;
-        Value *form = parse_next(&gc, &src, &status, false);
+        Value *form = parse_next(&gc, &src, &status, &diag);
         FUZZ_CHECK(status == PARSE_OK || status == PARSE_EOF || status == PARSE_ERROR ||
                    status == PARSE_INCOMPLETE || status == PARSE_TOO_DEEP, "status %d",
                    (int)status);
         if (status == PARSE_TOO_DEEP) {
-            FUZZ_CHECK(parse_text_too_deep(&src) && src.too_deep_line >= 1,
-                       "too deep at depth %zu, line %zu, on a fresh stack", src.too_deep_depth,
-                       src.too_deep_line);
+            FUZZ_CHECK(parse_text_too_deep(&src), "too deep at depth %zu on a fresh stack",
+                       src.too_deep_depth);
         } else {
-            FUZZ_CHECK(src.too_deep_depth == 0 && src.too_deep_line == 0,
-                       "depth %zu, line %zu recorded with status %d", src.too_deep_depth,
-                       src.too_deep_line, (int)status);
+            FUZZ_CHECK(src.too_deep_depth == 0, "depth %zu recorded with status %d",
+                       src.too_deep_depth, (int)status);
+        }
+        if (status != PARSE_OK && status != PARSE_EOF) {
+            FUZZ_CHECK(diag.line >= 1 && diag.column >= 1 && diag.message_length > 0,
+                       "status %d without a diagnostic", (int)status);
         }
         FUZZ_CHECK((form != NULL) == (status == PARSE_OK), "form %p with status %d",
                    (void *)form, (int)status);

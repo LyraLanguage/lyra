@@ -221,6 +221,10 @@ foreach(TEST_SRC ${TEST_SOURCES})
     # If the expansion depth limit (#370) breaks, this test's memory grows
     # until it is stopped, and Check's own timeouts don't work on Windows.
     if(TEST_NAME STREQUAL "test_eager_expansion")
+        # As for `lyra`: the limit must come before the stack runs out
+        if(MSVC)
+            target_link_options(${TEST_NAME} PRIVATE /STACK:8388608)
+        endif()
         if(LYRA_GC_STRESS OR LYRA_SANITIZE)
             set_tests_properties(${TEST_NAME} PROPERTIES TIMEOUT 1200)
         else()
@@ -260,6 +264,48 @@ add_test(NAME cli_process_test
 if(LYRA_TEST_ENV)
     set_tests_properties(cli_process_test PROPERTIES ENVIRONMENT "${LYRA_TEST_ENV}")
 endif()
+
+# The exact text of every error (see the script).
+add_test(NAME errors_test
+    COMMAND ${CMAKE_COMMAND} -DLYRA=$<TARGET_FILE:lyra> -DWORK=${CMAKE_BINARY_DIR}/errors_test
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/errors/errors_test.cmake)
+if(LYRA_TEST_ENV)
+    set_tests_properties(errors_test PROPERTIES ENVIRONMENT "${LYRA_TEST_ENV}")
+endif()
+
+# The REPL at a real prompt, through a pseudo-terminal, which Python has on
+# Unix only.
+if(UNIX)
+    find_package(Python3 COMPONENTS Interpreter)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME repl_prompt_test
+            COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/repl_prompt_test.py $<TARGET_FILE:lyra>)
+        if(LYRA_TEST_ENV)
+            set_tests_properties(repl_prompt_test PROPERTIES ENVIRONMENT "${LYRA_TEST_ENV}")
+        endif()
+    endif()
+endif()
+
+# The example programs: each directory in examples/ that holds a .lyra file is
+# a test, which compares what the program prints with its session.txt
+# (examples/README.md).
+file(GLOB EXAMPLE_SOURCES CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/examples/*/*.lyra")
+set(EXAMPLE_DIRS)
+foreach(EXAMPLE_SRC ${EXAMPLE_SOURCES})
+    get_filename_component(EXAMPLE_DIR ${EXAMPLE_SRC} DIRECTORY)
+    list(APPEND EXAMPLE_DIRS ${EXAMPLE_DIR})
+endforeach()
+list(REMOVE_DUPLICATES EXAMPLE_DIRS)
+foreach(EXAMPLE_DIR ${EXAMPLE_DIRS})
+    get_filename_component(EXAMPLE_NAME ${EXAMPLE_DIR} NAME)
+    add_test(NAME example_${EXAMPLE_NAME}
+        COMMAND ${CMAKE_COMMAND} -DLYRA=$<TARGET_FILE:lyra> -DEXAMPLE=${EXAMPLE_DIR}
+                -DWORK=${CMAKE_BINARY_DIR}/examples/${EXAMPLE_NAME}
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/examples/run_session.cmake)
+    if(LYRA_TEST_ENV)
+        set_tests_properties(example_${EXAMPLE_NAME} PROPERTIES ENVIRONMENT "${LYRA_TEST_ENV}")
+    endif()
+endforeach()
 
 # Running out of memory inside utstring, utarray and uthash (#394): a probe
 # that makes each one's allocation fail (see the script). Not a Check binary,

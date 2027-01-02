@@ -3,6 +3,7 @@
 #include <math.h>
 #include "builtins/intrinsics.h"
 #include "builtins/intrinsics_args.h"
+#include "builtins/intrinsics_record.h"
 #include "types/repr.h"
 #include "types/list.h"
 #include "types/boolean.h"
@@ -14,7 +15,7 @@
 // Panic unless `v` is an int or a float.
 static void expect_number(GC *gc, const char *name, Value *v) {
     if (v->type != TYPE_INT && v->type != TYPE_FLOAT) {
-        lyra_panic("%s expects numbers, but got %s", name, utstring_body(repr(gc, v)));
+        lyra_panic("%s expects numbers, but got %s", name, repr_of(gc, v));
     }
 }
 
@@ -23,9 +24,9 @@ static void expect_number(GC *gc, const char *name, Value *v) {
 // is built (the panic itself drops the root).
 LYRA_NORETURN static void panic_with_reprs(GC *gc, const char *fmt, const char *name, Value *a, Value *b) {
     GC_ROOT(gc, b);
-    UT_string *a_repr = repr(gc, a);
+    UT_string *a_repr = repr_short(gc, a);
     GC_ROOT(gc, a_repr);
-    UT_string *b_repr = repr(gc, b);
+    UT_string *b_repr = repr_short(gc, b);
     lyra_panic(fmt, name, utstring_body(a_repr), utstring_body(b_repr));
 }
 
@@ -36,7 +37,7 @@ static void check_float_result(GC *gc, const char *name, double result, double l
     if (!isnan(result)) return;
     Value *lhs_value = make_float(gc, lhs);
     GC_ROOT(gc, lhs_value);
-    panic_with_reprs(gc, "%s cannot combine %s and %s: the result is not a number (NaN)", name, lhs_value, rhs);
+    panic_with_reprs(gc, "%s can't combine %s and %s: the result is not a number (NaN)", name, lhs_value, rhs);
 }
 
 // Two's-complement negation computed in unsigned arithmetic (no signed-overflow
@@ -76,7 +77,7 @@ static Value *arith_fold(GC *gc, const char *name, ArithOp op, Value *args) {
                 continue;
             }
         } else if (arg->type != first_arg->type) {
-            panic_with_reprs(gc, "%s cannot combine %s and %s: mixed int and float", name, first_arg, arg);
+            panic_with_reprs(gc, "%s can't combine %s and %s: mixed int and float", name, first_arg, arg);
         }
 
         if (arg->type == TYPE_FLOAT) {
@@ -145,7 +146,7 @@ Value *intrinsic_div(GC *gc, Closure *closure, Value *args) {
     // (/ x) is the reciprocal 1/x
     if (is_nil(list_tail(args))) {
         if (float_result == 0.0) {
-            lyra_panic("division by zero");
+            lyra_panic("/ can't divide by zero");
         }
         return make_float(gc, 1.0 / float_result);
     }
@@ -154,11 +155,11 @@ Value *intrinsic_div(GC *gc, Closure *closure, Value *args) {
         Value *arg = list_head(args);
         expect_number(gc, "/", arg);
         if (arg->type != first->type) {
-            panic_with_reprs(gc, "%s cannot combine %s and %s: mixed int and float", "/", first, arg);
+            panic_with_reprs(gc, "%s can't combine %s and %s: mixed int and float", "/", first, arg);
         }
         double divisor = (arg->type == TYPE_FLOAT) ? arg->data.as_float : (double)arg->data.as_int;
         if (divisor == 0.0) {
-            lyra_panic("division by zero");
+            lyra_panic("/ can't divide by zero");
         }
         double before = float_result;
         float_result /= divisor;
@@ -178,11 +179,11 @@ static FloorDivision floor_divide(GC *gc, const char *name, Value *args) {
     Value *dividend = list_index(args, 0);
     Value *divisor = list_index(args, 1);
     if (dividend->type != TYPE_INT || divisor->type != TYPE_INT) {
-        panic_with_reprs(gc, "%s expects integers, but got %s and %s", name, dividend, divisor);
+        panic_with_reprs(gc, "%s expects ints, but got %s and %s", name, dividend, divisor);
     }
     int64_t a = dividend->data.as_int, b = divisor->data.as_int;
     if (b == 0) {
-        lyra_panic("division by zero");
+        lyra_panic("%s can't divide by zero", name);
     }
     if (b == -1) {
         // INT64_MIN / -1 and INT64_MIN % -1 are UB in C (and trap on x86). Like
@@ -241,8 +242,8 @@ Value *intrinsic_eq(GC *gc, Closure *closure, Value *args) {
 
 typedef enum { CMP_LT, CMP_LE, CMP_GT, CMP_GE } CmpOp;
 
-// Shared by < <= > >=. Exactly two numbers of the same type, or two strings
-// (compared bytewise).
+// Shared by < <= > >=. Exactly two numbers of the same type, two strings
+// (compared bytewise) or two values of a type that derives Order.
 static Value *compare_numbers(GC *gc, const char *name, CmpOp op, Value *args) {
     expect_arity(name, args, 2);
 
@@ -253,10 +254,17 @@ static Value *compare_numbers(GC *gc, const char *name, CmpOp op, Value *args) {
         return (op == CMP_LT ? c < 0 : op == CMP_LE ? c <= 0 : op == CMP_GT ? c > 0 : c >= 0) ? TRUE : FALSE;
     }
     if ((a->type != TYPE_INT && a->type != TYPE_FLOAT) || (b->type != TYPE_INT && b->type != TYPE_FLOAT)) {
-        panic_with_reprs(gc, "%s expects two numbers or two strings, but got %s and %s", name, a, b);
+        if (a->type == TYPE_RECORD && b->type == TYPE_RECORD) {
+            int c = record_order(gc, name, a, b);
+            return (op == CMP_LT ? c < 0 : op == CMP_LE ? c <= 0 : op == CMP_GT ? c > 0 : c >= 0) ? TRUE : FALSE;
+        }
+        panic_with_reprs(gc, a->type == TYPE_RECORD || b->type == TYPE_RECORD
+                                 ? "%s expects two numbers, two strings or two values of one type, but got %s and %s"
+                                 : "%s expects two numbers or two strings, but got %s and %s",
+                         name, a, b);
     }
     if (a->type != b->type) {
-        panic_with_reprs(gc, "%s cannot compare %s and %s: mixed int and float", name, a, b);
+        panic_with_reprs(gc, "%s can't compare %s and %s: mixed int and float", name, a, b);
     }
 
     bool result;
@@ -299,7 +307,7 @@ static Value *float_to_int(GC *gc, const char *name, RoundMode mode, Value *args
     Value *v = list_head(args);
     if (v->type == TYPE_INT) return v;
     if (v->type != TYPE_FLOAT) {
-        lyra_panic("%s expects a number, but got %s", name, utstring_body(repr(gc, v)));
+        lyra_panic("%s expects a number, but got %s", name, repr_of(gc, v));
     }
     double f = v->data.as_float;
     switch (mode) {
@@ -311,7 +319,7 @@ static Value *float_to_int(GC *gc, const char *name, RoundMode mode, Value *args
     // The bounds of [-2^63, 2^63) are exactly representable in double (INT64_MAX
     // is not: it would round up to 2^63); the negated comparison also rejects NaN.
     if (!(f >= -9223372036854775808.0 && f < 9223372036854775808.0)) {
-        lyra_panic("%s cannot convert %s: out of range", name, utstring_body(repr(gc, v)));
+        lyra_panic("%s can't convert %s: out of range", name, repr_of(gc, v));
     }
     return make_int(gc, (int64_t)f);
 }
@@ -352,7 +360,7 @@ Value *intrinsic_float(GC *gc, Closure *closure, Value *args) {
     Value *v = list_head(args);
     if (v->type == TYPE_FLOAT) return v;
     if (v->type != TYPE_INT) {
-        lyra_panic("float expects a number, but got %s", utstring_body(repr(gc, v)));
+        lyra_panic("float expects a number, but got %s", repr_of(gc, v));
     }
     return make_float(gc, (double)v->data.as_int);
 }

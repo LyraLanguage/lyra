@@ -145,6 +145,37 @@ bool name_is(const UT_string *key, const UT_string *name) {
     return true;
 }
 
+bool name_spelled(Value *value, const char *text) {
+    if (value->type != TYPE_SYMBOL) return false;
+    UT_string plain = name_spelling(value->data.as_symbol);
+    return utstring_len(&plain) == strlen(text) && memcmp(plain.d, text, plain.i) == 0;
+}
+
+static uint64_t use_number(const UT_string *marked) {
+    uint64_t number;
+    memcpy(&number, marked->d + marked->i - 9, sizeof number);
+    return number;
+}
+
+bool name_same_written(const UT_string *a, const UT_string *b) {
+    UT_string x = *a, y = *b;
+    for (NameTag tag; (tag = name_tag(&x)) != NAME_PLAIN; x = name_untag(&x), y = name_untag(&y)) {
+        if (name_tag(&y) != tag || modules[home_number(&x)].source != modules[home_number(&y)].source) return false;
+        if (tag == NAME_MARKED && use_number(&x) != use_number(&y)) return false;
+    }
+    return same_key(&x, &y);
+}
+
+Value *name_like(GC *gc, Value *sym, Value *like) {
+    UT_string plain = name_spelling(sym->data.as_symbol), other = name_spelling(like->data.as_symbol);
+    size_t length = like->data.as_symbol->i - other.i;
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, like);
+    Value *result = symbol_with(gc, &plain, like->data.as_symbol->d + other.i, length, sym);
+    gc_root_restore(gc, roots);
+    return result;
+}
+
 static bool is_private_of(const UT_string *bound, const UT_string *key) {
     if (name_tag(bound) == NAME_PLAIN) return false;
     UT_string plain = name_spelling(bound);
@@ -204,9 +235,7 @@ void name_repr(const UT_string *key, UT_string *out) {
     }
     if (name_tag(&view) == NAME_MARKED) {
         // Written by one use of a macro, and not known to be the module's
-        uint64_t number;
-        memcpy(&number, view.d + view.i - 9, sizeof number);
-        utstring_printf(out, " %" PRIu64, number);
+        utstring_printf(out, " %" PRIu64, use_number(&view));
     } else if (home != NULL) {
         // A name in a template that a template wrote is found from the file of
         // the inner one, so show the file of the binding
@@ -219,4 +248,10 @@ void name_repr(const UT_string *key, UT_string *out) {
         }
     }
     utstring_printf(out, ">");
+}
+
+const char *name_hint(GC *gc, const UT_string *key, const char *purpose) {
+    UT_string *hint = gc_alloc_string(gc);
+    utstring_printf(hint, "write `,'%s` in the template %s", utstring_body(key), purpose);
+    return utstring_body(hint);
 }

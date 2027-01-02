@@ -16,7 +16,7 @@
 // without macro calls, and never writes into the code it is given, which may
 // be data or be shared with code in another scope (#355). A top-level `begin` is split: each of its forms is expanded and run
 // before the next is expanded. A `define-macro` anywhere but a top level is
-// an error at expansion time.
+// an error at expansion time, and so is a `type` (#409).
 //
 // A body's definitions are found when it is expanded, with its body-level
 // macro calls expanded first, and again (in the expanded code) when its
@@ -40,6 +40,7 @@ typedef enum FormKind {
     FORM_EXPRESSION,    // anything else: evaluate it
     FORM_DEFINE,        // (define name value)
     FORM_DEFINE_MACRO,  // (define-macro name transformer)
+    FORM_TYPE,          // (type name constructor ...)
     FORM_BEGIN          // (begin form ...): its forms are at the same level
 } FormKind;
 
@@ -97,6 +98,30 @@ Value *eval_top_level_tail(GC *gc, Closure *closure, Value *form);
 // unchanged, and is returned if it has no macro call. eval_top_level does
 // this itself; `%eval-string` in a body uses it.
 Value *expand_expression(GC *gc, Closure *closure, Value *form);
+
+// The special forms, by how their arguments are read. What reads code without
+// running it, the expander's walker (body.c) and name_plain_code (plain_code.c),
+// switches over this, so that a new kind can't be forgotten in one of them.
+typedef enum SyntaxKind {
+    SYNTAX_LAMBDA,       // (lambda params body...): a body, in a scope with the parameters
+    SYNTAX_LET,          // (let ((name value) ...) body...): the values, then a body in a scope with the names
+    SYNTAX_MATCH,        // (match expr (pattern body...) ...): value patterns, then each clause's body
+    SYNTAX_DICT,         // (dict (key value) ...): both halves of each pair
+    SYNTAX_DEFINE,       // not at a body's or file's top level: left alone, it panics when it runs
+    SYNTAX_DEFINE_MACRO, // not at a top level: an error now (Q2)
+    SYNTAX_TYPE,         // not at a top level: an error now, as a `define-macro` is
+    SYNTAX_EXPRESSIONS,  // (if ...), (and ...), (or ...), (begin ...): every argument
+    SYNTAX_INERT         // no expressions: (doc name), (import ...), (export ...), or read elsewhere (`quote`'s kin)
+} SyntaxKind;
+
+// Whether `symbol` is a special form's name, and the kind of that form.
+bool special_form_syntax(Value *symbol, SyntaxKind *kind);
+
+// The constructor that the symbol `name` names at the top level `closure` is in,
+// or NULL. A file's constructors are known before it runs (#400), so `name` may
+// stand above their `type`. As for a macro, only the constructor's own name
+// counts, not a variable that holds it.
+Value *constructor_named(GC *gc, Closure *closure, Value *name);
 
 // Whether the expander knows the syntax of special form `value` (an
 // intrinsic macro), so it expands the macro calls inside one. For the test

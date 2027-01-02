@@ -34,29 +34,6 @@
 #include <stdint.h>
 #include <time.h>
 #include <math.h>
-#include <fcntl.h>
-#ifdef _WIN32
-#include <io.h>
-#include <process.h>
-#define LY_GETPID _getpid
-#define LY_OPEN _open
-#define LY_CLOSE _close
-#define LY_DUP _dup
-#define LY_DUP2 _dup2
-#define LY_LSEEK _lseek
-#define LY_READ _read
-#define LY_O_FLAGS (_O_RDWR | _O_CREAT | _O_TRUNC | _O_BINARY)
-#else
-#include <unistd.h>
-#define LY_GETPID getpid
-#define LY_OPEN open
-#define LY_CLOSE close
-#define LY_DUP dup
-#define LY_DUP2 dup2
-#define LY_LSEEK lseek
-#define LY_READ read
-#define LY_O_FLAGS (O_RDWR | O_CREAT | O_TRUNC)
-#endif
 #include "builtins/intrinsics.h"
 #include "reader/parser.h"
 #include "types/int.h"
@@ -87,51 +64,13 @@ static uint32_t rng_next(void) {
 }
 static uint32_t rnd(uint32_t n) { return rng_next() % n; }
 
-// ---- capturing the reader's diagnostics (they go to stderr) ----
-static int cap_fd = -1, saved_stderr = -1;
-static char cap_path[64];
+// ---- the reader's last error ----
+static Diagnostic diag;
 
-static void cap_stop(void);
-// A failed assertion skips cap_stop. In fork mode it exits the forked test,
-// which runs this hook; in no-fork mode it jumps back to the runner, which goes
-// on, so the next cap_start closes the leftover capture and this hook closes it
-// if no later test captures. The hook restores stderr and removes the capture
-// file (closing it first, which Windows needs before a remove).
-static void cap_cleanup_at_exit(void) {
-    if (cap_fd >= 0) cap_stop();
-}
-static void cap_start(void) {
-    static bool registered = false;
-    if (!registered) { atexit(cap_cleanup_at_exit); registered = true; }
-    if (cap_fd >= 0) cap_stop();   // a failed assertion in the last test left it open
-    fflush(stderr);
-    // per process, so the default and heavy runs can go in parallel
-    snprintf(cap_path, sizeof cap_path, "number_fuzz_stderr_%d.tmp", LY_GETPID());
-    cap_fd = LY_OPEN(cap_path, LY_O_FLAGS, 0600);
-    ck_assert_msg(cap_fd >= 0, "cannot open %s", cap_path);
-    saved_stderr = LY_DUP(2);
-    LY_DUP2(cap_fd, 2);
-}
-static void cap_stop(void) {
-    fflush(stderr);
-    LY_DUP2(saved_stderr, 2);
-    LY_CLOSE(saved_stderr);
-    LY_CLOSE(cap_fd);
-    cap_fd = -1;
-    remove(cap_path);
-}
-static long cap_pos(void) { fflush(stderr); return (long)LY_LSEEK(cap_fd, 0, SEEK_CUR); }
-// Everything written since `from`
-static void cap_since(long from, char *out, size_t cap) {
-    fflush(stderr);
-    long end = (long)LY_LSEEK(cap_fd, 0, SEEK_CUR);
-    long n = end - from;
-    if (n < 0) n = 0;
-    if ((size_t)n >= cap) n = (long)cap - 1;
-    LY_LSEEK(cap_fd, from, SEEK_SET);
-    int got = LY_READ(cap_fd, out, (unsigned)n);
-    out[got < 0 ? 0 : got] = 0;
-    LY_LSEEK(cap_fd, end, SEEK_SET);
+// Its message and hint as text, "" if `st` is no error.
+static void error_text(ParseStatus st, char *out, size_t cap) {
+    bool failed = st != PARSE_OK && st != PARSE_EOF;
+    snprintf(out, cap, "%s%s%s", failed ? diag.message : "", failed ? "\n" : "", failed ? diag.hint : "");
 }
 
 // ---- the model: one number token ----
@@ -463,14 +402,14 @@ static void check_round_trip(GC *gc, Value *v, const Num *want, const char *ctx)
     ParseSource src;
     parse_source_init(&src, t, tl);
     ParseStatus st;
-    Value *back = parse_next(gc, &src, &st, true);
+    Value *back = parse_next(gc, &src, &st, NULL);
     ck_assert_msg(back != NULL, "%s: repr %s does not read back", ctx, shown);
     GC_ROOT(gc, back);
     Flat f = {{{0}}, 0};
     flatten(back, &f);
     ck_assert_msg(f.count == 1 && same_num(&f.n[0], want), "%s: repr %s reads back as a different value", ctx, shown);
     ParseStatus st2;
-    ck_assert_msg(parse_next(gc, &src, &st2, true) == NULL && st2 == PARSE_EOF, "%s: repr %s is more than one form", ctx, shown);
+    ck_assert_msg(parse_next(gc, &src, &st2, NULL) == NULL && st2 == PARSE_EOF, "%s: repr %s is more than one form", ctx, shown);
     tally[T_ROUNDTRIP]++;
     gc_root_restore(gc, roots);
 }
@@ -486,12 +425,11 @@ static void check_input(GC *gc, const unsigned char *buf, size_t n, const char *
 
     ParseSource src;
     parse_source_init(&src, (const char *)buf, n);
-    long before = cap_pos();
     int forms = 0;
     ParseStatus got;
     size_t last_pos = 0;
     for (;;) {
-        Value *v = parse_next(gc, &src, &got, false);
+        Value *v = parse_next(gc, &src, &got, &diag);
         ck_assert_msg((v != NULL) == (got == PARSE_OK), "%s: value/status mismatch on \"%s\"", ctx, shown);
         ck_assert_msg(src.pos <= n, "%s: pos past the end on \"%s\"", ctx, shown);
         if (got != PARSE_OK) break;
@@ -541,7 +479,7 @@ static void check_input(GC *gc, const unsigned char *buf, size_t n, const char *
         forms++;
     }
     char msg[4096];
-    cap_since(before, msg, sizeof msg);
+    error_text(got, msg, sizeof msg);
 
     ck_assert_msg(got == want && forms == m.nforms,
                   "%s: reader says %d forms then %s, model says %d then %s, on \"%s\"\n  diagnostics: %s",
@@ -551,10 +489,6 @@ static void check_input(GC *gc, const unsigned char *buf, size_t n, const char *
     const char *shape = strstr(msg, "malformed number literal");
     const char *lead = strstr(msg, "leading zeros");
     const char *range = strstr(msg, "out of range");
-    char where[64] = "";
-    if (m.first_err == K_SHAPE || m.first_err == K_LEAD || m.first_err == K_RANGE) {
-        snprintf(where, sizeof where, "(line %zu, column %zu)", m.err_line, m.err_col);
-    }
     switch (m.first_err) {
         case K_SHAPE:
             ck_assert_msg(shape && !lead && !range, "%s: expected a malformed-number error on \"%s\", got: %s", ctx, shown, msg);
@@ -572,8 +506,10 @@ static void check_input(GC *gc, const unsigned char *buf, size_t n, const char *
             ck_assert_msg(!shape && !lead && !range, "%s: no number error expected on \"%s\", got: %s", ctx, shown, msg);
             break;
     }
-    if (where[0]) {
-        ck_assert_msg(strstr(msg, where) != NULL, "%s: diagnostic should say %s on \"%s\", got: %s", ctx, where, shown, msg);
+    if (m.first_err == K_SHAPE || m.first_err == K_LEAD || m.first_err == K_RANGE) {
+        ck_assert_msg(diag.line == m.err_line && diag.column == m.err_col,
+                      "%s: diagnostic should be at %zu:%zu on \"%s\", got %zu:%zu", ctx, m.err_line, m.err_col,
+                      shown, diag.line, diag.column);
         // An out-of-range token is echoed up to its first 40 digits (#289),
         // worked out here independently of the reader.
         char echo[sizeof m.err_tok];
@@ -717,7 +653,6 @@ static void fuzz_numbers(uint64_t seed, int iterations) {
     rng_state = seed ? seed : 1;
     GC gc;
     gc_init(&gc);
-    cap_start();
     unsigned char buf[512];
     for (int it = 0; it < iterations; it++) {
         if (it % 500 == 499) { gc_free_all(&gc); gc_init(&gc); }
@@ -727,7 +662,6 @@ static void fuzz_numbers(uint64_t seed, int iterations) {
         snprintf(ctx, sizeof ctx, "seed %llu iter %d (rng state %llu)", (unsigned long long)seed, it, (unsigned long long)iter_state);
         check_input(&gc, buf, n, ctx);
     }
-    cap_stop();
     gc_free_all(&gc);
 }
 
@@ -819,7 +753,6 @@ START_TEST(test_table_of_literals)
 {
     GC gc;
     gc_init(&gc);
-    cap_start();
     for (size_t i = 0; i < NROWS; i++) {
         const Row *r = &TABLE[i];
         // the model agrees with the table
@@ -840,7 +773,7 @@ START_TEST(test_table_of_literals)
                 ParseSource src;
                 parse_source_init(&src, in, (size_t)n);
                 ParseStatus st;
-                Value *v = parse_next(&gc, &src, &st, true);
+                Value *v = parse_next(&gc, &src, &st, NULL);
                 if (r->kind == K_OK) {
                     ck_assert_msg(v != NULL, "%s should read", r->text);
                     if (r->is_float) {
@@ -856,7 +789,6 @@ START_TEST(test_table_of_literals)
             }
         }
     }
-    cap_stop();
     gc_free_all(&gc);
 }
 END_TEST
@@ -866,7 +798,6 @@ START_TEST(test_every_byte_next_to_a_number)
 {
     GC gc;
     gc_init(&gc);
-    cap_start();
     const char *shapes[] = {"1%c2", "-1%c2", "0x1%c0x2", "1.5%c2", "1e5%c2", "%c1", "%c-1", "1%c", "-1%c", "0x%c", "1_%c1", "(1%c2)"};
     for (size_t s = 0; s < sizeof shapes / sizeof *shapes; s++) {
         for (int b = 1; b < 256; b++) {     // NUL is covered by the reader fuzz and by test_nul_after_number
@@ -877,7 +808,6 @@ START_TEST(test_every_byte_next_to_a_number)
             check_input(&gc, in, (size_t)n, ctx);
         }
     }
-    cap_stop();
     gc_free_all(&gc);
 }
 END_TEST
@@ -890,12 +820,12 @@ START_TEST(test_nul_after_number)
     ParseSource src;
     parse_source_init(&src, in, 5);
     ParseStatus st;
-    Value *v = parse_next(&gc, &src, &st, true);
+    Value *v = parse_next(&gc, &src, &st, NULL);
     ck_assert(v != NULL && v->type == TYPE_INT && v->data.as_int == 12);
-    ck_assert(parse_next(&gc, &src, &st, true) == NULL && st == PARSE_ERROR);   // the NUL is a syntax error
+    ck_assert(parse_next(&gc, &src, &st, NULL) == NULL && st == PARSE_ERROR);   // the NUL is a syntax error
     const char in2[] = "0x\0";
     parse_source_init(&src, in2, 3);
-    ck_assert(parse_next(&gc, &src, &st, true) == NULL && st == PARSE_ERROR);
+    ck_assert(parse_next(&gc, &src, &st, NULL) == NULL && st == PARSE_ERROR);
     gc_free_all(&gc);
 }
 END_TEST
@@ -905,7 +835,6 @@ START_TEST(test_every_prefix_of_a_number)
 {
     GC gc;
     gc_init(&gc);
-    cap_start();
     const char *words[] = {"-0x1F_ab", "1_000.5e+10", "0b101", "-12.5E-3", "0o17_7", "(a 1.e3 -0b1)", "'0xZ", "(-12", "0x8000000000000000", "00.5"};
     for (size_t w = 0; w < sizeof words / sizeof *words; w++) {
         size_t len = strlen(words[w]);
@@ -915,7 +844,6 @@ START_TEST(test_every_prefix_of_a_number)
             check_input(&gc, (const unsigned char *)words[w], k, ctx);
         }
     }
-    cap_stop();
     gc_free_all(&gc);
 }
 END_TEST
@@ -925,14 +853,12 @@ START_TEST(test_error_position_across_line_endings)
 {
     GC gc;
     gc_init(&gc);
-    cap_start();
     const char *ins[] = {"1\n2\n  0x", "1\r\n2\r\n  0x", "1\r2\r  0x", "(a\r\n (b 017\r\n))", "#c\r\n\r\n   99999999999999999999", "\n\n\n-1e"};
     for (size_t i = 0; i < sizeof ins / sizeof *ins; i++) {
         char ctx[80];
         snprintf(ctx, sizeof ctx, "position input %zu", i);
         check_input(&gc, (const unsigned char *)ins[i], strlen(ins[i]), ctx);
     }
-    cap_stop();
     gc_free_all(&gc);
 }
 END_TEST
@@ -951,7 +877,6 @@ static void long_digit_runs(size_t N)
 {
     GC gc;
     gc_init(&gc);
-    cap_start();
     struct { char *text; Kind kind; bool is_float; int64_t ival; uint64_t fbits; } cases[] = {
         {repeat("1", '0', N, ""), K_RANGE, false, 0, 0},
         {repeat("-1", '0', N, ""), K_RANGE, false, 0, 0},
@@ -990,10 +915,9 @@ static void long_digit_runs(size_t N)
         ParseSource src;
         parse_source_init(&src, text, tl);
         ParseStatus st;
-        long before = cap_pos();
-        Value *v = parse_next(&gc, &src, &st, false);
-        char *msg = malloc(tl + 2000);   // the diagnostic quotes the whole token
-        cap_since(before, msg, tl + 2000);
+            Value *v = parse_next(&gc, &src, &st, &diag);
+        char msg[2048];
+        error_text(st, msg, sizeof msg);
         if (cases[i].kind == K_OK) {
             ck_assert_msg(v != NULL && st == PARSE_OK, "%s should read, got %s", ctx, status_name(st));
             if (cases[i].is_float) {
@@ -1009,12 +933,10 @@ static void long_digit_runs(size_t N)
             const char *needle = cases[i].kind == K_RANGE ? "out of range" : cases[i].kind == K_LEAD ? "leading zeros" : "malformed number literal";
             ck_assert_msg(strstr(msg, needle) != NULL, "%s: expected '%s' in the diagnostic, got: %.200s", ctx, needle, msg);
         }
-        free(msg);
         free(cases[i].text);
     }
     double secs = (double)(clock() - t0) / CLOCKS_PER_SEC;
     ck_assert_msg(secs < 3.0 + (double)N / 10000.0, "long digit runs took %.1f s (N=%zu): super-linear?", secs, N);
-    cap_stop();
     gc_free_all(&gc);
 }
 
@@ -1056,7 +978,7 @@ START_TEST(test_many_numbers_in_one_list)
     ParseSource src;
     parse_source_init(&src, text, n);
     ParseStatus st;
-    Value *v = parse_next(&gc, &src, &st, true);
+    Value *v = parse_next(&gc, &src, &st, NULL);
     ck_assert_msg(v != NULL, "a list of %d numbers should read (status %s)", count, status_name(st));
     int seen = 0;
     for (Value *p = v; p && p->type == TYPE_CONS && p->data.as_cons; p = p->data.as_cons->cdr) {
@@ -1076,11 +998,10 @@ static void check_range_echo(GC *gc, const char *text, const char *want_echo, lo
     ParseSource src;
     parse_source_init(&src, text, strlen(text));
     ParseStatus st;
-    long before = cap_pos();
-    Value *v = parse_next(gc, &src, &st, false);
-    long written = cap_pos() - before;
-    char msg[1024];
-    cap_since(before, msg, sizeof msg);
+    Value *v = parse_next(gc, &src, &st, &diag);
+    char msg[2048];
+    error_text(st, msg, sizeof msg);
+    long written = (long)strlen(msg);
     ck_assert_msg(v == NULL && st == PARSE_ERROR, "%.12s... should be an error", text);
     char needle[256];
     snprintf(needle, sizeof needle, "integer literal %s is out of range", want_echo);
@@ -1092,7 +1013,6 @@ START_TEST(test_out_of_range_echo_is_bounded)
 {
     GC gc;
     gc_init(&gc);
-    cap_start();
     char d40[41], d41[42], want[64];
     memset(d40, '9', 40); d40[40] = 0;
     memset(d41, '9', 41); d41[41] = 0;
@@ -1122,7 +1042,6 @@ START_TEST(test_out_of_range_echo_is_bounded)
     char *bin = repeat("0b", '1', 5000000, "");
     check_range_echo(&gc, bin, "0b1111111111111111111111111111111111111111...", 400);
     free(bin);
-    cap_stop();
     gc_free_all(&gc);
 }
 END_TEST
@@ -1132,27 +1051,24 @@ START_TEST(test_malformed_echo_is_bounded)
 {
     GC gc;
     gc_init(&gc);
-    cap_start();
     char *cases[] = {repeat("1", 'x', 5000000, ""), repeat("0x", 'g', 5000000, ""), repeat("1", 'x', 10, "")};
-    const char *want[] = {"'1xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx...'",
-                          "'0xgggggggggggggggggggggggggggggggggggggg...'",
-                          "'1xxxxxxxxxx'"};
+    const char *want[] = {"`1xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx...`",
+                          "`0xgggggggggggggggggggggggggggggggggggggg...`",
+                          "`1xxxxxxxxxx`"};
     for (int i = 0; i < 3; i++) {
         ParseSource src;
         parse_source_init(&src, cases[i], strlen(cases[i]));
         ParseStatus st;
-        long before = cap_pos();
-        Value *v = parse_next(&gc, &src, &st, false);
-        long written = cap_pos() - before;
-        char msg[1024];
-        cap_since(before, msg, sizeof msg);
+            Value *v = parse_next(&gc, &src, &st, &diag);
+        char msg[2048];
+        error_text(st, msg, sizeof msg);
+        long written = (long)strlen(msg);
         ck_assert_msg(v == NULL && st == PARSE_ERROR, "case %d should be an error", i);
         ck_assert_msg(strstr(msg, "malformed number literal") != NULL, "case %d: %.300s", i, msg);
         ck_assert_msg(strstr(msg, want[i]) != NULL, "case %d: expected %s in: %.300s", i, want[i], msg);
         ck_assert_msg(written <= 600, "diagnostic is %ld bytes", written);
         free(cases[i]);
     }
-    cap_stop();
     gc_free_all(&gc);
 }
 END_TEST
@@ -1175,7 +1091,6 @@ START_TEST(test_malformed_echo_never_splits_utf8)
 {
     GC gc;
     gc_init(&gc);
-    cap_start();
     const char *seqs[] = {"\xC3\xA9", "\xE2\x82\xAC", "\xF0\x9F\x98\x80"};
     for (int si = 0; si < 3; si++) {
         size_t L = strlen(seqs[si]);
@@ -1190,24 +1105,22 @@ START_TEST(test_malformed_echo_never_splits_utf8)
             tok[n] = 0;
             size_t cut = (start + L <= 40 || start >= 40) ? 40 : start;
             char want[256];
-            snprintf(want, sizeof want, "'%.*s...'", (int)cut, tok);
+            snprintf(want, sizeof want, "`%.*s...`", (int)cut, tok);
             ParseSource src;
             parse_source_init(&src, tok, n);
             ParseStatus st;
-            long before = cap_pos();
-            Value *v = parse_next(&gc, &src, &st, false);
-            char msg[1024];
-            cap_since(before, msg, sizeof msg);
+                    Value *v = parse_next(&gc, &src, &st, &diag);
+            char msg[2048];
+            error_text(st, msg, sizeof msg);
             ck_assert_msg(v == NULL && st == PARSE_ERROR, "seq %d start %zu should be an error", si, start);
-            const char *q = strchr(msg, '\'');
-            const char *q2 = q ? strstr(q, "...'") : NULL;
+            const char *q = strchr(msg, '`');
+            const char *q2 = q ? strstr(q, "...`") : NULL;
             ck_assert_msg(q2 != NULL, "seq %d start %zu: no echo in: %.300s", si, start, msg);
             ck_assert_msg(valid_utf8((const unsigned char *)q + 1, (size_t)(q2 - q - 1)),
                           "seq %d start %zu: echo is not valid UTF-8: %.300s", si, start, msg);
             ck_assert_msg(strstr(msg, want) != NULL, "seq %d start %zu: expected %s in: %.300s", si, start, want, msg);
         }
     }
-    cap_stop();
     gc_free_all(&gc);
 }
 END_TEST
