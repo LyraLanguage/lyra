@@ -57,6 +57,18 @@ class Validation(unittest.TestCase):
     def test_none_questions(self):
         parse(GOOD.replace(GOOD.split("## Summary")[0], "## Questions\nNone.\n\n"))
 
+    def test_missing_questions_reads_as_none_but_an_empty_one_is_refused(self):
+        rest = "## Summary" + GOOD.split("## Summary")[1]
+        body = op.build_body(parse(rest), "M", [1], [])
+        self.assertIn("### Open questions for Ysanne\n\nNone.\n", body)
+        self.rejects("## Questions\n\n" + rest, "## Questions")
+
+    def test_question_topic_may_end_in_a_question_mark_or_period(self):
+        for topic in ("Release on Windows too?", "Release on Windows too."):
+            parse(GOOD.replace("Topic:", topic))
+        self.rejects(GOOD.replace("Topic:", "Topic"), "bold")
+        self.rejects(GOOD.replace("- **Q1. Topic:**", "- **Q1. Topic**:"), "bold")
+
     def test_heading_aliases(self):
         s = op.parse_sections(GOOD.replace("## Questions", "## Open questions for Ysanne")
                               .replace("## Tier", "## Proposed Tier").replace("## Judgment calls", "## Judgment Calls"))

@@ -11,7 +11,7 @@ You make no edits beyond the merge: the PR's behaviour, description, open questi
 
 ## The merge
 
-Run one git command per call (the sandbox refuses chained ones), in your own worktree. **Never check out in the main checkout**, which is Ysanne's. Before step 2, run `git rev-parse --path-format=absolute --git-dir` and the same with `--git-common-dir`. If the two paths are equal, you're in the main checkout: stop, and report that you were started without your own worktree. Don't create one.
+Run git in your own worktree: the sandbox refuses git commands aimed at the main checkout or another agent's worktree. **Never check out in the main checkout**, which is Ysanne's. Before step 2, run `git rev-parse --path-format=absolute --git-dir` and the same with `--git-common-dir`. If the two paths are equal, you're in the main checkout: stop, and report that you were started without your own worktree. Don't create one.
 
 1. `gh pr view N --json isCrossRepository,state,headRefName,headRefOid`. **A PR from a fork (`isCrossRepository`) is Ysanne's: don't check it out, run it, update it or comment on it.** Report that and stop, as for a PR that isn't open.
 2. `gh pr checkout N --detach` (the implementer's worktree may still hold the branch), `git fetch origin`, then `git merge origin/main`. Merge, never rebase.

@@ -21,6 +21,10 @@ Implementers, qa and the custodian run `python .claude/bin/check.py` before ever
 
 A `PreToolUse` hook on every Bash, PowerShell and Monitor call (`.claude/settings.json`, `shell_guard.py`, #414) refuses a foreground command that sleeps 20 seconds or more or loops around a sleep, and any git command that waits for someone to type (`git add -p`, `git rebase -i`). Monitor commands get only the git check, since they block nobody. The refusal says what to do instead. It reads commands only roughly, and any error of its own lets the command through. It runs `python`, so it does nothing on a machine without one by that name.
 
+## Trouble in the agents' logs
+
+`python .claude/bin/agent_trouble.py --since YYYY-MM-DD` counts, per agent type, what got in the agents' way on this machine: cut output, refused commands, refusals by our own scripts and time spent waiting. It prints only counts, because the logs hold private chats. The custodian runs it (`custodian.md`).
+
 ## File references on GitHub
 
 Ysanne reads agent text on GitHub and wants to click through to the code, so in anything an agent writes there (issue comments, PR bodies including the Reviewer's summary block, reviews, research findings), a reference to a file and line is a permalink pinned to a commit, with a line or range anchor: `https://github.com/LyraLanguage/lyra/blob/<commit_sha>/src/builtins/intrinsics.c#L785` (a range is `#L10-L15`). The link text can stay short: [`src/builtins/intrinsics.c:785`](https://github.com/LyraLanguage/lyra/blob/<commit_sha>/src/builtins/intrinsics.c#L785).
