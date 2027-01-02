@@ -264,7 +264,7 @@ static void check_code(GC *gc, Closure *global, const char *code, const char *ex
         ParseStatus status;
         Value *form;
         got[0] = '\0';
-        while ((form = parse_next(gc, &source, &status, false)) != NULL && status == PARSE_OK) {
+        while ((form = parse_next(gc, &source, &status, NULL)) != NULL && status == PARSE_OK) {
             Value *result = eval_top_level(gc, global, form);
             snprintf(got, sizeof got, "%s", utstring_body(repr(gc, result)));
         }

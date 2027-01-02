@@ -57,7 +57,7 @@ static const char *run(const char *src, bool *panicked) {
         parse_source_init(&ps, src, strlen(src));
         for (;;) {
             ParseStatus status;
-            Value *form = parse_next(&gc, &ps, &status, false);
+            Value *form = parse_next(&gc, &ps, &status, NULL);
             if (status != PARSE_OK) break;
             forms = gc_alloc_cons_value(&gc, form, forms);
         }
@@ -453,7 +453,7 @@ static Value *parse_text(GC *gc, const char *text) {
     ParseSource ps;
     parse_source_init(&ps, text, strlen(text));
     ParseStatus status;
-    Value *value = parse_next(gc, &ps, &status, false);
+    Value *value = parse_next(gc, &ps, &status, NULL);
     REQUIRE(status == PARSE_OK, "can't read %s", text);
     return value;
 }
