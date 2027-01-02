@@ -10,6 +10,9 @@
 // whether the division left a remainder. The integers can be thousands of bits
 // long, but there is one path for every input and no table to trust. Short
 // literals take a shortcut whose one floating-point operation rounds correctly.
+//
+// Build this with strict floating point, the default: under MSVC's /fp:fast,
+// literals that should overflow to inf have come back finite.
 
 // ---- Big integers: just enough for the division ----
 

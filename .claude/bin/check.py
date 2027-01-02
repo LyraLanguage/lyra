@@ -22,7 +22,7 @@ a failed build) is reported as "not run" and counts as a failure.
 
 The checks test the working tree, not the commit, so a file never `git add`ed
 passes here and then fails CI. The summary warns (without failing) about
-untracked files under src/, tests/, docs/ and .claude/bin/.
+untracked files under src/, tests/, examples/, docs/ and .claude/bin/.
 
 The GC-stress check runs the full default tier by default, because a missing
 root can as well be in src/ as in a test, and then any test that reaches that
@@ -77,7 +77,7 @@ COMPILERS = {"gcc": "g++", "clang": "clang++"}
 # --sanitize names, and the -fsanitize names CMake's LYRA_SANITIZE takes.
 SANITIZERS = {"ubsan": "undefined", "address": "address"}
 # Untracked files here pass locally but are missing from the pushed commit.
-WATCHED = ("src/", "tests/", "docs/", ".claude/bin/")
+WATCHED = ("src/", "tests/", "examples/", "docs/", ".claude/bin/")
 SHOW_LINES = 60  # most lines of a failing check's output to print
 
 

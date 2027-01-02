@@ -11,15 +11,16 @@
 #include <time.h>
 
 #define MAX_AGE 16           // survival is tracked for ages 1..MAX_AGE-1
-#define GC_TYPES 7           // GCObjectType count
-#define VALUE_TYPES 12       // ValueType count
+#define GC_TYPES 10          // GCObjectType count
+#define VALUE_TYPES 13       // ValueType count
 #define MALLOC_SAMPLE 64     // time one malloc in this many
 
 static const char *gc_type_names[GC_TYPES] = {
-    "value", "cons", "closure", "callable", "variable", "utstring", "champ_node"};
+    "value", "cons", "closure", "callable", "variable", "utstring", "champ_node",
+    "record", "record_type", "variant"};
 static const char *value_type_names[VALUE_TYPES] = {
     "cons", "int", "float", "boolean", "string", "symbol",
-    "function", "macro", "dict", "set", "variadic_marker", "eval_env"};
+    "function", "macro", "dict", "set", "variadic_marker", "eval_env", "record"};
 
 typedef struct {
     uint64_t count, bytes;

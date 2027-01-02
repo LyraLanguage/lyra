@@ -1,0 +1,9 @@
+$ lyra calculator.lyra "2 * (3 + 4)"
+tree:  (* 2.0 (+ 3.0 4.0))
+value: 14.0
+$ lyra calculator.lyra "10 - 4 - 3 / 2"
+tree:  (- (- 10.0 4.0) (/ 3.0 2.0))
+value: 4.5
+$ lyra calculator.lyra "-(1.5 + 2) * -2"
+tree:  (* (- (+ 1.5 2.0)) (- 2.0))
+value: 7.0

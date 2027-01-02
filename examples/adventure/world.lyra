@@ -1,0 +1,18 @@
+# The world of the adventure: only data. To make the game bigger, add rooms here.
+(export rooms start-room start-things)
+
+## Each room's description, and its exits: a dict from direction to room.
+(define rooms
+  (dict
+    ('garden  (list "You are in a garden. A door leads north."
+                    (dict ('north 'kitchen))))
+    ('kitchen (list "You are in a kitchen. Stairs lead down, and a door south."
+                    (dict ('south 'garden) ('down 'cellar))))
+    ('cellar  (list "You are in a cellar. Stairs lead up."
+                    (dict ('up 'kitchen))))))
+
+(define start-room 'garden)
+
+## The things lying in each room when the game starts.
+(define start-things
+  (dict ('garden '(rake)) ('kitchen '(lamp spoon)) ('cellar '(pie))))

@@ -3,7 +3,9 @@
 #include "eval/closure.h"
 #include "eval/body.h"
 #include "builtins/intrinsics.h"
+#include "builtins/module.h"
 #include "types/list.h"
+#include "types/record.h"
 #include "types/symbol.h"
 #include <stdio.h>
 #include <string.h>
@@ -529,7 +531,8 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
                 Value *value = get_var_binding(closure, expr->data.as_symbol, &is_local);
                 if (value == NULL) {
                     note_symbol_position(expr);
-                    lyra_panic("undefined variable: `%s`", utstring_body(expr->data.as_symbol));
+                    lyra_panic("undefined variable: `%s`%s", utstring_body(expr->data.as_symbol),
+                               module_type_note(gc, closure, expr));
                 }
                 if (value == UNINITIALIZED) {
                     panic_used_before_definition(closure, expr);
@@ -574,8 +577,8 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
                                    utstring_body(repr(gc, operand)));
                     }
                     if (is_written_in_call(head)) note_symbol_position(head);
-                    lyra_panic("undefined variable used as function/macro: `%s`",
-                               utstring_body(head->data.as_symbol));
+                    lyra_panic("undefined variable used as function/macro: `%s`%s", utstring_body(head->data.as_symbol),
+                               module_type_note(gc, closure, head));
                 }
             } else if (head->type == TYPE_CONS) {
                 value = eval_s_expr(gc, closure, head);
@@ -651,6 +654,9 @@ static Value *run(GC *gc, Closure *closure, Value *expr, Callable *callable, Val
             case INTRINSIC_FUNCTION:
             case INTRINSIC_MACRO:
                 result = target->data.as_intrinsic(gc, closure, args);
+                break;
+            case CONSTRUCTOR:
+                result = make_record(gc, target->data.as_constructor, args);
                 break;
             default:
                 lyra_panic("internal error: unknown callable type %d", target->type);

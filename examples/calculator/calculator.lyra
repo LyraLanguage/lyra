@@ -1,0 +1,103 @@
+# A calculator for ordinary arithmetic:
+#
+#   lyra calculator.lyra "2 * (3 + 4)"
+#
+# It works in three steps, as a compiler does. `tokenize` cuts the text into
+# tokens, `parse` arranges the tokens into a tree, and `evaluate` works out the
+# tree's value. The tree is written the way Lyra writes a call, with the
+# operator first: 2 * (3 + 4) becomes (* 2.0 (+ 3.0 4.0)).
+
+# Step 1: text to tokens
+
+(define number-characters (set "0" "1" "2" "3" "4" "5" "6" "7" "8" "9" "."))
+(define operator-characters (set "+" "-" "*" "/" "(" ")"))
+
+## The list of tokens in `text`: a float for each number, a string for each
+## operator or parenthesis: `(tokenize "2*(3")` is `(2.0 "*" "(" 3.0)`.
+(fn tokenize (text)
+  (fn character (at) (slice text at (+ at 1)))
+  (fn number-end (at)
+    (if (contains number-characters (character at)) (number-end (+ at 1)) at))
+  (fn tokens-from (at)
+    (let ((next (character at)))
+      (if (= at (count text))
+          nil
+          (if (= next " ")
+              (tokens-from (+ at 1))
+              (if (contains operator-characters next)
+                  (cons next (tokens-from (+ at 1)))
+                  (let ((end (number-end at)))
+                    (if (= end at)
+                        (panic "unexpected text: " (slice text at (count text))))
+                    (cons (parse-number (slice text at end))
+                          (tokens-from end))))))))
+  (tokens-from 0))
+
+## The float written in `text`. `read` turns text into the value
+## it would be in a program, which for text like ".5" is not a number.
+(fn parse-number (text)
+  (let ((number (read text)))
+    (if (not (or (is-int number) (is-float number)))
+        (panic "not a number: " text))
+    (float number)))
+
+# Step 2: tokens to a tree
+#
+# Each parsing function takes the tokens still to read and returns two things:
+# the tree it found, and the tokens after it. There is one function for each
+# level of precedence, and each calls the next one for its operands, so `*`
+# ends up deeper in the tree than `+` and is worked out first.
+
+(fn parse-sum (tokens)
+  (parse-chain (set "+" "-") parse-product tokens))
+
+(fn parse-product (tokens)
+  (parse-chain (set "*" "/") parse-factor tokens))
+
+## A number, something in parentheses, or either of them with a minus before it.
+(fn parse-factor (tokens)
+  (match tokens
+    (("-" *rest)
+     (let (((tree rest) (parse-factor rest)))
+       (list (list '- tree) rest)))
+    (("(" *rest)
+     (let (((tree rest) (parse-sum rest)))
+       (if (not (= (car rest) ")")) (panic "missing )"))
+       (list tree (cdr rest))))
+    ((token *rest)
+     (if (not (is-float token)) (panic "expected a number, not " token))
+     (list token rest))
+    (() (panic "the expression ends too soon"))))
+
+## Operands with any of `operators` between them, grouped from the left:
+## 5 - 2 - 1 means (5 - 2) - 1.
+(fn parse-chain (operators parse-operand tokens)
+  (fn extend (left tokens)
+    (if (contains operators (car tokens))
+        (let (((right rest) (parse-operand (cdr tokens))))
+          (extend (list (symbol (car tokens)) left right) rest))
+        (list left tokens)))
+  (let (((first rest) (parse-operand tokens)))
+    (extend first rest)))
+
+(fn parse (tokens)
+  (let (((tree rest) (parse-sum tokens)))
+    (if (not (is-nil rest)) (panic "unexpected " (car rest)))
+    tree))
+
+# Step 3: tree to a value
+
+(define operations (dict ('+ +) ('- -) ('* *) ('/ /)))
+
+(fn evaluate (tree)
+  (match tree
+    ((operator *operands)
+     (apply (get operations operator) (map evaluate operands)))
+    (number number)))
+
+(match (cdr (command-line-args))
+  ((text)
+   (let ((tree (parse (tokenize text))))
+     (print "tree:  " tree)
+     (print "value: " (evaluate tree))))
+  (_ (print "usage: lyra calculator.lyra EXPRESSION")))

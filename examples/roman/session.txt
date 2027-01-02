@@ -1,0 +1,6 @@
+$ lyra roman.lyra
+ok    (= (to-roman 4) "IV")
+ok    (= (to-roman 1987) "MCMLXXXVII")
+ok    (= (from-roman "MMXXVI") 2026)
+ok    (= (from-roman "pumpkin") missing)
+ok    (round-trips 50)

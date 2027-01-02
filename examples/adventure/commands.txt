@@ -1,0 +1,14 @@
+look
+go north
+go down
+take pie
+go up
+take lamp
+go down
+take pie
+inventory
+dance
+go up
+drop lamp
+go west
+go south

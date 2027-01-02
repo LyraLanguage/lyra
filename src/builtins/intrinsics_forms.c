@@ -14,6 +14,7 @@
 #include "types/value_hash.h"
 #include "types/champ.h"
 #include "types/list.h"
+#include "types/record.h"
 #include "types/boolean.h"
 #include "types/int.h"
 #include "types/float.h"
@@ -725,9 +726,37 @@ static void check_pattern_unique(Value *pattern) {
     walk_pattern_names(pattern, check_name_once, &check);
 }
 
+// The constructor `pattern` is for, if it is a constructor pattern: the
+// expander has put the constructor in place of its name (eval/body.c), and
+// checked that there is a pattern for each field.
+static const Variant *pattern_variant(Value *pattern) {
+    return pattern->type == TYPE_CONS && !is_nil(pattern) ? constructor_variant(list_head(pattern)) : NULL;
+}
+
+static bool plain_pattern_matches(GC *gc, Closure *closure, Value *pattern, Value *value);
+
 // Helper function to recursively check pattern matching.
 // `closure` is match's enclosing scope, where ,expr value patterns evaluate.
 static bool pattern_matches_impl(GC *gc, Closure *closure, Value *pattern, Value *value) {
+    for (;;) {  // continues with the last field, as in a list, so a long chain takes no stack
+        const Variant *variant = pattern_variant(pattern);
+        if (variant == NULL) return plain_pattern_matches(gc, closure, pattern, value);
+        if (value->type != TYPE_RECORD) return false;
+        const Record *record = value->data.as_record;
+        if (record->variant->index != variant->index || !record_types_same(record->variant->type, variant->type)) return false;
+        if (variant->field_count == 0) return true;
+        pattern = list_tail(pattern);
+        for (size_t i = 0; i + 1 < variant->field_count; i++, pattern = list_tail(pattern)) {
+            if (!pattern_matches_impl(gc, closure, list_head(pattern), record->fields[i])) return false;
+        }
+        pattern = list_head(pattern);
+        value = record->fields[variant->field_count - 1];
+    }
+}
+
+// pattern_matches_impl for every other pattern, and for the rest of a list
+// pattern, whose first element is never taken for a constructor pattern's.
+static bool plain_pattern_matches(GC *gc, Closure *closure, Value *pattern, Value *value) {
     // Value pattern: ,expr matches anything equal to expr's value
     const char *unquote_kind = pattern_unquote_kind(pattern);
     if (unquote_kind != NULL) {
@@ -787,7 +816,7 @@ static bool pattern_matches_impl(GC *gc, Closure *closure, Value *pattern, Value
                 }
 
                 // Continue matching the rest
-                return pattern_matches_impl(gc, closure, list_tail(pattern), list_tail(value));
+                return plain_pattern_matches(gc, closure, list_tail(pattern), list_tail(value));
             }
         }
 
@@ -810,16 +839,32 @@ static bool pattern_matches_impl(GC *gc, Closure *closure, Value *pattern, Value
             return false;
         }
 
-        return pattern_matches_impl(gc, closure, list_tail(pattern), list_tail(value));
+        return plain_pattern_matches(gc, closure, list_tail(pattern), list_tail(value));
     }
 
     // Literal values (int, float, string, boolean) must match exactly
     return values_equal(pattern, value);
 }
 
+static void bind_plain_pattern(GC *gc, Closure *closure, Value *pattern, Value *value);
+
 // Helper to bind variables from pattern to values
 // This is called after pattern_matches_impl returns true
 static void pattern_bind_vars(GC *gc, Closure *closure, Value *pattern, Value *value) {
+    for (const Variant *variant; (variant = pattern_variant(pattern)) != NULL;) {
+        if (variant->field_count == 0) return;
+        const Record *record = value->data.as_record;
+        pattern = list_tail(pattern);
+        for (size_t i = 0; i + 1 < variant->field_count; i++, pattern = list_tail(pattern)) {
+            pattern_bind_vars(gc, closure, list_head(pattern), record->fields[i]);
+        }
+        pattern = list_head(pattern);
+        value = record->fields[variant->field_count - 1];
+    }
+    bind_plain_pattern(gc, closure, pattern, value);
+}
+
+static void bind_plain_pattern(GC *gc, Closure *closure, Value *pattern, Value *value) {
     // Value patterns (,expr) don't bind
     if (pattern_unquote_kind(pattern) != NULL) {
         return;
@@ -864,7 +909,7 @@ static void pattern_bind_vars(GC *gc, Closure *closure, Value *pattern, Value *v
             Value *pattern_head_first = list_head(pattern_head);
             if (symbol_is(pattern_head_first, "quote")) {
                 // Skip the literal, continue with rest
-                pattern_bind_vars(gc, closure, list_tail(pattern), list_tail(value));
+                bind_plain_pattern(gc, closure, list_tail(pattern), list_tail(value));
                 return;
             }
         }
@@ -881,7 +926,7 @@ static void pattern_bind_vars(GC *gc, Closure *closure, Value *pattern, Value *v
         // Regular list - bind head and continue with tail
         if (!is_nil(value)) {
             pattern_bind_vars(gc, closure, pattern_head, list_head(value));
-            pattern_bind_vars(gc, closure, list_tail(pattern), list_tail(value));
+            bind_plain_pattern(gc, closure, list_tail(pattern), list_tail(value));
         }
     }
 }
