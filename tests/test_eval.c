@@ -4959,6 +4959,7 @@ static int tail_loop_long;   // the self- and mutually recursive loops
 static int tail_loop_z;      // the loop through the Z combinator
 static int tail_loop_short;  // loops through each tail position, map/filter
 static uintptr_t saved_stack_guard_limit;
+static bool tail_stack_budgeted;  // stack_guard_limit is raised to the budget
 
 static void tail_fixture_setup(bool heavy) {
     saved_stack_guard_limit = exec_context_current()->stack_guard_limit;
@@ -4977,13 +4978,17 @@ static void tail_fixture_setup(bool heavy) {
         // just under this frame shrinks the stack it allows.
         char probe;
         exec_context_current()->stack_guard_limit = STACK_POSITION(probe) - TEST_STACK_BUDGET;
+        tail_stack_budgeted = true;
     }
 #endif
 }
 
 static void tail_setup_budgeted(void) { tail_fixture_setup(false); }
 static void tail_setup_heavy(void) { tail_fixture_setup(true); }
-static void tail_teardown(void) { exec_context_current()->stack_guard_limit = saved_stack_guard_limit; }
+static void tail_teardown(void) {
+    exec_context_current()->stack_guard_limit = saved_stack_guard_limit;
+    tail_stack_budgeted = false;
+}
 
 typedef struct {
     GC gc;
@@ -4992,7 +4997,12 @@ typedef struct {
 
 static void tail_interp_init(TailInterp *in) {
     gc_init(&in->gc);
+    // The budget is for the program under test. The prelude runs on the whole
+    // stack, as it does in main.c.
+    uintptr_t limit = exec_context_current()->stack_guard_limit;
+    if (tail_stack_budgeted) exec_context_current()->stack_guard_limit = saved_stack_guard_limit;
     in->global = module_new_program(&in->gc);  // the program shape main.c runs
+    exec_context_current()->stack_guard_limit = limit;
     GC_ROOT(&in->gc, in->global);
 }
 
