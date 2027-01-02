@@ -34,6 +34,8 @@
 // See builtins/README.md, "Modules", for the rules.
 
 #include "builtins/intrinsics.h"
+#include "builtins/intrinsics_args.h"
+#include "builtins/intrinsics_type.h"
 #include "builtins/module.h"
 #include "builtins/prelude.h"
 #include "eval/eval.h"
@@ -72,6 +74,14 @@
 #define KEY_TRACKED "%\0module-tracked"
 // Followed by a name's key: where a tracked top level first defined it
 #define KEY_DEFINED "%\0module-defined:"
+// The same for a type's name
+#define KEY_DEFINED_TYPE "%\0module-defined-type:"
+// Followed by a name's key: where a pattern first used it, not as a constructor
+#define KEY_PATTERN "%\0module-pattern:"
+// Followed by a type's name: its constructors, the newest type's at the REPL
+#define KEY_TYPE "%\0module-type:"
+// The types the file is known to define: a list of each one's constructors
+#define KEY_TYPES "%\0module-types"
 // The prelude's names the file's code mentions so far (module_mentions)
 #define KEY_MENTIONED "%\0module-mentioned"
 #define HIDDEN(key) key, sizeof(key) - 1
@@ -412,10 +422,10 @@ LYRA_NORETURN static void panic_cycle(GC *gc, Value *chain, Value *id, Value *pa
     // led there.
     while (!values_equal(list_head(list_head(chain)), id)) chain = list_tail(chain);
     for (; !is_nil(chain); chain = list_tail(chain)) {
-        utstring_printf(text, "%s -> ", string_body(list_index(list_head(chain), 1)));
+        utstring_printf(text, "\"%s\" -> ", string_body(list_index(list_head(chain), 1)));
     }
-    utstring_printf(text, "%s", string_body(path));
-    lyra_panic("import cycle: %s", utstring_body(text));
+    utstring_printf(text, "\"%s\"", string_body(path));
+    lyra_panic("import: files can't import each other in a cycle: %s", utstring_body(text));
 }
 
 static Value *read_module_file(GC *gc, Value *path, const char *library) {
@@ -460,30 +470,24 @@ static Value *read_module_file(GC *gc, Value *path, const char *library) {
 }
 
 // Every form in `source` (a string named `path`), in order. Panics on a
-// parse error, after the parser has printed it. Running out of stack while
+// syntax error, at its position in the file. Running out of stack while
 // parsing is the file's fault only if it nests deeply (parse_text_too_deep);
 // otherwise the caller was already deep, and it is a stack overflow (#316).
 static Value *read_module_forms(GC *gc, Value *source, Value *path) {
     UT_string *code = source->data.as_string;
     ParseSource src;
     parse_source_init(&src, utstring_body(code), utstring_len(code));
-    src.source_id = srcpos_source_id(string_body(path));
+    src.source_id = srcpos_add_source(string_body(path), utstring_body(code), utstring_len(code), 1);
     Value *forms = NIL;
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, source);
     GC_ROOT(gc, forms);
     for (;;) {
         ParseStatus status;
-        Value *form = parse_next(gc, &src, &status, false);
+        Value *form = parse_next(gc, &src, &status, panic_diagnostic());
         if (status == PARSE_EOF) break;
-        if (status == PARSE_TOO_DEEP) {
-            if (!parse_text_too_deep(&src)) stack_guard_overflow();
-            lyra_panic("import: could not parse \"%s\": nesting too deep (depth %zu at line %zu)",
-                       string_body(path), src.too_deep_depth, src.too_deep_line);
-        }
-        if (status != PARSE_OK) {
-            lyra_panic("import: could not parse \"%s\"", string_body(path));
-        }
+        if (status == PARSE_TOO_DEEP && !parse_text_too_deep(&src)) stack_guard_overflow();
+        if (status != PARSE_OK) lyra_panic_unreadable("imported");
         forms = gc_alloc_cons_value(gc, form, forms);
     }
     forms = list_reverse(gc, forms);
@@ -514,8 +518,8 @@ static bool is_import_form(Closure *closure, Value *form) {
 LYRA_NORETURN static void panic_export_in_script(GC *gc, Value *form) {
     SrcLoc at = srcpos_of(form);
     if (at.pos != 0) srcpos_current = at;
-    lyra_panic("export: this file exports names, so it is a module, but this is not a definition: %s",
-               utstring_body(repr(gc, form)));
+    lyra_panic("export: a file that exports names is a module, which may contain only definitions, but got %s",
+               repr_of(gc, form));
 }
 
 // The entry file's top-level non-definition `form` is about to run: the
@@ -560,7 +564,7 @@ static bool is_undefined_yet(Closure *closure, Value *form) {
 
 // What a file is decides how it runs (#122, Q20 (d)): a file whose top
 // level is only definitions is a module, anything else makes it a script.
-// A definition is `define`, `define-macro`, `export` or `import`, a macro
+// A definition is `define`, `define-macro`, `type`, `export` or `import`, a macro
 // call that expands to one (`fn`), or a `begin` whose forms are each
 // definitions (taken one by one, as if written at the top level).
 //
@@ -580,8 +584,8 @@ static bool eval_top_level_form(GC *gc, Closure *defs, Value *form, bool module_
     FormKind kind = resolve_form(gc, defs, form, true, &depth, &resolved);
     module_declare_form(gc, defs, resolved);  // a macro call's are only known now
     Value *bound = head_binding(defs, resolved);
-    if (kind == FORM_DEFINE || kind == FORM_DEFINE_MACRO || is_special_form(bound, &intrinsic_export) ||
-        is_special_form(bound, &intrinsic_import)) {
+    if (kind == FORM_DEFINE || kind == FORM_DEFINE_MACRO || kind == FORM_TYPE ||
+        is_special_form(bound, &intrinsic_export) || is_special_form(bound, &intrinsic_import)) {
         eval_top_level_expansion(gc, defs, resolved, &depth);
     } else if (kind == FORM_BEGIN) {
         for (Value *rest = list_tail(resolved); !is_nil(rest); rest = list_tail(rest)) {
@@ -598,13 +602,55 @@ static bool eval_top_level_form(GC *gc, Closure *defs, Value *form, bool module_
             // Likely a macro that expands to definitions, defined below
             panic_used_before_definition(defs, list_head(resolved));
         }
-        lyra_panic("a module may contain only definitions (define, define-macro, fn, export, import) at its "
+        lyra_panic("a module may contain only definitions (`define`, `define-macro`, `fn`, `type`, `export`, `import`) at its "
                    "top level, but got %s",
-                   utstring_body(repr(gc, resolved)));
+                   repr_of(gc, resolved));
     }
     gc_root_restore(gc, roots);
     return definition;
 }
+
+// The hidden key `prefix` followed by the key of `name`, a symbol.
+static UT_string *prefixed_key(GC *gc, const char *prefix, size_t length, Value *name) {
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, name);
+    UT_string *key = key_of(gc, prefix, length);
+    gc_root_restore(gc, roots);
+    utstring_bincpy(key, utstring_body(name->data.as_symbol), utstring_len(name->data.as_symbol));
+    return key;
+}
+
+void module_keep_type(GC *gc, Closure *defs, RecordType *type) {
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, defs);
+    GC_ROOT(gc, type);
+    UT_string *key = prefixed_key(gc, HIDDEN(KEY_TYPE), list_index(type->form, 1));
+    GC_ROOT(gc, key);
+    set_var(gc, defs, key, type->constructors);
+    gc_root_restore(gc, roots);
+}
+
+const char *module_type_note(GC *gc, Closure *closure, Value *name) {
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, closure);
+    UT_string *key = prefixed_key(gc, HIDDEN(KEY_TYPE), name);
+    gc_root_restore(gc, roots);
+    Value *constructors = get_var(closure, key);
+    if (constructors == NULL) return "";
+    GC_ROOT(gc, constructors);
+    UT_string *note = gc_alloc_string(gc);
+    gc_root_restore(gc, roots);
+    utstring_printf(note, is_nil(list_tail(constructors)) ? " (it is a type, whose constructor is "
+                                                          : " (it is a type, whose constructors are ");
+    for (Value *c = constructors; !is_nil(c); c = list_tail(c)) {
+        utstring_printf(note, "%s`%s`", c == constructors ? "" : ", ",
+                        utstring_body(constructor_variant(list_head(c))->name->data.as_symbol));
+    }
+    utstring_printf(note, ")");
+    return utstring_body(note);
+}
+
+static void reject_pattern_name(GC *gc, Closure *defs, Value *name);
 
 // Load the module at `path` (normalized) whose identity is `id`, unless
 // `program` has it already, and return its M as an eval-env. `chain` leads
@@ -669,6 +715,10 @@ static Value *load_module(GC *gc, Closure *program, Value *chain, Value *path, V
         if (get_own_var(defs, name->data.as_symbol) == NULL) {
             SrcLoc at = srcpos_of(name);
             if (at.pos != 0) srcpos_current = at;
+            if (get_own_var(defs, prefixed_key(gc, HIDDEN(KEY_TYPE), name)) != NULL) {
+                lyra_panic("export: `%s` is a type, and only its constructors can be exported, not its name",
+                           utstring_body(name->data.as_symbol));
+            }
             lyra_panic("export: `%s` is not defined in \"%s\"", utstring_body(name->data.as_symbol),
                        string_body(path));
         }
@@ -738,6 +788,8 @@ static void import_names(GC *gc, TopLevel *top, Value *path, Value *names, const
     // An import defines its names here: at a file's top level, once (#121)
     for (Value *rest = names; !is_nil(rest); rest = list_tail(rest)) {
         module_note_definition(gc, top->defs, list_head(rest));
+        Value *value = get_own_var(module_defs, list_head(rest)->data.as_symbol);
+        if (constructor_variant(value) != NULL) reject_pattern_name(gc, top->defs, list_head(rest));
     }
     for (; !is_nil(names); names = list_tail(names)) {
         Value *name = list_head(names);
@@ -746,36 +798,36 @@ static void import_names(GC *gc, TopLevel *top, Value *path, Value *names, const
     gc_root_restore(gc, roots);
 }
 
-#define IMPORT_USAGE "(import \"file.lyra\" (name ...)) or (import library (name ...))"
+#define IMPORT_USAGE "write `(import \"file.lyra\" (name ...))` or `(import library (name ...))`"
 
 Value *intrinsic_import(GC *gc, Closure *closure, Value *args) {
     // (import "path.lyra" (name ...)) or (import library (name ...))
     if (list_length(args) != 2) {
-        lyra_panic("import expects a module and a list of names, as " IMPORT_USAGE ", but got %d arguments",
-                   list_length(args));
+        lyra_panic_with_hint(IMPORT_USAGE, "import expects a module and a list of names, but got %d %s",
+                             list_length(args), plural_args(list_length(args)));
     }
     Value *spec = list_index(args, 0);
     Value *names = list_index(args, 1);
     if (spec->type != TYPE_STRING && spec->type != TYPE_SYMBOL) {
-        lyra_panic("import expects a file path string or a library name, as " IMPORT_USAGE ", but got %s",
-                   utstring_body(repr(gc, spec)));
+        lyra_panic_with_hint(IMPORT_USAGE, "import expects a file path string or a library name, but got %s",
+                   repr_of(gc, spec));
     }
     if (names->type != TYPE_CONS) {
-        lyra_panic("import expects a list of names to import, as " IMPORT_USAGE ", but got %s",
-                   utstring_body(repr(gc, names)));
+        lyra_panic_with_hint(IMPORT_USAGE, "import expects a list of names to import, but got %s",
+                   repr_of(gc, names));
     }
     for (Value *rest = names; !is_nil(rest); rest = list_tail(rest)) {
         if (rest->type != TYPE_CONS) {
-            lyra_panic("import expects a list of names to import, but got %s", utstring_body(repr(gc, names)));
+            lyra_panic("import expects a list of names to import, but got %s", repr_of(gc, names));
         }
         Value *name = list_head(rest);
         reject_literal_binding(name);  // import binds each name (#93)
         reject_special_form_binding(name);
         if (name->type != TYPE_SYMBOL) {
-            lyra_panic("import expects symbols to import, but got %s", utstring_body(repr(gc, name)));
+            lyra_panic("import expects symbols to import, but got %s", repr_of(gc, name));
         }
         if (is_throwaway_param(name)) {
-            lyra_panic("import cannot import `_`: it is a throwaway and cannot be read");
+            lyra_panic("import can't import `_`: it is a throwaway and can't be read");
         }
         if (symbol_list_contains(list_tail(rest), name)) {
             lyra_panic("import: `%s` is listed twice", utstring_body(name->data.as_symbol));
@@ -797,7 +849,7 @@ Value *intrinsic_import(GC *gc, Closure *closure, Value *args) {
         // A file, relative to the importing file's directory
         const char *text = string_body(spec);
         if (memchr(text, 0, utstring_len(spec->data.as_string)) != NULL) {
-            lyra_panic("import: a path cannot contain a NUL byte");
+            lyra_panic("import: a path can't contain a NUL byte");
         }
         if (text[0] == '\0') {
             lyra_panic("import expects a file path, but got an empty string");
@@ -808,8 +860,9 @@ Value *intrinsic_import(GC *gc, Closure *closure, Value *args) {
         // A library: `lib/NAME.lyra` beside the program's entry file
         if (!symbol_is_interned(spec)) {
             // Its key is `name NUL serial`, which the path would be cut at
-            lyra_panic("import: an uninterned symbol (from `gensym` or `unique`) cannot name a library, "
-                       "because it has no spelling to find a file by; use an ordinary symbol or a path string");
+            lyra_panic_with_hint("use an ordinary symbol or a path string",
+                                 "import: an uninterned symbol (from `gensym` or `unique`) can't name a library, "
+                                 "because it has no spelling to find a file by");
         }
         library = utstring_body(spec->data.as_symbol);
         Value *entry = get_hidden(gc, top.program, HIDDEN(KEY_FILE));
@@ -831,10 +884,10 @@ Value *intrinsic_export(GC *gc, Closure *closure, Value *args) {
         reject_literal_binding(name);  // nothing can define it, so say why (#93)
         reject_special_form_binding(name);
         if (name->type != TYPE_SYMBOL) {
-            lyra_panic("export expects symbols, but got %s", utstring_body(repr(gc, name)));
+            lyra_panic("export expects symbols, but got %s", repr_of(gc, name));
         }
         if (is_throwaway_param(name)) {
-            lyra_panic("export cannot export `_`: it is a throwaway and cannot be read");
+            lyra_panic("export can't export `_`: it is a throwaway and can't be read");
         }
     }
     TopLevel top;
@@ -896,9 +949,9 @@ static void reject_mentioned(GC *gc, Closure *defs, Value *name) {
     char where[300];
     srcpos_format_first(where, sizeof where, first);
     if (name->pos != 0) srcpos_current = srcpos_of(name);
-    lyra_panic("`%s` is defined by a macro here, but code above already uses the built-in one%s: "
-               "move this definition above it",
-               utstring_body(name->data.as_symbol), where);
+    lyra_panic_with_hint("move this definition above that code",
+                         "`%s` is defined by a macro here, but code above already uses the built-in one%s",
+                         utstring_body(name->data.as_symbol), where);
 }
 
 Value *module_mentions(GC *gc, Closure *defs) {
@@ -929,6 +982,94 @@ static bool is_prelude_fn(Closure *defs, Value *head) {
     return symbol_is(head, "fn") && find_binding_closure(defs, head->data.as_symbol)->parent == NULL;
 }
 
+RecordType *module_declared_type(GC *gc, Closure *defs, Value *form) {
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, form);
+    Value *types = get_hidden(gc, defs, HIDDEN(KEY_TYPES));
+    gc_root_restore(gc, roots);
+    for (; types != NULL && !is_nil(types); types = list_tail(types)) {
+        RecordType *type = constructor_variant(list_head(list_head(types)))->type;
+        if (type->form == form) return type;
+    }
+    return NULL;
+}
+
+Value *module_declared_constructor(GC *gc, Closure *defs, Value *name) {
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, name);
+    Value *types = get_hidden(gc, defs, HIDDEN(KEY_TYPES));
+    gc_root_restore(gc, roots);
+    for (; types != NULL && !is_nil(types); types = list_tail(types)) {
+        for (Value *c = list_head(types); !is_nil(c); c = list_tail(c)) {
+            if (symbol_eq(constructor_variant(list_head(c))->name, name)) return list_head(c);
+        }
+    }
+    return NULL;
+}
+
+void module_note_pattern_name(GC *gc, Closure *defs, Value *name) {
+    // What the file has defined already can't become a constructor
+    if (find_binding_closure(defs, name->data.as_symbol) == defs && get_own_var(defs, name->data.as_symbol) != NULL) return;
+    // Most names are noted already: look with a key on the stack, since this
+    // runs for every pattern variable
+    char buffer[128];
+    UT_string *symbol = name->data.as_symbol;
+    size_t prefix = sizeof(KEY_PATTERN) - 1, length = prefix + utstring_len(symbol);
+    if (length < sizeof buffer) {
+        memcpy(buffer, KEY_PATTERN, prefix);
+        memcpy(buffer + prefix, utstring_body(symbol), utstring_len(symbol));
+        buffer[length] = '\0';
+        UT_string noted = {.d = buffer, .n = sizeof buffer, .i = length};
+        if (get_own_var(defs, &noted) != NULL) return;
+    }
+    if (get_hidden(gc, defs, HIDDEN(KEY_TRACKED)) == NULL) return;
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, name);
+    UT_string *key = prefixed_key(gc, HIDDEN(KEY_PATTERN), name);
+    GC_ROOT(gc, key);
+    if (get_own_var(defs, key) == NULL) set_var(gc, defs, key, name);
+    gc_root_restore(gc, roots);
+}
+
+// Panic if a pattern above the form that makes `name` a constructor in `defs` has
+// used the name as something else.
+static void reject_pattern_name(GC *gc, Closure *defs, Value *name) {
+    size_t roots = gc_root_depth(gc);
+    GC_ROOT(gc, name);
+    Value *first = get_own_var(defs, prefixed_key(gc, HIDDEN(KEY_PATTERN), name));
+    gc_root_restore(gc, roots);
+    if (first == NULL) return;
+    char where[300];
+    srcpos_format_first(where, sizeof where, first);
+    if (name->pos != 0) srcpos_current = srcpos_of(name);
+    lyra_panic_with_hint("move this definition above that pattern",
+                         "`%s` becomes a constructor only here, but a pattern above already uses the name%s",
+                         utstring_body(name->data.as_symbol), where);
+}
+
+Value *module_file_id(GC *gc, Closure *defs) {
+    return get_hidden(gc, defs, HIDDEN(KEY_ID));
+}
+
+// Read the type that `form`, a `type` form of `defs`' file, defines, keep it
+// (module_declared_type), and declare its constructors.
+static void declare_type(GC *gc, Closure *defs, Value *form, bool marked) {
+    if (!marked && get_hidden(gc, defs, HIDDEN(KEY_TRACKED)) == NULL) return;
+    if (module_declared_type(gc, defs, form) != NULL) return;
+    size_t roots = gc_root_depth(gc);
+    RecordType *type = read_type_form(gc, form, module_file_id(gc, defs));
+    Value *constructors = type->constructors;
+    GC_ROOT(gc, constructors);  // which keep `type`
+    module_keep_type(gc, defs, type);
+    Value *types = get_hidden(gc, defs, HIDDEN(KEY_TYPES));
+    set_hidden(gc, defs, HIDDEN(KEY_TYPES), gc_alloc_cons_value(gc, constructors, types == NULL ? NIL : types));
+    for (Value *c = constructors; !is_nil(c); c = list_tail(c)) {
+        if (!marked) reject_pattern_name(gc, defs, constructor_variant(list_head(c))->name);
+        declare_name(gc, defs, constructor_variant(list_head(c))->name, marked);
+    }
+    gc_root_restore(gc, roots);
+}
+
 // Declare what `form` visibly defines. Expands nothing: a transformer is
 // user code, which must not run ahead of the forms before it, and even
 // `fn`'s would report a malformed call too early.
@@ -936,9 +1077,13 @@ static void declare_form(GC *gc, Closure *defs, Value *form, bool marked) {
     stack_guard_check();  // recursion follows `begin` nesting
     if (form->type != TYPE_CONS || is_nil(form)) return;
     Value *args = list_tail(form);
-    if (args->type != TYPE_CONS || is_nil(args)) return;
     Value *bound = head_binding(defs, form);  // NULL if the file defines the head itself
     if (bound == NULL || bound->type != TYPE_MACRO) return;
+    if (is_special_form(bound, &intrinsic_type)) {
+        declare_type(gc, defs, form, marked);
+        return;
+    }
+    if (args->type != TYPE_CONS || is_nil(args)) return;
     if (is_special_form(bound, &intrinsic_begin)) {
         for (; args->type == TYPE_CONS && !is_nil(args); args = list_tail(args)) {
             declare_form(gc, defs, list_head(args), marked);
@@ -979,12 +1124,14 @@ void module_track_definitions(GC *gc, Closure *defs) {
     set_hidden(gc, defs, HIDDEN(KEY_MENTIONED), NIL);
 }
 
-void module_note_definition(GC *gc, Closure *defs, Value *name) {
+// Record that `defs` defines `name` under the hidden key `prefix` followed by the
+// name, or panic if it does already, calling it `what` ("" or "the type ").
+static void note_defined(GC *gc, Closure *defs, Value *name, const char *prefix, size_t length, const char *what) {
     if (get_hidden(gc, defs, HIDDEN(KEY_TRACKED)) == NULL) return;
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, defs);
     GC_ROOT(gc, name);
-    UT_string *key = key_of(gc, HIDDEN(KEY_DEFINED));
+    UT_string *key = key_of(gc, prefix, length);
     GC_ROOT(gc, key);
     UT_string *name_key = name->data.as_symbol;
     utstring_bincpy(key, utstring_body(name_key), utstring_len(name_key));
@@ -995,11 +1142,19 @@ void module_note_definition(GC *gc, Closure *defs, Value *name) {
         SrcLoc again_at = srcpos_of(name);
         if (again_at.pos != 0) srcpos_current = again_at;
         // utstring_body stops at an uninterned name's NUL: the print name
-        lyra_panic("`%s` is defined twice at the top level%s; only the REPL allows redefinition",
+        lyra_panic("%s`%s` is defined twice at the top level%s; only the REPL allows redefinition", what,
                    utstring_body(name_key), where);
     }
     set_var(gc, defs, key, name);
     gc_root_restore(gc, roots);
+}
+
+void module_note_definition(GC *gc, Closure *defs, Value *name) {
+    note_defined(gc, defs, name, HIDDEN(KEY_DEFINED), "");
+}
+
+void module_note_type(GC *gc, Closure *defs, Value *name) {
+    note_defined(gc, defs, name, HIDDEN(KEY_DEFINED_TYPE), "the type ");
 }
 
 // ---- Running a file directly ----------------------------------------------
@@ -1020,11 +1175,26 @@ void module_finish_entry(GC *gc, Closure *root, bool is_module) {
     if (main_value == NULL) {
         return;  // loading it was the point (it has been checked)
     }
+    // No form is being evaluated, so an error about `main` itself is at its definition
+    SrcLoc saved_loc = srcpos_current;
+    Value *name = get_hidden(gc, root, HIDDEN(KEY_DEFINED "main"));
+    if (name != NULL && name->pos != 0) srcpos_current = srcpos_of(name);
     if (main_value->type != TYPE_FUNCTION) {
-        lyra_panic("main must be a function to be run, but it is %s", utstring_body(repr(gc, main_value)));
+        lyra_panic("`main` must be a function, but it is %s", repr_of(gc, main_value));
+    }
+    Callable *function = main_value->data.as_function;
+    if (function->type == DERIVED_FUNCTION) {
+        bool at_least;
+        int expected = count_params(function->data.as_derived.params, &at_least);
+        if (expected > 0) {
+            lyra_panic_with_hint("`(command-line-args)` gives the program's arguments",
+                                 "`main` is called without arguments, but it expects %s%d",
+                                 at_least ? "at least " : "", expected);
+        }
     }
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, main_value);
     call(gc, root, main_value->data.as_function, NIL);  // its value is ignored
     gc_root_restore(gc, roots);
+    srcpos_current = saved_loc;
 }

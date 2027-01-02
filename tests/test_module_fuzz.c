@@ -38,34 +38,18 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include <stdarg.h>
-#include <fcntl.h>
 #ifdef _WIN32
 #include <direct.h>
-#include <io.h>
 #include <process.h>
 #define make_dir(path) _mkdir(path)
 #define remove_dir(path) _rmdir(path)
 #define LY_GETPID _getpid
-#define LY_OPEN _open
-#define LY_CLOSE _close
-#define LY_DUP _dup
-#define LY_DUP2 _dup2
-#define LY_FILENO _fileno
-#define LY_NULL_DEVICE "NUL"
-#define LY_O_WRITE _O_WRONLY
 #else
 #include <sys/stat.h>
 #include <unistd.h>
 #define make_dir(path) mkdir(path, 0755)
 #define remove_dir(path) rmdir(path)
 #define LY_GETPID getpid
-#define LY_OPEN open
-#define LY_CLOSE close
-#define LY_DUP dup
-#define LY_DUP2 dup2
-#define LY_FILENO fileno
-#define LY_NULL_DEVICE "/dev/null"
-#define LY_O_WRITE O_WRONLY
 #endif
 #include "eval/eval.h"
 #include "eval/body.h"
@@ -136,7 +120,7 @@ static bool eval_catching(Interp *in, const char *src, char *msg, size_t msg_cap
     ParseSource ps;
     parse_source_init(&ps, src, strlen(src));
     ParseStatus status;
-    Value *form = parse_next(&in->gc, &ps, &status, false);
+    Value *form = parse_next(&in->gc, &ps, &status, NULL);
     ck_assert_msg(status == PARSE_OK, "test bug: could not parse %s", src);
     size_t roots = gc_root_depth(&in->gc);
     GC_ROOT(&in->gc, form);
@@ -152,35 +136,6 @@ static bool eval_catching(Interp *in, const char *src, char *msg, size_t msg_cap
     snprintf(msg, msg_cap, "%s", panic_message());
     gc_root_restore(&in->gc, roots);
     return true;
-}
-
-// The reader prints each syntax error it meets (the scenarios' faulty
-// modules) to stderr: keep that out of the test output. A failed assertion
-// skips quiet_stop; in fork mode the test's process exits anyway, and in
-// no-fork mode stderr stays quiet for the rest of this binary, whose
-// failures Check reports on stdout.
-static int saved_stderr = -1;
-
-static void redirect_stderr(int fd) {
-    fflush(stderr);
-    if (saved_stderr < 0) saved_stderr = LY_DUP(2);
-    LY_DUP2(fd, 2);
-}
-
-static void quiet_start(void) {
-    if (getenv("LYRA_MODULE_FUZZ_TRACE")) return;
-    int null_fd = LY_OPEN(LY_NULL_DEVICE, LY_O_WRITE);
-    if (null_fd < 0) return;
-    redirect_stderr(null_fd);
-    LY_CLOSE(null_fd);
-}
-
-static void quiet_stop(void) {
-    if (saved_stderr < 0) return;
-    fflush(stderr);
-    LY_DUP2(saved_stderr, 2);
-    LY_CLOSE(saved_stderr);
-    saved_stderr = -1;
 }
 
 // ---- Files ----------------------------------------------------------------
@@ -347,7 +302,7 @@ static int nknown;
 static char known_name[MAX_KNOWN][NAME_CAP];
 static char known_repr[MAX_KNOWN][512];
 
-static const char *repr_of(const char *name) {
+static const char *repr_in(const char *name) {
     for (int i = 0; i < nknown; i++) {
         if (strcmp(known_name[i], name) == 0) return known_repr[i];
     }
@@ -512,9 +467,9 @@ static void gen_graph(int max_mods) {
             for (int k = 0; k < nbound && f->nnames < MAX_NAMES; k++) {
                 if (strncmp(bound[k], "nope", 4) == 0 || bound[k][0] == 'p' || strcmp(bound[k], "gone") == 0) continue;
                 size_t len = strlen(text);
-                if (!chance(60) || len + strlen(repr_of(bound[k])) + 4 > sizeof text) continue;
+                if (!chance(60) || len + strlen(repr_in(bound[k])) + 4 > sizeof text) continue;
                 snprintf(f->names[f->nnames++], NAME_CAP, "%s", bound[k]);
-                snprintf(text + len, sizeof text - len, "%s%s", f->nnames > 2 ? " " : "", repr_of(bound[k]));
+                snprintf(text + len, sizeof text - len, "%s%s", f->nnames > 2 ? " " : "", repr_in(bound[k]));
             }
             if (f->nnames == 1) {
                 snprintf(text, sizeof text, "()");
@@ -752,7 +707,7 @@ static bool model_run_form(int j, const Form *f, int index, const char *display,
         }
         return model_import(f, display, chain, depth + 1, bound, nbound);
     case FK_NONDEF:
-        FAIL("a module may contain only definitions (define, define-macro, fn, export, import) at its top level, "
+        FAIL("a module may contain only definitions (`define`, `define-macro`, `fn`, `type`, `export`, `import`) at its top level, "
              "but got (write \"N%d\")",
              j);
     case FK_PANIC:
@@ -767,11 +722,11 @@ static bool model_load(int j, const char *display, ChainEntry *chain, int depth)
         if (chain[k].mod != j) continue;
         // The cycle starts where `j` first appears
         char text[4096] = "";
-        for (int c = k; c < depth; c++) append(text, sizeof text, "%s -> ", chain[c].display);
-        FAIL("import cycle: %s%s", text, display);
+        for (int c = k; c < depth; c++) append(text, sizeof text, "\"%s\" -> ", chain[c].display);
+        FAIL("import: files can't import each other in a cycle: %s\"%s\"", text, display);
     }
     Mod *m = &mods[j];
-    if (m->parse_error) FAIL("import: could not parse \"%s\"", display);
+    if (m->parse_error) FAIL("unmatched `)`: there is no open `(` for it to close");
     ck_assert_int_lt(depth, MAX_MODS + 1);
     chain[depth].mod = j;
     snprintf(chain[depth].display, PATH_CAP, "%s", display);
@@ -883,7 +838,7 @@ static void run_scenario(const char *ctx) {
             if (model_ok) {
                 ck_assert_msg(!p, "attempt %d: reading `%s` panicked: %s\n%s", attempt, entry.names[k], msg,
                               scenario);
-                const char *want = repr_of(entry.names[k]);
+                const char *want = repr_in(entry.names[k]);
                 ck_assert_msg(strcmp(got, want) == 0, "attempt %d: `%s` is %s, model says %s\n%s", attempt,
                               entry.names[k], got, want, scenario);
             } else {
@@ -896,7 +851,7 @@ static void run_scenario(const char *ctx) {
         if (attempt == 0) {
             if (model_ok) tally_ok++;
             else tally_fail++;
-            if (strncmp(model.err, "import cycle", 12) == 0) tally_cycle++;
+            if (strstr(model.err, " in a cycle: ") != NULL) tally_cycle++;
         }
     }
     interp_free(&in);
@@ -914,7 +869,6 @@ static void fuzz_graphs(uint64_t seed, int graphs, int max_mods) {
     FILE *log = fopen(log_path, "w+b");
     ck_assert_ptr_nonnull(log);
     intrinsic_set_print_stream(log);
-    quiet_start();
     for (int g = 0; g < graphs; g++) {
         uint64_t state = rng_state;
         gen_graph(max_mods);
@@ -923,7 +877,6 @@ static void fuzz_graphs(uint64_t seed, int graphs, int max_mods) {
                  (unsigned long long)state);
         run_scenario(ctx);
     }
-    quiet_stop();
     fclose(intrinsic_print_stream());
     intrinsic_set_print_stream(NULL);
     remove(log_path);
@@ -972,9 +925,6 @@ typedef struct Arg {
 } Arg;
 
 enum { A_STRING, A_EMPTY, A_NUL, A_LIB, A_SYMBOL, A_UNDERSCORE, A_LITERAL, A_RESERVED_NAN, A_OTHER, A_LIST, A_NIL };
-
-static const char *usage =
-    "(import \"file.lyra\" (name ...)) or (import library (name ...))";
 
 static Arg pick_module_arg(char *buf, size_t cap) {
     switch (rnd(10)) {
@@ -1056,17 +1006,16 @@ static void gen_import_form(char *src, size_t cap, char *want, size_t want_cap) 
     append(src, cap, ")");
 
     if (argc != 2) {
-        snprintf(want, want_cap, "import expects a module and a list of names, as %s, but got %d arguments", usage,
-                 argc);
+        snprintf(want, want_cap, "import expects a module and a list of names, but got %d argument%s", argc,
+                 argc == 1 ? "" : "s");
         return;
     }
     if (mod.kind == A_OTHER) {
-        snprintf(want, want_cap, "import expects a file path string or a library name, as %s, but got %s", usage,
-                 mod.repr);
+        snprintf(want, want_cap, "import expects a file path string or a library name, but got %s", mod.repr);
         return;
     }
     if (names_shape < 3) {
-        snprintf(want, want_cap, "import expects a list of names to import, as %s, but got %s", usage, names_src);
+        snprintf(want, want_cap, "import expects a list of names to import, but got %s", names_src);
         return;
     }
     for (int i = 0; i < nnames; i++) {
@@ -1076,7 +1025,7 @@ static void gen_import_form(char *src, size_t cap, char *want, size_t want_cap) 
             return;
         }
         if (names[i].kind == A_UNDERSCORE) {
-            snprintf(want, want_cap, "import cannot import `_`: it is a throwaway and cannot be read");
+            snprintf(want, want_cap, "import can't import `_`: it is a throwaway and can't be read");
             return;
         }
         for (int j = i + 1; j < nnames; j++) {
@@ -1087,7 +1036,7 @@ static void gen_import_form(char *src, size_t cap, char *want, size_t want_cap) 
         }
     }
     switch (mod.kind) {
-    case A_NUL: snprintf(want, want_cap, "import: a path cannot contain a NUL byte"); return;
+    case A_NUL: snprintf(want, want_cap, "import: a path can't contain a NUL byte"); return;
     case A_EMPTY: snprintf(want, want_cap, "import expects a file path, but got an empty string"); return;
     case A_LIB:
         snprintf(want, want_cap, "import: no library `nolib_zz` (looked for \"lib/nolib_zz.lyra\")");
@@ -1114,7 +1063,7 @@ static void gen_export_form(char *src, size_t cap, char *want, size_t want_cap) 
             return;
         }
         if (names[i].kind == A_UNDERSCORE) {
-            snprintf(want, want_cap, "export cannot export `_`: it is a throwaway and cannot be read");
+            snprintf(want, want_cap, "export can't export `_`: it is a throwaway and can't be read");
             return;
         }
     }
@@ -1259,9 +1208,6 @@ START_TEST(test_load_near_stack_limit)
     make_base_dirs();
     char path[128];
     snprintf(path, sizeof path, "%s/leaf.lyra", base_dir);
-    // Nested so that parsing it goes deeper than the evaluation before it,
-    // whatever the build's frame sizes: some budgets then run out in the parse
-    write_text(path, "(export v)\n(define v '((((((((((((((((1)))))))))))))))))\n");
     char src[256];
     snprintf(src, sizeof src, "(import \"%s\" (v))", path);
 
@@ -1274,26 +1220,16 @@ START_TEST(test_load_near_stack_limit)
     ck_assert_ptr_nonnull(a.name);
     GC_ROOT(&a.in.gc, a.name);
 
-    // The parser says on stderr that it ran out of stack, which is how the
-    // sweep is known to have reached it
-    char stderr_path[128];
-    snprintf(stderr_path, sizeof stderr_path, "%s/stderr.txt", base_dir);
-    FILE *log = fopen(stderr_path, "w+b");
-    ck_assert_ptr_nonnull(log);
-    redirect_stderr(LY_FILENO(log));
-    sweep_stack_budgets(load_attempt, &a);
-    quiet_stop();
-    bool in_parser = false;
-    char line[256];
-    rewind(log);
-    while (fgets(line, sizeof line, log)) {
-        if (strstr(line, "Parse error: nesting too deep") != NULL) in_parser = true;
-    }
-    fclose(log);
-    ck_assert_msg(in_parser, "no budget ran out of stack inside the module's parse");
+    // The second file differs only in nesting data, which nothing but the
+    // parser walks. So if it needs more stack, the budgets in between ran out
+    // in the parse.
+    write_text(path, "(export v)\n(define v '1)\n");
+    int flat = sweep_stack_budgets(load_attempt, &a);
+    write_text(path, "(export v)\n(define v '((((((((((((((((((((((((((((((((1)))))))))))))))))))))))))))))))))\n");
+    int nested = sweep_stack_budgets(load_attempt, &a);
+    ck_assert_msg(nested > flat, "no budget ran out of stack inside the module's parse");
 
     interp_free(&a.in);
-    remove(stderr_path);
     remove(path);
     snprintf(path, sizeof path, "%s/sub", base_dir);
     remove_dir(path);

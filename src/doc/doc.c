@@ -10,6 +10,7 @@
 #include "platform/platform_file.h"
 #include "types/repr.h"
 #include "types/list.h"
+#include "types/record.h"
 #include "types/string.h"
 #include "types/symbol.h"
 
@@ -177,6 +178,7 @@ bool doc_lookup(Closure *closure, const char *name, DocEntry *entry) {
 
     switch (callable->type) {
         case INTRINSIC_FUNCTION:
+        case CONSTRUCTOR:
         case DERIVED_FUNCTION: entry->kind = DOC_FUNCTION; break;
         case INTRINSIC_MACRO: entry->kind = DOC_SPECIAL_FORM; break;
         case DERIVED_MACRO: entry->kind = DOC_MACRO; break;
@@ -186,6 +188,16 @@ bool doc_lookup(Closure *closure, const char *name, DocEntry *entry) {
         entry->signature = dup_bytes(utstring_body(s), utstring_len(s));
     } else if (callable->type == DERIVED_FUNCTION || callable->type == DERIVED_MACRO) {
         entry->signature = derived_signature(name, callable->data.as_derived.params);
+    } else if (callable->type == CONSTRUCTOR) {
+        Variant *variant = callable->data.as_constructor;
+        entry->signature = derived_signature(name, variant->field_names);
+        if (callable->doc == NULL) {
+            UT_string s;
+            utstring_init(&s);
+            utstring_printf(&s, "A constructor of the type `%s`.", utstring_body(variant->type->name));
+            entry->doc = dup_bytes(utstring_body(&s), utstring_len(&s));
+            utstring_done(&s);
+        }
     }
     if (callable->doc != NULL && callable->doc->type == TYPE_STRING) {
         UT_string *s = callable->doc->data.as_string;
@@ -722,11 +734,13 @@ bool doc_write_markdown(Closure *global, const char *dir) {
 
 // ---- (doc name) ------------------------------------------------------------
 
+#define DOC_HINT "write the name as it is, as in `(doc foldl)`"
+
 Value *intrinsic_doc(GC *gc, Closure *closure, Value *args) {
     (void)gc;
     int argc = list_length(args);
     if (argc != 1) {
-        lyra_panic("doc expects one name, as in (doc foldl), but got %d arguments", argc);
+        lyra_panic_with_hint(DOC_HINT, "doc expects exactly 1 argument, but got %d", argc);
     }
     Value *name = list_head(args);
     // (doc 'foldl) works too: unwrap the quote.
@@ -743,8 +757,7 @@ Value *intrinsic_doc(GC *gc, Closure *closure, Value *args) {
         return NIL;
     }
     if (name->type != TYPE_SYMBOL || !symbol_is_interned(name)) {
-        lyra_panic("doc expects a name, as in (doc foldl), but got %s",
-                   utstring_body(repr(gc, name)));
+        lyra_panic_with_hint(DOC_HINT, "doc expects a name, but got %s", repr_of(gc, name));
     }
     bool is_local;
     if (get_var_binding(closure, name->data.as_symbol, &is_local) == UNINITIALIZED) {

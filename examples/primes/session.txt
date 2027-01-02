@@ -1,0 +1,5 @@
+$ lyra primes.lyra
+primes:         (2 3 5 7 11 13 17 19 23 29 31 37)
+ending in 3:    (3 13 23 43)
+Fibonacci:      (0 1 1 2 3 5 8 13 21 34 55 89)
+even Fibonacci: (0 2 8 34 144)

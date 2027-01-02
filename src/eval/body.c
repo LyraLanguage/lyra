@@ -4,11 +4,14 @@
 #include "eval/eval.h"
 #include "eval/call.h"
 #include "eval/closure.h"
+#include "eval/match_check.h"
 #include "builtins/intrinsics.h"
+#include "builtins/intrinsics_type.h"
 #include "builtins/module.h"
 #include "panic/panic.h"
 #include "panic/stack_guard.h"
 #include "types/list.h"
+#include "types/repr.h"
 #include "types/srcpos.h"
 #include "types/symbol.h"
 #include "reader/parser.h"
@@ -186,6 +189,10 @@ static FormKind resolve(GC *gc, Closure *closure, Value *form, bool expand, Scan
         }
         if (is_special_form(value, &intrinsic_begin)) {
             kind = FORM_BEGIN;
+            break;
+        }
+        if (is_special_form(value, &intrinsic_type)) {
+            kind = FORM_TYPE;
             break;
         }
         if (!expand || value->type != TYPE_MACRO || value->data.as_macro->type != DERIVED_MACRO || is_local ||
@@ -384,6 +391,7 @@ static Value *scan_form(GC *gc, Closure *closure, Scan *scan, Value *form) {
         return resolved;
     }
     if (kind == FORM_DEFINE_MACRO) panic_define_macro_not_top_level(resolved);
+    if (kind == FORM_TYPE) panic_type_not_top_level(resolved);
 
     // A malformed definition panics here, with its own message, at
     // definition time rather than when the body runs
@@ -392,15 +400,15 @@ static Value *scan_form(GC *gc, Closure *closure, Scan *scan, Value *form) {
     UT_string *key = name->data.as_symbol;
     if (is_bound_param(scan, key)) {
         note_name_position(name);
-        lyra_panic("`%s` is defined in a body where it is already %s: give the definition another name",
-                   utstring_body(key), scan->bound_as);
+        lyra_panic_with_hint("give the definition another name", "`%s` is defined in a body where it is already %s",
+                             utstring_body(key), scan->bound_as);
     }
     if (find_local(scan->expanded, key) != NULL) {
         // The local would cover the whole body, but an earlier call of the
         // name was already expanded as the macro
         note_name_position(name);
-        lyra_panic("`%s` is defined in a body that calls it earlier as a macro: give the definition another name",
-                   utstring_body(key));
+        lyra_panic_with_hint("give the definition another name",
+                             "`%s` is defined in a body that calls it earlier as a macro", utstring_body(key));
     }
     Value *first = find_local(scan->locals, key);
     if (first != NULL) {
@@ -574,25 +582,102 @@ static void add_pattern_names(GC *gc, Value *pattern, Value **names) {
     gc_root_restore(gc, roots);
 }
 
-// `pattern` with its value patterns (`,expr`), which `match` evaluates in its
-// enclosing scope, walked.
-static Value *walk_pattern(GC *gc, Closure *closure, Scan *scope, Value *pattern) {
+// The constructor that `name`, a symbol in a pattern, names in `scope`, or NULL.
+// A file's constructors are known before it runs (#400), so `name` may stand
+// above their `type`. As for a macro, only the constructor's own name counts, not
+// a variable that holds it.
+LYRA_NOINLINE static Value *constructor_in_scope(GC *gc, Closure *closure, Scan *scope, Value *name) {
+    UT_string *key = name->data.as_symbol;
+    if (is_throwaway_param(name) || shadowed(scope, key)) return NULL;
+    bool is_local = false;
+    Value *value = get_var_binding(closure, key, &is_local);
+    if (is_local) return NULL;
+    if (value == UNINITIALIZED) value = module_declared_constructor(gc, find_binding_closure(closure, key), name);
+    if (value != NULL) {
+        Variant *variant = constructor_variant(value);
+        if (variant != NULL && symbol_eq(variant->name, name)) return value;
+    }
+    while (scope != NULL && !scope->is_file) scope = scope->outer;
+    if (scope != NULL) module_note_pattern_name(gc, closure, name);
+    return NULL;
+}
+
+// Panic if `name`, which a pattern would bind, is a constructor.
+LYRA_NOINLINE static void reject_constructor_binding(GC *gc, Closure *closure, Scan *scope, Value *name) {
+    Value *constructor = constructor_in_scope(gc, closure, scope, name);
+    if (constructor == NULL) return;
+    note_name_position(name);
+    UT_string *text = repr_short(gc, name);
+    GC_ROOT(gc, text);  // the panic drops it
+    UT_string *hint = gc_alloc_string(gc);
+    utstring_printf(hint, "write `(%s", utstring_body(text));
+    for (size_t i = constructor_variant(constructor)->field_count; i > 0; i--) utstring_printf(hint, " _");
+    utstring_printf(hint, ")` to match its values");
+    lyra_panic_with_hint(utstring_body(hint), "`%s` is a constructor, so a pattern can't bind it as a variable",
+                         utstring_body(text));
+}
+
+// Panic unless `pattern`, whose head is a constructor's name or the constructor
+// itself, has a pattern for each of its fields.
+LYRA_NOINLINE static void check_constructor_pattern(GC *gc, Value *pattern, const Variant *variant) {
+    if (pattern->pos != 0) srcpos_current = srcpos_of(pattern);
+    const char *name = utstring_body(variant->name->data.as_symbol);
+    for (Value *p = list_tail(pattern); !is_nil(p); p = list_tail(p)) {
+        if (reader_is_spread(list_head(p))) {
+            lyra_panic("the pattern for the constructor `%s` can't have a rest pattern: it needs one pattern for each "
+                       "field", name);
+        }
+    }
+    size_t given = (size_t)list_length(pattern) - 1;
+    if (given == variant->field_count) return;
+    // The panic drops this root
+    Value *usage = gc_alloc_cons_value(gc, variant->name, variant->field_names);
+    GC_ROOT(gc, usage);
+    char hint[REPR_SHORT_MAX + 32];
+    if (variant->field_count == 0) {
+        snprintf(hint, sizeof hint, "write `%s`", repr_of(gc, usage));
+        lyra_panic_with_hint(hint, "the constructor `%s` has no fields, so its pattern expects none, but got %zu", name, given);
+    }
+    snprintf(hint, sizeof hint, "for example, `%s`", repr_of(gc, usage));
+    lyra_panic_with_hint(hint, "the pattern for the constructor `%s` expects exactly %zu pattern%s, one for each field, but got %zu",
+                         name, variant->field_count, variant->field_count == 1 ? "" : "s", given);
+}
+
+// `pattern` with the constructors its constructor patterns name in place of
+// their names, so that `match` needs no lookup and they mean the same wherever
+// the code runs, and with its value patterns (`,expr`), which `match` evaluates
+// in its enclosing scope, walked. Sets `*has_constructor` if it names one.
+static Value *walk_pattern(GC *gc, Closure *closure, Scan *scope, Value *pattern, bool *has_constructor) {
     stack_guard_check();
+    if (pattern->type == TYPE_SYMBOL) reject_constructor_binding(gc, closure, scope, pattern);
     if (pattern->type != TYPE_CONS || is_nil(pattern)) return pattern;
     Value *head = list_head(pattern);
     if (symbol_is(head, "unquote")) {
         return list_length(pattern) == 2 ? walk_from(gc, closure, scope, pattern, list_tail(pattern)) : pattern;
     }
-    if (symbol_is(head, "unquote-splicing") || form_is(pattern, "quote", 1) || reader_is_spread(pattern)) {
+    if (reader_is_spread(pattern)) {
+        Value *name = list_index(pattern, 1);
+        if (list_length(pattern) == 2 && name->type == TYPE_SYMBOL) reject_constructor_binding(gc, closure, scope, name);
         return pattern;
+    }
+    if (symbol_is(head, "unquote-splicing") || form_is(pattern, "quote", 1)) {
+        return pattern;
+    }
+    Value *constructor = head->type == TYPE_SYMBOL            ? constructor_in_scope(gc, closure, scope, head)
+                         : constructor_variant(head) != NULL ? head  // walked before
+                                                             : NULL;
+    if (constructor != NULL) {
+        check_constructor_pattern(gc, pattern, constructor_variant(constructor));
+        *has_constructor = true;
     }
     Rebuild rb = rebuild_start(pattern);
     size_t roots = gc_root_depth(gc);
     rebuild_root(gc, &rb);
-    for (Value *c = pattern; c->type == TYPE_CONS && !is_nil(c); c = list_tail(c)) {
+    if (constructor != NULL) rebuild_set(gc, &rb, pattern, constructor);
+    for (Value *c = constructor != NULL ? list_tail(pattern) : pattern; c->type == TYPE_CONS && !is_nil(c); c = list_tail(c)) {
         Value *element = list_head(c);
         if (element->type == TYPE_CONS && !is_nil(element) && symbol_is(list_head(element), "quote")) continue;
-        rebuild_set(gc, &rb, c, walk_pattern(gc, closure, scope, element));
+        rebuild_set(gc, &rb, c, walk_pattern(gc, closure, scope, element, has_constructor));
     }
     gc_root_restore(gc, roots);
     return rebuild_done(&rb);
@@ -654,6 +739,7 @@ typedef enum SyntaxKind {
     SYNTAX_DICT,         // (dict (key value) ...): both halves of each pair
     SYNTAX_DEFINE,       // not at a body's or file's top level: left alone, it panics when it runs
     SYNTAX_DEFINE_MACRO, // not at a top level: an error now (Q2)
+    SYNTAX_TYPE,         // not at a top level: an error now, as a `define-macro` is
     SYNTAX_EXPRESSIONS,  // (if ...), (and ...), (or ...), (begin ...): every argument
     SYNTAX_INERT         // no expressions: (doc name), (import ...), (export ...), or read elsewhere (`quote`'s kin)
 } SyntaxKind;
@@ -672,6 +758,7 @@ static const struct {
     SPECIAL_FORM("dict", intrinsic_dict, SYNTAX_DICT),
     SPECIAL_FORM("define", intrinsic_define, SYNTAX_DEFINE),
     SPECIAL_FORM("define-macro", intrinsic_define_macro, SYNTAX_DEFINE_MACRO),
+    SPECIAL_FORM("type", intrinsic_type, SYNTAX_TYPE),
     SPECIAL_FORM("if", intrinsic_if, SYNTAX_EXPRESSIONS),
     SPECIAL_FORM("and", intrinsic_and, SYNTAX_EXPRESSIONS),
     SPECIAL_FORM("or", intrinsic_or, SYNTAX_EXPRESSIONS),
@@ -708,8 +795,10 @@ bool is_special_form_name(Value *symbol) {
     // Compared by key, length included, so an uninterned symbol that prints
     // as `if` is an ordinary name
     UT_string *key = symbol->data.as_symbol;
+    if (utstring_len(key) < 2) return false;  // none is that short: this runs for every name bound
+    char first = utstring_body(key)[0];
     for (size_t i = 0; i < sizeof known_syntax / sizeof known_syntax[0]; i++) {
-        if (known_syntax[i].len == utstring_len(key) &&
+        if (known_syntax[i].name[0] == first && known_syntax[i].len == utstring_len(key) &&
             memcmp(known_syntax[i].name, utstring_body(key), known_syntax[i].len) == 0) {
             return true;
         }
@@ -822,31 +911,69 @@ LYRA_NOINLINE static Value *walk_let(GC *gc, Closure *closure, Scan *scope, Valu
     return nest_let(gc, form);
 }
 
-// One `(pattern body...)` clause of a `match`.
-LYRA_NOINLINE static Value *walk_clause(GC *gc, Closure *closure, Scan *scope, Value *clause) {
+// One `(pattern body...)` clause of a `match`. Sets `*has_constructor` if its
+// pattern names a constructor.
+LYRA_NOINLINE static Value *walk_clause(GC *gc, Closure *closure, Scan *scope, Value *clause, bool *has_constructor) {
     if (clause->type != TYPE_CONS || is_nil(clause)) return clause;
     Value *names = NIL;
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, clause);
     GC_ROOT(gc, names);
+    SrcLoc saved = srcpos_current;
+    // First, since a constructor's name is none the pattern binds
+    clause = with_item(gc, clause, clause, walk_pattern(gc, closure, scope, list_head(clause), has_constructor));
+    srcpos_current = saved;
     add_pattern_names(gc, list_head(clause), &names);
-    Value *pattern = walk_pattern(gc, closure, scope, list_head(clause));
-    clause = with_item(gc, clause, clause, pattern);
     Value *body = walk_body(gc, closure, scope, names, "a variable of the clause's pattern", list_tail(clause));
     gc_root_restore(gc, roots);
     return with_tail(gc, clause, clause, body);
 }
 
+typedef struct NameContext {
+    Closure *closure;
+    Scan *scope;
+    char problem[REPR_SHORT_MAX + 64];
+    char fix[REPR_SHORT_MAX + 64];
+} NameContext;
+
+// check_match_covers's question whether a pattern in the `match` could name
+// `constructor`.
+static const char *constructor_name_problem(GC *gc, Value *constructor, void *ctx, const char **fix) {
+    NameContext *context = ctx;
+    Value *name = constructor_variant(constructor)->name;
+    UT_string *key = name->data.as_symbol;
+    if (constructor_in_scope(gc, context->closure, context->scope, name) == constructor) return NULL;
+    const char *text = repr_of(gc, name);  // nothing below allocates
+    Closure *binding = find_binding_closure(context->closure, key);
+    // An import can take the name of a built-in, but not of anything else
+    if (shadowed(context->scope, key) || (binding != NULL && binding->parent != NULL)) {
+        snprintf(context->problem, sizeof context->problem, "`%s` means something else here", text);
+        snprintf(context->fix, sizeof context->fix, "rename that");
+    } else {
+        snprintf(context->problem, sizeof context->problem, "`%s` isn't in scope here", text);
+        snprintf(context->fix, sizeof context->fix, "import `%s`", text);
+    }
+    *fix = context->fix;
+    return context->problem;
+}
+
 LYRA_NOINLINE static Value *walk_match(GC *gc, Closure *closure, Scan *scope, Value *form, Value *args) {
+    bool has_constructor = false;
     Rebuild rb = rebuild_start(form);
     size_t roots = gc_root_depth(gc);
     rebuild_root(gc, &rb);
     rebuild_set(gc, &rb, args, walk(gc, closure, scope, list_head(args)));
     for (Value *c = list_tail(args); c->type == TYPE_CONS && !is_nil(c); c = list_tail(c)) {
-        rebuild_set(gc, &rb, c, walk_clause(gc, closure, scope, list_head(c)));
+        rebuild_set(gc, &rb, c, walk_clause(gc, closure, scope, list_head(c), &has_constructor));
+    }
+    form = rebuild_done(&rb);
+    GC_ROOT(gc, form);
+    if (has_constructor) {
+        NameContext context = {closure, scope, "", ""};
+        check_match_covers(gc, list_tail(list_tail(form)), &constructor_name_problem, &context);
     }
     gc_root_restore(gc, roots);
-    return rebuild_done(&rb);
+    return form;
 }
 
 LYRA_NOINLINE static Value *walk_dict(GC *gc, Closure *closure, Scan *scope, Value *form, Value *args) {
@@ -884,6 +1011,8 @@ static Value *walk_special_form(GC *gc, Closure *closure, Scan *scope, Callable 
             return args != NULL ? walk_from(gc, closure, scope, form, args) : form;
         case SYNTAX_DEFINE_MACRO:
             panic_define_macro_not_top_level(form);
+        case SYNTAX_TYPE:
+            panic_type_not_top_level(form);
         case SYNTAX_INERT:
             // `(doc name)` or `(doc 'name)` uses the name; `export` doesn't
             if (args != NULL && special->data.as_intrinsic == &intrinsic_doc) {
@@ -918,7 +1047,7 @@ LYRA_NOINLINE static HeadKind expand_head(GC *gc, Closure *closure, Scan *scope,
         if ((*form)->pos != 0) srcpos_current = srcpos_of(*form);
         Value *head = list_head(*form);
         if (head->type != TYPE_SYMBOL) {
-            // Any other head is "not callable" when it runs
+            // Any other head is an error when it runs (a call expects a function)
             if (head->type == TYPE_CONS) kind = HEAD_EXPRESSION;
             break;
         }
@@ -1064,6 +1193,8 @@ static Value *run_forms(GC *gc, Closure *closure, Value *forms, bool tail, bool 
                 resolved = with_item(gc, resolved, cell, expand_top_level(gc, closure, list_head(cell), &depth));
             }
             result = eval_definition(gc, closure, resolved, kind, top_level);
+        } else if (kind == FORM_TYPE) {
+            result = perform_type(gc, closure, resolved);  // only at a top level: the expander has checked
         } else if (kind == FORM_BEGIN) {
             // A top-level `begin` is split: each form is expanded and run
             // before the next is expanded (#167, Q1)

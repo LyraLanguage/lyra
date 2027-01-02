@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "types/value.h"
+#include "panic/diagnostic.h"
 
 // Token types
 typedef enum TokenType {
@@ -39,8 +40,8 @@ typedef struct {
 // right line in multi-form input. The lexer's state is the same struct.
 //
 // Every value read is stamped with its line and column (types/srcpos.h,
-// #66), in the source named by `source_id` (0, unnamed, unless the caller
-// sets it with srcpos_source_id). `positions` false reads without positions
+// #66), in the source named by `source_id` (0, a string, unless the caller
+// sets it with srcpos_add_source or srcpos_source_id). `positions` false reads without positions
 // (the prelude does, so errors in its code are reported at the user's call).
 typedef struct ParseSource {
     const char *input;
@@ -48,13 +49,13 @@ typedef struct ParseSource {
     size_t pos;
     size_t line;
     size_t column;
+    size_t first_line;   // the number of the line `input` starts with (1, but see cli/main.c)
     uint16_t source_id;  // GCObject.source for every value read
     bool positions;      // stamp positions (true after parse_source_init)
     // Set by a parse_next that returns PARSE_TOO_DEEP (else 0): how many
-    // nested forms were open, and the line of the one that hit the stack
-    // limit. See parse_text_too_deep.
+    // nested forms were open. See parse_text_too_deep.
     size_t too_deep_depth;
-    size_t too_deep_line;
+    Diagnostic *diagnostic;  // parse_next's
 } ParseSource;
 typedef ParseSource Lexer;
 
@@ -84,7 +85,7 @@ typedef enum ParseStatus {
 
 // After parse_next returned PARSE_TOO_DEEP: true if `src`'s text is nested
 // at least PARSE_TEXT_TOO_DEEP_DEPTH deep (a verdict on the text: report the
-// file and the depth), false if the stack was probably nearly used up before
+// diagnostic), false if the stack was probably nearly used up before
 // the parse began (the stack-overflow panic).
 static inline bool parse_text_too_deep(const ParseSource *src) {
     return src->too_deep_depth >= PARSE_TEXT_TOO_DEEP_DEPTH;
@@ -97,18 +98,33 @@ void parse_source_init(ParseSource *src, const char *data, size_t length);
 // Parse the next form from `src` and advance past it. *status (may be NULL)
 // tells end of input apart from a parse error; both return NULL. A caller
 // that passes NULL must know the text is well formed and the stack deep
-// enough, since a NULL form then can't be told from end of input. With
-// quiet=true the error message isn't printed to stderr. Never panics; tokens
-// are freed on every path. After PARSE_ERROR the position is unspecified.
-Value *parse_next(GC *gc, ParseSource *src, ParseStatus *status, bool quiet);
+// enough, since a NULL form then can't be told from end of input. After any
+// other failure, `diagnostic` says what is wrong and where (it is
+// left alone on success); pass NULL to skip working that out. Never prints and
+// never panics; tokens are freed on every path. After PARSE_ERROR the position
+// is unspecified.
+Value *parse_next(GC *gc, ParseSource *src, ParseStatus *status, Diagnostic *diagnostic);
 
 // The first form of `length` bytes at `data` (NULL at end of input or on a
-// parse error, with the error printed to stderr).
+// parse error).
 Value *parse_bytes(GC *gc, const char *data, size_t length);
 
 // parse_bytes over a C string, for NUL-free text such as C literals (the
 // prelude, tests): strlen gives the length.
 Value *parse(GC *gc, const char *input);
+
+// Where a form ends: `end_line`/`end_column` is just past it, and
+// `first_line_size` is how many bytes of it are on the line it starts on,
+// without a comment after them.
+typedef struct FormSpan {
+    size_t end_line, end_column;
+    size_t first_line_size;
+} FormSpan;
+
+// Find the end of the form that starts at byte `start` of `text`, which is at
+// `line`/`column`. false if no complete form starts there. For the underline of
+// a panic, so it neither allocates nor recurses.
+bool reader_form_span(const char *text, size_t length, size_t start, size_t line, size_t column, FormSpan *span);
 
 // How many '(' are still open after the first `length` bytes at `data`, by a
 // plain token scan (comments and strings respected; stops quietly at a lexer

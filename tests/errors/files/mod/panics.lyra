@@ -1,0 +1,3 @@
+(export area)
+(fn area (w h)
+  (* w h))

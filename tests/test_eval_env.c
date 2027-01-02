@@ -371,8 +371,8 @@ START_TEST(test_eval_string_renamed)
     Interp in; interp_init(&in);
     ASSERT_PANICS(&in, "eval-string", "undefined variable: `eval-string`");
     ASSERT_TRUE(&in, "(= (%eval-string \"(+ 1 2) (* 2 3)\") 6)");
-    ASSERT_PANICS(&in, "(eval-string \"1\")", "undefined variable used as function/macro: `eval-string`");
-    ASSERT_PANICS(&in, "(%eval-string 1)", "%eval-string expects a string argument, but got 1");
+    ASSERT_PANICS(&in, "(eval-string \"1\")", "undefined variable: `eval-string`");
+    ASSERT_PANICS(&in, "(%eval-string 1)", "%eval-string expects a string, but got 1");
     // Inside a context it evaluates in the context, like any other code there
     run(&in, "(define e (%make-eval-env))");
     run(&in, "(%eval '(%eval-string \"(define from-string 1)\") e)");

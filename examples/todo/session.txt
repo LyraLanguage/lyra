@@ -1,0 +1,18 @@
+$ lyra todo.lyra list
+nothing to do
+$ lyra todo.lyra add "Buy milk"
+added: Buy milk
+$ lyra todo.lyra add "Learn Lyra"
+added: Learn Lyra
+$ lyra todo.lyra add "Water the \"plants\""
+added: Water the "plants"
+$ lyra todo.lyra done 2
+well done!
+$ lyra todo.lyra done 7
+there is no task 7
+$ lyra todo.lyra list
+1. [ ] Buy milk
+2. [x] Learn Lyra
+3. [ ] Water the "plants"
+$ lyra todo.lyra
+usage: lyra todo.lyra add TEXT | done NUMBER | list

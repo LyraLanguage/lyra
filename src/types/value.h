@@ -13,6 +13,8 @@ typedef struct Variable Variable;
 typedef struct Derived Derived;
 typedef struct Callable Callable;
 typedef struct ChampNode ChampNode;
+typedef struct Record Record;
+typedef struct Variant Variant;
 
 
 typedef enum ValueType {
@@ -27,14 +29,16 @@ typedef enum ValueType {
     TYPE_DICT,  // persistent hash map (types/champ.h)
     TYPE_SET,   // persistent hash set (types/champ.h)
     TYPE_VARIADIC_MARKER,  // Internal marker for variadic parameters (*name)
-    TYPE_EVAL_ENV  // opaque evaluation context for %eval (intrinsics_eval.c)
+    TYPE_EVAL_ENV,  // opaque evaluation context for %eval (intrinsics_eval.c)
+    TYPE_RECORD     // a value of a type the program defined with `type` (types/record.h)
 } ValueType;
 
 typedef enum CallableType{
     INTRINSIC_FUNCTION,
     INTRINSIC_MACRO,
     DERIVED_FUNCTION,
-    DERIVED_MACRO
+    DERIVED_MACRO,
+    CONSTRUCTOR  // a function: makes a value of a user-defined type (types/record.h)
 } CallableType;
 
 // Object types for GC (so we know how to trace and free them properly)
@@ -46,6 +50,9 @@ typedef enum GCObjectType {
     GC_VARIABLE,
     GC_UTSTRING,
     GC_CHAMP_NODE,  // a dict/set trie node (types/champ.h)
+    GC_RECORD,      // a TYPE_RECORD Value and its Record (types/record.h)
+    GC_RECORD_TYPE,
+    GC_VARIANT,
     GC_FREE         // not an object: a free cell
 } GCObjectType;
 
@@ -199,14 +206,17 @@ struct Callable {
     /// default)"), as a TYPE_STRING; NULL if unknown. A derived callable's parameter
     /// list is rendered from `data.as_derived.params` instead.
     Value *signature;
-    /// @brief Macros only: the name `define-macro` (or the prelude) first
-    /// bound it to, for messages such as the panic when a macro is applied at
-    /// run time; NULL for functions. A symbol key (symbol.h), so
+    /// @brief The name in the `define` or `define-macro` that made it (or, for
+    /// a macro, the prelude's), for messages such as the panic for a wrong
+    /// number of arguments; NULL for a function made by any other expression,
+    /// even if it is bound to a name later, and for intrinsic functions, which
+    /// know theirs. A symbol key (symbol.h), so
     /// utstring_body gives the print name.
     UT_string *name;
     union {
         Intrinsic as_intrinsic;
         Derived as_derived;
+        Variant *as_constructor;  // whose values it makes
     } data;
 };
 
@@ -222,6 +232,7 @@ typedef union ValueData {
     Callable *as_macro;
     ChampNode *as_champ;  // TYPE_DICT and TYPE_SET: the trie's root node
     Closure *as_eval_env;  // TYPE_EVAL_ENV: the context's own frame, under the prelude's root
+    Record *as_record;  // TYPE_RECORD: in the same GC object as the Value, like a cell's Cons
 } ValueData;
 
 /// @brief A Lyra value: a type tag and its data.
@@ -238,7 +249,8 @@ struct Value {
 };
 
 /// @brief The one equality, shared by `=` and `match` (defined in value.c).
-/// Different types are never equal; see types/README.md.
+/// Different types are never equal; see types/README.md. Panics on two values of a
+/// user-defined type that doesn't derive Eq.
 bool values_equal(Value *a, Value *b);
 
 /// @brief How `v` is written if it is one of the reader's named literals

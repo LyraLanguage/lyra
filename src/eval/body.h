@@ -16,7 +16,7 @@
 // without macro calls, and never writes into the code it is given, which may
 // be data or be shared with code in another scope (#355). A top-level `begin` is split: each of its forms is expanded and run
 // before the next is expanded. A `define-macro` anywhere but a top level is
-// an error at expansion time.
+// an error at expansion time, and so is a `type` (#409).
 //
 // A body's definitions are found when it is expanded, with its body-level
 // macro calls expanded first, and again (in the expanded code) when its
@@ -40,6 +40,7 @@ typedef enum FormKind {
     FORM_EXPRESSION,    // anything else: evaluate it
     FORM_DEFINE,        // (define name value)
     FORM_DEFINE_MACRO,  // (define-macro name transformer)
+    FORM_TYPE,          // (type name constructor ...)
     FORM_BEGIN          // (begin form ...): its forms are at the same level
 } FormKind;
 

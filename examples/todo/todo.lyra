@@ -1,0 +1,58 @@
+# A to-do list, kept in the file todo.data between runs:
+#
+#   lyra todo.lyra add "Buy milk"
+#   lyra todo.lyra done 1
+#   lyra todo.lyra list
+#
+# The list is a Lyra list of tasks, each (status text), such as
+# (open "Buy milk"). `repr` turns it into text to save, and `read` turns the
+# text back into the same list, so the program needs no file format of its own.
+
+(define data-file "todo.data")
+
+## The saved tasks. Before the first save there is no file, and no tasks.
+(fn load-tasks ()
+  (let ((text (read-file data-file)))
+    (if (is-nil text) nil (read text))))
+
+(fn save-tasks (tasks)
+  (if (not (write-file data-file (repr tasks)))
+      (panic "can't write " data-file)))
+
+## A copy of `tasks` with task `number` marked as done, counting from 1.
+(fn mark-done (tasks number)
+  (match tasks
+    (() nil)
+    (((status text) *rest)
+     (if (= number 1)
+         (cons (list 'done text) rest)
+         (cons (list status text) (mark-done rest (- number 1)))))))
+
+(fn show-tasks (tasks number)
+  (match tasks
+    (() nil)
+    (((status text) *rest)
+     (print number ". " (if (= status 'done) "[x] " "[ ] ") text)
+     (show-tasks rest (+ number 1)))))
+
+(define tasks (load-tasks))
+
+(match (cdr (command-line-args))
+  (("add" text)
+   (save-tasks (list *tasks (list 'open text)))
+   (print "added: " text))
+
+  (("done" word)
+   (let ((number (parse-int word)))
+     (if (or (= number missing) (< number 1) (> number (count tasks)))
+         (print "there is no task " word)
+         (begin
+           (save-tasks (mark-done tasks number))
+           (print "well done!")))))
+
+  (("list")
+   (if (is-nil tasks)
+       (print "nothing to do")
+       (show-tasks tasks 1)))
+
+  (_ (print "usage: lyra todo.lyra add TEXT | done NUMBER | list")))

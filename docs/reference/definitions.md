@@ -82,6 +82,40 @@ A macro's expansion may call macros, itself included, but only 1024 levels deep:
 
 Macros are compile-time only. Each top-level form is expanded completely before it runs, then the next form is expanded: every macro call in it, including ones in function bodies and in branches that never run, is replaced by its expansion, once, however often the code runs. (A call in an argument that a macro uses twice is expanded in each place.) A top-level [`begin`](#begin) is taken apart first, so each of its forms is expanded and run before the next is expanded, and a macro it defines can be used by the forms after it. So define a macro before the code that uses it: a call expanded before its macro was defined is a function call, and panics when it runs, as does a function that uses a macro defined later in its file. Redefining a macro, at the REPL, affects only code expanded afterwards: an existing function keeps the old expansion. Code a macro will never reach is not expanded: quoted data, a [`quasiquote`](quoting.md#quasiquote) template except its holes, and calls whose head is a local name (a parameter, a [`let`](#let) or [`match`](#match) variable, or a name defined in the body), which are calls of that local. A macro can't be applied at run time: call it by its own name. [`apply`](functions.md#apply) on a macro panics, and so does calling one through a function parameter, a [`let`](#let) binding or a [`match`](#match) variable, whatever its name (`(map twice xs)` panics), or through a [`define`](#define) under another name (an alias). An imported macro is called by its own name and works like any other.
 
+<a id="type"></a>
+
+## `type`
+
+*special form*
+
+```lisp
+(type name *constructors)
+(type name *constructors (deriving *names))
+```
+
+Define a type: its constructors, the fields each holds, and what the type can do.
+
+`(type Point (Point x y))` defines the type `Point` with one constructor, also called `Point`, and `(type Shape (Circle radius) (Rect width height))` a type with two. A constructor is a function that takes a value for each field, in order: `(Point 1 2)`, `(map Circle '(1 2))`. One with no fields is called with no arguments: after `(type Light (Red) (Green))`, `(Red)` is a value and `Red` is the function.
+
+A field is a name or a pair `(name Type)`, and the two can be mixed: `(Circle (radius Float))`. The type can be any form. It is kept as written, and nothing checks it yet.
+
+[`match`](#match) takes values apart, with patterns that look like the calls: `(match s ((Circle r) r) ((Rect w h) w))`.
+
+Values can't be changed, and have only the fields declared. `(get p 'x)` reads a field and `(assoc p 'x 10)` gives a copy with another value in it; both panic if the value's constructor has no such field. A type with one field is still a type of its own: a `(Money 3)` is never equal to `3`, and never prints as `3`.
+
+The last clause may be `(deriving ...)`, which asks for any of these:
+
+- `Eq`: [`=`](comparison.md#eq) compares two values by constructor and fields. Without it, [`=`](comparison.md#eq) on two values of the type panics.
+- `Hash`: the values can be dict keys and set members, which panic without it. Needs `Eq`.
+- `Repr`: a value prints as the call that makes it, `(Point 1 2)`. Without it, one prints as `<Point>`, the type's name.
+- `Order`: [`<`](comparison.md#lt), [`<=`](comparison.md#lt-eq), [`>`](comparison.md#gt) and [`>=`](comparison.md#gt-eq) compare two values, first by constructor, in the order the type lists them, then by the fields from first to last. Without it, they panic. Needs `Eq`.
+
+Each applies to the fields too: [`=`](comparison.md#eq) on a type that derives `Eq` panics when it gets to a field whose type doesn't.
+
+A `type` form must stand at the top level of a file, the REPL or `-c` code, or in a [`begin`](#begin) there; anywhere else it is an error when that code is expanded. It is a definition, so a module may contain it, and its constructors are names like any other: a file defines each once, can use it in a function above the `type` form, and exports it to be imported. A module that doesn't export a constructor keeps to itself how its values are made. The type's own name is not a variable, so it isn't exported and may be the same as a constructor's or a function's, but a file can't define two types of one name. A malformed `type` form stops the file before any of it runs.
+
+A type is identified by its file and its name. Defining a type again at the REPL makes a new type: values of the old one are not equal to its values, and a [`match`](#match) in a function defined before still means the old one. Returns [`nil`](lists.md#nil).
+
 <a id="let"></a>
 
 ## `let`
@@ -147,6 +181,9 @@ Each clause is `(pattern body...)`. The matching clause's pattern variables are 
 - a symbol matches anything and binds it; `_` matches anything and binds nothing
 - a list of patterns matches a list of the same length, element by element; a final `*rest` collects the remaining elements, and `*rest` alone matches any list
 - `,expr` evaluates `expr` in the surrounding scope and matches a value [`=`](comparison.md#eq) to it, without binding (use this for uninterned symbols from [`unique`](meta.md#unique)); `,@` panics
+- `(Circle r)`, a list headed by the name of a constructor (see [`type`](#type)), matches a value that constructor made, with a pattern for each field, in order; `(None)` matches one with no fields
+
+A `match` with a constructor in some pattern must cover every case, or it is an error when the code is expanded, with a case it can miss: every constructor of the type, and for each field, every value it could hold, so `(Circle 0)` alone leaves out the other circles. A clause for `_` covers the rest. Around constructor patterns, a list is taken as a tuple: `(((Some a) (Some b)) ...)` must cover the other options, but not a list of a length that no clause accepts. A name counts as a constructor if it is one in the scope of the `match`, also when its [`type`](#type) stands further down the file, but not if a local variable hides it. A pattern can't use one as a variable: a bare `None` is an error.
 
 A pattern may not bind a name twice. Example: `(match '(add 1 2) (('add a b) (+ a b)) (_ 0))` is `3`.
 

@@ -13,7 +13,7 @@ Value *call(GC *gc, Closure *closure, Callable *callable, Value *arguments);
 
 // Bind a derived callable's processed parameter list to `args` in `closure`
 // (destructuring, variadics). Panics on an arity or destructuring mismatch.
-void assign_args(GC *gc, Closure *closure, Value *params, Value *args);
+void assign_args(GC *gc, Closure *closure, Value *params, Value *args, const char *callee);
 
 // The operand `x` of the spread form `(%spread x)` (reader_is_spread in
 // reader/parser.h), panicking if the form doesn't have exactly one: only a
@@ -28,10 +28,14 @@ bool is_throwaway_param(Value *param);
 // patterns counted by their leaves): the inline slots its call frame needs.
 size_t count_param_slots(Value *params);
 
+// How many values `params`, a processed parameter list or pattern, takes;
+// `*at_least` if a rest parameter takes any more.
+int count_params(Value *params, bool *at_least);
+
 // A new frame under `parent`, sized for `params` plus `extra_slots` (the
 // body's definitions, Derived.local_count), with `args` bound to them
 // (assign_args).
-Closure *bind_args(GC *gc, Closure *parent, Value *params, Value *args, size_t extra_slots);
+Closure *bind_args(GC *gc, Closure *parent, Value *params, Value *args, size_t extra_slots, const char *callee);
 
 // Run derived macro `macro`'s body against the (unevaluated) arguments of
 // the call `form` in a child of its definition closure and return the

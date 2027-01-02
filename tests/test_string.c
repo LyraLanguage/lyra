@@ -310,8 +310,8 @@ END_TEST
 START_TEST(test_from_bytes_values_not_truncated)
 {
     Interp in; interp_init(&in);
-    ck_assert_panics(&in, "(from-bytes '(4294967361))", "from-bytes expects bytes in 0-255, but got 4294967361");
-    ck_assert_panics(&in, "(from-bytes '(-4294967231))", "from-bytes expects bytes in 0-255, but got -4294967231");
+    ck_assert_panics(&in, "(from-bytes '(4294967361))", "from-bytes expects ints from 0 to 255, but got 4294967361");
+    ck_assert_panics(&in, "(from-bytes '(-4294967231))", "from-bytes expects ints from 0 to 255, but got -4294967231");
     interp_free(&in);
 }
 END_TEST
@@ -379,10 +379,10 @@ END_TEST
 START_TEST(test_from_bytes_errors)
 {
     Interp in; interp_init(&in);
-    ck_assert_panics(&in, "(from-bytes '(256))", "from-bytes expects bytes in 0-255, but got 256");
-    ck_assert_panics(&in, "(from-bytes '(97 -1))", "from-bytes expects bytes in 0-255, but got -1");
-    ck_assert_panics(&in, "(from-bytes '(\"a\"))", "from-bytes expects a list of ints, but got element \"a\"");
-    ck_assert_panics(&in, "(from-bytes '(1.5))", "from-bytes expects a list of ints, but got element 1.5");
+    ck_assert_panics(&in, "(from-bytes '(256))", "from-bytes expects ints from 0 to 255, but got 256");
+    ck_assert_panics(&in, "(from-bytes '(97 -1))", "from-bytes expects ints from 0 to 255, but got -1");
+    ck_assert_panics(&in, "(from-bytes '(\"a\"))", "from-bytes expects a list of ints, but it contains \"a\"");
+    ck_assert_panics(&in, "(from-bytes '(1.5))", "from-bytes expects a list of ints, but it contains 1.5");
     ck_assert_panics(&in, "(from-bytes 5)", "from-bytes expects a list, but got 5");
     ck_assert_panics(&in, "(bytes 5)", "bytes expects a string, but got 5");
     interp_free(&in);
@@ -923,7 +923,7 @@ END_TEST
 START_TEST(test_symbol_rejects_nul)
 {
     Interp in; interp_init(&in);
-    ck_assert_panics(&in, "(symbol (from-bytes '(97 0 98)))", "symbol: a symbol name cannot contain a NUL byte");
+    ck_assert_panics(&in, "(symbol (from-bytes '(97 0 98)))", "symbol: a symbol name can't contain a NUL byte");
     ck_assert(run_true(&in, "(= (symbol \"ab\") 'ab)"));
     interp_free(&in);
 }
@@ -934,7 +934,7 @@ END_TEST
 START_TEST(test_unique_rejects_nul)
 {
     Interp in; interp_init(&in);
-    ck_assert_panics(&in, "(unique \"a\\0b\")", "unique: a symbol name cannot contain a NUL byte");
+    ck_assert_panics(&in, "(unique \"a\\0b\")", "unique: a symbol name can't contain a NUL byte");
     ck_assert(run_true(&in, "(= (string (unique \"ab\")) \"ab\")"));
     // A symbol name is fine, uninterned included (its print name is used)
     ck_assert(run_true(&in, "(= (string (unique (unique 'x))) \"x\")"));
@@ -947,11 +947,11 @@ END_TEST
 START_TEST(test_paths_reject_nul)
 {
     Interp in; interp_init(&in);
-    ck_assert_panics(&in, "(read-file \"a\\0b\")", "read-file: a path cannot contain a NUL byte");
-    ck_assert_panics(&in, "(write-file \"a\\0b\" \"x\")", "write-file: a path cannot contain a NUL byte");
-    ck_assert_panics(&in, "(load-file \"a\\0b\")", "load-file: a path cannot contain a NUL byte");
-    ck_assert_panics(&in, "(list-directory \".\\0\")", "list-directory: a path cannot contain a NUL byte");
-    ck_assert_panics(&in, "(import \"no\\0such\" (x))", "import: a path cannot contain a NUL byte");
+    ck_assert_panics(&in, "(read-file \"a\\0b\")", "read-file: a path can't contain a NUL byte");
+    ck_assert_panics(&in, "(write-file \"a\\0b\" \"x\")", "write-file: a path can't contain a NUL byte");
+    ck_assert_panics(&in, "(load-file \"a\\0b\")", "load-file: a path can't contain a NUL byte");
+    ck_assert_panics(&in, "(list-directory \".\\0\")", "list-directory: a path can't contain a NUL byte");
+    ck_assert_panics(&in, "(import \"no\\0such\" (x))", "import: a path can't contain a NUL byte");
     // A missing file without a NUL still fails the ordinary way
     ck_assert(run(&in, "(read-file \"no-such-file.tmp\")") == NIL);
     interp_free(&in);

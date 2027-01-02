@@ -428,10 +428,16 @@ END_TEST
 // arrays and measured with sizeof, never strlen.
 #define BYTES(lit) (lit), (sizeof(lit) - 1)
 
-// The status of parsing the next form, checking nothing else.
+static Diagnostic diag;  // what next_status last failed with
+
+// The status of parsing the next form. A failure must come with a diagnostic.
 static ParseStatus next_status(GC *gc, ParseSource *src) {
     ParseStatus status;
-    parse_next(gc, src, &status, true);
+    parse_next(gc, src, &status, &diag);
+    if (status != PARSE_OK && status != PARSE_EOF) {
+        ck_assert_msg(diag.kind != NULL && diag.message_length > 0 && diag.line >= 1 && diag.column >= 1,
+                      "status %d without a diagnostic", (int)status);
+    }
     return status;
 }
 
@@ -442,7 +448,7 @@ static void check_hash_form(const char *src_text, ValueType type, const char *sy
     ParseSource src;
     parse_source_init(&src, src_text, strlen(src_text));
     ParseStatus st;
-    Value *v = parse_next(&gc, &src, &st, true);
+    Value *v = parse_next(&gc, &src, &st, NULL);
     ck_assert_msg(v != NULL && st == PARSE_OK, "%s", src_text);
     ck_assert_msg(v->type == type, "%s", src_text);
     if (type == TYPE_SYMBOL) ck_assert_str_eq(utstring_body(v->data.as_symbol), sym);
@@ -468,10 +474,10 @@ START_TEST(test_parse_hash_ends_token)
     ParseSource src;
     parse_source_init(&src, BYTES("1#c\n2"));
     // Read each form before parsing the next: nothing roots it (GC stress)
-    Value *a = parse_next(&gc, &src, NULL, true);
+    Value *a = parse_next(&gc, &src, NULL, NULL);
     ck_assert_ptr_nonnull(a);
     ck_assert_int_eq(a->data.as_int, 1);
-    Value *b = parse_next(&gc, &src, NULL, true);
+    Value *b = parse_next(&gc, &src, NULL, NULL);
     ck_assert_ptr_nonnull(b);
     ck_assert_int_eq(b->data.as_int, 2);
     ck_assert_ptr_nonnull(parse(&gc, "(+ 1#one\n 2)"));
@@ -496,7 +502,7 @@ static const char *forms_text(GC *gc, const char *text, char *out, size_t cap) {
     size_t n = 0;
     for (;;) {
         ParseStatus st;
-        Value *v = parse_next(gc, &src, &st, true);
+        Value *v = parse_next(gc, &src, &st, NULL);
         if (!v) {
             if (st != PARSE_EOF) snprintf(out, cap, "ERROR");
             return out;
@@ -556,7 +562,7 @@ START_TEST(test_semicolon_is_an_error)
         ParseSource src;
         parse_source_init(&src, errors[i], strlen(errors[i]));
         ParseStatus st = PARSE_OK;
-        while (parse_next(&gc, &src, &st, true) != NULL) {}
+        while (parse_next(&gc, &src, &st, NULL) != NULL) {}
         ck_assert_msg(st == PARSE_ERROR, "%s: an error, not incomplete", errors[i]);
     }
     ck_assert_str_eq(forms_text(&gc, "\"a;b\"", out, sizeof out), "\"a;b\"");  // fine in a string
@@ -579,7 +585,7 @@ START_TEST(test_angle_letter_is_an_error)
         ParseSource src;
         parse_source_init(&src, errors[i], strlen(errors[i]));
         ParseStatus st = PARSE_OK;
-        while (parse_next(&gc, &src, &st, true) != NULL) {}
+        while (parse_next(&gc, &src, &st, NULL) != NULL) {}
         ck_assert_msg(st == PARSE_ERROR, "%s: an error, not incomplete", errors[i]);
     }
     ck_assert_str_eq(forms_text(&gc, "(< <= << <- <<= <1 <_ <>)", out, sizeof out), "(< <= << <- <<= <1 <_ <>)");
@@ -620,7 +626,7 @@ START_TEST(test_parse_nesting_too_deep_is_error)
     parse_source_init(&src, parens, strlen(parens));
     ck_assert_int_eq(next_status(&gc, &src), PARSE_TOO_DEEP);
     ck_assert(parse_text_too_deep(&src));
-    ck_assert_int_eq((int)src.too_deep_line, 1);
+    ck_assert_int_eq((int)diag.line, 1);
 
     // The line reported is the one the parser was on, not always the first
     char *below = malloc(strlen(parens) + 4);
@@ -629,7 +635,7 @@ START_TEST(test_parse_nesting_too_deep_is_error)
     strcpy(below + 3, parens);
     parse_source_init(&src, below, strlen(below));
     ck_assert_int_eq(next_status(&gc, &src), PARSE_TOO_DEEP);
-    ck_assert_int_eq((int)src.too_deep_line, 4);
+    ck_assert_int_eq((int)diag.line, 4);
     free(below);
     free(parens);
 
@@ -713,7 +719,7 @@ START_TEST(test_parse_nul_outside_string_is_error)
     parse_source_init(&src, BYTES("(ab\0cd)"));
     ck_assert_int_eq(next_status(&gc, &src), PARSE_ERROR);
     parse_source_init(&src, BYTES("ab\0"));
-    Value *sym = parse_next(&gc, &src, NULL, true);
+    Value *sym = parse_next(&gc, &src, NULL, NULL);
     ck_assert_ptr_nonnull(sym);
     ck_assert_int_eq(sym->type, TYPE_SYMBOL);
     ck_assert_uint_eq(utstring_len(sym->data.as_symbol), 2);
@@ -810,7 +816,7 @@ static void forms_of(GC *gc, const char *text, size_t len, char *out, size_t cap
     out[0] = '\0';
     for (;;) {
         ParseStatus st;
-        Value *v = parse_next(gc, src, &st, true);
+        Value *v = parse_next(gc, src, &st, NULL);
         size_t n = strlen(out);
         if (st != PARSE_OK) {
             snprintf(out + n, cap - n, "[%d]", (int)st);
@@ -887,18 +893,19 @@ START_TEST(test_line_endings_positions)
     parse_source_init(&src, BYTES("(a # c\rb\r\nc)"));
     ck_assert_int_eq(next_status(&gc, &src), PARSE_OK);
     ck_assert_uint_eq(src.line, 3);
-    // The unclosed-paren rescan on CR-only input, with diagnostics on
+    // The unclosed-paren rescan on CR-only input
     ParseStatus st;
     parse_source_init(&src, BYTES("(fn f\r(x\r"));
-    parse_next(&gc, &src, &st, false);
+    parse_next(&gc, &src, &st, &diag);
     ck_assert_int_eq(st, PARSE_INCOMPLETE);
+    ck_assert_uint_eq(diag.line, 1);
+    ck_assert_uint_eq(diag.column, 1);
     gc_free_all(&gc);
 }
 END_TEST
 
 // ---- Unbalanced parens (#101) ----
-// The message texts are checked in cli_process_test.cmake; these check the
-// statuses, and run the diagnostic paths (quiet=false) for memory errors.
+// The message texts are checked by tests/errors; these check the statuses.
 
 // PARSE_INCOMPLETE is "more text could finish this"; the REPL waits on it
 // and reports every PARSE_ERROR at once (#105).
@@ -1019,7 +1026,7 @@ START_TEST(test_parse_reserved_literals)
     // The float is positioned like a number
     ParseSource src;
     parse_source_init(&src, BYTES("\n  inf"));
-    v = parse_next(&gc, &src, NULL, true);
+    v = parse_next(&gc, &src, NULL, NULL);
     ck_assert_ptr_nonnull(v);
     ck_assert_uint_eq(srcpos_line(srcpos_of(v).pos), 2);
     ck_assert_uint_eq(srcpos_column(srcpos_of(v).pos), 3);
@@ -1049,7 +1056,7 @@ START_TEST(test_parse_nan_is_an_error)
         ParseSource src;
         parse_source_init(&src, errors[i], strlen(errors[i]));
         ParseStatus st = PARSE_OK;
-        while (parse_next(&gc, &src, &st, true) != NULL) {}
+        while (parse_next(&gc, &src, &st, NULL) != NULL) {}
         ck_assert_msg(st == PARSE_ERROR, "%s: an error, not incomplete", errors[i]);
     }
     // Inside an unclosed list it is still the error, not "incomplete"
@@ -1099,13 +1106,13 @@ START_TEST(test_parse_escaped_symbol)
         ParseSource src;
         parse_source_init(&src, errors[i], strlen(errors[i]));
         ParseStatus st = PARSE_OK;
-        while (parse_next(&gc, &src, &st, true) != NULL) {}
+        while (parse_next(&gc, &src, &st, NULL) != NULL) {}
         ck_assert_msg(st == PARSE_ERROR, "%s: an error", errors[i]);
     }
     // Positioned at the `@`
     ParseSource src;
     parse_source_init(&src, BYTES("(a\n  @\"b c\")"));
-    v = parse_next(&gc, &src, NULL, true);
+    v = parse_next(&gc, &src, NULL, NULL);
     ck_assert_ptr_nonnull(v);
     Value *cell = list_tail(v);
     ck_assert_uint_eq(srcpos_line(srcpos_of(list_head(cell)).pos), 2);
@@ -1152,7 +1159,7 @@ START_TEST(test_parse_spread)
         ParseSource src;
         parse_source_init(&src, errors[i], strlen(errors[i]));
         ParseStatus st = PARSE_OK;
-        while (parse_next(&gc, &src, &st, true) != NULL) {}
+        while (parse_next(&gc, &src, &st, NULL) != NULL) {}
         ck_assert_msg(st == PARSE_ERROR, "%s: an error, not incomplete", errors[i]);
     }
     // `*(` is reserved (Q6 (c)), but `*` alone, `*` before a space or `)`, and a
@@ -1171,7 +1178,7 @@ START_TEST(test_parse_spread)
 
     // Positions: the form and its head at the star, the operand at itself
     parse_source_init(&src, BYTES("(f\n  *xs)"));
-    Value *v = parse_next(&gc, &src, NULL, true);
+    Value *v = parse_next(&gc, &src, NULL, NULL);
     ck_assert_ptr_nonnull(v);
     Value *spread = list_index(v, 1);
     ck_assert(reader_is_spread(spread));

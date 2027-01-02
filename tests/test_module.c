@@ -63,7 +63,7 @@ static Value *run(Interp *in, const char *src) {
     Value *result = NIL;
     for (;;) {
         ParseStatus status;
-        Value *form = parse_next(&in->gc, &ps, &status, false);
+        Value *form = parse_next(&in->gc, &ps, &status, NULL);
         if (status == PARSE_EOF) break;
         ck_assert_msg(status == PARSE_OK, "parse failed: %s", src);
         result = eval_top_level(&in->gc, in->global, form);
@@ -207,7 +207,7 @@ START_TEST(test_macro_expansion_private_names_known_gap)
     Interp in; interp_init(&in);
     run(&in, "(import \"modt_q9/check.lyra\" (my-assert))");
     ASSERT_REPR(&in, "(my-assert (= 1 1))", "true");
-    ASSERT_PANICS(&in, "(my-assert (= 1 2))", "undefined variable used as function/macro: `%fail`");
+    ASSERT_PANICS(&in, "(my-assert (= 1 2))", "undefined variable: `%fail`");
     run(&in, "(define %fail (lambda (msg) (string \"importer's \" msg)))");
     ASSERT_REPR(&in, "(my-assert (= 1 3))", "\"importer's (= 1 3)\"");
     interp_free(&in);
@@ -315,7 +315,7 @@ START_TEST(test_module_top_level_only_definitions)
     Interp in; interp_init(&in);
     run(&in, "(import \"modt_top/ok.lyra\" (a b c d m))");
     ASSERT_REPR(&in, "(list a b c (d) m)", "(1 2 3 4 5)");
-    const char *msg = "a module may contain only definitions (define, define-macro, fn, export, import) at its "
+    const char *msg = "a module may contain only definitions (`define`, `define-macro`, `fn`, `type`, `export`, `import`) at its "
                       "top level, but got ";
     char expected[256];
     snprintf(expected, sizeof expected, "%s(print \"hi\")", msg);
@@ -347,7 +347,7 @@ START_TEST(test_import_export_only_at_top_level)
     // In a module, a function body's export is caught as a non-definition
     // first; an export nested in a definition's value runs at the top level.
     ASSERT_PANICS(&in, "(import \"modt_scope/m.lyra\" (x))",
-                  "a module may contain only definitions (define, define-macro, fn, export, import) at its "
+                  "a module may contain only definitions (`define`, `define-macro`, `fn`, `type`, `export`, `import`) at its "
                   "top level, but got (f)");
     run(&in, "(import \"modt_scope/fn.lyra\" (x))");
     ASSERT_REPR(&in, "x", "1");
@@ -575,9 +575,7 @@ END_TEST
 #define THROUGH_LOCAL(name)                                                      \
     "`" name "` is a macro, which can only be called by name, not through a local variable: " \
     "macros are expanded at compile time, not applied at run time"
-#define TOO_DEEP(name)                                                                           \
-    "`" name "` is still expanding after 1024 levels: a macro that calls itself must stop by testing its " \
-    "arguments, because it expands before the code runs"
+#define TOO_DEEP(name) "`" name "` is still expanding after 1024 levels"
 START_TEST(test_macro_panics_leave_shared_prelude_usable)
 {
     dir("modt_mpanic");
@@ -667,11 +665,11 @@ START_TEST(test_import_cycle_is_error)
     write_file("modt_cyc/lead.lyra", "(import \"b.lyra\" (y))\n(export w)\n(define w 1)\n");
     Interp in; interp_init(&in);
     ASSERT_PANICS(&in, "(import \"modt_cyc/a.lyra\" (x))",
-                  "import cycle: modt_cyc/a.lyra -> modt_cyc/b.lyra -> modt_cyc/c.lyra -> modt_cyc/a.lyra");
+                  "import: files can't import each other in a cycle: \"modt_cyc/a.lyra\" -> \"modt_cyc/b.lyra\" -> \"modt_cyc/c.lyra\" -> \"modt_cyc/a.lyra\"");
     ASSERT_PANICS(&in, "(import \"modt_cyc/self.lyra\" (s))",
-                  "import cycle: modt_cyc/self.lyra -> modt_cyc/self.lyra");
+                  "import: files can't import each other in a cycle: \"modt_cyc/self.lyra\" -> \"modt_cyc/self.lyra\"");
     ASSERT_PANICS(&in, "(import \"modt_cyc/lead.lyra\" (w))",
-                  "import cycle: modt_cyc/b.lyra -> modt_cyc/c.lyra -> modt_cyc/a.lyra -> modt_cyc/b.lyra");
+                  "import: files can't import each other in a cycle: \"modt_cyc/b.lyra\" -> \"modt_cyc/c.lyra\" -> \"modt_cyc/a.lyra\" -> \"modt_cyc/b.lyra\"");
     // A failed load registers nothing
     ck_assert_uint_eq(module_loaded_count(&in.gc, in.global), 0);
     interp_free(&in);
@@ -773,11 +771,13 @@ START_TEST(test_import_too_deeply_nested_file)
         panic_pop(&handler);
         ck_abort_msg("expected a panic");
     }
-    const char *prefix = "import: could not parse \"modt_deep/d.lyra\": nesting too deep (depth ";
-    ck_assert_msg(strncmp(panic_message(), prefix, strlen(prefix)) == 0, "panicked with \"%s\"", panic_message());
-    size_t depth = (size_t)strtoul(panic_message() + strlen(prefix), NULL, 10);
-    ck_assert_msg(depth >= PARSE_TEXT_TOO_DEEP_DEPTH, "depth %zu", depth);
-    ck_assert_msg(strstr(panic_message(), " at line 1)") != NULL, "panicked with \"%s\"", panic_message());
+    // In the file, at the form that was too deep
+    const Diagnostic *d = panic_diagnostic();
+    ck_assert_str_eq(panic_message(), "nesting too deep");
+    ck_assert_int_eq(d->category, DIAGNOSTIC_PARSE_ERROR);
+    ck_assert_str_eq(srcpos_source_name(d->source), "modt_deep/d.lyra");
+    ck_assert_uint_eq(d->line, 1);
+    ck_assert_uint_gt(d->column, PARSE_TEXT_TOO_DEEP_DEPTH);
 
     // The interpreter is still usable afterwards
     ASSERT_REPR(&in, "(+ 1 2)", "3");
@@ -809,16 +809,16 @@ START_TEST(test_import_errors)
     ASSERT_PANICS(&in, "(import \"modt_err/ff\" (x))", "import: \"modt_err/ff\" is a pipe, not a file");
     close(ff);
 #endif
-    ASSERT_PANICS(&in, "(import \"modt_err/bad.lyra\" (x))", "import: could not parse \"modt_err/bad.lyra\"");
+    ASSERT_PANICS(&in, "(import \"modt_err/bad.lyra\" (x))", 
+                  "unclosed `(`: still open at the end of the input (2 lists are unclosed)");
+    ck_assert_str_eq(panic_location(), "  at modt_err/bad.lyra:2:11\n  imported at <string>:1:1");
+    ck_assert_int_eq(panic_diagnostic()->category, DIAGNOSTIC_SYNTAX_ERROR);
     ASSERT_PANICS(&in, "(import \"m.lyra\")",
-                  "import expects a module and a list of names, as (import \"file.lyra\" (name ...)) or "
-                  "(import library (name ...)), but got 1 arguments");
+                  "import expects a module and a list of names, but got 1 argument");
     ASSERT_PANICS(&in, "(import 5 (x))",
-                  "import expects a file path string or a library name, as (import \"file.lyra\" (name ...)) or "
-                  "(import library (name ...)), but got 5");
+                  "import expects a file path string or a library name, but got 5");
     ASSERT_PANICS(&in, "(import \"m.lyra\" x)",
-                  "import expects a list of names to import, as (import \"file.lyra\" (name ...)) or "
-                  "(import library (name ...)), but got x");
+                  "import expects a list of names to import, but got x");
     ASSERT_PANICS(&in, "(import \"m.lyra\" (x x))", "import: `x` is listed twice");
     ASSERT_PANICS(&in, "(import \"\" (x))", "import expects a file path, but got an empty string");
     ASSERT_PANICS(&in, "(export 5)", "export expects symbols, but got 5");
@@ -892,7 +892,7 @@ START_TEST(test_spellings_are_one_module)
 }
 END_TEST
 
-// An uninterned symbol cannot name a library: its key is cut at the NUL, so
+// An uninterned symbol can't name a library: its key is cut at the NUL, so
 // it would load lib/G__0.lyra or lib/u.lyra (#319).
 START_TEST(test_import_uninterned_library)
 {
@@ -902,8 +902,8 @@ START_TEST(test_import_uninterned_library)
     write_file("modt_unint/lib/u.lyra", "(export x)\n(define x 1)\n");
     write_file("modt_unint/lib/unique.lyra", "(export x)\n(define x 1)\n");
     Interp in; interp_init(&in);
-    const char *msg = "import: an uninterned symbol (from `gensym` or `unique`) cannot name a library, "
-                      "because it has no spelling to find a file by; use an ordinary symbol or a path string";
+    const char *msg = "import: an uninterned symbol (from `gensym` or `unique`) can't name a library, "
+                      "because it has no spelling to find a file by";
     // import does not evaluate its first argument, so a macro supplies the symbol
     run(&in, "(define-macro imp-gensym (lambda () `(import ,(gensym) (x))))");
     run(&in, "(define-macro imp-u (lambda () `(import ,(unique 'u) (x))))");

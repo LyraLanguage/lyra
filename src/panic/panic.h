@@ -16,7 +16,7 @@
 //         panic_pop(&handler);
 //     } else {
 //         // A panic happened. The handler has already been popped.
-//         fprintf(stderr, "panic: %s\n", panic_message());
+//         panic_report();
 //     }
 //
 // setjmp has to be called in the caller's own frame (it can't be wrapped in
@@ -32,11 +32,12 @@
 // collection once unreachable. The panic path itself never allocates, so a
 // panic can't start or interrupt a collection.
 //
-// The parser never panics: it reports errors by returning NULL, so its
-// manually managed tokens can't leak through a longjmp. Callers that turn a
-// parse failure into a panic (%eval-string) do so after parse() has returned.
+// The parser never panics: it returns NULL and fills in a Diagnostic, so its
+// manually managed tokens can't leak through a longjmp. A caller that loads
+// code turns that into a panic with lyra_panic_unreadable.
 
 #include <setjmp.h>
+#include <stdbool.h>
 #include <stddef.h>
 #include "types/value.h"
 #include "panic/exec_context.h"  // PANIC_DEFAULT_STATUS; the panic state lives there
@@ -48,12 +49,6 @@
 #define LYRA_NORETURN __attribute__((noreturn))
 #else
 #define LYRA_NORETURN
-#endif
-
-#if defined(__GNUC__) || defined(__clang__)
-#define LYRA_PRINTF_FORMAT(fmt_idx, args_idx) __attribute__((format(printf, fmt_idx, args_idx)))
-#else
-#define LYRA_PRINTF_FORMAT(fmt_idx, args_idx)
 #endif
 
 typedef struct PanicHandler {
@@ -82,8 +77,11 @@ void panic_pop(PanicHandler *handler);
 // and exits with PANIC_DEFAULT_STATUS.
 LYRA_NORETURN void lyra_panic(const char *fmt, ...) LYRA_PRINTF_FORMAT(1, 2);
 
-// Same, but a handler that ends the process (file / -c mode, or no handler)
-// exits with `status`. Handlers that don't exit (the REPL) ignore it.
+// The same with a hint, a line of its own that says what to do about it.
+LYRA_NORETURN void lyra_panic_with_hint(const char *hint, const char *fmt, ...) LYRA_PRINTF_FORMAT(2, 3);
+
+// Like lyra_panic, but a handler that ends the process (file / -c mode, or no
+// handler) exits with `status`. Handlers that don't exit (the REPL) ignore it.
 LYRA_NORETURN void lyra_panic_with_status(int status, const char *fmt, ...) LYRA_PRINTF_FORMAT(2, 3);
 
 // Same, with a message of `length` raw bytes (NULs allowed) instead of a
@@ -91,12 +89,23 @@ LYRA_NORETURN void lyra_panic_with_status(int status, const char *fmt, ...) LYRA
 // reported byte for byte, as print/write do.
 LYRA_NORETURN void lyra_panic_bytes(int status, const char *bytes, size_t length);
 
+// Raise the syntax error parse_next has just put in panic_diagnostic() as a
+// panic: it stays at its own position, in the text being read. `verb` says what
+// was reading it, for a note with the form being evaluated ("imported" gives
+// "imported at app.lyra:1:1"), followed by that form's expansions; NULL if
+// nothing is being evaluated.
+LYRA_NORETURN void lyra_panic_unreadable(const char *verb);
+
+// Whether the code at `at` was written inside the form at `form`, or as that
+// form. false if the form's text isn't kept (types/srcpos.h). For choosing a panic's position: it reads the form again.
+bool is_inside_form(SrcLoc at, SrcLoc form);
+
 // Flush stdout and stderr, then end the process with `status`. The one way
 // Lyra ends the process on purpose: `(exit)`, a panic with no handler, and the
 // file / -c mode panic handler all go through it.
 LYRA_NORETURN void lyra_exit(int status);
 
-// The message of the most recent panic (without any "panic: " prefix):
+// The message of the most recent panic (just the message, without its position):
 // panic_message_length() bytes, which may contain NULs, followed by a NUL. As
 // a C string it stops at the first NUL.
 const char *panic_message(void);
@@ -105,18 +114,15 @@ size_t panic_message_length(void);
 // The exit status requested by the most recent panic.
 int panic_exit_status(void);
 
-// Where the most recent panic happened (#66): the source position of the
-// innermost form being evaluated, and the macro expansions it came from, as
-// lines such as
-//     at line 3, column 12
-//     in expansion of `add-one` at line 6, column 3
-// separated by '\n', with no newline after the last. Empty if nothing is
-// known (code with no positions, such as the prelude, or a panic outside
-// evaluation). Kept apart from panic_message() so the message stays the
-// same wherever the code is.
-const char *panic_location(void);
+// The most recent panic as data: its message, the position of the innermost
+// form being evaluated (#66) and, as notes, the macro expansions that came
+// from. The message never contains the position, so it is the same wherever
+// the code is. Nothing has a position in code without any, such as the
+// prelude, or outside evaluation.
+//
+// Code that will panic if a parse fails passes this to parse_next, then calls
+// lyra_panic_unreadable.
+Diagnostic *panic_diagnostic(void);
 
-// Print the most recent panic's message in the user-facing format, followed
-// by its location lines, if any. Flushes stdout first so the message lands
-// after any output the program produced.
+// Print the most recent panic (diagnostic_report).
 void panic_report(void);

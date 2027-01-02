@@ -63,7 +63,7 @@ static void interp_init(Interp *in) {
     ParseSource ps;
     const char *src = "(define-macro bad (lambda (*_) (panic \"bad was expanded\")))";
     parse_source_init(&ps, src, strlen(src));
-    eval_top_level(&in->gc, in->global, parse_next(&in->gc, &ps, NULL, false));
+    eval_top_level(&in->gc, in->global, parse_next(&in->gc, &ps, NULL, NULL));
 }
 
 static void interp_free(Interp *in) {
@@ -86,7 +86,7 @@ static const char *eval_all(Interp *in, const char *src, bool *panicked) {
     if (setjmp(handler.env) == 0) {
         for (;;) {
             ParseStatus status;
-            Value *form = parse_next(&in->gc, &ps, &status, false);
+            Value *form = parse_next(&in->gc, &ps, &status, NULL);
             if (status != PARSE_OK) break;
             result = eval_top_level(&in->gc, in->global, form);
         }
@@ -134,7 +134,7 @@ static void assert_fresh_panics(const char *src, const char *msg) {
 
 #define BAD "bad was expanded"
 #define DEFINE_MACRO_NOT_HERE "define-macro is " DEFINE_MACRO_PLACE
-#define LATER(name) "`" name "` is a macro defined after this code was expanded: define macros before using them"
+#define LATER(name) "`" name "` is a macro defined after this code was expanded"
 
 // ---- When a call is expanded -------------------------------------------------
 
@@ -182,10 +182,10 @@ START_TEST(test_expansion_errors_are_positioned)
     interp_init(&in);
     ASSERT_PANICS(&in, "(fn f (x)\n  (if x 1 (bad)))", BAD);
     // (line 1 is the `panic` call in bad's transformer, defined in interp_init)
-    ck_assert_str_eq(panic_location(), "  at line 1, column 32\n  while expanding `bad` at line 2, column 11");
+    ck_assert_str_eq(panic_location(), "  at <string>:1:32\n  while expanding `bad` at <string>:2:11");
     // A malformed call of a prelude macro inside a function
-    ASSERT_PANICS(&in, "(fn g ()\n  (fn))", "wrong number of arguments: expected at least 2, but got 0");
-    ck_assert_str_eq(panic_location(), "  at line 2, column 3\n  while expanding `fn` at line 2, column 3");
+    ASSERT_PANICS(&in, "(fn g ()\n  (fn))", "fn expects at least 2 arguments, but got 0");
+    ck_assert_str_eq(panic_location(), "  at <string>:2:3\n  while expanding `fn` at <string>:2:3");
     interp_free(&in);
 }
 END_TEST
@@ -201,7 +201,7 @@ START_TEST(test_macro_defined_after_use)
     run_repr(&in, "(fn f ()\n  (later 20))");
     run_repr(&in, "(define-macro later (lambda (x) `(+ ,x 1)))");
     ASSERT_PANICS(&in, "(f)", LATER("later"));
-    ck_assert_str_eq(panic_location(), "  at line 2, column 3");
+    ck_assert_str_eq(panic_location(), "  at <string>:2:3");
     // Code expanded after the definition works
     ASSERT_REPR(&in, "(fn g () (later 20)) (g)", "21");
     interp_free(&in);
@@ -233,7 +233,7 @@ START_TEST(test_macro_in_body_local)
                   "  (define f (k))\n"
                   "  (f 3))");
     ASSERT_PANICS(&in, "(g)", THROUGH_LOCAL("f", "macro"));
-    ck_assert_str_eq(panic_location(), "  at line 5, column 3");
+    ck_assert_str_eq(panic_location(), "  at <string>:5:3");
     // Under another name, and a special form
     ASSERT_PANICS(&in, "(fn h () (define m (k)) (m 3)) (h)", THROUGH_LOCAL("f", "macro"));
     ASSERT_PANICS(&in, "(fn ki () if) (fn j () (define i (ki)) (i true 1 2)) (j)",
@@ -266,9 +266,7 @@ static void write_file(const char *path, const char *text) {
 // On Windows CMakeLists.txt gives this executable `lyra`'s 8 MiB stack, for the
 // expansions here that nest. cli_process_test has more of them, run by `lyra`.
 
-#define TOO_DEEP(name)                                                                           \
-    "`" name "` is still expanding after 1024 levels: a macro that calls itself must stop by testing its " \
-    "arguments, because it expands before the code runs"
+#define TOO_DEEP(name) "`" name "` is still expanding after 1024 levels"
 
 // `(down n)` expands n + 1 times, one after the other, and gives `done`.
 #define DOWN "(define-macro down (lambda (n) (if (= n 0) ''done `(down ,(- n 1)))))\n"
@@ -281,21 +279,21 @@ START_TEST(test_endless_expansion_panics)
     static const struct {
         const char *src, *name, *location;
     } cases[] = {
-        {"(define-macro m (lambda () `(m)))\n (m)", "m", "  at line 2, column 2"},
-        {"(define-macro m (lambda () `(m)))\n(fn f ()\n  (m)\n  1)", "m", "  at line 3, column 3"},
-        {"(define-macro m (lambda () `(m)))\n(fn f () (list 1\n  (m)))", "m", "  at line 3, column 3"},
-        {"(define-macro a (lambda () `(b)))\n(define-macro b (lambda () `(a)))\n(b)", "b", "  at line 3, column 1"},
+        {"(define-macro m (lambda () `(m)))\n (m)", "m", "  at <string>:2:2"},
+        {"(define-macro m (lambda () `(m)))\n(fn f ()\n  (m)\n  1)", "m", "  at <string>:3:3"},
+        {"(define-macro m (lambda () `(m)))\n(fn f () (list 1\n  (m)))", "m", "  at <string>:3:3"},
+        {"(define-macro a (lambda () `(b)))\n(define-macro b (lambda () `(a)))\n(b)", "b", "  at <string>:3:1"},
         // A call the user wrote in another macro's argument is the innermost
         {"(define-macro m (lambda () `(m)))\n(define-macro id (lambda (x) `(begin ,x)))\n(fn f () (id\n (m)))", "m",
-         "  at line 4, column 2"},
+         "  at <string>:4:2"},
         // Quoted
         {"(define-macro a (lambda () '(b)))\n(define-macro b (lambda () '(a)))\n(lambda () (a))", "a",
-         "  at line 3, column 12"},
+         "  at <string>:3:12"},
         // A list with no position, shared or not
-        {"(define p (list 'q))\n(define-macro q (lambda () p))\n(fn f () (list 1 (q)))", "q", "  at line 3, column 18"},
-        {"(define-macro m (lambda () `(m)))\n(expand-macro\n '(m))", "m", "  at line 3, column 3"},
+        {"(define p (list 'q))\n(define-macro q (lambda () p))\n(fn f () (list 1 (q)))", "q", "  at <string>:3:18"},
+        {"(define-macro m (lambda () `(m)))\n(expand-macro\n '(m))", "m", "  at <string>:3:3"},
         {"(define-macro a (lambda () '(b)))\n(define-macro b (lambda () '(a)))\n(expand-macro '(a))", "a",
-         "  at line 3, column 16"},
+         "  at <string>:3:16"},
     };
 #ifdef LYRA_GC_STRESS
     const size_t step = 3;  // each case takes a while
@@ -328,16 +326,16 @@ START_TEST(test_endless_expansion_names_its_macro)
     static const struct {
         const char *call, *location;
     } cases[] = {
-        {"\n(m)", "  at line 2, column 1"},
-        {"\n(my-when true (m))", "  at line 2, column 15"},
-        {"\n(lambda () (m))", "  at line 2, column 12"},
-        {"\n(fn f () (m))", "  at line 2, column 10"},
+        {"\n(m)", "  at <string>:2:1"},
+        {"\n(my-when true (m))", "  at <string>:2:15"},
+        {"\n(lambda () (m))", "  at <string>:2:12"},
+        {"\n(fn f () (m))", "  at <string>:2:10"},
         // Not another form of the same body
-        {"\n(fn f () (my-when true 1) (m) (my-when true 2))", "  at line 2, column 27"},
+        {"\n(fn f () (my-when true 1) (m) (my-when true 2))", "  at <string>:2:27"},
         // No position but that of the `expand-macro` call
-        {"(define form (list 'm))\n(expand-macro form)", "  at line 2, column 1"},
+        {"(define form (list 'm))\n(expand-macro form)", "  at <string>:2:1"},
         {"(define form (list 'my-when true (list 'm)))\n(expand-macro (expand-macro-once form))",
-         "  at line 2, column 1"},
+         "  at <string>:2:1"},
     };
     static const char *const macros[] = {"(define-macro m (lambda () `(my-when true (m))))",
                                          "(define-macro m (lambda () (list 'my-when true (list 'm))))"};
@@ -421,7 +419,7 @@ START_TEST(test_endless_expansion_blames_the_runaway_macro)
         const char *got = eval_all(&in, src, &panicked);
         snprintf(expected, sizeof expected, TOO_DEEP("%s"), cases[i].name);
         ck_assert_msg(panicked && strcmp(got, expected) == 0, "%s: %s", src, got);
-        snprintf(expected, sizeof expected, "  at line 4, column %d", cases[i].column);
+        snprintf(expected, sizeof expected, "  at <string>:4:%d", cases[i].column);
         ck_assert_msg(strcmp(panic_location(), expected) == 0, "%s: panicked%s", src, panic_location());
         interp_free(&in);
     }
@@ -507,7 +505,7 @@ START_TEST(test_expansions_side_by_side_do_not_add_up)
     // `(down 600)` first, then code with 601 of its own inside
     run_repr(&in, "(fn f () (down 600) (list (down 600)) (begin (thunk 600) (list (thunk 600))) (down 600))");
     ASSERT_PANICS(&in, "(lambda () (list 1) (begin (one) (thunk 1023)) (down 600))", TOO_DEEP("thunk"));
-    ck_assert_str_eq(panic_location(), "  at line 1, column 34");
+    ck_assert_str_eq(panic_location(), "  at <string>:1:34");
 #endif
     interp_free(&in);
 }
@@ -659,7 +657,7 @@ START_TEST(test_define_macro_only_at_top_level)
     Interp in;
     interp_init(&in);
     ASSERT_PANICS(&in, "(fn f ()\n  1\n  (define-macro m (lambda () 1)))", DEFINE_MACRO_NOT_HERE);
-    ck_assert_str_eq(panic_location(), "  at line 3, column 3");
+    ck_assert_str_eq(panic_location(), "  at <string>:3:3");
     interp_free(&in);
     // At a top level, in an evaluation context too, it's fine
     assert_fresh_repr("(define e (%make-eval-env))\n"
@@ -964,15 +962,15 @@ END_TEST
 START_TEST(test_copied_code_keeps_positions)
 {
     static const struct { const char *src, *location; } cases[] = {
-        {"(fn f ()\n  (car (two)))\n(f)", "  at line 2, column 3"},
-        {"(fn f ()\n  (list (two)\n    (car (two))))\n(f)", "  at line 3, column 5"},
-        {"(fn f ()\n  (define a (two))\n  (define b\n    (car (two)))\n  b)\n(f)", "  at line 4, column 5"},
-        {"(fn f ()\n  (begin (two)\n   (car (two))))\n(f)", "  at line 3, column 4"},
-        {"(fn f ()\n  (match (two)\n    (x (car (two)))))\n(f)", "  at line 3, column 8"},
-        {"(fn f ()\n  (let ((x (two)))\n    (car (two))))\n(f)", "  at line 3, column 5"},
-        {"(fn f ()\n  `(a ,(car (two))))\n(f)", "  at line 2, column 8"},
-        {"(if (two)\n  (car (two)))", "  at line 2, column 3"},
-        {"(define x\n  (car (two)))", "  at line 2, column 3"},
+        {"(fn f ()\n  (car (two)))\n(f)", "  at <string>:2:3"},
+        {"(fn f ()\n  (list (two)\n    (car (two))))\n(f)", "  at <string>:3:5"},
+        {"(fn f ()\n  (define a (two))\n  (define b\n    (car (two)))\n  b)\n(f)", "  at <string>:4:5"},
+        {"(fn f ()\n  (begin (two)\n   (car (two))))\n(f)", "  at <string>:3:4"},
+        {"(fn f ()\n  (match (two)\n    (x (car (two)))))\n(f)", "  at <string>:3:8"},
+        {"(fn f ()\n  (let ((x (two)))\n    (car (two))))\n(f)", "  at <string>:3:5"},
+        {"(fn f ()\n  `(a ,(car (two))))\n(f)", "  at <string>:2:8"},
+        {"(if (two)\n  (car (two)))", "  at <string>:2:3"},
+        {"(define x\n  (car (two)))", "  at <string>:2:3"},
     };
     for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
         Interp in;
@@ -1198,35 +1196,35 @@ END_TEST
 START_TEST(test_let_checks_its_syntax_when_expanded)
 {
     static const struct { const char *let, *message, *location; } cases[] = {
-        {"(let)", "let expects a list of bindings", "  at line 2, column 3"},
-        {"(let 5 1)", "let expects a list of bindings, but got 5", "  at line 2, column 8"},
-        {"(let x 1)", "let expects a list of bindings, but got x", "  at line 2, column 8"},
-        {"(let *x 1)", "let expects a list of bindings, but got *x", "  at line 2, column 8"},
-        {"(let (x 1) x)", "let expects each binding to be (name value), but got x", "  at line 2, column 9"},
-        {"(let ((a 1) 5) a)", "let expects each binding to be (name value), but got 5", "  at line 2, column 15"},
-        {"(let ((a 1) ()) a)", "let expects each binding to be (name value), but got ()", "  at line 2, column 3"},
-        {"(let ((a 1) (x)) x)", "let expects each binding to be (name value), but got (x)", "  at line 2, column 15"},
-        {"(let ((x 1 2)) x)", "let expects each binding to be (name value), but got (x 1 2)",
-         "  at line 2, column 9"},
-        {"(let ((5 1)) 1)", "let expects each binding to be (name value), but got (5 1)", "  at line 2, column 9"},
-        {"(let (*xs) 1)", "let expects each binding to be (name value), but got *xs", "  at line 2, column 9"},
+        {"(let)", "let expects a list of bindings, but got 0 arguments", "  at <string>:2:3"},
+        {"(let 5 1)", "let expects a list of bindings, but got 5", "  at <string>:2:8"},
+        {"(let x 1)", "let expects a list of bindings, but got x", "  at <string>:2:8"},
+        {"(let *x 1)", "let expects a list of bindings, but got `*x`", "  at <string>:2:8"},
+        {"(let (x 1) x)", "let expects each binding to be `(name value)`, but got x", "  at <string>:2:9"},
+        {"(let ((a 1) 5) a)", "let expects each binding to be `(name value)`, but got 5", "  at <string>:2:15"},
+        {"(let ((a 1) ()) a)", "let expects each binding to be `(name value)`, but got ()", "  at <string>:2:3"},
+        {"(let ((a 1) (x)) x)", "let expects each binding to be `(name value)`, but got (x)", "  at <string>:2:15"},
+        {"(let ((x 1 2)) x)", "let expects each binding to be `(name value)`, but got (x 1 2)",
+         "  at <string>:2:9"},
+        {"(let ((5 1)) 1)", "let expects each binding to be `(name value)`, but got (5 1)", "  at <string>:2:9"},
+        {"(let (*xs) 1)", "let expects each binding to be `(name value)`, but got `*xs`", "  at <string>:2:9"},
         {"(let ((*xs '(1 2))) xs)",
-         "let can't bind *xs: a spread can only be a function call's argument, or a rest parameter or pattern",
-         "  at line 2, column 9"},
-        {"(let ((true 1)) 1)", "`true` is a literal and can't be bound", "  at line 2, column 9"},
-        {"(let ((@\"nan\" 1)) 1)", "`nan` is reserved and can't be bound: Lyra has no NaN", "  at line 2, column 9"},
+         "let can't bind `*xs`: a spread can only be a function call's argument, or a rest parameter or pattern",
+         "  at <string>:2:9"},
+        {"(let ((true 1)) 1)", "`true` is a literal and can't be bound", "  at <string>:2:9"},
+        {"(let ((@\"nan\" 1)) 1)", "`nan` is reserved and can't be bound: Lyra has no NaN", "  at <string>:2:9"},
         // In a destructuring pattern
-        {"(let (((a 5) '(1 2))) a)", "invalid parameter: 5", "  at line 2, column 9"},
-        {"(let (((a *r b) '(1 2))) a)", "variadic parameter *r must be the last parameter", "  at line 2, column 9"},
-        {"(let (((a @\"nil\") '(1 2))) a)", "`nil` is a literal and can't be bound", "  at line 2, column 9"},
+        {"(let (((a 5) '(1 2))) a)", "a parameter must be a name or a pattern, but got 5", "  at <string>:2:9"},
+        {"(let (((a *r b) '(1 2))) a)", "the rest parameter `*r` must come last", "  at <string>:2:9"},
+        {"(let (((a @\"nil\") '(1 2))) a)", "`nil` is a literal and can't be bound", "  at <string>:2:9"},
         // Repeated names are reported at the second
-        {"(let ((x 1) (x 2)) x)", "let binds `x` more than once", "  at line 2, column 16"},
-        {"(let ((x 1) ((a *x) '(1 2))) x)", "let binds `x` more than once", "  at line 2, column 20"},
-        {"(let (((x x) '(1 2))) x)", "let binds `x` more than once", "  at line 2, column 13"},
+        {"(let ((x 1) (x 2)) x)", "let binds `x` more than once", "  at <string>:2:16"},
+        {"(let ((x 1) ((a *x) '(1 2))) x)", "let binds `x` more than once", "  at <string>:2:20"},
+        {"(let (((x x) '(1 2))) x)", "let binds `x` more than once", "  at <string>:2:13"},
         // The body and the values are expanded too
         {"(let ((x (bad))) x)", BAD, NULL},
-        {"(let () (let ((x 1 2)) x))", "let expects each binding to be (name value), but got (x 1 2)",
-         "  at line 2, column 17"},
+        {"(let () (let ((x 1 2)) x))", "let expects each binding to be `(name value)`, but got (x 1 2)",
+         "  at <string>:2:17"},
     };
     for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
         // In a function that never runs
@@ -1242,7 +1240,7 @@ START_TEST(test_let_checks_its_syntax_when_expanded)
     }
     // A `let` a macro builds, from code without positions
     assert_fresh_panics("(define-macro m (lambda () (list 'let (list (list 'x)) 'x))) (fn f () (m))",
-                        "let expects each binding to be (name value), but got (x)");
+                        "let expects each binding to be `(name value)`, but got (x)");
 }
 END_TEST
 
@@ -1257,9 +1255,9 @@ START_TEST(test_let_evaluation)
     assert_fresh_repr("(let (((a (b *c)) '(1 (2 3 4))) (_ 5) (_ 6) (d 7)) (list a b c d))", "(1 2 (3 4) 7)");
     assert_fresh_repr("(let (((a *_) '(1 2 3))) a)", "1");
     assert_fresh_panics("(let ((_ (panic \"evaluated\"))) 1)", "evaluated");
-    assert_fresh_panics("(let ((_ 1)) _)", "`_` is a throwaway and cannot be read");
-    assert_fresh_panics("(let (((a b) '(1))) a)", "wrong number of arguments: expected 2, but got 1");
-    assert_fresh_panics("(let (((a b) 5)) a)", "cannot destructure 5: expected a list");
+    assert_fresh_panics("(let ((_ 1)) _)", "`_` is a throwaway and can't be read");
+    assert_fresh_panics("(let (((a b) '(1))) a)", "the pattern `(a b)` expects a list of 2 elements, but got (1)");
+    assert_fresh_panics("(let (((a b) 5)) a)", "the pattern `(a b)` expects a list of 2 elements, but got 5");
     // Each evaluation has its own variables
     assert_fresh_repr("(map (lambda (f) (f)) (map (lambda (n) (let ((x n)) (lambda () x))) '(1 2 3)))", "(1 2 3)");
     // An uninterned name is a variable of its own
@@ -1300,19 +1298,18 @@ START_TEST(test_let_is_sequential)
     // any of the names
     assert_fresh_repr("(define-macro twice (lambda (x) `(* 2 ,x))) (let ((x 1) (y (twice x)) (z (twice y))) z)", "4");
     assert_fresh_panics("(fn f () (let ((x 1) (y 2)) (define x 3) y))",
-                        "`x` is defined in a body where it is already a variable of the `let`: "
-                        "give the definition another name");
+                        "`x` is defined in a body where it is already a variable of the `let`");
     // `expand-macro` shows it as written
     assert_fresh_repr("(expand-macro '(let ((x 1) (y x)) y))", "(let ((x 1) (y x)) y)");
 
     // An error is reported in the value it is in, or at the `let` itself
     static const struct { const char *src, *message, *location; } cases[] = {
-        {"(let ((x 5)\n      (y (car x)))\n  y)", "car expects a list, but got 5", "  at line 2, column 10"},
+        {"(let ((x 5)\n      (y (car x)))\n  y)", "car expects a list, but got 5", "  at <string>:2:10"},
         {"(let ((x 5)\n      (y x)\n      (z y))\n  (car z))", "car expects a list, but got 5",
-         "  at line 4, column 3"},
-        {"(let ((x 5)\n      (y zz))\n  y)", "undefined variable: `zz`", "  at line 2, column 10"},
-        {"(list\n (let ((x 5)\n       ((a b) x))\n  a))", "cannot destructure 5: expected a list",
-         "  at line 2, column 2"},
+         "  at <string>:4:3"},
+        {"(let ((x 5)\n      (y zz))\n  y)", "undefined variable: `zz`", "  at <string>:2:10"},
+        {"(list\n (let ((x 5)\n       ((a b) x))\n  a))", "the pattern `(a b)` expects a list of 2 elements, but got 5",
+         "  at <string>:2:2"},
     };
     for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
         Interp in;
@@ -1361,19 +1358,19 @@ START_TEST(test_special_forms_cannot_be_bound)
         }
         interp_free(&in);
     }
-    ck_assert_uint_eq(names, 17);
+    ck_assert_uint_eq(names, 18);
 
     // Reported at the name, also when a macro puts it there
     Interp in;
     interp_init(&in);
     ASSERT_PANICS(&in, "(fn f (x\n   if) 1)", RESERVED("if"));
-    ck_assert_str_eq(panic_location(), "  at line 2, column 4");
+    ck_assert_str_eq(panic_location(), "  at <string>:2:4");
     ASSERT_PANICS(&in, "(define\n  let 3)", RESERVED("let"));
-    ck_assert_str_eq(panic_location(), "  at line 2, column 3");
+    ck_assert_str_eq(panic_location(), "  at <string>:2:3");
     run_repr(&in, "(define-macro bind (lambda (n) `(let ((,n 1)) 2)))");
     ASSERT_REPR(&in, "(bind ok)", "2");
     ASSERT_PANICS(&in, "(bind\n if)", RESERVED("if"));
-    ck_assert_str_eq(panic_location(), "  at line 2, column 2");
+    ck_assert_str_eq(panic_location(), "  at <string>:2:2");
     // An uninterned symbol that prints the same is another name, a macro may
     // be rebound, and the names are ordinary as data
     ASSERT_REPR(&in, "(define-macro m (lambda () (define g (unique 'if)) `(let ((,g 5)) (if true ,g 1)))) (m)", "5");

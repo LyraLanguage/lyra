@@ -72,7 +72,7 @@ static const char *eval_all(Interp *in, const char *src, bool *panicked) {
     if (setjmp(handler.env) == 0) {
         for (;;) {
             ParseStatus status;
-            Value *form = parse_next(&in->gc, &ps, &status, false);
+            Value *form = parse_next(&in->gc, &ps, &status, NULL);
             if (status != PARSE_OK) break;
             result = eval_top_level(&in->gc, in->global, form);
         }
@@ -120,7 +120,7 @@ static void assert_fresh_panics(const char *src, const char *msg) {
 }
 
 #define NOT_HERE "only allowed at the top level of a body or a file, not inside an expression"
-#define DEFINE_NOT_HERE "define is " NOT_HERE "; to bind a name inside one, use `let`"
+#define DEFINE_NOT_HERE "define is " NOT_HERE
 #define DEFINE_MACRO_NOT_HERE "define-macro is " DEFINE_MACRO_PLACE
 
 // ---- The research's cases ---------------------------------------------------
@@ -131,17 +131,17 @@ static void assert_fresh_panics(const char *src, const char *msg) {
 START_TEST(test_case1_body_redefinition_is_an_error)
 {
     assert_fresh_panics("(fn g () (begin (define v 1) (define h (lambda () v)) (define v 2) (h)))",
-                        "`v` is defined twice in one body (first at line 1, column 25): "
+                        "`v` is defined twice in one body (first at <string>:1:25): "
                         "a body can define a name only once");
     // Without the begin. (A define-macro in a body is an error of its own,
     // #167: test_eager_expansion.c.)
     assert_fresh_panics("(lambda () (define a 1) (define a 2))",
-                        "`a` is defined twice in one body (first at line 1, column 20): "
+                        "`a` is defined twice in one body (first at <string>:1:20): "
                         "a body can define a name only once");
     // A macro that expands to the second definition is seen too
     assert_fresh_panics("(begin (define-macro def-a (lambda () `(define a 2))) "
                         "       (lambda () (define a 1) (def-a)))",
-                        "`a` is defined twice in one body (first at line 1, column 81): "
+                        "`a` is defined twice in one body (first at <string>:1:81): "
                         "a body can define a name only once");
 }
 END_TEST
@@ -152,9 +152,9 @@ START_TEST(test_body_duplicate_is_reported_at_the_second_name)
     Interp in;
     interp_init(&in);
     ASSERT_PANICS(&in, "(lambda ()\n  (define a 1)\n  (define a 2))",
-                  "`a` is defined twice in one body (first at line 2, column 11): "
+                  "`a` is defined twice in one body (first at <string>:2:11): "
                   "a body can define a name only once");
-    ck_assert_str_eq(panic_location(), "  at line 3, column 11");
+    ck_assert_str_eq(panic_location(), "  at <string>:3:11");
     interp_free(&in);
 }
 END_TEST
@@ -184,7 +184,7 @@ START_TEST(test_case3_local_covers_the_whole_body)
                   "`x` is used before its definition: a `define` in a body covers the whole body, "
                   "so the outer binding isn't visible here");
     // The panic points at the read
-    ck_assert_str_eq(panic_location(), "  at line 1, column 27");
+    ck_assert_str_eq(panic_location(), "  at <string>:1:27");
     interp_free(&in);
 }
 END_TEST
@@ -259,26 +259,20 @@ END_TEST
 START_TEST(test_defining_a_parameter_is_an_error)
 {
     assert_fresh_panics("(lambda (x) (define x 5) x)",
-                        "`x` is defined in a body where it is already a parameter: "
-                        "give the definition another name");
+                        "`x` is defined in a body where it is already a parameter");
     // So the rebinding idiom is an error in a body, with a pointer to why
     assert_fresh_panics("(fn add-one (d) (define d (assoc d 'a 1)) d)",
-                        "`d` is defined in a body where it is already a parameter: "
-                        "give the definition another name");
+                        "`d` is defined in a body where it is already a parameter");
     // Destructured and rest parameters count, and so do a `let`'s variables
     assert_fresh_panics("(lambda ((a b) *rest) (define rest 1))",
-                        "`rest` is defined in a body where it is already a parameter: "
-                        "give the definition another name");
+                        "`rest` is defined in a body where it is already a parameter");
     assert_fresh_panics("(let ((x 1)) (define x 2) x)",
-                        "`x` is defined in a body where it is already a variable of the `let`: "
-                        "give the definition another name");
+                        "`x` is defined in a body where it is already a variable of the `let`");
     assert_fresh_panics("(let (((a *rest) '(1 2))) (define rest 2) a)",
-                        "`rest` is defined in a body where it is already a variable of the `let`: "
-                        "give the definition another name");
+                        "`rest` is defined in a body where it is already a variable of the `let`");
     // ...and a `match` clause's pattern variables, when the clause runs
     assert_fresh_panics("(match '(1 2) ((a b) (define a 3) a))",
-                        "`a` is defined in a body where it is already a variable of the clause's pattern: "
-                        "give the definition another name");
+                        "`a` is defined in a body where it is already a variable of the clause's pattern");
     // An outer function's parameter is another scope: shadowing it is fine
     assert_fresh_repr("((lambda (x) ((lambda () (define x 5) x))) 1)", "5");
 }
@@ -289,18 +283,16 @@ END_TEST
 START_TEST(test_body_errors_at_definition_time)
 {
     assert_fresh_panics("(define f (lambda () (define a 1) (define a 2)))",
-                        "`a` is defined twice in one body (first at line 1, column 30): "
+                        "`a` is defined twice in one body (first at <string>:1:30): "
                         "a body can define a name only once");
     assert_fresh_panics("(define f (lambda () (define (g x) x)))",
-                        "define expects a symbol as its name, but got (g x); to define a function, "
-                        "write (fn g (...) ...)");
+                        "define expects a symbol as its name, but got (g x)");
     assert_fresh_panics("(define f (lambda () (define _ 1)))",
-                        "define cannot define `_`: it is a throwaway and cannot be read");
+                        "define can't define `_`: it is a throwaway and can't be read");
     assert_fresh_panics("(define f (lambda () (define a)))", "define expects exactly 2 arguments, but got 1");
     // ...and a malformed one that isn't at body level when it runs
     assert_fresh_panics("((lambda () (if true (define (g x) x))))",
-                        "define expects a symbol as its name, but got (g x); to define a function, "
-                        "write (fn g (...) ...)");
+                        "define expects a symbol as its name, but got (g x)");
 }
 END_TEST
 
@@ -342,11 +334,11 @@ START_TEST(test_shadowed_macro_names)
     // A local that an earlier call already used as the macro is an error:
     // the local would cover that call too
     ASSERT_PANICS(&in, "(lambda () (sq 3) (define sq 1))",
-                  "`sq` is defined in a body that calls it earlier as a macro: give the definition another name");
+                  "`sq` is defined in a body that calls it earlier as a macro");
     // ...also inside a function that is never called: its code is expanded
     // when it is defined (#167)
     ASSERT_PANICS(&in, "(fn make () (lambda () (sq 3) (define sq 1)))",
-                  "`sq` is defined in a body that calls it earlier as a macro: give the definition another name");
+                  "`sq` is defined in a body that calls it earlier as a macro");
     interp_free(&in);
 }
 END_TEST
@@ -521,7 +513,7 @@ static const char *run_as_file(const char *src, bool *panicked, char *location, 
     GC_ROOT(&in.gc, forms);
     for (;;) {
         ParseStatus status;
-        Value *form = parse_next(&in.gc, &ps, &status, false);
+        Value *form = parse_next(&in.gc, &ps, &status, NULL);
         if (status != PARSE_OK) break;
         forms = gc_alloc_cons_value(&in.gc, form, forms);
     }
@@ -566,7 +558,7 @@ START_TEST(test_file_use_before_definition)
     assert_file_panics("(reverse '(1 2))\n(define reverse 1)",
                        "`reverse` is used before its definition" BUILT_IN_HIDDEN, NULL);
     assert_file_panics("(list\n  reverse)\n(define reverse 1)",
-                       "`reverse` is used before its definition" BUILT_IN_HIDDEN, "  at line 2, column 3");
+                       "`reverse` is used before its definition" BUILT_IN_HIDDEN, "  at <string>:2:3");
     assert_file_panics("(list later)\n(define later 1)", "`later` is used before its definition", NULL);
     // Through a call
     assert_file_panics("(fn f (x) (reverse x)) (f '(1 2)) (fn reverse (x) 1)",
@@ -602,7 +594,7 @@ END_TEST
 START_TEST(test_file_defined_twice)
 {
     assert_file_panics("(define reverse 1) (define reverse 2)",
-                       "`reverse` is defined twice at the top level (first at line 1, column 9); "
+                       "`reverse` is defined twice at the top level (first at <string>:1:9); "
                        "only the REPL allows redefinition", NULL);
 }
 END_TEST
@@ -613,7 +605,7 @@ START_TEST(test_file_macros)
 {
     assert_file_panics("(m 1) (define-macro m (lambda (x) x))", "`m` is used before its definition", NULL);
     assert_file_panics("(fn f () (m 1)) (define-macro m (lambda (x) x)) (f)",
-                       "`m` is a macro defined after this code was expanded: define macros before using them",
+                       "`m` is a macro defined after this code was expanded",
                        NULL);
     assert_file_panics("(fn f () 1) (define-macro fn (lambda (*xs) nil))",
                        "`fn` is used before its definition" BUILT_IN_HIDDEN, NULL);
@@ -642,14 +634,13 @@ START_TEST(test_macro_defines_a_mentioned_name)
 {
 #define DEF "(define-macro def (lambda (n v) `(define ,n ,v)))\n"
 #define MENTIONED(name, where) \
-    "`" name "` is defined by a macro here, but code above already uses the built-in one (first at " where "): " \
-    "move this definition above it"
+    "`" name "` is defined by a macro here, but code above already uses the built-in one (first at " where ")"
     // Reported at the name in the call, with the first of the mentions
     assert_file_panics(DEF "(define a (reverse '(1 2)))\n(reverse a)\n(def reverse 1)",
-                       MENTIONED("reverse", "line 2, column 12"), "  at line 4, column 6");
+                       MENTIONED("reverse", "<string>:2:12"), "  at <string>:4:6");
     // Also in a function that only runs afterwards (the example on the issue)
     assert_file_panics(DEF "(fn f () (reverse '(1 2)))\n(def reverse (lambda (l) 42))\n(f)",
-                       MENTIONED("reverse", "line 2, column 11"), NULL);
+                       MENTIONED("reverse", "<string>:2:11"), NULL);
     // Mentions that aren't a call's head
     static const char *const mentions[] = {
         "(map reverse nil)", "(define a (dict ('k reverse)))", "(if true 1 reverse)", "(let ((a reverse)) 1)",
@@ -667,13 +658,13 @@ START_TEST(test_macro_defines_a_mentioned_name)
     }
     // One that a macro's expansion makes, one in a transformer, and a macro
     assert_file_panics(DEF "(define-macro rev (lambda (x) `(reverse ,x)))\n(rev nil)\n(def reverse 1)",
-                       MENTIONED("reverse", "line 2, column 33"), NULL);
+                       MENTIONED("reverse", "<string>:2:33"), NULL);
     assert_file_panics("(define-macro def (lambda (n v) (reverse (list v n 'define))))\n(def reverse 1)",
-                       MENTIONED("reverse", "line 1, column 34"), NULL);
-    assert_file_panics(DEF "(fn f () 1)\n(def fn 1)", MENTIONED("fn", "line 2, column 2"), NULL);
+                       MENTIONED("reverse", "<string>:1:34"), NULL);
+    assert_file_panics(DEF "(fn f () 1)\n(def fn 1)", MENTIONED("fn", "<string>:2:2"), NULL);
     // Each kind of definition a macro can expand to
     assert_file_panics("(define-macro def (lambda (n) `(begin nil (define-macro ,n (lambda () 1)))))\n(reverse nil)\n"
-                       "(def reverse)", MENTIONED("reverse", "line 2, column 2"), NULL);
+                       "(def reverse)", MENTIONED("reverse", "<string>:2:2"), NULL);
 #undef MENTIONED
 }
 END_TEST
@@ -708,8 +699,8 @@ END_TEST
 START_TEST(test_file_malformed_definitions)
 {
     assert_file_panics("(if true 1 2) (define if 1)", "`if` is a special form and can't be bound", NULL);
-    assert_file_panics("(define _ 1)", "define cannot define `_`: it is a throwaway and cannot be read", NULL);
-    assert_file_panics("(define a 1) (fn)", "wrong number of arguments: expected at least 2, but got 0", NULL);
+    assert_file_panics("(define _ 1)", "define can't define `_`: it is a throwaway and can't be read", NULL);
+    assert_file_panics("(define a 1) (fn)", "fn expects at least 2 arguments, but got 0", NULL);
     assert_file_panics("(define) (define a 1)", "define expects exactly 2 arguments, but got 0", NULL);
 }
 END_TEST
@@ -745,10 +736,10 @@ START_TEST(test_module_definitions_cover_the_module)
     write_file(DIR "/d.lyra", "(export def)\n(define-macro def (lambda (n v) `(define ,n ,v)))\n");
     assert_file_panics("(import \"" DIR "/d.lyra\" (def)) (reverse nil) (def reverse 1)",
                        "`reverse` is defined by a macro here, but code above already uses the built-in one "
-                       "(first at line 1, column 40): move this definition above it", NULL);
+                       "(first at <string>:1:40)", NULL);
     assert_file_panics("(define-macro imp (lambda (n) `(import \"" DIR "/r.lyra\" (,n)))) (reverse nil) (imp reverse)",
                        "`reverse` is defined by a macro here, but code above already uses the built-in one "
-                       "(first at line 1, column 72): move this definition above it", NULL);
+                       "(first at <string>:1:72)", NULL);
     // Mentions are the file's own: another module's don't count
     write_file(DIR "/m2.lyra", "(import \"d.lyra\" (def))\n(export y)\n(def reverse 5)\n(define y reverse)\n");
     assert_file_repr("(reverse nil) (import \"" DIR "/m2.lyra\" (y)) y", "5");

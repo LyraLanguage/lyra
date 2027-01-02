@@ -2,13 +2,12 @@
 // can look at source code without evaluating it.
 //
 // Failure convention (as in intrinsics_string.c): malformed input returns
-// `missing` rather than panicking, silently (the parser's stderr message is
-// suppressed). Wrong argument types still panic. Readable errors are future
-// work; the parser already knows where it failed (ParseStatus, and the
-// ParseSource's line and column), so a later version can surface that here.
+// `missing` rather than panicking. Wrong argument types still panic. The
+// parser can say what is wrong (parse_next's diagnostic); handing that to the
+// program waits for result values (#23, #106).
 //
 // Positions (#66): what `read` returns is positioned relative to the string
-// (line 1 is its first line), in no named source; `%source-position` reads
+// (line 1 is its first line), in the source `<string>`; `%source-position` reads
 // them back.
 //
 // Memory: the parser frees its own tokens on every path, including failure,
@@ -33,7 +32,7 @@ static Value *expect_source(GC *gc, const char *name, Value *args) {
     }
     Value *v = list_head(args);
     if (v->type != TYPE_STRING) {
-        lyra_panic("%s expects a string, but got %s", name, utstring_body(repr(gc, v)));
+        lyra_panic("%s expects a string, but got %s", name, repr_of(gc, v));
     }
     return v;
 }
@@ -48,7 +47,7 @@ Value *intrinsic_read(GC *gc, Closure *closure, Value *args) {
     ParseSource source;
     parse_source_init(&source, utstring_body(src->data.as_string), utstring_len(src->data.as_string));
     ParseStatus status;
-    Value *form = parse_next(gc, &source, &status, true);
+    Value *form = parse_next(gc, &source, &status, NULL);
     gc_root_restore(gc, roots);
     return status == PARSE_OK ? form : MISSING;
 }
@@ -66,7 +65,7 @@ Value *intrinsic_read_many(GC *gc, Closure *closure, Value *args) {
     GC_ROOT(gc, forms);
     for (;;) {
         ParseStatus status;
-        Value *form = parse_next(gc, &source, &status, true);
+        Value *form = parse_next(gc, &source, &status, NULL);
         if (status == PARSE_EOF) break;
         if (status != PARSE_OK) {
             gc_root_restore(gc, roots);

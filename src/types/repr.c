@@ -10,6 +10,7 @@
 #include "types/list.h"
 #include "types/symbol.h"
 #include "types/champ.h"
+#include "types/record.h"
 #include "panic/stack_guard.h"
 #include "reader/parser.h"
 
@@ -146,11 +147,34 @@ UT_string *repr_list(Value *list, UT_string *out) {
     return out;
 }
 
-// Dicts and sets print in constructor form, `(dict ('a 1) ('b 2))` and
-// `(set 'a 'b)`, whose parts are evaluated. So symbols and non-empty lists
-// inside them get a quote, and the printed form reads back as an equal value
-// (as long as no dict or set sits inside one of those quoted lists).
+// Does this list hold a value that prints as a call: a dict, a set or a value
+// of a user-defined type, directly or in a list inside it?
+static bool list_holds_call(Value *list) {
+    stack_guard_check();
+    for (; !is_nil(list); list = list_tail(list)) {
+        Value *item = list_head(list);
+        if (item->type == TYPE_DICT || item->type == TYPE_SET || item->type == TYPE_RECORD) return true;
+        if (item->type == TYPE_CONS && list_holds_call(item)) return true;
+    }
+    return false;
+}
+
+// Dicts, sets and values of user-defined types print as the calls that make
+// them, `(dict ('a 1) ('b 2))`, `(set 'a 'b)` and `(Point 1 2)`, whose parts are
+// evaluated. So the parts print as expressions: a symbol or a non-empty list
+// gets a quote. A quoted list would hold the code of a call instead of its
+// value, so a list with such a value inside prints as `(list ...)` (#409 Q8).
 static void repr_as_expression(Value *val, UT_string *out) {
+    if (val->type == TYPE_CONS && list_holds_call(val)) {
+        stack_guard_check();
+        utstring_printf(out, "(list");
+        for (; !is_nil(val); val = list_tail(val)) {
+            utstring_printf(out, " ");
+            repr_as_expression(list_head(val), out);
+        }
+        utstring_printf(out, ")");
+        return;
+    }
     if (val->type == TYPE_SYMBOL || (val->type == TYPE_CONS && !is_nil(val))) {
         utstring_printf(out, "'");
     }
@@ -193,6 +217,56 @@ static void repr_uninterned(UT_string *key, UT_string *out) {
     utstring_printf(out, ">");
 }
 
+static void repr_symbol(Value *symbol, UT_string *out) {
+    if (!symbol_is_interned(symbol)) {
+        repr_uninterned(symbol->data.as_symbol, out);
+        return;
+    }
+    // A name the reader would read as something else (`true`,
+    // `nan`, `a b`, `1x`, ...) prints escaped, `@"a b"` (#93),
+    // so every interned symbol reads back.
+    UT_string *name = symbol->data.as_symbol;
+    if (reader_symbol_name_is_bare(utstring_body(name), utstring_len(name))) {
+        utstring_bincpy(out, utstring_body(name), utstring_len(name));
+    } else {
+        utstring_printf(out, "@");
+        repr_string(name, out);
+    }
+}
+
+// A value of a user-defined type prints as the call that makes it,
+// `(Point 1 'a)`, if its type derives Repr, and as `<Point>`, its type's name,
+// if not. The reader rejects `<` only before a letter, so a name that doesn't
+// start with one prints as `<type +x>`. A chain of values nested in the last
+// field takes no C stack.
+static void repr_record(Value *val, UT_string *out) {
+    size_t open = 0;
+    for (;;) {
+        const Record *record = val->data.as_record;
+        const Variant *variant = record->variant;
+        if (!(variant->type->derives & DERIVE_REPR)) {
+            const char *name = utstring_body(variant->type->name);
+            utstring_printf(out, ascii_is_letter((unsigned char)name[0]) ? "<%s>" : "<type %s>", name);
+            break;
+        }
+        utstring_printf(out, "(");
+        open++;
+        repr_symbol(variant->name, out);
+        for (size_t i = 0; i + 1 < variant->field_count; i++) {
+            utstring_printf(out, " ");
+            repr_as_expression(record->fields[i], out);
+        }
+        if (variant->field_count == 0) break;
+        utstring_printf(out, " ");
+        val = record->fields[variant->field_count - 1];
+        if (val->type != TYPE_RECORD) {
+            repr_as_expression(val, out);
+            break;
+        }
+    }
+    for (; open > 0; open--) utstring_printf(out, ")");
+}
+
 static UT_string *repr_internal(Value *val, UT_string *out) {
     stack_guard_check();
     switch (val->type) {
@@ -215,20 +289,10 @@ static UT_string *repr_internal(Value *val, UT_string *out) {
             repr_string(val->data.as_string, out);
             break;
         case TYPE_SYMBOL:
-            if (symbol_is_interned(val)) {
-                // A name the reader would read as something else (`true`,
-                // `nan`, `a b`, `1x`, ...) prints escaped, `@"a b"` (#93),
-                // so every interned symbol reads back.
-                UT_string *name = val->data.as_symbol;
-                if (reader_symbol_name_is_bare(utstring_body(name), utstring_len(name))) {
-                    utstring_bincpy(out, utstring_body(name), utstring_len(name));
-                } else {
-                    utstring_printf(out, "@");
-                    repr_string(name, out);
-                }
-            } else {
-                repr_uninterned(val->data.as_symbol, out);
-            }
+            repr_symbol(val, out);
+            break;
+        case TYPE_RECORD:
+            repr_record(val, out);
             break;
         case TYPE_BOOLEAN:
             utstring_printf(out, "%s", val->data.as_boolean ? "true" : "false");
@@ -263,6 +327,19 @@ UT_string *repr(GC *gc, Value *val) {
     gc_root_restore(gc, roots);
     return repr_internal(val, result);
 }
+
+UT_string *repr_short(GC *gc, Value *val) {
+    UT_string *text = repr(gc, val);
+    if (utstring_len(text) > REPR_SHORT_MAX) {
+        char *body = utstring_body(text);
+        size_t end = REPR_SHORT_MAX - 3;
+        while (end > 0 && ((unsigned char)body[end] & 0xC0) == 0x80) end--;  // not inside a UTF-8 sequence
+        memcpy(body + end, "...", 4);
+        text->i = end + 3;
+    }
+    return text;
+}
+
 void repr_append(Value *val, UT_string *out) {
     repr_internal(val, out);
 }
