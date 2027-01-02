@@ -1,3 +1,10 @@
 # Consistent line endings across checkouts (#149): text files are LF in the
 # working tree, so a string's bytes never depend on the checkout.
 * text=auto eol=lf
+
+# Written by editors/generate.py: folded in GitHub's diffs. generate.py,
+# compare.py and README.md beside them are written by hand.
+/editors/emacs/** linguist-generated
+/editors/sublime/** linguist-generated
+/editors/vim/** linguist-generated
+/editors/vscode/** linguist-generated
