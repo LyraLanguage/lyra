@@ -42,12 +42,6 @@ Phrase each question so it stands alone: the context, the options you see, their
 2. `python .claude/bin/check.py` passes. Run it before every push: it builds, runs the full test suite and the GC-stress build, checks `docs/reference` and that your branch contains `origin/main` (`.claude/bin/README.md`, "Pre-push check"). Never report done with a failing check; if you can't get it green, report that as a blocker with the output.
 
    If your change touches the C build (`src/`, `tests/`, `bench/`, `CMakeLists.txt`, `vcpkg.json`), then commit and run `python .claude/bin/check.py --linux --skip gc` too, about a minute: it runs the build and tests on Linux in WSL, on the commit (`.claude/bin/wsl.md`, which also has the performance comparison for a PR that might slow Lyra down), and catches what Linux CI would. If WSL isn't available it says so at once; then say in the PR that it didn't run. A change that doesn't touch the C build needs no Linux check before the push ([#315 Q1](https://github.com/LyraLanguage/lyra/pull/315#issuecomment-7758442653)).
-
-   **Building by hand in a worktree** (check.py does this itself): the `external/vcpkg` submodule isn't checked out in worktrees, so point CMake at the main checkout's copy when you configure. This works in both Git Bash and PowerShell:
-   ```
-   cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE="$(git rev-parse --path-format=absolute --git-common-dir)/../external/vcpkg/scripts/buildsystems/vcpkg.cmake"
-   ```
-   (`--git-common-dir` is the main checkout's `.git`, so its parent is the main checkout.) The worktree sandbox refuses the `$(git rev-parse ...)` form as too complex. If yours does, use the literal path instead: the main checkout is the first line of `git worktree list`, so the value is `<main checkout>/external/vcpkg/scripts/buildsystems/vcpkg.cmake`.
 3. The `src/*/README.md` of each directory you changed is updated if you changed or added a rule it states (or ARCHITECTURE.md, for the build, tests, CI or a rule that spans directories). Built-in behaviour is documented in its doc string, with `docs/reference/` regenerated.
 4. Your work is committed on a descriptively named branch and opened as a PR against `main` with `.claude/bin/open_pr.py` (see below), with `Closes #N` in the body. If `gh` is unavailable or unauthenticated, push the branch if you can, and report the branch name instead. Never commit to or push `main`.
 

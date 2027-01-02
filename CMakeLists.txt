@@ -7,15 +7,14 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_BINARY_DIR)
         "  cmake -S . -B build")
 endif()
 
-# Must be set before project() to take effect.
-if(NOT DEFINED CMAKE_TOOLCHAIN_FILE)
-    set(CMAKE_TOOLCHAIN_FILE "${CMAKE_CURRENT_SOURCE_DIR}/external/vcpkg/scripts/buildsystems/vcpkg.cmake"
-        CACHE STRING "Vcpkg toolchain file")
-endif()
+# The vcpkg toolchain file, which must be set before project() to take effect.
+include(cmake/worktree_vcpkg.cmake)
+lyra_vcpkg_before_project()
 
 # CXX is enabled only so the lyra executable can be linked by the C++ driver
 # (see LINKER_LANGUAGE below); every Lyra source file is still C.
 project(lyra C CXX)
+lyra_vcpkg_after_project()
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -259,6 +258,11 @@ add_test(NAME cli_process_test
 if(LYRA_TEST_ENV)
     set_tests_properties(cli_process_test PROPERTIES ENVIRONMENT "${LYRA_TEST_ENV}")
 endif()
+
+# Finding the main checkout's vcpkg and reusing its libraries in a worktree.
+add_test(NAME worktree_vcpkg_test
+    COMMAND ${CMAKE_COMMAND} -DWORK=${CMAKE_BINARY_DIR}/worktree_vcpkg_test
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/worktree_vcpkg_test.cmake)
 
 # The exact text of every error (see the script).
 add_test(NAME errors_test
