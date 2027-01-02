@@ -569,13 +569,13 @@ END_TEST
 
 // The macro panics leave the shared prelude (#346) usable by every program
 // under it: a macro reached through a local (#341), including the parameter
-// `f` of the prelude's own `map`, and an endless expansion (#342), each raised from a
+// `f` of the prelude's own `map`, and an endless expansion (#370), each raised from a
 // module's code, from the program and from a context. Nothing lands on the
 // prelude's code or in its root.
 #define THROUGH_LOCAL(name)                                                      \
     "`" name "` is a macro, which can only be called by name, not through a local variable: " \
     "macros are expanded at compile time, not applied at run time"
-#define NEVER_ENDS(name) "`" name "` expands to a form it was itself expanded from, so its expansion would never end"
+#define TOO_DEEP(name) "`" name "` is still expanding after 1024 levels"
 START_TEST(test_macro_panics_leave_shared_prelude_usable)
 {
     dir("modt_mpanic");
@@ -610,10 +610,10 @@ START_TEST(test_macro_panics_leave_shared_prelude_usable)
     ASSERT_REPR(&in, prelude_works, "(3 4)");
     ASSERT_REPR(&in, in_context, "(3 4)");
 
-    // The cycle, in a `let`'s body
-    ASSERT_PANICS(&in, "(import \"modt_mpanic/cyclic.lyra\" (g))", NEVER_ENDS("a"));
-    ASSERT_PANICS(&in, "(fn h () (let ((x 1)) (b)))", NEVER_ENDS("b"));
-    ASSERT_PANICS(&in, "(%eval '(let ((x 1)) (a)) e)", NEVER_ENDS("a"));
+    // The endless expansion, in a `let`'s body.
+    ASSERT_PANICS(&in, "(import \"modt_mpanic/cyclic.lyra\" (g))", TOO_DEEP("a"));
+    ASSERT_PANICS(&in, "(fn h () (let ((x 1)) (b)))", TOO_DEEP("b"));
+    ASSERT_PANICS(&in, "(%eval '(let ((x 1)) (a)) e)", TOO_DEEP("a"));
     ASSERT_REPR(&in, prelude_works, "(3 4)");
     ASSERT_REPR(&in, in_context, "(3 4)");
     // The macro still works by name everywhere

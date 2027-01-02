@@ -26,6 +26,7 @@ Resolve a conflict only when both sides' changes survive as they were meant:
 - Both added something in the same place (tests and their `tcase_add_test` lines, list entries, doc bullets, CMake blocks): keep both. Check what the two hunks shared, such as an `#endif`, `endif()`, `END_TEST` or closing brace, which each side now needs its own of.
 - Both edited one line or list in independent ways (each added a flag to the same sentence; each added a package): one version with both edits, without duplicates.
 - Generated files (`docs/reference/`): don't merge by hand. Resolve the source, build, and regenerate with `build-check/.../lyra doc --markdown docs/reference` (`check.py` prints the exact command).
+- Generated files under `editors/`: don't merge by hand either. Resolve `editors/generate.py`, and regenerate with `python editors/generate.py`.
 
 **Stop and report** when any of these is true:
 - both sides changed the same logic differently, or keeping both would make one change undo the other;

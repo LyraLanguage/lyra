@@ -11,6 +11,7 @@ Implementers, qa and the custodian run `python .claude/bin/check.py` before ever
 - **build**: CMake configure and build in `build-check/`, finding the vcpkg toolchain in the main checkout when run in a worktree;
 - **tests**: `ctest`, the default tier;
 - **docs**: `lyra doc --markdown` matches `docs/reference/`;
+- **editors**: `editors/` is what `python editors/generate.py` writes, and `editors/compare.py` finds the generated grammar splitting code as the built `lyra` reads it;
 - **gc**: the default tier again under `LYRA_GC_STRESS`, in `build-check-gc/`.
 - **sanitize**: only with `--sanitize`, the suite under UBSan and/or ASan ([Linux checks in WSL](wsl.md), "Sanitizers").
 

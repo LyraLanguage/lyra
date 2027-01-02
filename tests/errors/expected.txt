@@ -153,9 +153,10 @@
 <stdin>:50:1: panic: %spread expects exactly 1 argument, but got 0
     (%spread)
     ^^^^^^^^^
-<stdin>:52:1: panic: `forever` expands to a form it was itself expanded from, so its expansion would never end
+<stdin>:52:1: panic: `forever` is still expanding after 1024 levels
     (forever)
     ^^^^^^^^^
+  hint: a macro that calls itself must stop by testing its arguments, because it expands before the code runs
 <stdin>:54:1: panic: undefined variable: `undefined-function`
     (built-by-hand)
     ^^^^^^^^^^^^^^^
@@ -179,6 +180,10 @@
     (define (関数関数関数関数関数関数関数関数関数関数関数関数関数関数関数関数関数 a) a)
     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   hint: to define a function, write `(fn 関数関数関数関数関数関数関数関数関数関数関数関数関... (...) ...)`
+<stdin>:63:11: panic: `while` is still expanding after 1024 levels
+    (fn f (x) (while (< x 3) (map (fn g (y) y) nil)))
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  hint: a macro that calls itself must stop by testing its arguments, because it expands before the code runs
 
 ==== lyra_keeps_going < functions.lyra (exit status 0)
 <stdin>:2:1: panic: undefined variable: `undefined-name`
