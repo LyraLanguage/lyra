@@ -4,7 +4,8 @@
 # docs/reference/ being up to date, module paths relative to the importing
 # file, libraries in lib/ beside the entry file, and positions in module files.
 # Run by ctest as
-#   cmake -DLYRA=<path to lyra> -DWORK=<scratch dir> [-DGC_STRESS=ON] -P cli_process_test.cmake
+#   cmake -DLYRA=<path to lyra> -DLYRA_KEEPS_GOING=<path to lyra_keeps_going>
+#         -DWORK=<scratch dir> [-DGC_STRESS=ON] -P cli_process_test.cmake
 # GC_STRESS says lyra was built in GC stress mode (LYRA_GC_STRESS), where the
 # deep-recursion cases below would take many minutes, so they are skipped.
 # The unit-level argument tests live in tests/test_cli.c.
@@ -13,18 +14,23 @@ file(MAKE_DIRECTORY "${WORK}")
 set(failures 0)
 
 # run(<name> EXPECT_STATUS n [EXPECT_OUT text] [EXPECT_ERR_CONTAINS text]
-#     [STDIN text] ARGS ...)
-# Runs lyra with ARGS in ${WORK}. Output is compared after stripping trailing
+#     [STDIN text] [AS_PROMPT] ARGS ...)
+# Runs lyra with ARGS in ${WORK}. AS_PROMPT runs the build whose piped input
+# goes on after an error, as the prompt does (CMakeLists.txt). Output is compared after stripping trailing
 # whitespace (CRLF on Windows). A sanitizer report on stderr (a LYRA_SANITIZE
 # build) fails the case whatever its status, since a report can follow an
 # expected panic message and exit with the panic's own status. A ";" can't appear in ARGS or EXPECT_*: CMake
 # splits lists at it, so the text arrives as separate arguments (#262).
 function(run name)
-    cmake_parse_arguments(R "" "EXPECT_STATUS;EXPECT_OUT;EXPECT_ERR_CONTAINS;STDIN" "ARGS" ${ARGN})
+    cmake_parse_arguments(R "AS_PROMPT" "EXPECT_STATUS;EXPECT_OUT;EXPECT_ERR_CONTAINS;STDIN" "ARGS" ${ARGN})
     # An empty value ("EXPECT_OUT \"\"") leaves the variable undefined, which
     # would silently skip the check; the keyword is listed as missing a value.
     if("EXPECT_OUT" IN_LIST R_KEYWORDS_MISSING_VALUES)
         set(R_EXPECT_OUT "")
+    endif()
+    set(program "${LYRA}")
+    if(R_AS_PROMPT)
+        set(program "${LYRA_KEEPS_GOING}")
     endif()
     set(input_args)
     if(DEFINED R_STDIN)
@@ -32,7 +38,7 @@ function(run name)
         set(input_args INPUT_FILE "${WORK}/stdin.txt")
     endif()
     execute_process(
-        COMMAND "${LYRA}" ${R_ARGS}
+        COMMAND "${program}" ${R_ARGS}
         WORKING_DIRECTORY "${WORK}"
         RESULT_VARIABLE status
         OUTPUT_VARIABLE out
@@ -118,11 +124,11 @@ run("REPL: command-line-args is the empty string" EXPECT_STATUS 0 EXPECT_OUT "(\
 run("REPL: exit ends the session with its status" EXPECT_STATUS 5 STDIN "(exit 5)\n(write \"unreachable\")\n")
 # The status proves the session kept going (and kept `ten`) after the panic.
 # Cheap enough to run under GC stress, unlike the stack overflow case below.
-run("REPL: survives a panic" EXPECT_STATUS 10 EXPECT_ERR_CONTAINS "panic: boom"
+run("REPL: survives a panic" AS_PROMPT EXPECT_STATUS 10 EXPECT_ERR_CONTAINS "panic: boom"
     STDIN "(fn ten () 10)\n(panic \"boom\")\n(exit (ten))\n")
 
 # ---- REPL multi-line input (#105) ----
-# Piped stdin; replxx prints no prompts when stdin is not a terminal, so the
+# Piped stdin; there are no prompts when stdin is not a terminal, so the
 # continuation prompt itself and Ctrl-C (a TTY-only keypress) are not
 # reachable here.
 run("REPL: a form across several lines evaluates once" EXPECT_STATUS 0 EXPECT_OUT "3"
@@ -142,7 +148,7 @@ b()"
     STDIN "(write \"a\") (write \"b\"
 )
 ")
-run("REPL: a string literal can't span lines (#149)" EXPECT_STATUS 0 EXPECT_OUT "\"ok\""
+run("REPL: a string literal can't span lines (#149)" AS_PROMPT EXPECT_STATUS 0 EXPECT_OUT "\"ok\""
     EXPECT_ERR_CONTAINS "<stdin>:1:1: syntax error: unterminated string literal" STDIN "\"a
 \"ok\"
 ")
@@ -159,23 +165,46 @@ run("-c: a raw newline in a string literal names the line and suggests \\n (#149
   hint: write `\\n` for a newline in a string"
     ARGS -c "(print \"a
 b\")")
-run("REPL: a stray ) is reported at once" EXPECT_STATUS 0 EXPECT_OUT "3"
+run("REPL: a stray ) is reported at once" AS_PROMPT EXPECT_STATUS 0 EXPECT_OUT "3"
     EXPECT_ERR_CONTAINS "<stdin>:1:1: syntax error: unmatched `)`" STDIN ")
 (+ 1 2)
 ")
-run("REPL: an error inside an open entry is reported without waiting" EXPECT_STATUS 0
+run("REPL: an error inside an open entry is reported without waiting" AS_PROMPT EXPECT_STATUS 9
     EXPECT_ERR_CONTAINS "<stdin>:2:2: syntax error: unknown escape sequence" STDIN "(quote 1
 \"\\q\"
+(exit 9)
 ")
-run("REPL: end of input mid-entry reports the unclosed form" EXPECT_STATUS 0 EXPECT_OUT ""
+run("REPL: end of input mid-entry reports the unclosed form" EXPECT_STATUS 1 EXPECT_OUT ""
     EXPECT_ERR_CONTAINS "<stdin>:1:1: syntax error: unclosed `(`" STDIN "(+ 1
 2
 ")
-run("REPL: an unfinished entry is a parse error, not evaluated" EXPECT_STATUS 0 EXPECT_OUT "x()"
+run("REPL: an unfinished entry is a parse error, not evaluated" EXPECT_STATUS 1 EXPECT_OUT "x()"
     EXPECT_ERR_CONTAINS "<stdin>:2:1: syntax error: unclosed `(`"
     STDIN "(write \"x\")
 (list
 ")
+run("REPL: a last line without a line break is run (#452)" EXPECT_STATUS 0 EXPECT_OUT "1
+()
+2
+()"
+    STDIN "(print 1)\n(print 2)")
+run("REPL: an unfinished last line without a line break is a syntax error (#452)" EXPECT_STATUS 1 EXPECT_OUT ""
+    EXPECT_ERR_CONTAINS "<stdin>:1:1: syntax error: unclosed `(`" STDIN "(print 1")
+run("piped: a panic stops there and fails (#456)" EXPECT_STATUS 1 EXPECT_OUT "1
+()
+2
+()"
+    EXPECT_ERR_CONTAINS "<stdin>:2:11: panic: boom"
+    STDIN "(print 1)\n(print 2) (panic \"boom\") (print 3)\n(print 4)\n(exit 9)\n")
+run("piped: panic-with-status gives its status, as in a file" EXPECT_STATUS 3 EXPECT_OUT ""
+    EXPECT_ERR_CONTAINS "panic: bad" STDIN "(panic-with-status 3 \"bad\")\n(print 4)\n")
+run("piped: a syntax error stops there and fails" EXPECT_STATUS 1 EXPECT_OUT "1
+()"
+    EXPECT_ERR_CONTAINS "<stdin>:2:1: syntax error: unmatched `)`" STDIN "(print 1)\n)\n(print 4)\n(exit 9)\n")
+run("piped: a syntax error inside an open entry stops there" EXPECT_STATUS 1 EXPECT_OUT ""
+    EXPECT_ERR_CONTAINS "<stdin>:2:1: syntax error: unterminated" STDIN "(print 1\n\"a\n)\n(exit 9)\n")
+run("piped: a bad import stops there" EXPECT_STATUS 1 EXPECT_OUT ""
+    EXPECT_ERR_CONTAINS "nowhere.lyra" STDIN "(print \"before\") (import \"nowhere.lyra\" (x))\n(exit 9)\n")
 
 # Non-ASCII arguments reach the program as UTF-8 (count is in bytes).
 file(WRITE "${WORK}/utf8.lyra" "(print (repr (count (car (cdr (command-line-args))))))\n")
@@ -304,7 +333,9 @@ else()
         EXPECT_ERR_CONTAINS "panic: stack overflow: recursion too deep"
         ARGS -c "(write \"before\") (fn deep (n) (if (= n 0) 0 (+ 1 (deep (- n 1))))) (deep 1000000)")
     # The status proves the session kept going (and kept `deep`) after the panic.
-    run("REPL: survives a stack overflow" EXPECT_STATUS 10
+    run("piped: a stack overflow stops there" EXPECT_STATUS 1 EXPECT_ERR_CONTAINS "panic: stack overflow"
+        STDIN "(fn deep (n) (if (= n 0) 0 (+ 1 (deep (- n 1)))))\n(deep 1000000)\n(exit 9)\n")
+    run("REPL: survives a stack overflow" AS_PROMPT EXPECT_STATUS 10
         EXPECT_ERR_CONTAINS "panic: stack overflow: recursion too deep"
         STDIN "(fn deep (n) (if (= n 0) 0 (+ 1 (deep (- n 1)))))\n(deep 1000000)\n(exit (deep 10))\n")
     # The executable has an 8 MiB stack on every platform (#119: the Windows default
@@ -359,14 +390,18 @@ else()
             "exhaust the stack in this build; the file and REPL cases cover the guard)")
 endif()
 # The status proves the REPL read the next line after the parse failure.
-run("REPL: nesting too deep is a parse error, then the session goes on" EXPECT_STATUS 9
+run("REPL: nesting too deep is a parse error, then the session goes on" AS_PROMPT EXPECT_STATUS 9
     EXPECT_OUT "" EXPECT_ERR_CONTAINS "parse error: nesting too deep"
     STDIN "${deep_open}1${deep_close}\n(exit 9)\n")
 # Spread over lines, the entry must fail at the guard, not be read on as
 # "still open": a lone "(" on line 1 (incomplete), then the deep line.
-run("REPL: a deeply nested multi-line entry hits the nesting error at once" EXPECT_STATUS 9
+run("REPL: a deeply nested multi-line entry hits the nesting error at once" AS_PROMPT EXPECT_STATUS 9
     EXPECT_OUT "" EXPECT_ERR_CONTAINS "parse error: nesting too deep"
     STDIN "(\n${deep_open}\n(exit 9)\n")
+
+run("piped: nesting too deep stops there" EXPECT_STATUS 1
+    EXPECT_OUT "" EXPECT_ERR_CONTAINS "parse error: nesting too deep"
+    STDIN "${deep_open}1${deep_close}\n(exit 9)\n")
 
 # ---- lyra doc ----
 run("doc NAME shows kind and parameter list" EXPECT_STATUS 0
@@ -470,7 +505,7 @@ run("file: a panic in a macro expansion names the template and the calls" EXPECT
   in expansion of `twice` at pos-macro.lyra:7:1" ARGS pos-macro.lyra)
 run("-c: a panic location says <command>" EXPECT_STATUS 1
     EXPECT_ERR_CONTAINS "<command>:2:3: panic: car expects a list, but got 5" ARGS -c "(print 1)\n  (car 5)")
-run("REPL: piped lines are counted through" EXPECT_STATUS 0
+run("REPL: piped lines are counted through" EXPECT_STATUS 1
     EXPECT_ERR_CONTAINS "<stdin>:2:5: panic: car expects a list, but got 5" STDIN "(print 1)\n1 2 (car 5)\n")
 file(MAKE_DIRECTORY "${WORK}/posmod")
 file(WRITE "${WORK}/posmod/m.lyra" "(export bad)\n  (define bad (lambda (x)\n    (car x)))\n")
@@ -563,7 +598,7 @@ run("hoist: a bad import fails before the -c string prints" EXPECT_STATUS 1 EXPE
     EXPECT_ERR_CONTAINS "nowhere.lyra" ARGS -c "(print \"before\") (import \"kinds/nowhere.lyra\" (x))")
 run("hoist: each REPL entry is a unit" EXPECT_STATUS 0 EXPECT_OUT "()\n8"
     STDIN "(double 4) (import \"kinds/hoist-lib.lyra\" (double))\n")
-run("hoist: a bad import fails before its REPL entry prints, and the session goes on" EXPECT_STATUS 0 EXPECT_OUT "3"
+run("hoist: a bad import fails before its REPL entry prints, and the session goes on" AS_PROMPT EXPECT_STATUS 0 EXPECT_OUT "3"
     EXPECT_ERR_CONTAINS "nowhere.lyra" STDIN "(print \"before\") (import \"kinds/nowhere.lyra\" (x))\n(+ 1 2)\n")
 
 file(WRITE "${WORK}/kinds/before-begin.lyra" "(print \"before\")\n(begin (import \"nowhere.lyra\" (x)))\n")
@@ -601,7 +636,7 @@ run("REPL: may redefine a name" EXPECT_STATUS 0 EXPECT_OUT "<function>
 <function>
 \"new\""
     STDIN "(fn helper () \"old\")\n(fn user () (helper))\n(fn helper () \"new\")\n(user)\n")
-run("REPL: a define inside an expression is an error" EXPECT_STATUS 0
+run("REPL: a define inside an expression is an error" EXPECT_STATUS 1
     EXPECT_ERR_CONTAINS "panic: define is only allowed at the top level of a body or a file" STDIN "(if true (define x 1))\n")
 
 # ---- a definition covers its whole file; the REPL is exempt (#400) ----

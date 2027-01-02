@@ -18,7 +18,7 @@ Stopping with a panic, exiting, and the program's command-line arguments.
 
 Stop evaluation with an error message: `(panic "bad value: " (repr x))`.
 
-The arguments are concatenated, converting non-strings as [`string`](conversion.md#string) does, so `(panic "got " 3)` works. A panic can't be caught from Lyra code: a script exits with status 1 and the message on stderr, and the REPL returns to its prompt.
+The arguments are concatenated, converting non-strings as [`string`](conversion.md#string) does, so `(panic "got " 3)` works. A panic can't be caught from Lyra code: a script, or a program piped into `lyra`, exits with status 1 and the message on stderr, and the REPL returns to its prompt.
 
 <a id="panic-with-status"></a>
 
@@ -30,9 +30,9 @@ The arguments are concatenated, converting non-strings as [`string`](conversion.
 (panic-with-status status *message-parts)
 ```
 
-Like [`panic`](#panic), but a script exits with `status` (an int 1-255) instead of 1.
+Like [`panic`](#panic), but a script or piped program exits with `status` (an int 1-255) instead of 1.
 
-The message parts are converted as in [`panic`](#panic). An invalid status is itself an ordinary panic. In the REPL it behaves exactly like [`panic`](#panic).
+The message parts are converted as in [`panic`](#panic). An invalid status is itself an ordinary panic. At the REPL's prompt it behaves exactly like [`panic`](#panic).
 
 <a id="exit"></a>
 

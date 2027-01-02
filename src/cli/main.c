@@ -21,14 +21,6 @@
 #include "platform/platform_file.h"
 #include "doc/doc.h"
 
-#ifdef _WIN32
-#include <io.h>
-#define isatty _isatty
-#define STDIN_FILENO _fileno(stdin)
-#else
-#include <unistd.h>
-#endif
-
 // Evaluate one REPL expression and print its result; false if it panicked.
 // A panic abandons the
 // expression and returns to the prompt. The session survives: definitions
@@ -52,7 +44,14 @@ static bool repl_eval(GC *gc, Closure *global, Value *ast) {
         printf("%s\n", utstring_body(repr(gc, result)));
     }
     panic_pop(&handler);
-    return true;
+    return result != NULL;
+}
+
+// Drop a byte order mark from the first line of piped input, as from a file (#468).
+static void skip_bom(UT_string *line) {
+    size_t bom = source_bom_length(utstring_body(line), utstring_len(line));
+    line->i -= bom;
+    memmove(line->d, line->d + bom, line->i + 1);  // with the closing NUL
 }
 
 // The continuation prompt for an entry still open after `length` bytes at
@@ -125,77 +124,144 @@ static Value *parse_all(GC *gc, ParseSource *src) {
 
 // Evaluate every form of a complete entry, printing each result. Its
 // literal imports go first (module_hoist_imports: each entry is a unit). A
-// panic abandons the rest of the entry, as it would in a file.
-static void eval_entry(GC *gc, Closure *global, EntrySource from, const char *text, size_t length) {
+// panic abandons the rest of the entry, as it would in a file, and gives false.
+static bool eval_entry(GC *gc, Closure *global, EntrySource from, const char *text, size_t length) {
     // Its own source, so that a function defined here still shows its line later
     from.id = srcpos_add_source(srcpos_source_name(from.id), text, length, from.line);
     ParseSource src;
     entry_source_init(&src, from, text, length);
     Value *forms = parse_all(gc, &src);
-    if (forms == NULL) return;  // classify_entry let only complete entries through
+    if (forms == NULL) return false;  // classify_entry let only complete entries through
     size_t roots = gc_root_depth(gc);
     GC_ROOT(gc, forms);
     forms = module_hoist_imports(gc, global, forms);
-    for (; !is_nil(forms); forms = list_tail(forms)) {
-        if (!repl_eval(gc, global, list_head(forms))) break;
+    bool ok = true;
+    for (; ok && !is_nil(forms); forms = list_tail(forms)) {
+        ok = repl_eval(gc, global, list_head(forms));
     }
     gc_root_restore(gc, roots);
+    return ok;
 }
 
-void repl(GC *gc, Closure *global) {
-    int is_tty = isatty(STDIN_FILENO);
+typedef enum ReadResult {
+    READ_LINE,       // `line` holds one
+    READ_ABANDONED,  // Ctrl-C at the prompt: drop the entry
+    READ_END,        // the end of the input, or Ctrl-D at the prompt
+    READ_FAILED      // piped input can't be read
+} ReadResult;
 
-    Replxx *replxx = replxx_init();
-    replxx_set_max_history_size(replxx, 800);
+// Read a line typed at the prompt.
+static ReadResult read_typed_line(Replxx *replxx, const char *prompt, UT_string *line) {
+    // Ctrl-C makes replxx_input return NULL with errno EAGAIN; Ctrl-D returns
+    // NULL with errno untouched.
+    errno = 0;
+    const char *typed = replxx_input(replxx, prompt);
+    if (typed == NULL) return errno == EAGAIN ? READ_ABANDONED : READ_END;
+    // replxx hands back a C string; a terminal line can't carry a NUL
+    utstring_bincpy(line, typed, strlen(typed));
+    return READ_LINE;
+}
 
-    if (is_tty) {
+// Read a line of piped input, which may hold any byte. The last one needs no
+// line break (#452). `after_cr` is kept between calls, starting out false.
+static ReadResult read_piped_line(UT_string *line, bool *after_cr) {
+    // Whoever feeds us may be waiting for the last answer before it goes on
+    fflush(stdout);
+    for (;;) {
+        int c = getc(stdin);
+        if (c == EOF && ferror(stdin)) return READ_FAILED;  // `line` may be cut short
+        if (c == EOF) return utstring_len(line) > 0 ? READ_LINE : READ_END;
+        // A line ends at LF, CR or CRLF, as the parser counts them. CR ends it
+        // at once: waiting to see whether LF follows could wait forever.
+        bool second_half = c == '\n' && *after_cr;
+        *after_cr = c == '\r';
+        if (second_half) continue;
+        if (c == '\n' || c == '\r') return READ_LINE;
+        char byte = (char)c;
+        // Doubled, since utstring grows by what is asked for: two bytes here
+        if (line->n - line->i < 2) utstring_reserve(line, line->n);
+        utstring_bincpy(line, &byte, 1);
+    }
+}
+
+// Read, evaluate and print until the input ends, or, if it is piped, until the
+// first error. Returns the exit status.
+static int repl(GC *gc, Closure *global) {
+    bool typed = platform_input_is_terminal();
+    int status = 0;
+    // Piped input is a program, so it stops and fails at an error like one in a
+    // file (#456 Q1). At the prompt, the user sees the error and goes on.
+#ifdef LYRA_REPL_KEEPS_GOING  // the tests' build of this loop (CMakeLists.txt)
+    bool keeps_going = true;
+#else
+    bool keeps_going = typed;
+#endif
+
+    Replxx *replxx = NULL;
+    if (typed) {
+        replxx = replxx_init();
+        replxx_set_max_history_size(replxx, 800);
         printf("Welcome to Lyra REPL. Press Ctrl+D to exit.\n");
+    } else {
+        platform_input_use_binary();
     }
 
     // Typed entries each start at line 1. Piped input is one text, so its
     // lines are counted through.
-    EntrySource from = {srcpos_source_id(is_tty ? "<repl>" : "<stdin>"), 1};
+    EntrySource from = {srcpos_source_id(typed ? "<repl>" : "<stdin>"), 1};
     size_t lines_read = 0;
+    bool after_cr = false;
 
-    // The entry being typed: lines joined with '\n'. Nothing is evaluated
+    // The entry being read: lines joined with '\n'. Nothing is evaluated
     // until the whole entry balances (#105).
-    UT_string *entry;
+    UT_string *entry, *line;
     utstring_new(entry);
+    utstring_new(line);
 
     for (;;) {
-        char continuation[64];
-        const char *prompt = "> ";
-        if (utstring_len(entry) > 0) {
-            continuation_prompt(continuation, sizeof continuation, utstring_body(entry), utstring_len(entry));
-            prompt = continuation;
-        }
-
-        // Ctrl-C makes replxx_input return NULL with errno EAGAIN; Ctrl-D and
-        // end of input return NULL with errno untouched.
-        errno = 0;
-        const char *line = replxx_input(replxx, prompt);
-        if (line == NULL) {
-            if (errno == EAGAIN) {
-                utstring_clear(entry);  // abandon the entry, stay in the REPL
-                printf("\n");
-                continue;
+        ReadResult result;
+        utstring_clear(line);
+        if (typed) {
+            char continuation[64];
+            const char *prompt = "> ";
+            if (utstring_len(entry) > 0) {
+                continuation_prompt(continuation, sizeof continuation, utstring_body(entry), utstring_len(entry));
+                prompt = continuation;
             }
-            // End of input mid-entry: the open form is a parse error, as at
-            // the end of a file.
-            if (utstring_len(entry) > 0) panic_report();  // from classify_entry
+            result = read_typed_line(replxx, prompt, line);
+        } else {
+            result = read_piped_line(line, &after_cr);
+        }
+        if (result == READ_ABANDONED) {
+            utstring_clear(entry);
+            printf("\n");
+            continue;
+        }
+        if (result == READ_FAILED) {
+            fflush(stdout);
+            fprintf(stderr, "Error: Could not read standard input\n");
+            status = PANIC_DEFAULT_STATUS;
+            break;
+        }
+        if (result == READ_END) {
+            // Mid-entry, the open form is a syntax error, as at the end of a file
+            if (utstring_len(entry) > 0) {
+                panic_report();  // from classify_entry
+                if (!typed) status = PANIC_DEFAULT_STATUS;
+            }
             break;
         }
 
         lines_read++;
-        if (!is_tty && utstring_len(entry) == 0) from.line = lines_read;
+        if (!typed && lines_read == 1) skip_bom(line);
+        if (!typed && utstring_len(entry) == 0) from.line = lines_read;
 
         // Skip empty lines; a blank line inside an entry is kept (it may sit
         // inside a string)
-        if (line[0] == '\0' && utstring_len(entry) == 0) continue;
+        if (utstring_len(line) == 0 && utstring_len(entry) == 0) continue;
 
-        // replxx hands back a C string; a terminal line can't carry a NUL
-        if (utstring_len(entry) > 0) utstring_printf(entry, "\n");
-        utstring_printf(entry, "%s", line);
+        if (utstring_len(entry) > 0) utstring_bincpy(entry, "\n", 1);
+        utstring_concat(entry, line);
         const char *text = utstring_body(entry);
         size_t length = utstring_len(entry);
 
@@ -204,11 +270,19 @@ void repl(GC *gc, Closure *global) {
 
         // The entry is finished one way or another. History keeps it whole;
         // an abandoned or unfinished entry never gets here, so it isn't kept.
-        if (state != ENTRY_BLANK) replxx_history_add(replxx, text);
+        if (typed && state != ENTRY_BLANK) replxx_history_add(replxx, text);
+        bool ok = true;
+        int failure = PANIC_DEFAULT_STATUS;
         if (state == ENTRY_INVALID) {
             panic_report();
+            ok = false;
         } else if (state == ENTRY_READY) {
-            eval_entry(gc, global, from, text, length);
+            ok = eval_entry(gc, global, from, text, length);
+            failure = panic_exit_status();
+        }
+        if (!ok && !keeps_going) {
+            status = failure;
+            break;
         }
         utstring_clear(entry);
 
@@ -217,8 +291,10 @@ void repl(GC *gc, Closure *global) {
     }
 
     utstring_free(entry);
+    utstring_free(line);
     printf("\n");
-    replxx_end(replxx);
+    if (replxx) replxx_end(replxx);
+    return status;
 }
 
 // Parse and evaluate every expression in the `length` bytes at `source`.
@@ -404,7 +480,7 @@ int main(int argc, char **argv) {
         run_file(&gc, global, cli.source);
     } else {
         // REPL mode: lyra
-        repl(&gc, global);
+        status = repl(&gc, global);
     }
 
     // Clean up all GC-managed memory before exit

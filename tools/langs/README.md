@@ -10,7 +10,7 @@ python .claude/bin/lang.py --versions
 python tools/langs/smoke.py                        # hello-world per language; local only, not CI
 ```
 
-The output starts with `# ran it: <language and version>` and ends with `# exit N`, so a finding can cite "ran it (Clojure 1.12.3)". `--timeout S` (default 60) and `--memory` (default 2g) adjust the limits; `--quiet` drops the header and footer. A program is its own source: Go, Rust and Zig snippets need a `main`, Racket and Rhombus add `#lang racket` / `#lang rhombus` if there is no `#lang` line, and Gleam's `main` lives in `src/snippet.gleam` of a prepared project with `gleam_stdlib`. Aliases such as `clj`, `scheme` (Chez), `lisp` (SBCL) are in `lang.py`.
+The output starts with `# ran it: <language and version>` and ends with `# exit N`, so a finding can cite "ran it (Clojure 1.12.3)". `--timeout S` (default 60) and `--memory` (default 2g) adjust the limits; `--quiet` drops the header and footer. A program is its own source: D, Go, Rust and Zig snippets need a `main`, Racket and Rhombus add `#lang racket` / `#lang rhombus` if there is no `#lang` line, and Gleam's `main` lives in `src/snippet.gleam` of a prepared project with `gleam_stdlib`. Aliases such as `clj`, `scheme` (Chez), `lisp` (SBCL) are in `lang.py`.
 
 **Sandbox.** The container runs with `--network none`, a read-only root filesystem, a 1 GB tmpfs `/tmp` (the only writable place), a memory limit, 512 processes, 2 CPUs, all capabilities dropped and a timeout that kills it. The repo is not mounted, and nothing else from the host is: the source goes in on stdin. This guards against accidents, not a determined attacker, so don't run code you haven't read. The program is also killed by `timeout` inside the container, so it stops even if the client is killed first (the Bash tool's 2-minute default, Esc), and `lang.py` removes the container on the way out.
 
@@ -51,6 +51,7 @@ In Git Bash on Windows an inline argument that starts with `/` is rewritten befo
 | R | 4.5.0 (`Rscript`) | Debian trixie |
 | Coalton | commit `a67e20f` (2026-12-21, tag `mine-v0.3.0`; Coalton has no releases of its own), on SBCL 2.5.2. Starts in package `coalton-user`, so Common Lisp symbols need `cl:` (`cl:format cl:t`). A non-exhaustive `match` is only a warning, and the run exits 0 | built into an SBCL core from the pinned commit; dependencies are archives of the Quicklisp dist 2026-11-29, sha256 pinned |
 | Carp | 0.6.0 (compiled with gcc, not clang). A program needs `(defn main [] ...)` | built from the pinned source tarball with Stack (Stackage lts-20.12, GHC 9.2.6, snapshot pinned by `carp/stack.yaml.lock`); no 0.6.0 binary is released |
+| D (`d`) | DMD 2.114.0, the reference compiler (chosen over LDC and GDC, which share its front end, since a survey is about the language as its spec and reference compiler define it, not about generated code) | upstream tarball, sha256 pinned |
 
 **Libraries.** Runs have no network, so a library is installed at build time at an exact version, and the `# ran it:` header names it. The set is small and chosen for what research keeps citing, which is mostly concurrency and async:
 

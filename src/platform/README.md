@@ -9,12 +9,12 @@ Each file hides one OS difference behind a small platform-neutral header, so `#i
 | `platform_args` | `platform_utf8_argv`: `main`'s `argv` as UTF-8 | `GetCommandLineW`, `CommandLineToArgvW` | pass-through |
 | `platform_console` | `platform_console_use_utf8`: UTF-8 console output | `SetConsoleOutputCP(CP_UTF8)`, restored at exit and on Ctrl-C/close | nothing |
 | `platform_console` | `platform_no_abort_dialog`: `abort()` without the Debug message box, which would wait for a click | `_set_abort_behavior` | nothing |
+| `platform_console` | `platform_input_is_terminal`, and `platform_input_use_binary` for when it isn't one | `GetConsoleMode` (`_isatty` is also true for `NUL`), `_setmode` | `isatty`, nothing |
 | `platform_random` | `platform_random_bytes`: the hash key | `BCryptGenRandom` (CMake links `bcrypt`) | `/dev/urandom` |
 | `platform_stack` | `platform_stack_low_limit`: the stack's low end, for the stack guard | `GetCurrentThreadStackLimits` | `pthread_getattr_np` (Linux), `pthread_get_stackaddr_np` (macOS), else 0 (guard off) |
 
 ## Rules
 - **Global names:** `windows.h` defines many short, common identifiers (`INT`, `FLOAT`, `BOOLEAN`, `STRING`, ...), so keep every new global identifier in `src/` prefixed or otherwise unlikely to collide, and never name a bare all-caps constant after a common word. tests/test_windows_headers.c includes `windows.h` and `types/value.h` together so a collision fails to compile under MSVC.
 - **Text is UTF-8 everywhere.** Windows APIs take the ANSI code page unless you use the `W` variant, so convert UTF-8 to UTF-16 at the call and back. An invalid UTF-8 path fails (`nil`) rather than being guessed at.
-- **Open files in binary mode.** Text mode on Windows translates CRLF and stops at Ctrl-Z; Lyra handles line endings itself (see [../reader/README.md](../reader/README.md)).
+- **Open files in binary mode,** piped standard input included. Text mode on Windows translates CRLF and stops at Ctrl-Z; Lyra handles line endings itself (see [../reader/README.md](../reader/README.md)).
 - **Leave the console input code page alone.** replxx reads keys as UTF-16 and converts them itself. Because `replxx_init` runs after `platform_console_use_utf8`, replxx restores the output code page to UTF-8, not the original.
-- `isatty`/`STDIN_FILENO` are aliased to `_isatty`/`_fileno(stdin)` in cli/main.c. That's the one OS difference left outside this directory.
