@@ -1,0 +1,12 @@
+# Working with text.
+(export split)
+
+## The parts of `text` between each `separator`: `(split "a b" " ")` is
+## `("a" "b")`.
+(fn split (text separator)
+  (let ((at (find text separator)))
+    (if (= at missing)
+        (list text)
+        (cons (slice text 0 at)
+              (split (slice text (+ at (count separator)) (count text))
+                     separator)))))

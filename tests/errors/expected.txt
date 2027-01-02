@@ -526,6 +526,180 @@
              ^
   hint: the escapes are `\n`, `\t`, `\r`, `\\`, `\"` and `\0`
 
+==== lyra < types.lyra (exit status 0)
+<stdin>:2:1: panic: type expects a name and one or more constructors, as in (type Point (Point x y))
+    (type)
+    ^^^^^^
+<stdin>:3:1: panic: the type `P` has no constructors: give it one or more, as in (type Point (Point x y))
+    (type P)
+    ^^^^^^^^
+<stdin>:4:7: panic: type expects a symbol as a type's name, but got (P a)
+    (type (P a) (P))
+          ^^^^^
+<stdin>:5:7: panic: a type can't be called `_`: it is a throwaway and cannot be read
+    (type _ (P))
+          ^
+<stdin>:6:7: panic: `if` is a special form and can't be bound
+    (type if (P))
+          ^^
+<stdin>:7:1: panic: `true` is a literal and can't be bound
+    (type true (P))
+    ^^^^^^^^^^^^^^^
+<stdin>:8:9: panic: a constructor is written as a list, even one with no fields: (None)
+    (type P None)
+            ^^^^
+<stdin>:9:9: panic: type expects each constructor as a list of its name and its fields, as in (type Point (Point x y)), but got 5
+    (type P 5)
+            ^
+<stdin>:10:10: panic: type expects a symbol as a constructor's name, but got (A)
+    (type P ((A) x))
+             ^^^
+<stdin>:11:10: panic: a constructor can't be called `_`: it is a throwaway and cannot be read
+    (type P (_))
+             ^
+<stdin>:12:18: panic: the type `P` has two constructors called `A`
+    (type P (A) (B) (A x))
+                     ^
+<stdin>:13:15: panic: the constructor `A` has two fields called `x`
+    (type P (A x (x Int)))
+                  ^
+<stdin>:14:12: panic: a field can't be called `_`: it is a throwaway and cannot be read
+    (type P (A _))
+               ^
+<stdin>:15:12: panic: a field is a name or a pair (name Type), but got 1
+    (type P (A 1))
+               ^
+<stdin>:17:6: panic: a field is a name or a pair (name Type), but got (x Int 3)
+    (A (x Int 3)))
+       ^^^^^^^^^
+<stdin>:18:13: panic: deriving expects one or more of Eq, Hash, Repr and Order, but got (deriving)
+    (type P (A) (deriving))
+                ^^^^^^^^^^
+<stdin>:19:26: panic: deriving expects one or more of Eq, Hash, Repr and Order, but got Show
+    (type P (A) (deriving Eq Show))
+                             ^^^^
+<stdin>:20:26: panic: deriving lists `Eq` twice
+    (type P (A) (deriving Eq Eq))
+                             ^^
+<stdin>:21:13: panic: a type that derives `Hash` must derive `Eq` too, since a dict compares keys with `=`
+    (type P (A) (deriving Hash))
+                ^^^^^^^^^^^^^^^
+<stdin>:22:13: panic: a type that derives `Order` must derive `Eq` too, since `<=` includes `=`
+    (type P (A) (deriving Repr Order))
+                ^^^^^^^^^^^^^^^^^^^^^
+<stdin>:23:13: panic: what a type derives is written as (deriving Eq Repr), in parentheses at the end of the `type` form
+    (type P (A) deriving Eq Repr)
+                ^^^^^^^^
+<stdin>:24:13: panic: what a type derives is written as (deriving Eq Hash), in parentheses at the end of the `type` form
+    (type P (A) (derive Eq Hash))
+                ^^^^^^^^^^^^^^^^
+<stdin>:25:9: panic: the `deriving` clause of a type must come last
+    (type P (deriving Eq) (A))
+            ^^^^^^^^^^^^^
+<stdin>:26:10: panic: type is only allowed at the top level of a file or the REPL, or in a `begin` there, not inside a function or an expression
+    (if true (type P (A)))
+             ^^^^^^^^^^^^
+<stdin>:31:1: panic: Circle expects 1 argument (radius), but got 0
+    (Circle)
+    ^^^^^^^^
+<stdin>:32:1: panic: Rect expects 2 arguments (width height), but got 3
+    (Rect 1 2 3)
+    ^^^^^^^^^^^^
+<stdin>:33:1: panic: Unit expects no arguments, but got 1
+    (Unit 1)
+    ^^^^^^^^
+<stdin>:34:1: panic: undefined variable: `Shape` (it is a type, whose constructors are `Circle`, `Rect`, `Unit`)
+    Shape
+    ^^^^^
+<stdin>:35:2: panic: undefined variable: `Shape` (it is a type, whose constructors are `Circle`, `Rect`, `Unit`)
+    (Shape 1 2)
+     ^^^^^
+<stdin>:37:1: panic: undefined variable: `Color` (it is a type, whose constructor is `Red`)
+    Color
+    ^^^^^
+<stdin>:39:1: panic: get: `Circle` has no field `width` (it has `radius`)
+    (get (Circle 1) 'width)
+    ^^^^^^^^^^^^^^^^^^^^^^^
+<stdin>:40:1: panic: assoc: `Rect` has no field `radius` (it has `width`, `height`)
+    (assoc (Rect 1 2) 'radius 3)
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+<stdin>:41:1: panic: get: `Unit` has no field `x` (it has no fields)
+    (get (Unit) 'x)
+    ^^^^^^^^^^^^^^^
+<stdin>:42:1: panic: get expects the name of a field of `Circle`, a symbol, but got 0
+    (get (Circle 1) 0)
+    ^^^^^^^^^^^^^^^^^^
+<stdin>:43:1: panic: get takes a default only for a dict: a `Shape` has the fields its type declares, and no others
+    (get (Circle 1) 'radius 5)
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^
+<stdin>:44:1: panic: keys expects a dict, but got (Circle 1)
+    (keys (Circle 1))
+    ^^^^^^^^^^^^^^^^^
+<stdin>:46:1: panic: two `Plain` values can't be compared, since their type doesn't derive `Eq`: add `(deriving Eq)` to the end of its `type` form
+    (= (Plain 1) (Plain 1))
+    ^^^^^^^^^^^^^^^^^^^^^^^
+<stdin>:47:1: panic: set: a `Shape` can't be a set member, since its type doesn't derive `Hash`: add `Hash` to its `deriving` clause
+    (set (Circle 1))
+    ^^^^^^^^^^^^^^^^
+<stdin>:48:1: panic: dict: a `Plain` can't be a dict key, since its type doesn't derive `Hash`: add `(deriving Eq Hash)` to the end of its `type` form
+    (dict ((Plain 1) 'a))
+    ^^^^^^^^^^^^^^^^^^^^^
+<stdin>:49:1: panic: set: <Wrap> can't be a set member, since it contains a `Plain`, whose type doesn't derive `Hash`: add `(deriving Eq Hash)` to the end of its `type` form
+    (set (Wrap (Plain 1)))
+    ^^^^^^^^^^^^^^^^^^^^^^
+<stdin>:50:1: panic: < cannot compare two `Shape` values, since their type doesn't derive `Order`: add `Order` to its `deriving` clause
+    (< (Circle 1) (Circle 2))
+    ^^^^^^^^^^^^^^^^^^^^^^^^^
+<stdin>:51:1: panic: < cannot compare <Wrap> and (Circle 1): they are of different types
+    (< (Wrap 1) (Circle 1))
+    ^^^^^^^^^^^^^^^^^^^^^^^
+<stdin>:52:1: panic: < cannot compare 1 and 1.5: mixed int and float
+    (< (Wrap 1) (Wrap 1.5))
+    ^^^^^^^^^^^^^^^^^^^^^^^
+<stdin>:53:1: panic: < cannot compare 1 and "a": they are of different types
+    (< (Wrap 1) (Wrap "a"))
+    ^^^^^^^^^^^^^^^^^^^^^^^
+<stdin>:54:1: panic: < cannot compare (1) and (2): only numbers, strings and values of a type that derives `Order` have an order
+    (< (Wrap '(1)) (Wrap '(2)))
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+<stdin>:57:1: panic: this `match` can miss (None): add a clause for it, or one for `_`
+    (match (None) ((Some x) x))
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+<stdin>:59:3: panic: this `match` can miss (Unit): add a clause for it, or one for `_`
+    (match v
+    ^^^^^^^^
+<stdin>:62:18: panic: this `match` can miss (_ (None)): add a clause for it, or one for `_`
+    (lambda (v) (+ 1 (match v ((list-of (Some x)) x))))
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+<stdin>:63:29: panic: `None` is a constructor, so a pattern can't bind it as a variable: write (None) to match its values
+    (match (None) ((Some x) x) (None 0))
+                                ^^^^
+<stdin>:64:16: panic: `Some` is a constructor, so a pattern can't bind it as a variable: write (Some _) to match its values
+    (match (None) (Some 0) (_ 1))
+                   ^^^^
+<stdin>:65:17: panic: `Some` is a constructor, so a pattern can't bind it as a variable: write (Some _) to match its values
+    (match (None) (*Some 0) (_ 1))
+                    ^^^^
+<stdin>:68:4: panic: the pattern for the constructor `Rect` needs a pattern for each field, as in (Rect width height), but has 1
+    ((Rect w) w))
+     ^^^^^^^^
+<stdin>:69:16: panic: the pattern for the constructor `None` needs a pattern for each field, as in (None), but has 1
+    (match (None) ((None x) x) (_ 1))
+                   ^^^^^^^^
+<stdin>:70:16: panic: the pattern for the constructor `Rect` can't have a rest pattern: it needs one pattern for each field
+    (match (None) ((Rect *all) all) (_ 1))
+                   ^^^^^^^^^^^
+<stdin>:71:1: panic: match pattern binds `a` more than once
+    (match (Circle 1) ((Rect a a) 1) (_ 2))
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+<stdin>:72:35: panic: this `match` can miss (None): add a clause for it, or one for `_`
+    (define-macro unwrap (lambda (m) `(match ,m ((Some x) x))))
+                                      ^^^^^^^^^^^^^^^^^^^^^^^
+  in expansion of `unwrap` at <stdin>:73:1
+<stdin>:74:17: panic: this `match` can miss (None), but `None` means something else here: rename that, or add a clause for `_`
+    (let ((None 1)) (match (Some 1) ((Some x) x)))
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
 ==== lyra < values.lyra (exit status 0)
 <stdin>:2:1: panic: + expects numbers, but got "a"
     (+ 1 "a")
@@ -671,6 +845,16 @@
 <stdin>:49:17: panic: car expects a list, but got 5
     (print "❤️" (car 5))
 
+==== lyra constructor-after-pattern.lyra (exit status 1)
+constructor-after-pattern.lyra:3:12: panic: `Later` becomes a constructor only here, but a pattern above already uses the name (first at constructor-after-pattern.lyra:1:22): move this definition above it
+    (make-type Later)
+               ^^^^^
+
+==== lyra constructor-defined-twice.lyra (exit status 1)
+constructor-defined-twice.lyra:2:10: panic: `A` is defined twice at the top level (first at constructor-defined-twice.lyra:1:10); only the REPL allows redefinition
+    (type U (A))
+             ^
+
 ==== lyra defined-twice.lyra (exit status 1)
 defined-twice.lyra:2:5: panic: `helper` is defined twice at the top level (first at defined-twice.lyra:1:5); only the REPL allows redefinition
     (fn helper () 2)
@@ -682,7 +866,7 @@ export-in-script.lyra:3:1: panic: export: a file that exports names is a module,
     ^^^^^^^^^
 
 ==== lyra import-code.lyra (exit status 1)
-mod/code.lyra:3:1: panic: a module may contain only definitions (`define`, `define-macro`, `fn`, `export`, `import`) at its top level, but got (print x)
+mod/code.lyra:3:1: panic: a module may contain only definitions (`define`, `define-macro`, `fn`, `type`, `export`, `import`) at its top level, but got (print x)
     (print x)
     ^^^^^^^^^
 
@@ -721,6 +905,11 @@ mod/syntax-error.lyra:2:13: syntax error: unmatched `)`: there is no open `(` fo
     (define x 1))
                 ^
   imported at import-syntax-error.lyra:1:1
+
+==== lyra import-type-exported.lyra (exit status 1)
+mod/type-exported.lyra:1:9: panic: export: `T` is a type, and only its constructors can be exported, not its name
+    (export T)
+            ^
 
 ==== lyra import-undefined-export.lyra (exit status 1)
 mod/undefined-export.lyra:1:9: panic: export: `x` is not defined in "mod/undefined-export.lyra"
@@ -762,6 +951,11 @@ main-takes-an-argument.lyra:1:5: panic: `main` is called without arguments, but 
         ^^^^
   hint: `(command-line-args)` gives the program's arguments
 
+==== lyra match-not-imported.lyra (exit status 1)
+match-not-imported.lyra:2:8: panic: this `match` can miss (No), but `No` isn't in scope here: import it, or add a clause for `_`
+    (print (match (Yes 1) ((Yes x) x)))
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
 ==== lyra nothing-after-quote.lyra (exit status 1)
 nothing-after-quote.lyra:2:9: syntax error: `'` has no expression after it
     (list 1 '
@@ -771,6 +965,16 @@ nothing-after-quote.lyra:2:9: syntax error: `'` has no expression after it
 nul-byte.lyra:2:9: syntax error: NUL byte outside a string literal
     (list 1 � 2)
             ^
+
+==== lyra type-defined-twice.lyra (exit status 1)
+type-defined-twice.lyra:2:7: panic: the type `T` is defined twice at the top level (first at type-defined-twice.lyra:1:7); only the REPL allows redefinition
+    (type T (B))
+          ^
+
+==== lyra type-malformed.lyra (exit status 1)
+type-malformed.lyra:2:14: panic: the constructor `A` has two fields called `x`
+    (type T (A x x))
+                 ^
 
 ==== lyra unclosed-before-form.lyra (exit status 1)
 unclosed-before-form.lyra:1:1: syntax error: unclosed `(`: still open at line 5, which starts a new form at column 1
