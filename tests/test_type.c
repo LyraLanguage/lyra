@@ -268,7 +268,9 @@ START_TEST(test_printing) {
     define_types(&in);
     // Fields print as expressions, so the text evaluates to an equal value
     const char *values[] = {"(Rect 'a '(1 b))", "(Rect \"s\" ())", "(Rect (dict ('k 1)) (Circle 1.5))",
-                            "(Rect (Rect 1 (Unit)) (Money true))"};
+                            "(Rect (Rect 1 (Unit)) (Money true))",
+                            "(Rect (list (Circle 1) 'a) '(a (b)))", "(Circle (list '(x) (list (Circle 'y)) ()))",
+                            "(dict ('shapes (list (Unit) (Circle (list (Unit))))))"};
     for (size_t i = 0; i < sizeof values / sizeof values[0]; i++) {
         assert_repr(&in, values[i], values[i]);
         char src[200];
@@ -277,6 +279,9 @@ START_TEST(test_printing) {
     }
     assert_repr(&in, "(list (Plain 1 2) (OnlyEq 1) (OnlyRepr (Plain 1 2)))", "(<Plain> <OnlyEq> (OnlyRepr <Plain>))");
     assert_repr(&in, "(string (Rect \"a\" 'b) (Plain 1 2))", "\"(Rect \\\"a\\\" 'b)<Plain>\"");
+    // A list of values prints as data, unless it is part of a value
+    assert_repr(&in, "(list (Circle (list (Unit))) (list 'a (Unit)))", "((Circle (list (Unit))) (a (Unit)))");
+    assert_repr(&in, "(Circle (list (Plain 1 2)))", "(Circle (list <Plain>))");
     // Without Repr it is the type's name that prints, whatever the constructor
     assert_repr(&in, "(type Two (A) (B)) (list (A) (B))", "(<Two> <Two>)");
     // Names the reader needs escaped, and one that `<...>` alone wouldn't make unreadable

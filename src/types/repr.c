@@ -147,12 +147,34 @@ UT_string *repr_list(Value *list, UT_string *out) {
     return out;
 }
 
-// Dicts and sets print in constructor form, `(dict ('a 1) ('b 2))` and
-// `(set 'a 'b)`, whose parts are evaluated. So symbols and non-empty lists
-// inside them get a quote, and the printed form reads back as an equal value
-// (as long as no dict or set sits inside one of those quoted lists). The fields
-// of a user-defined type print the same way.
+// Does this list hold a value that prints as a call: a dict, a set or a value
+// of a user-defined type, directly or in a list inside it?
+static bool list_holds_call(Value *list) {
+    stack_guard_check();
+    for (; !is_nil(list); list = list_tail(list)) {
+        Value *item = list_head(list);
+        if (item->type == TYPE_DICT || item->type == TYPE_SET || item->type == TYPE_RECORD) return true;
+        if (item->type == TYPE_CONS && list_holds_call(item)) return true;
+    }
+    return false;
+}
+
+// Dicts, sets and values of user-defined types print as the calls that make
+// them, `(dict ('a 1) ('b 2))`, `(set 'a 'b)` and `(Point 1 2)`, whose parts are
+// evaluated. So the parts print as expressions: a symbol or a non-empty list
+// gets a quote. A quoted list would hold the code of a call instead of its
+// value, so a list with such a value inside prints as `(list ...)` (#409 Q8).
 static void repr_as_expression(Value *val, UT_string *out) {
+    if (val->type == TYPE_CONS && list_holds_call(val)) {
+        stack_guard_check();
+        utstring_printf(out, "(list");
+        for (; !is_nil(val); val = list_tail(val)) {
+            utstring_printf(out, " ");
+            repr_as_expression(list_head(val), out);
+        }
+        utstring_printf(out, ")");
+        return;
+    }
     if (val->type == TYPE_SYMBOL || (val->type == TYPE_CONS && !is_nil(val))) {
         utstring_printf(out, "'");
     }
