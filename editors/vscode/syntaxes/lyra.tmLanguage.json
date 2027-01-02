@@ -7,58 +7,82 @@
   ],
   "patterns": [
     {
-      "name": "comment.line.documentation.lyra",
-      "match": "##.*$"
+      "include": "#type"
     },
     {
-      "name": "comment.line.number-sign.lyra",
-      "match": "#.*$"
-    },
-    {
-      "name": "invalid.illegal.unterminated.lyra",
-      "match": "@?\"(?:[^\"\\\\]|\\\\.)*\\\\?$"
-    },
-    {
-      "name": "string.quoted.double.lyra",
-      "match": "\"(?:[^\"\\\\]|\\\\.)*\"",
-      "captures": {
-        "0": {
-          "patterns": [
-            {
-              "name": "constant.character.escape.lyra",
-              "match": "\\\\[ntr\\\\\"0]"
-            },
-            {
-              "name": "invalid.illegal.escape.lyra",
-              "match": "\\\\."
-            }
-          ]
-        }
-      }
-    },
-    {
-      "name": "variable.other.escaped.lyra",
-      "match": "@\"(?:[^\"\\\\]|\\\\.)*\"",
-      "captures": {
-        "0": {
-          "patterns": [
-            {
-              "name": "constant.character.escape.lyra",
-              "match": "\\\\[ntr\\\\\"0]"
-            },
-            {
-              "name": "invalid.illegal.escape.lyra",
-              "match": "\\\\."
-            }
-          ]
-        }
-      }
-    },
-    {
-      "match": "(?<=\\()(define|define-macro|fn)[ \\t]+((?!\\*(?:[^ \\t\\n\\x0B\\f\\r()\"#;]|[(\"])|nan(?=[ \\t\\n\\x0B\\f\\r()\"#;]|$)|@\"|[',`])[^ \\t\\n\\x0B\\f\\r()\"#;]+)",
-      "captures": {
+      "include": "#code"
+    }
+  ],
+  "repository": {
+    "type": {
+      "begin": "(\\()(type)(?=[ \\t\\n\\x0B\\f\\r()\"#;]|$)(?:[ \\t]*((?!\\*(?:[^ \\t\\n\\x0B\\f\\r()\"#;]|[(\"])|nan(?=[ \\t\\n\\x0B\\f\\r()\"#;]|$)|@\"|[',`])[^ \\t\\n\\x0B\\f\\r()\"#;]+))?",
+      "beginCaptures": {
         "1": {
+          "name": "punctuation.paren.lyra"
+        },
+        "2": {
           "name": "keyword.control.lyra"
+        },
+        "3": {
+          "name": "entity.name.function.lyra",
+          "patterns": [
+            {
+              "include": "#atom"
+            }
+          ]
+        }
+      },
+      "end": "\\)|(?=^\\()",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.paren.lyra"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#deriving"
+        },
+        {
+          "include": "#constructor"
+        },
+        {
+          "include": "#list"
+        },
+        {
+          "include": "#code"
+        }
+      ]
+    },
+    "deriving": {
+      "begin": "(\\()[ \\t]*(deriving)(?=[ \\t\\n\\x0B\\f\\r()\"#;]|$)",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.paren.lyra"
+        },
+        "2": {
+          "name": "keyword.control.lyra"
+        }
+      },
+      "end": "\\)|(?=^\\()",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.paren.lyra"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#list"
+        },
+        {
+          "include": "#code"
+        }
+      ]
+    },
+    "constructor": {
+      "begin": "(?<![,'`@])(\\()(?:[ \\t]*((?!\\*(?:[^ \\t\\n\\x0B\\f\\r()\"#;]|[(\"])|nan(?=[ \\t\\n\\x0B\\f\\r()\"#;]|$)|@\"|[',`])[^ \\t\\n\\x0B\\f\\r()\"#;]+))?",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.paren.lyra"
         },
         "2": {
           "name": "entity.name.function.lyra",
@@ -68,41 +92,173 @@
             }
           ]
         }
-      }
+      },
+      "end": "\\)|(?=^\\()",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.paren.lyra"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#field"
+        },
+        {
+          "include": "#code"
+        }
+      ]
     },
-    {
-      "name": "punctuation.paren.lyra",
-      "match": "[()]"
+    "field": {
+      "begin": "(\\()(?:[ \\t]*((?!\\*(?:[^ \\t\\n\\x0B\\f\\r()\"#;]|[(\"])|nan(?=[ \\t\\n\\x0B\\f\\r()\"#;]|$)|@\"|[',`])[^ \\t\\n\\x0B\\f\\r()\"#;]+))?",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.paren.lyra"
+        },
+        "2": {
+          "name": "meta.symbol.lyra",
+          "patterns": [
+            {
+              "include": "#atom"
+            }
+          ]
+        }
+      },
+      "end": "\\)|(?=^\\()",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.paren.lyra"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#list"
+        },
+        {
+          "include": "#code"
+        }
+      ]
     },
-    {
-      "name": "invalid.illegal.semicolon.lyra",
-      "match": ";.*$"
+    "list": {
+      "begin": "\\(",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.paren.lyra"
+        }
+      },
+      "end": "\\)|(?=^\\()",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.paren.lyra"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#list"
+        },
+        {
+          "include": "#code"
+        }
+      ]
     },
-    {
-      "name": "keyword.operator.quote.lyra",
-      "match": ",@|[,'`]"
+    "code": {
+      "patterns": [
+        {
+          "name": "comment.line.documentation.lyra",
+          "match": "##.*$"
+        },
+        {
+          "name": "comment.line.number-sign.lyra",
+          "match": "#.*$"
+        },
+        {
+          "name": "invalid.illegal.unterminated.lyra",
+          "match": "@?\"(?:[^\"\\\\]|\\\\.)*\\\\?$"
+        },
+        {
+          "name": "string.quoted.double.lyra",
+          "match": "\"(?:[^\"\\\\]|\\\\.)*\"",
+          "captures": {
+            "0": {
+              "patterns": [
+                {
+                  "name": "constant.character.escape.lyra",
+                  "match": "\\\\[ntr\\\\\"0]"
+                },
+                {
+                  "name": "invalid.illegal.escape.lyra",
+                  "match": "\\\\."
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "variable.other.escaped.lyra",
+          "match": "@\"(?:[^\"\\\\]|\\\\.)*\"",
+          "captures": {
+            "0": {
+              "patterns": [
+                {
+                  "name": "constant.character.escape.lyra",
+                  "match": "\\\\[ntr\\\\\"0]"
+                },
+                {
+                  "name": "invalid.illegal.escape.lyra",
+                  "match": "\\\\."
+                }
+              ]
+            }
+          }
+        },
+        {
+          "match": "(?<=\\()(define|define-macro|fn)[ \\t]+((?!\\*(?:[^ \\t\\n\\x0B\\f\\r()\"#;]|[(\"])|nan(?=[ \\t\\n\\x0B\\f\\r()\"#;]|$)|@\"|[',`])[^ \\t\\n\\x0B\\f\\r()\"#;]+)",
+          "captures": {
+            "1": {
+              "name": "keyword.control.lyra"
+            },
+            "2": {
+              "name": "entity.name.function.lyra",
+              "patterns": [
+                {
+                  "include": "#atom"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "name": "punctuation.paren.lyra",
+          "match": "[()]"
+        },
+        {
+          "name": "invalid.illegal.semicolon.lyra",
+          "match": ";.*$"
+        },
+        {
+          "name": "keyword.operator.quote.lyra",
+          "match": ",@|[,'`]"
+        },
+        {
+          "name": "invalid.illegal.reserved.lyra",
+          "match": "\\*(?=[(\"])|\\*\\*[^ \\t\\n\\x0B\\f\\r()\"#;]*|nan(?=[ \\t\\n\\x0B\\f\\r()\"#;]|$)"
+        },
+        {
+          "name": "keyword.control.lyra",
+          "match": "(?<=\\()(?:unquote-splicing|define-macro|quasiquote|unquote|define|export|import|lambda|begin|match|quote|type|and|let|fn|if|or)(?=[ \\t\\n\\x0B\\f\\r()\"#;]|$)"
+        },
+        {
+          "name": "entity.name.function.builtin.lyra",
+          "match": "(?<=\\()(?:command-line-args|expand-macro-once|panic-with-status|is-special-form|list-directory|expand-macro|intersection|is-function|starts-with|difference|from-bytes|is-boolean|set-remove|write-file|ends-with|is-string|is-symbol|load-file|parse-int|read-file|read-many|contains|is-float|is-macro|truncate|ceiling|entries|is-dict|is-list|members|reverse|set-add|dissoc|divmod|filter|gensym|is-int|is-nil|is-set|string|symbol|unique|values|apply|assoc|bytes|count|float|floor|foldl|foldr|panic|print|round|slice|union|write|byte|cons|dict|exit|find|join|keys|list|read|repr|car|cdr|div|doc|get|int|map|mod|not|set|<=|>=|\\*|\\+|-|/|<|=|>)(?=[ \\t\\n\\x0B\\f\\r()\"#;]|$)"
+        },
+        {
+          "name": "constant.language.value.lyra",
+          "match": "(?:missing)(?=[ \\t\\n\\x0B\\f\\r()\"#;]|$)"
+        },
+        {
+          "include": "#atom"
+        }
+      ]
     },
-    {
-      "name": "invalid.illegal.reserved.lyra",
-      "match": "\\*(?=[(\"])|\\*\\*[^ \\t\\n\\x0B\\f\\r()\"#;]*|nan(?=[ \\t\\n\\x0B\\f\\r()\"#;]|$)"
-    },
-    {
-      "name": "keyword.control.lyra",
-      "match": "(?<=\\()(?:unquote-splicing|define-macro|quasiquote|unquote|define|export|import|lambda|begin|match|quote|type|and|let|fn|if|or)(?=[ \\t\\n\\x0B\\f\\r()\"#;]|$)"
-    },
-    {
-      "name": "entity.name.function.builtin.lyra",
-      "match": "(?<=\\()(?:command-line-args|expand-macro-once|panic-with-status|is-special-form|list-directory|expand-macro|intersection|is-function|starts-with|difference|from-bytes|is-boolean|set-remove|write-file|ends-with|is-string|is-symbol|load-file|parse-int|read-file|read-many|contains|is-float|is-macro|truncate|ceiling|entries|is-dict|is-list|members|reverse|set-add|dissoc|divmod|filter|gensym|is-int|is-nil|is-set|string|symbol|unique|values|apply|assoc|bytes|count|float|floor|foldl|foldr|panic|print|round|slice|union|write|byte|cons|dict|exit|find|join|keys|list|read|repr|car|cdr|div|doc|get|int|map|mod|not|set|<=|>=|\\*|\\+|-|/|<|=|>)(?=[ \\t\\n\\x0B\\f\\r()\"#;]|$)"
-    },
-    {
-      "name": "constant.language.value.lyra",
-      "match": "(?:missing)(?=[ \\t\\n\\x0B\\f\\r()\"#;]|$)"
-    },
-    {
-      "include": "#atom"
-    }
-  ],
-  "repository": {
     "atom": {
       "patterns": [
         {
